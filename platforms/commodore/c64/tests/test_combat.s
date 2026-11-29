@@ -18,7 +18,7 @@ test_bootstrap:
     :BankOutBasic()
     jmp test_start
 test_exit_trampoline:
-    ldx #41
+    ldx #45
 !tc_copy:
     lda tc_results,x
     sta $0400,x
@@ -164,7 +164,7 @@ press_key_str:
 // Test scratch
 tc_loop:    .byte 0
 tc_ok:      .byte 0
-tc_results: .fill 42, $ff      // Result buffer (copied to $0400 at end)
+tc_results: .fill 46, $ff      // Result buffer (copied to $0400 at end)
 
 // Refresh Phase-4 wield_* cache without overwriting explicit PL_TOHIT/PL_TODMG setups.
 tc_equip_weapon:
@@ -1759,6 +1759,79 @@ test_start:
     lda #$00
     sta tc_results + 41
 !t42_done:
+
+    // Tests 43-45: maximum STR/DEX with the queue's heavy weapons, through
+    // real melee dispatch. Euclidean STR*10/weight gives 6, 5 and 3; the
+    // settled blows table therefore gives 4, 4 and 3 blows respectively.
+    lda #118
+    sta player_data + PL_STR_CUR
+    sta player_data + PL_DEX_CUR
+    lda #ITEM_PAGE_BATTLE_AXE_BALESTARIUS
+    sta inv_ego + EQUIP_WEAPON
+    lda #ITEM_SLOT_BATTLE_AXE_BALESTARIUS
+    jsr tc_equip_weapon
+    lda #MF_VISIBLE
+    jsr t42_place_and_attack
+    lda cmb_blow_count
+    cmp #4
+    beq !t43_pass+
+    lda #0
+    beq !t43_store+
+!t43_pass:
+    lda #1
+!t43_store:
+    sta tc_results + 42
+
+    lda #ITEM_PAGE_TWO_HANDED_SWORD
+    sta inv_ego + EQUIP_WEAPON
+    lda #ITEM_SLOT_TWO_HANDED_SWORD
+    jsr tc_equip_weapon
+    lda #MF_VISIBLE
+    jsr t42_place_and_attack
+    lda cmb_blow_count
+    cmp #4
+    beq !t44_pass+
+    lda #0
+    beq !t44_store+
+!t44_pass:
+    lda #1
+!t44_store:
+    sta tc_results + 43
+
+    lda #ITEM_PAGE_LANCE
+    sta inv_ego + EQUIP_WEAPON
+    lda #ITEM_SLOT_LANCE
+    jsr tc_equip_weapon
+    lda #MF_VISIBLE
+    jsr t42_place_and_attack
+    lda cmb_blow_count
+    cmp #3
+    beq !t45_pass+
+    lda #0
+    beq !t45_store+
+!t45_pass:
+    lda #1
+!t45_store:
+    sta tc_results + 44
+
+    // Test 46: AC reduction uses the same high-divisor production helper:
+    // 80 - floor(60*80/200) = 56 damage (FEATURE_MAP.md AC reduction).
+    lda #0
+    sta zp_eff_bless
+    lda #60
+    sta zp_player_ac
+    lda #80
+    sta zp_combat_dmg
+    jsr mon_atk_ac_reduce
+    lda zp_combat_dmg
+    cmp #56
+    beq !t46_pass+
+    lda #0
+    beq !t46_store+
+!t46_pass:
+    lda #1
+!t46_store:
+    sta tc_results + 45
 
 !tests_done:
     jmp test_exit_trampoline

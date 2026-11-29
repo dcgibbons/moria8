@@ -142,6 +142,67 @@ Select rows for the transitions changed and document omitted relevant rows.
 Test-local copies prove harness behavior only. At least one regression test must
 execute the changed production routine through its real dispatch/overlay path.
 
+## Change Record — Unsigned Division Remainder Carry (2026-11-28)
+
+```text
+Problem and success criteria:
+  math_div_16x8 loses the ninth remainder bit for divisors above 127. Restore
+  n = q*d + r, 0 <= r < d for unsigned n <= 65535 and 1 <= d <= 255.
+State being changed:
+  The subtraction decision in core/6502/math.s; no combat formula changes.
+Search scope and terms:
+  math_div_16x8, div_hl_c, combat_calc_blows, mon_atk_ac_reduce in core/ and tests.
+Relevant readers/writers found and known exclusions:
+  Shared division callers include combat, monster damage reduction, throwing,
+  stores, turns, generation, disarming and chests. Their formulas are unchanged.
+Initialization, reset and persistence points:
+  Remainder initializes to zero on every call; no persistent state changes.
+Affected production sequence through the changed transition:
+  player_attack_monster -> combat_calc_blows -> math_div_16x8 -> blows_table;
+  mon_atk_ac_reduce -> math_div_16x8 -> damage minus AC reduction.
+Contract decision or selected upstream oracle with source locations:
+  Exact Euclidean division; FEATURE_MAP.md attacks-per-round and AC formulas.
+Intentional Moria8 deviations:
+  None added; existing combat tables and rounding remain unchanged.
+Input/intermediate widths, signedness, carry, range and overflow policy:
+  Unsigned 16-bit dividend/quotient, nonzero 8-bit divisor, 8-bit final remainder.
+  Shifted remainder is nine bits in A/carry; ROL carry forces subtraction before
+  it is lost. Y, X's exit value and the remainder's N/Z flags are preserved;
+  zp_math_tmp1 is no longer needed. Divide by zero is out of scope.
+RNG reduction and bias, if applicable:
+  N/A: division consumes no RNG; combat RNG sequence can change with restored blows.
+Affected platforms, overlays, banks and owners:
+  All seven 6502 ports import the same math routine in their existing placement.
+  Z80 div_hl_c already branches on the ninth bit (JR C, .sub); no Z80 edit needed.
+  Keeping the remainder in A makes the repaired helper four bytes smaller than
+  the original and preserves the tight C128 VIC40 probe's resident budget.
+Required production-path tests:
+  C64 math: every nonzero byte divisor with boundary dividends and exact q/r;
+  combat: real melee dispatch with 180/200/300-weight weapons and AC reduction.
+  make test across all ports; all source/layout asserts retained. Run the
+  additional scripted integration smoke test (make playtest-tour PORT=<port>)
+  on each affected 6502 port, as required by AGENTS.md.
+Known behavior explicitly out of scope:
+  Monster records, targeting, visibility, immunity, save format and banking.
+Unresolved uncertainty and risk:
+  None remaining in division semantics or linked size; existing ownership,
+  banking, targeting and visibility rules are unchanged.
+Focused verification:
+  Before the repair, VICE passed 16/17 math checks and 42/46 combat checks:
+  only the added regressions failed. After the repair, 17/17 and 46/46 pass,
+  including 3,825 exact quotient/remainder/Y-preservation division cases. The
+  final accumulator loop also checks the remainder's zero flag in every case.
+Final verification:
+  make -j7 -O test passed across all eight ports and shipping cartridge stages;
+  C64 234/234 suites, C128 144/144 suites (including the VIC40 probe), Plus/4
+  49/49 runtime checks, CP/M 27/27 scenarios. The probe passes all 898 asserts;
+  its resident end is $AEFB, five bytes below $AF00. No assertions were weakened.
+Additional scripted integration checks:
+  CP/M: make playtest-tour PORT=cpm ISOLATE=0 passed (stdio-only emulator).
+  make playtest-tour PORT=<port> passed on C64, C128, Plus/4, Apple IIe,
+  CX16, Atari 8-bit and BBC Master: all 39 scripted checks passed on each port.
+```
+
 ## Executable Enforcement
 
 | Invariant | Current gate | Command/status |

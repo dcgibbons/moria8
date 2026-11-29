@@ -42,27 +42,26 @@ math_multiply:
 // Input:  zp_math_a = dividend lo, zp_math_b = dividend hi
 //         X = divisor
 // Output: zp_math_a = quotient lo, zp_math_b = quotient hi
-//         A = remainder
+//         A = remainder, N/Z reflect the remainder
 // Preserves: Y
 math_div_16x8:
     stx zp_math_tmp0        // Divisor
-    lda #0
-    sta zp_math_tmp1        // Remainder
+    lda #0                 // Remainder stays in A
     ldx #16                 // 16 bits
 !loop:
     asl zp_math_a           // Shift dividend left
     rol zp_math_b
-    rol zp_math_tmp1        // Shift into remainder
-    lda zp_math_tmp1
-    sec
-    sbc zp_math_tmp0        // Try subtract divisor
+    rol                     // Shift into remainder; carry is its ninth bit
+    bcs !subtract+          // Ninth remainder bit: subtraction must succeed
+    cmp zp_math_tmp0
     bcc !no_sub+
-    sta zp_math_tmp1        // Subtraction succeeded
+!subtract:
+    sbc zp_math_tmp0        // Carry set by ROL overflow or CMP >= divisor
     inc zp_math_a           // Set quotient bit
 !no_sub:
     dex
     bne !loop-
-    lda zp_math_tmp1        // Return remainder in A
+    ora #0                 // Return remainder flags, not DEX's zero flag
     rts
 
 // math_dice — Roll NdS+B (N dice of S sides plus bonus)
