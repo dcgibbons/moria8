@@ -79,7 +79,7 @@ CAT_LEVELS EQU (CATALOG_MAX_MONS_LEVEL + 1)
 ; Monster Table Primitives
 ; ============================================================================
 
-; monster_get_ptr — A=slot (0..31) -> CF=0 HL=monster_table+A*12, CF=1 >=32.
+; monster_get_ptr — A=slot (0..47) -> CF=0 HL=monster_table+A*12, CF=1 >=48.
 ; Preserves BC, DE, IX, IY.
 monster_get_ptr:
     CP   MAX_MONSTERS

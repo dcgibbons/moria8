@@ -741,7 +741,7 @@ _vr_check_glyph:
     OR   A
     RET
 
-; Scan monster_table[0..31] for visible/detected monster at (B=y, C=x).
+; Scan monster_table[0..47] for visible/detected monster at (B=y, C=x).
 ; CF=1 -> A=char, E=color.
 _vr_find_monster:
     LD   A, B

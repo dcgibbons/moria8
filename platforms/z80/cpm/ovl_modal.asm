@@ -1948,7 +1948,7 @@ ovl_modal_populate_town:
     RET
 
 ; ============================================================================
-; +24: ovl_modal_populate_dungeon — Populate dungeon floor monsters, rooms & win boss
+; +24: ovl_modal_populate_dungeon — Populate win boss, dungeon floor monsters & rooms
 ; Preserves: IX, IY
 ; ============================================================================
 ovl_modal_populate_dungeon:
@@ -1956,7 +1956,45 @@ ovl_modal_populate_dungeon:
     PUSH IY
     CALL catalog_reset_slots
 
-    ; Base count = randint(8) + 14 + clamp(dlvl/3, 2, 10), capped <= 26
+    ; Place win boss BEFORE normal dungeon monster spawn loop on dlvl >= 50 && !WINNER
+    ; so Evil Iggy / Balrog always gets a species slot even if 32 normal species spawn.
+.chk_win_mon:
+    LD   A, (abi_player_dlvl)
+    CP   CAT_WIN_LEVEL
+    JR   C, .win_done
+    LD   A, (zp_game_flags)
+    AND  GAME_FLAG_WINNER
+    JR   NZ, .win_done
+
+    LD   A, 2
+    CALL rng_range
+    OR   A
+    LD   DE, CATALOG_BALROG_ID
+    JR   NZ, .win_id_ok
+    LD   DE, CATALOG_IGGY_ID
+.win_id_ok:
+    CALL catalog_slot_for_id    ; A = cr_type (0..31)
+    LD   (_om_sr_type), A
+    LD   D, 32
+.win_try:
+    PUSH DE
+    XOR  A
+    CALL find_random_floor      ; CF=1, B=y, C=x
+    POP  DE
+    JR   NC, .win_next
+    CALL _om_cheb_player
+    CP   MONS_MAX_SIGHT + 1
+    JR   NC, .win_spawn
+.win_next:
+    DEC  D
+    JR   NZ, .win_try
+    JR   .win_done              ; core/6502/monster_catalog.s: abort if all 32 tries fail
+.win_spawn:
+    LD   A, (_om_sr_type)
+    CALL monster_spawn_awake
+
+.win_done:
+    ; Base count = randint(8) + 14 + clamp(dlvl/3, 2, 10), capped <= MAX_MONSTERS - CAT_GEN_RESERVE (42)
     LD   A, (abi_player_dlvl)
     LD   L, A
     LD   E, 0                   ; L / 3
@@ -1989,10 +2027,10 @@ ovl_modal_populate_dungeon:
 .pop_lp:
     LD   A, (zp_mon_count)
     CP   MAX_MONSTERS - CAT_GEN_RESERVE
-    JR   NC, .chk_win_mon
+    JR   NC, .special_rooms
     LD   A, (_om_pop_rem)
     OR   A
-    JR   Z, .chk_win_mon
+    JR   Z, .special_rooms
     DEC  A
     LD   (_om_pop_rem), A
 
@@ -2039,41 +2077,6 @@ ovl_modal_populate_dungeon:
     CALL monster_spawn_one
     JR   NC, .pop_lp
     JR   .grp_lp
-
-.chk_win_mon:
-    LD   A, (abi_player_dlvl)
-    CP   CAT_WIN_LEVEL
-    JR   C, .special_rooms
-    LD   A, (zp_game_flags)
-    AND  GAME_FLAG_WINNER
-    JR   NZ, .special_rooms
-
-    LD   A, 2
-    CALL rng_range
-    OR   A
-    LD   DE, CATALOG_BALROG_ID
-    JR   NZ, .win_id_ok
-    LD   DE, CATALOG_IGGY_ID
-.win_id_ok:
-    CALL catalog_slot_for_id    ; A = cr_type (0..31)
-    LD   (_om_sr_type), A
-    LD   D, 32
-.win_try:
-    PUSH DE
-    XOR  A
-    CALL find_random_floor      ; CF=1, B=y, C=x
-    POP  DE
-    JR   NC, .win_next
-    CALL _om_cheb_player
-    CP   MONS_MAX_SIGHT + 1
-    JR   NC, .win_spawn
-.win_next:
-    DEC  D
-    JR   NZ, .win_try
-    JR   .special_rooms         ; core/6502/monster_catalog.s: abort if all 32 tries fail
-.win_spawn:
-    LD   A, (_om_sr_type)
-    CALL monster_spawn_awake
 
 .special_rooms:
     LD   A, (room_count)

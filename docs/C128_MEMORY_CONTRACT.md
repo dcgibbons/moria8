@@ -1593,3 +1593,35 @@ overlapping owners and guarding assertions: main.s overlay end <= $f000
 production runtime test: check_overlay_calls.py, check128-payloads,
   report_memory_budgets.py, make test128-fast-smoke, make test128
 ```
+
+## Change Record — `MAX_MONSTERS = 48` & `recall_view_body` / `catalog_recall_match_and_fill` into `ovl.modal` (`C128M-021`, 2026-11-28)
+
+```text
+symbol/payload and linked segment:
+  - core/6502/monster.s: `monster_table` (`384 -> 576 B`, `+192 B`),
+    `monster_offset_lo/hi` (`64 -> 96 B`, `+32 B`), `monster_init_table` (`+3 B`)
+    expanded in `Default` (`moria128.prg`, `hal_layout_max_monsters = 48`).
+  - core/6502/game_loop_helpers.s (`recall_view_body`, `RecallViewBodySegment()`)
+    relocated from `UiOverlay` (`ovl.ui`, `C128_UI_OVERLAY_ID`) into
+    `ModalMiscOverlay` (`ovl.modal`, `C128_MODAL_OVERLAY_ID = 9`).
+  - core/6502/monster_catalog.s (`crl_field_idx` + `catalog_recall_match_and_fill`,
+    `:CatalogRecallSegment()`, `368 B`) relocated from `Default` into
+    `ModalMiscOverlay` (`ovl.modal`), co-located with `recall_view_body`.
+PRG load header: `moria128.prg` `$1C01-$AE3A` (`198 B` free `< $AF00` disk) /
+  `$1C01-$ABE5` (`795 B` free cart); `ovl.modal` `$E000-$ECFA` (`774 B` free `< $F000`);
+  `ovl.ui` `$E000-$EF43` (`189 B` free `< $F000`); `ovl.storage` `$E000-$EFEC` (`20 B` free).
+source and destination spans: `ovl.modal` loads into Bank 0 `$E000-$EFFF` on demand
+  from disk/cartridge (or Bank 2 cache on 256 KB systems).
+source/destination bank and lifetime: Bank 0 (`Default` always resident; `ovl.modal`
+  overlay active across `cmd_recall_view` -> `recall_view_body` -> `catalog_recall_match_and_fill`).
+MMU/$01 configuration at load, copy, execution and return: Operational Bank 0
+  (`MMU_ALL_RAM $3E`), matching existing `RECALL_VIEW_OVERLAYED` (`overlay_load`).
+common-RAM and interrupt/vector assumptions: N/A (Save V3 stream grows to `17,356 B`).
+KERNAL transition path: Existing `overlay_load` and `128.persist` Save V3 (`$23`) paths.
+overlapping owners and guarding assertions: `main.s` asserts `program_end <= $AF00`,
+  `recall_view_body >= $E000 && recall_view_body < ovl_modal_misc_end`, and
+  `ovl_modal_misc_end <= $F000`; `check_overlay_calls.py` & `check128-payloads` verify
+  all 24 payloads.
+production runtime test: `make build128 cartridge128`, `check128-payloads`,
+  `check_overlay_calls.py --check-sym`, `report_memory_budgets.py`, `test_monster128.s`.
+```

@@ -10,11 +10,16 @@
 // ============================================================
 // Constants
 // ============================================================
+#if HAL_LAYOUT_MAX_MONSTERS
+.const MAX_MONSTERS      = hal_layout_max_monsters
+#else
 .const MAX_MONSTERS      = 32
+#endif
 .const MON_MULT_ADJ      = 7    // VMS mon_mult_adj: high value slows multiplication
 .const MONSTER_ENTRY_SIZE = 12
+.const MONSTER_TABLE_BYTES = MAX_MONSTERS * MONSTER_ENTRY_SIZE
 .const TIER_DUNGEON_CREATURES    = 57 // Largest tier (tier 4)
-.const CATALOG_DUNGEON_CREATURES = 32 // Catalog species slots: one per live monster (MAX_MONSTERS)
+.const CATALOG_DUNGEON_CREATURES = 32 // Catalog species slots (32 <= MAX_MONSTERS)
 #if HAL_PLATFORM_MONSTER_CATALOG || COMPILE_EMBEDDED_DUNGEON_TEST_ROSTER
 // A level holds at most MAX_MONSTERS live monsters, so at most that many
 // species: the catalog and embedded-roster unit tests need no more dungeon
@@ -699,11 +704,26 @@ monster_init_table:
     sta monster_table,x
     inx
     bne !loop1-                 // Clear bytes 0-255
+.if (MONSTER_TABLE_BYTES >= 512) {
 !loop2:
     sta monster_table + 256,x
     inx
-    cpx #(MAX_MONSTERS * MONSTER_ENTRY_SIZE - 256)  // 128
-    bne !loop2-                 // Clear bytes 256-383
+    bne !loop2-                 // Clear bytes 256-511
+}
+.if (MONSTER_TABLE_BYTES > 512) {
+!loop3:
+    sta monster_table + 512,x
+    inx
+    cpx #(MONSTER_TABLE_BYTES - 512)
+    bne !loop3-                 // Clear bytes 512..MONSTER_TABLE_BYTES-1
+}
+.if (MONSTER_TABLE_BYTES < 512) {
+!loop2:
+    sta monster_table + 256,x
+    inx
+    cpx #(MONSTER_TABLE_BYTES - 256)
+    bne !loop2-                 // Clear bytes 256..MONSTER_TABLE_BYTES-1
+}
     lda #0
     sta zp_mon_count
     sta md_count                // no drop staged on the cleared level survives
@@ -1072,6 +1092,14 @@ monster_spawn_level:
     jsr catalog_reset_slots
     jsr catalog_population
     sta msl_target
+#if HAL_PLATFORM_CATALOG_WIN_TRAMPOLINE
+    jsr tramp_catalog_place_win
+#else
+    jsr catalog_place_win_creature
+    // A direct call reaches it only where it is resident: from the C64's
+    // $F000 runtime it ran KERNAL bytes instead (2026-11-07).
+    .assert "catalog_place_win_creature is called directly only below $E000", catalog_place_win_creature < $E000, true
+#endif
 #else
     // Base count = 2
     lda #2
@@ -1139,14 +1167,6 @@ monster_spawn_level:
     jmp !msl_loop-
 
 !msl_done:
-#if HAL_PLATFORM_MONSTER_CATALOG && HAL_PLATFORM_CATALOG_WIN_TRAMPOLINE
-    jsr tramp_catalog_place_win
-#elif HAL_PLATFORM_MONSTER_CATALOG
-    jsr catalog_place_win_creature
-    // A direct call reaches it only where it is resident: from the C64's
-    // $F000 runtime it ran KERNAL bytes instead (2026-11-07).
-    .assert "catalog_place_win_creature is called directly only below $E000", catalog_place_win_creature < $E000, true
-#endif
     jmp tramp_spawn_special_room_monsters
 
 msl_target: .byte 0
@@ -1536,10 +1556,10 @@ monster_remove:
 // ============================================================
 // Compile-time validation
 // ============================================================
-.assert "Monster table size", MAX_MONSTERS * MONSTER_ENTRY_SIZE, 384
+.assert "Monster table matches MAX_MONSTERS", (MAX_MONSTERS == 32 && MAX_MONSTERS * MONSTER_ENTRY_SIZE == 384) || (MAX_MONSTERS == 48 && MAX_MONSTERS * MONSTER_ENTRY_SIZE == 576), true
 .assert "Monster table >256 bytes", MAX_MONSTERS * MONSTER_ENTRY_SIZE > 256, true
 #if HAL_PLATFORM_MONSTER_CATALOG || COMPILE_EMBEDDED_DUNGEON_TEST_ROSTER
-.assert "Catalog dungeon rows are the live monster slots", CATALOG_DUNGEON_CREATURES, MAX_MONSTERS
+.assert "Catalog dungeon rows fit live monster slots", CATALOG_DUNGEON_CREATURES <= MAX_MONSTERS, true
 .assert "Max creatures", MAX_CREATURES, 40
 .assert "Town creature base", TOWN_CREATURE_BASE, 32
 #else
@@ -1806,9 +1826,9 @@ creature_get_name:
 
 !cgn_no_tier:
 #if HAL_PLATFORM_MONSTER_CATALOG && HAL_PLATFORM_MONSTER_BANK1_TIER_NAMES
-    // Catalog species slots (0..MAX_MONSTERS-1): their names are in the
+    // Catalog species slots (0..TOWN_CREATURE_BASE-1): their names are in the
     // Bank 1 name pool.
-    cpx #MAX_MONSTERS
+    cpx #TOWN_CREATURE_BASE
     bcs !cgn_not_slot+
     lda cr_name_hi,x
     bne !+

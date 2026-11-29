@@ -189,6 +189,7 @@ APPLE2_ENTRIES: Tuple[TrampolineEntry, ...] = (
     _gen("apple2", "tramp_store_restock_all", "a2_ovl_dispatch", overlay="OVL_STARTUP", target="store_restock_all"),
     _gen("apple2", "tramp_item_drop", "a2_ovl_dispatch", overlay="OVL_HELP", target="item_drop"),
     _gen("apple2", "tramp_init_starting_kit", "a2_ovl_dispatch", overlay="OVL_STARTUP", target="init_starting_kit"),
+    _gen("apple2", "tramp_catalog_recall_match_and_fill", "a2_ovl_dispatch", overlay="OVL_UI", target="catalog_recall_match_and_fill"),
     # Generated: ovl_spell_restore (1 - fixes Mage Spell #20 Identify '?' OVL_SPELL eviction)
     _gen("apple2", "tramp_spell_execute_selected", "ovl_spell_restore", overlay="OVL_SPELL", target="spell_execute_selected"),
     # Generated: ay_dispatch -> tramp_items_dispatch (15)

@@ -12,7 +12,7 @@ MSF2_SPELL_MASK     EQU (MSF2_BLINK | MSF2_TELE_SELF | MSF2_SUMMON_UNDEAD | MSF2
     ASSERT zp_mon_y == (zp_mon_x + 1), "zp_mon_x/y"
 
 ; ============================================================================
-; monster_ai_tick — Execute one full AI pass across slots 0..31.
+; monster_ai_tick — Execute one full AI pass across slots 0..47.
 ; Preserves IX, IY.
 ; ============================================================================
 monster_ai_tick:

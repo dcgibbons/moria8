@@ -344,12 +344,12 @@ trap_type:              DS MAX_TRAPS
 trap_end:
     ASSERT (trap_end - trap_count) == (1 + MAX_TRAPS * 3)
 
-; Active monster table (32 x 12 = 384 B)
+; Active monster table (48 x 12 = 576 B)
     EXPORT monster_table
 monster_table:          DS (MAX_MONSTERS * MONSTER_ENTRY_SIZE)
     EXPORT monster_table_end
 monster_table_end:
-    ASSERT (monster_table_end - monster_table) == 384
+    ASSERT (monster_table_end - monster_table) == (MAX_MONSTERS * MONSTER_ENTRY_SIZE)
 
 ; Contiguous 49-byte door-state header + SoA block
     EXPORT door_state_count

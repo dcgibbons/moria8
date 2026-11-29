@@ -32,7 +32,7 @@
 // (platforms/commodore/common/catalog_records.s) into cat_record from the
 // REU or the drive, called unmapped; the names are plain screen codes.
 
-.const CAT_SLOTS     = MAX_MONSTERS
+.const CAT_SLOTS     = CATALOG_DUNGEON_CREATURES
 .const CAT_NAME_SIZE = 32            // A pool entry: the name and its 0
 .const CAT_MON_NASTY = 50            // VMS mon_nasty
 .const CAT_WIN_LEVEL = 50            // VMS win_mon_appear
@@ -44,7 +44,7 @@
 .const CAT_AREA_SCALE = round(256 * MAP_COLS * MAP_ROWS / (198 * 66))   // Population scale, /256
 
 .assert "Catalog slots fit the dungeon creature rows", CAT_SLOTS <= MAX_DUNGEON_CREATURES, true
-.assert "Catalog slots cover every live monster", CAT_SLOTS >= MAX_MONSTERS, true
+.assert "Catalog slots fit live monster table", CAT_SLOTS <= MAX_MONSTERS, true
 .assert "Catalog name pool holds one name per slot", CAT_SLOTS * CAT_NAME_SIZE <= CATALOG_NAME_POOL_END - CATALOG_NAME_POOL_BASE + 1, true
 .assert "Catalog names fit a pool entry", CATALOG_NAME_MAX < CAT_NAME_SIZE, true
 .assert "Catalog town ids end on an availability byte", CATALOG_TOWN_COUNT & 7, 0
@@ -245,9 +245,9 @@ cat_find_slot:
     inx
     cpx #CAT_SLOTS
     bcc !cfs_free-
-    // Every slot holds a live species, so all MAX_MONSTERS rows are live and
-    // the spawn will find the table full. Reuse slot 0 untouched.
-    ldx #0
+    // Every slot holds a live species; reuse the last slot so slot 0
+    // (seeded first for DL50+ win creature) is not cloned.
+    ldx #CAT_SLOTS - 1
 !cfs_loaded:
     clc
     rts
@@ -606,6 +606,9 @@ catalog_population:
 // creature_name_buf without modifying active level slots.
 // Output: C = 1 found (recall_view_* & creature_name_buf populated), C = 0 none.
 // Clobbers: everything except preserved caller ZP (zp_temp0-2, zp_ptr0, zp_ptr1)
+#if CATALOG_RECALL_SEGMENT_CUSTOM
+    :CatalogRecallSegment()
+#endif
 crl_field_idx:
     .byte 0, 1, 3, 4, 5, 6, 7, 12, 13, 14, 15, 16, 17, 18, 19
 crl_field_idx_end:
@@ -816,6 +819,9 @@ catalog_recall_match_and_fill:
     sta recall_last_sc
     clc
     jmp cat_restore_zp_keep_c
+#if CATALOG_RECALL_SEGMENT_CUSTOM
+    :CatalogRecallRestoreSegment()
+#endif
 
 // catalog_place_win_creature — From VMS win_mon_appear on, until the game is
 // won, an awake Evil Iggy or Balrog lands beyond sight of the player (VMS

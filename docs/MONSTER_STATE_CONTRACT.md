@@ -846,5 +846,86 @@ Unresolved uncertainty and risk:
 
 - `walkable_table[11]` (`TILE_RUBBLE`, `core/6502/player_move.s`) is `$02` (`tile_is_walkable` returns `C=0` blocked) and `core/z80/monster_core.asm::tile_is_walkable_a` omits `TILE_RUBBLE`: non-wall-passing monsters (`CM2_PHASE == 0`) are blocked by rubble (`monster_try_step`), `eff_item_p1.s` breeder clones do not spawn on rubble, while `CM2_PHASE` creatures continue traversing rubble (`MON-035`) and `los_trace.s` / `core/z80/los.asm` keep rubble LOS-transparent. Covered by C64 `test_monster_ai.s` t72, `test_monster_ai2.s` t4 (`CM2_PHASE`), `test_dungeon.s` t70–t72, and CP/M `harness_smoke.py`.
 
+## Change Record — Normalized Save V3 (`$23`) & `MAX_MONSTERS = 48` on 198x66 Ports (`MON-046`, 2026-11-28)
+
+```text
+Problem and success criteria:
+  Large 198x66 ports (C128, Apple IIe, CX16, BBC Master 128, CP/M 2.2) previously
+  capped live monsters at `MAX_MONSTERS = 32` (`CAT_GEN_RESERVE = 6`, 26 generated),
+  crowding deep levels and risking Balrog/Evil Iggy omission if 32 normal species
+  filled slots before DL50+ placement. Separately, save headers differed ("MORIA01"
+  vs Plus/4 "MORIA+4") without encoding platform, layout, or monster-table capacity.
+  Success:
+  (1) Normalize Save Format V3 (`$23`) across all 8 ports via `data/save_schema.json`
+      and `tools/check_save_schema.py`, using 8-byte `"M8SV"` + `[platform_id,
+      layout_id, max_monsters, $23]` headers (`7,858 B` on 80x48, `17,356 B` on
+      198x66) and rejecting header/count (`room_count <= MAX_ROOMS`,
+      `trap_count <= MAX_TRAPS`, `door_state_count <= MAX_DOOR_STATES`) mismatches.
+  (2) Raise `MAX_MONSTERS = hal_layout_max_monsters = 48` on 198x66 ports (keeping
+      `32` on 80x48 C64/Plus/4/Atari8), keeping `CAT_SLOTS = CATALOG_DUNGEON_CREATURES = 32`
+      and `CAT_GEN_RESERVE = 6` (`42` generated), fixing `monster_init_table` 576 B
+      clearing without 8-bit/512 B wrap, fixing `creature_get_name` slot threshold to
+      `TOWN_CREATURE_BASE` (`32`), placing DL50+ win creatures (`catalog_place_win_creature`)
+      before `!msl_loop`, and avoiding slot-0 win-creature aliasing in `cat_find_slot`.
+State being changed:
+  - `data/save_schema.json`, `tools/check_save_schema.py`
+  - All 7 `platforms/*/hal/layout.s` (`hal_layout_max_monsters` = 32 or 48 +
+    `HAL_LAYOUT_MAX_MONSTERS`) and `hal/storage_policy.s` (`hal_storage_save_version = $23`,
+    `hal_storage_platform_id`, `hal_storage_layout_id`; Plus/4 alt magic removed)
+  - `platforms/shared/save.s` (V3 header + `room_count`/`trap_count`/`door_state_count`
+    bounds validation)
+  - `core/6502/monster.s` (`MAX_MONSTERS`, `MONSTER_TABLE_BYTES` clear loop, pre-loop win
+    creature call, `creature_get_name` `cpx #TOWN_CREATURE_BASE`),
+    `core/6502/monster_catalog.s` (`CAT_SLOTS = CATALOG_DUNGEON_CREATURES`, `cat_find_slot`
+    fallback `CAT_SLOTS - 1`, optional `:CatalogRecallSegment()`),
+    `core/6502/game_loop_helpers.s` (`CATALOG_RECALL_EXTERNAL`)
+  - Cold-code relocations on C128, Apple IIe, BBC Master 128, and Atari8 (`C128M-021`
+    and sibling memory contract updates) to preserve all Default/overlay bounds.
+Search scope and terms:
+  `rg -n "MAX_MONSTERS|CAT_SLOTS|CATALOG_DUNGEON_CREATURES|CAT_GEN_RESERVE|MORIA01|MORIA\+4|0x22|\$22|hal_storage_save_version|384"` across `core/6502/`, `platforms/`, `tools/`, `playtest/`.
+Relevant readers/writers found and known exclusions:
+  `monster_table` (`MAX_MONSTERS * 12`) and `monster_offset_lo/hi` (`MAX_MONSTERS`)
+  read/written across `monster.s`, `monster_ai.s`, `monster_magic.s`, and `save.s`;
+  standalone C64/C128 unit tests without `hal/layout.s` default to `MAX_MONSTERS = 32`
+  unless importing `memory128.s`/`hal/layout.s` (`test_monster128.s` uses `48`).
+Initialization, reset and persistence points:
+  `monster_init_table` clears all `MAX_MONSTERS * 12` bytes (`384` or `576` B) on level
+  init; Save V3 streams exact `MAX_MONSTERS * 12` bytes + `CAT_SLOTS * 2` catalog slots
+  and rejects foreign `platform_id`/`layout_id`/`max_monsters` with `LOAD_RESULT_UNSUPPORTED`
+  and non-`"M8SV"` / out-of-bounds `room_count`/`trap_count`/`door_state_count` with
+  `LOAD_RESULT_CORRUPT`.
+Affected production sequence through the changed transition:
+  `monster_spawn_level` -> `monster_init_table` (576 B clear on 198x66) ->
+  `catalog_reset_slots` / `catalog_population` -> `catalog_place_win_creature`
+  (slot 0 if `dlvl >= 50 && !WINNER`) -> `!msl_loop` (`zp_mon_count < MAX_MONSTERS - 6`).
+Contract decision or selected upstream oracle with source locations:
+  MON-046 (Accepted, 2026-11-28): `CAT_SLOTS = 32` distinct species slots shared across
+  up to `48` live monster rows (6502 & CP/M parity); VMS `place_win_monster` priority
+  before ambient spawn loop.
+Intentional Moria8 deviations:
+  `80x48` 40-col 6502 ports retain `MAX_MONSTERS = 32` due to tight resident RAM;
+  `198x66` ports raise live rows to `48` while keeping species catalog slots at `32`.
+Input/intermediate widths, signedness, carry, range and overflow policy:
+  `MAX_MONSTERS * 12` is `384` (80x48) or `576` (198x66); `monster_init_table` uses
+  separate `< 256` / `256..511` / `512..575` indexed loops (zero 8-bit wrap); `room_count <= MAX_ROOMS`,
+  `trap_count <= MAX_TRAPS`, `door_state_count <= MAX_DOOR_STATES` verified unsigned before commit.
+RNG reduction and bias, if applicable: N/A (existing `rng_range` callers unchanged).
+Affected platforms, overlays, banks and owners:
+  All 7 6502 ports + 5 cartridges (and CP/M via sibling worker `save-mon-cpm` sharing
+  `data/save_schema.json`).
+Required production-path tests:
+  `python3 tools/check_save_schema.py --selftest`, `python3 tools/check_save_schema.py`,
+  `make check-hal-boundaries`, `make check-6502-lint`, `check_overlay_calls.py --check-sym`,
+  `make build` (all 7 6502 ports + 5 carts), `test*-memory-contract`, `check128-payloads`,
+  C64 `test_save.s` (45/45), C128 `test_monster128.s` (`48` monsters / `576 B` clear),
+  and `playtest/tests/`.
+Known behavior explicitly out of scope:
+  Raising `CAT_SLOTS` above 32 or cross-port save conversion (handled offline by
+  `tools/gifcapture/balrog_save.py`).
+Unresolved uncertainty and risk:
+  Tight `ovl.storage` headroom (`14 B` C64, `13 B`/`10 B` Plus/4, `20 B` C128) enforced
+  fail-closed at assembly time.
+```
+
 
 

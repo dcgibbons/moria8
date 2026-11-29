@@ -188,22 +188,19 @@ Follow-up from the no-HP attack fix (2026-11-01):
 
 ### Raise `MAX_MONSTERS` on the large-map ports, up to VMS's limit
 
-**Maintainer, 2026-11-05.** Every port holds 32 live monsters
-(`core/monster.s` `MAX_MONSTERS`). With the monster catalog a level can hold
-no more species than live monsters, so the creature rows are 32 dungeon
-species plus the 8 town creatures (40) on every catalog port. The 198x66
-ports (C128, CX16, Apple IIe, and BBC Master) have the room for more, and
-VMS's population on that map size reaches the 32-slot cap from about DL25
-(`docs/MONSTER_CATALOG_DESIGN.md`, "Population on Moria8's maps").
+**Maintainer, 2026-11-05.** Raised from `32` (`384 B`) to **`48`**
+(`576 B`, `MON-045`) across all five `198x66` ports (C128, Apple IIe, CX16,
+BBC Master 128, and CP/M 2.2 Z80) while keeping `CAT_SLOTS = 32` (`40` species
+slots total: `32` dungeon + `8` town) and retaining `32` (`384 B`) on the
+`80x48` ports (C64, Plus/4, Atari 8-bit).
 
-Raise `MAX_MONSTERS` on those ports, never above VMS's limit: `max_malloc =
-100 + 1` (VMS `constants.inc:107`; slot 0 unused, so 100 live monsters).
-Umoria's `MON_TOTAL_ALLOCATIONS` is 125 (`monster.h:57`); stay at VMS's 100.
-The species rows grow with it (`CAT_SLOTS = MAX_MONSTERS`), the 12-byte
-monster records, the save blocks and every table scan (`cat_slot_in_use`,
-the AI loop) grow too, and the generation cap of 26 (6 slots kept for
-summons, breeders, new arrivals and pits) is revisited with it. About 200
-resident bytes for 48 monsters, per the design doc's estimate.
+Remaining optional expansion:
+
+- VMS Moria supports up to `100` live monsters (`max_malloc = 100 + 1`,
+  VMS `constants.inc:107`; Umoria's `MON_TOTAL_ALLOCATIONS` is `125`,
+  `monster.h:57`). Raising `MAX_MONSTERS` further toward `100` (and tuning
+  level population/species slot budgets above `48` live / `32` species) remains
+  optional future work if desired.
 
 ### Split player haste and slow into separate saved counters
 

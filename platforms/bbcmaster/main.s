@@ -249,7 +249,15 @@ cmb_in_way_str:
 
 #import "../../core/6502/recall_defs.s"
 #import "monster_catalog_beeb.s"
+#define CATALOG_RECALL_SEGMENT_CUSTOM
+.macro CatalogRecallSegment() {
+    .segment DeathOverlay
+}
+.macro CatalogRecallRestoreSegment() {
+    .segment Default
+}
 #import "../../core/6502/monster_catalog.s"
+#undef CATALOG_RECALL_SEGMENT_CUSTOM
 #import "../../core/6502/tier_manager.s"
 #import "../../core/6502/monster_ai.s"
 #import "../../core/6502/scene_dirty.s"

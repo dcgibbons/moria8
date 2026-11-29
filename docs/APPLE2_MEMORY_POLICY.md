@@ -788,3 +788,14 @@ To accommodate the 80-col expanded Character Sheet (`core/6502/ui_character.s`) 
   - `cache.ovl.modal`: `12 -> 10` pages (`$8300-$8CFF`, `2,560 B` cap)
 - **Cold Relocation (`platforms/apple2/main.s`, `tools/trampoline_manifest.py`):** Moved `core/6502/ui_character.s` and `core/6502/player_bg_draw_cold.s` from `UiOverlay` (`OVL.UI`) to cold `TitleOverlay` (`OVL.TITLE`, which loads on demand from `MORIA8.PAK` on character creation summary and `'C'` character sheet).
 - **Verification:** `make -C platforms/apple2 build`, `python3 platforms/apple2/check_memory_contract.py --selftest`, `python3 platforms/apple2/check_memory_contract.py`, `python3 -B tools/report_memory_budgets.py` (`0` overflows; `ovl.death` `0 B` free `<= $BA00`), `make test-stage-apple2` (`27/27` MAME scenarios PASS), and `GATE_ALLOW_SKIP=1 make playtest-gate` (`apple2-tour` + 4 bot runs PASS) **Verified PASS**.
+
+---
+
+## Save V3 (`$23`) & `MAX_MONSTERS = 48` Fit (`2026-11-28`, `MON-046`)
+
+- **`Default` Budget Rebalance (`platforms/apple2/main.s`, `core/6502/monster.s`, `core/6502/monster_catalog.s`, `core/6502/game_loop_helpers.s`, `tools/trampoline_manifest.py`):**
+  - `hal_layout_max_monsters = 48` expands `monster_table` (`384 -> 576 B`), `monster_offset_lo/hi` (`64 -> 96 B`), and `monster_init_table` (`+3 B`) in `Default`.
+  - Removed `#define BALL_HARM_EXTERNAL` / resident imports of `core/6502/player_magic_ball_harm.s` and `core/6502/player_magic_ball_holy.s` (`86 B`), letting `player_magic_ball.s` co-locate them inside Aux-cached `SpellOverlay` (`ovl.spell` `$A400-$B778`, `cache.ovl.spell` **135 B free**).
+  - Relocated `crl_field_idx` + `catalog_recall_match_and_fill` (`368 B` via `:CatalogRecallSegment()`) from `Default` into Aux-cached `UiOverlay` (`ovl.ui` `$A400-$A966`, `cache.ovl.ui` **665 B free**), called from `recall_view_body` (`A2PlaySlot`, **59 B free**) via `CATALOG_RECALL_EXTERNAL` / generated `tramp_catalog_recall_match_and_fill` (`a2_ovl_dispatch` -> `OVL_UI`).
+  - Save Format V3 (`$23`, `17,356 B` stream, `"M8SV\x04\x02\x30\x23"`) + count bounds checks remain inside `ovl.storage` (`$A400-$B908`, **247 B free**); `Default` (`moria8a2.prg`) sits at `$0A00-$7AB7` (**328 B free** `< $7C00`).
+- **Verification:** `make buildapple2 diskapple2 testapple2-memory-contract` (`35/35` contract checks PASS), `check_overlay_calls.py --check-sym`, `gen_trampolines.py --check`, `report_memory_budgets.py`.

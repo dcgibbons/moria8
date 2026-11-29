@@ -102,7 +102,11 @@ recall_view_body:
 
 recall_show_matching_entry:
 #if HAL_PLATFORM_MONSTER_CATALOG
+#if CATALOG_RECALL_EXTERNAL
+    jsr tramp_catalog_recall_match_and_fill
+#else
     jsr catalog_recall_match_and_fill
+#endif
     bcc !recall_none+
     jsr tramp_ui_recall
     jsr input_prepare_modal_dismiss_key

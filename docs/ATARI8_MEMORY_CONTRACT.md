@@ -533,4 +533,13 @@ Unresolved uncertainty and risk: HighResident 0 B free, ATARI.BNK 4 B free, Defa
 - **Gate 1 & Gate 2 (Build, Link Asserts & Contract Check):** `make build`, `make disk`, `make check-hal-boundaries`, `platforms/atari8/check_memory_contract.py`, `tools/check_overlay_calls.py`, and `tools/report_memory_budgets.py` PASS (`0` overflows, `0` overlay violations; `Default` `$0C00-$C0F3` `13 B` free, `ATARI.BNK` `$F000-$FFF6` `4 B` free, `OVL.UI` `41 B` free, `OVL.TTL` `25 B` free).
 - **Gate 3 (MAME & Playtest Gate):** `make test-stage-atari8` (`17` a800xl + `5` a130xe runtime scenarios PASS), `make testatari8-cartridge` (`4` scenarios / `7` MAME runs PASS), and `GATE_ALLOW_SKIP=1 make playtest-gate` (`atari8-tour`, `atari8-cart-tour`, and all disk/cart bot runs PASS) **Verified PASS**.
 
+---
+
+## Save V3 (`$23`) & `item_refresh_known_cold.s` in `OVL.DTH` (`2026-11-28`, `MON-046`)
+
+- **`OVL.STO` 14-Page Budget & `OVL.DTH` Placement (`platforms/atari8/{main.s,hal/layout.s,hal/storage_policy.s}`, `tools/trampoline_manifest.py`):**
+  - `hal_layout_max_monsters = 32` keeps `Default` (`$0C00-$C0F3`, `13 B` free) and `ATARI.BNK` (`$F000-$FFF6`, `4 B` free) unchanged; `hal_storage_save_version = $23`, `hal_storage_platform_id = 6`, `hal_storage_layout_id = 1` (`"M8SV\x06\x01\x20\x23"`, `7,858 B` stream).
+  - Save V3 header and `room_count`/`trap_count`/`door_state_count` checks added `+26 B` to `platforms/shared/save.s`, pushing `OVL.STO` (`XE_SLOT17_PAGES = 14`, `$E000-$EDFF`) over by `15 B`; relocated `core/6502/item_refresh_known_cold.s` (`68 B`) from `OVL.STO` to `OVL.DTH` (`XE_SLOT2_PAGES = 14`, `$E000-$EDAB`, `597 B` free `< $F000` / `85 B` free in 14p slot), updating `tramp_item_refresh_fixed_known` (`a8_swap_dth`) and enabling `ITEM_REFRESH_SAVE_TRAMPOLINE` for `save.s`. `OVL.STO` now ends at `$EDCA` (`566 B` free `< $F000` / `54 B` free in 14p slot).
+- **Verification:** `make buildatari8 cartridgeatari8 testatari8-memory-contract`, `gen_trampolines.py --check`, `check_overlay_calls.py --check-sym`, `report_memory_budgets.py --port atari8`.
+
 

@@ -554,6 +554,82 @@ test_visibility_reset:
     :MapWrite_ptr0_y()
     rts
 
+    // ==========================================
+    // Backlog #2: MAX_MONSTERS = 48 checks on C128
+    // ==========================================
+    .assert "C128 MAX_MONSTERS is 48", MAX_MONSTERS, 48
+    // 1. Pre-poison all 576 B (48 x 12) of monster_table and verify
+    // monster_init_table clears bytes 0..575 without 8-bit/512B wrap.
+    lda #$aa
+    ldx #0
+!fill_576:
+    sta monster_table,x
+    sta monster_table + 256,x
+    cpx #64
+    bcs !+
+    sta monster_table + 512,x
+!:  inx
+    bne !fill_576-
+    lda #48
+    sta zp_mon_count
+    jsr monster_init_table
+    lda zp_mon_count
+    beq !+
+    jmp test_fail
+!:  ldx #0
+!chk_576:
+    lda monster_table,x
+    cmp #EMPTY_SLOT
+    bne !fail48+
+    lda monster_table + 256,x
+    cmp #EMPTY_SLOT
+    bne !fail48+
+    cpx #64
+    bcs !+
+    lda monster_table + 512,x
+    cmp #EMPTY_SLOT
+    bne !fail48+
+!:  inx
+    bne !chk_576-
+
+    // 2. Live slots >= 32 (slots 32 and 47) pointer math & removal
+    ldx #32
+    jsr monster_get_ptr
+    lda zp_ptr0
+    cmp #<(monster_table + 32 * MONSTER_ENTRY_SIZE)
+    bne !fail48+
+    lda zp_ptr0_hi
+    cmp #>(monster_table + 32 * MONSTER_ENTRY_SIZE)
+    bne !fail48+
+    ldx #47
+    jsr monster_get_ptr
+    lda zp_ptr0
+    cmp #<(monster_table + 47 * MONSTER_ENTRY_SIZE)
+    bne !fail48+
+    lda zp_ptr0_hi
+    cmp #>(monster_table + 47 * MONSTER_ENTRY_SIZE)
+    bne !fail48+
+    ldy #MX_TYPE
+    lda #1
+    sta (zp_ptr0),y
+    ldy #MX_X
+    lda #10
+    sta (zp_ptr0),y
+    ldy #MX_Y
+    lda #5
+    sta (zp_ptr0),y
+    inc zp_mon_count
+    ldx #47
+    jsr monster_remove
+    lda zp_mon_count
+    bne !fail48+
+    lda monster_table + 47 * MONSTER_ENTRY_SIZE + MX_TYPE
+    cmp #EMPTY_SLOT
+    beq !ok48+
+!fail48:
+    jmp test_fail
+!ok48:
+
 test_fail:
     lda #$00
     sta $0400

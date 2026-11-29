@@ -13,6 +13,8 @@
 .const hal_layout_map_cols = 80
 .const hal_layout_map_rows = 48
 .const hal_layout_dungeon_max_rooms = 8
+.const hal_layout_max_monsters = 32
+#define HAL_LAYOUT_MAX_MONSTERS
 .const hal_layout_dungeon_overlap_local = 1
 .const hal_layout_visibility_force_redraw = 0
 .const hal_layout_dungeon_door_scan_base = $033c

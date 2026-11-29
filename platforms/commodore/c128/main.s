@@ -112,7 +112,7 @@
     .segment C128ResidentPlay
 }
 .macro RecallViewBodySegment() {
-    .segment UiOverlay
+    .segment ModalMiscOverlay
 }
 .macro RecallViewBodyRestoreSegment() {
     .segment C128ResidentPlay
@@ -1115,13 +1115,15 @@ tramp_ui_exit:
 // trampoline block. C128 keeps it cold: no Bank 1 cache slot, boot preload
 // skips it, and its ready-mask bits stay clear so overlay_load always falls
 // through to the disk path.
+.const C128_MODAL_OVERLAY_ID = 9
+.assert "Modal-misc overlay ID matches OVL_MODAL_MISC (9)", C128_MODAL_OVERLAY_ID, 9
 .const C128_CHEST_OVERLAY_ID = 10
 .assert "Store maintenance trampolines load the chest overlay (ID 10)", C128_CHEST_OVERLAY_ID, 10
 .const C128_HOME_OVERLAY_ID = 11
 .assert "Home trampoline loads the home overlay (ID 11)", C128_HOME_OVERLAY_ID, 11
 .const C128_STORAGE_OVERLAY_ID = 12
 .assert "Storage trampoline loads the storage overlay (ID 12)", C128_STORAGE_OVERLAY_ID, 12
-.const RECALL_VIEW_OVL = C128_UI_OVERLAY_ID
+.const RECALL_VIEW_OVL = C128_MODAL_OVERLAY_ID
 
 .macro C128UIOverlayDisplayTrampoline(target) {
     jsr tramp_ui_enter
@@ -3363,7 +3365,15 @@ c128_resident_play_sig2:
 c128_resident_play_body:
 .segment Default
 #import "monster_catalog128.s"
+#define CATALOG_RECALL_SEGMENT_CUSTOM
+.macro CatalogRecallSegment() {
+    .segment ModalMiscOverlay
+}
+.macro CatalogRecallRestoreSegment() {
+    .segment Default
+}
 #import "../../../core/6502/monster_catalog.s"
+#undef CATALOG_RECALL_SEGMENT_CUSTOM
 #import "../../../core/6502/tier_manager.s"
 #import "../common/overlay.s"
 #import "../../../core/6502/monster_ai.s"
@@ -4868,7 +4878,7 @@ program_end:
 .assert "C128 resident play starts at $AF00", c128_resident_play_start == $AF00, true
 .assert "C128 resident play stays below the I/O hole", c128_resident_play_end <= $D000, true
 .assert "Detect Doors/Stairs lives in Default resident image below $AF00", eff_find_doors >= $1c01 && eff_find_doors < program_end && program_end <= $AF00, true
-.assert "Recall view body lives in cached UI overlay", recall_view_body >= $E000 && recall_view_body < ovl_ui_end, true
+.assert "Recall view body lives in modal-misc overlay", recall_view_body >= $E000 && recall_view_body < ovl_modal_misc_end, true
 .assert "Staged Bank1 source span matches boot scrub ceiling", BANK1_STAGE_SOURCE_END == BANK1_RESERVED_TOP_END, true
 .assert "Tier cache window remains large enough for tier preload", BANK1_TIER_CACHE_SIZE >= TIER_PRELOAD_REQUIRED, true
 .assert "Tiers 1-4 fit the Bank 1 tier cache", TIER1_SIZE + TIER2_SIZE + TIER3_SIZE + TIER4_SIZE <= BANK1_TIER_CACHE_SIZE, true
