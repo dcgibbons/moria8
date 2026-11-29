@@ -116,8 +116,8 @@ test-prebuild: tools-ready-apple2 tools-ready-cpm
 	python3 -B tools/check_overlay_calls.py --check-sym
 	$(MAKE) -C platforms/commodore disk
 	$(MAKE) -C platforms/commodore test-disk-static
-	$(MAKE) -C platforms/apple2 test-memory-contract
 	$(MAKE) -C platforms/apple2 disk
+	$(MAKE) -C platforms/apple2 test-memory-contract
 	$(MAKE) -C platforms/cx16 disk
 	$(MAKE) -C platforms/cx16 test-memory-contract
 	$(MAKE) -C platforms/atari8 test-memory-contract

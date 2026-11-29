@@ -752,13 +752,19 @@ run_catalog_spawn_smoke() {
         echo "bsave \"$ext_dump\" 0 c7a0 c7cf"
         echo "quit"
     } > "$mon_file"
-    "$VICE" -config "$(python3 -B "$REPO_ROOT/tools/vice_config.py" "$VICE")" \
+    plus4_run_with_unit_timeout "$log_file" \
+        "$VICE" -config "$(python3 -B "$REPO_ROOT/tools/vice_config.py" "$VICE")" \
         -default +saveres +autostart-delay-random -console -nativemonitor -warp +sound -sounddev dummy \
         -drive8truedrive -drive8type 1541 -attach8rw -8 "$DUNGEON_ENTRY_BOOT_D64" \
         +busdevice9 -drive9type 0 +busdevice10 -drive10type 0 \
         -autostart "$DUNGEON_ENTRY_BOOT_D64" \
         -moncommands "$mon_file" -monlogname "$log_file" -monlog \
         -limitcycles 900000000 +remotemonitor +binarymonitor > /dev/null 2>&1
+    if [ "$UNIT_TIMED_OUT" -ne 0 ]; then
+        echo "FAIL (timeout after ${TEST_UNIT_TIMEOUT}s)"
+        FAIL=$((FAIL + 1))
+        return
+    fi
     if ! python3 -B ../c128/tests/check_catalog128.py "$log_file" d800 5 >"$check_log" 2>&1; then
         echo "FAIL (catalog species check)"
         tail -3 "$check_log" | sed 's/^/    /'
@@ -3687,10 +3693,16 @@ PY
         return
     fi
 
-    "$VICE" -config "$(python3 -B "$REPO_ROOT/tools/vice_config.py" "$VICE")" \
+    plus4_run_with_unit_timeout "$log_file" \
+        "$VICE" -config "$(python3 -B "$REPO_ROOT/tools/vice_config.py" "$VICE")" \
         -default +saveres +autostart-delay-random -console -nativemonitor -warp -autostartprgmode 1 \
         -autostart "$main_prg" -moncommands "$mon_file" -monlogname "$log_file" -monlog \
         -limitcycles 50000000 +sound -sounddev dummy +remotemonitor +binarymonitor > /dev/null 2>&1
+    if [ "$UNIT_TIMED_OUT" -ne 0 ]; then
+        echo "FAIL (timeout after ${TEST_UNIT_TIMEOUT}s)"
+        FAIL=$((FAIL + 1))
+        return
+    fi
 
     if python3 - "$log_file" "$main_vs" <<'PY'
 import re, sys

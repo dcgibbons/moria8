@@ -35,24 +35,6 @@ Acceptance target:
   deviation from VMS recorded and tested, and no change to drop rates for
    legal contents.
 
-### Give the C128 unit-test batch a per-test timeout
-
-`make test128` runs its unit tests in parallel ("running unit tests in
-parallel..." in `platforms/commodore/c128/run_tests128.sh`) with no timeout
-per test. On 2026-10-26 one `x128` instance running `test128_detect_evil128`
-spun at 100% CPU for 25 minutes and held up the whole gate until it was
-killed by hand; the same test passed in seconds when run alone
-(`TEST_FILTER='^detect_evil128$' make test128`), so it looked like a VICE
-hang rather than a code fault.
-
-Required work:
-
-- Kill a unit test's emulator after a fixed limit (the 30-second runtime cap
-  in `AGENTS.md`, or a measured ceiling with margin) and report it as a
-  timeout failure naming the test, so the batch finishes.
-- Optionally retry a timed-out test once and report a hang that recurs.
-- Check the C64 and Plus/4 runners for the same gap.
-
 ### Synchronise the C64 disk-swap smoke's image swaps
 
 `load_then_save_new_empty_product_smoke` (`platforms/commodore/c64/run_tests.sh`)

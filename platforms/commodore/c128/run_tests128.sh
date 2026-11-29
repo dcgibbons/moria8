@@ -99,6 +99,9 @@ TEST_LIST="${TEST_LIST:-0}"
 TEST_TIMINGS="${TEST_TIMINGS:-0}"
 TEST_REPEAT="${TEST_REPEAT:-1}"
 TEST_FAIL_FAST="${TEST_FAIL_FAST:-0}"
+TEST_UNIT_TIMEOUT="${TEST_UNIT_TIMEOUT:-30}"
+TEST_SOAK_TIMEOUT="${TEST_SOAK_TIMEOUT:-120}"
+TEST_UNIT_TIMEOUT_RETRIES="${TEST_UNIT_TIMEOUT_RETRIES:-1}"
 TEST_SUMMARY="${TEST_SUMMARY:-}"
 TEST_SUMMARY_FILE="${TEST_SUMMARY_FILE:-}"
 PASS=0
@@ -3627,11 +3630,39 @@ build_load_resume_boot_assets() {
     return 0
 }
 
+c128_run_with_unit_timeout() {
+    local log_file="$1"
+    local exit_png="$2"
+    shift 2
+
+    UNIT_TIMED_OUT=0
+    UNIT_RETRIED=0
+    local attempt=0
+    local rc=0
+    while :; do
+        [ -n "$log_file" ] && : > "$log_file"
+        [ -n "$exit_png" ] && rm -f "$exit_png"
+        rc=0
+        timeout --kill-after=5 "$TEST_UNIT_TIMEOUT" "$@" || rc=$?
+        if [ "$rc" -eq 124 ] || [ "$rc" -eq 137 ]; then
+            if [ "$attempt" -lt "$TEST_UNIT_TIMEOUT_RETRIES" ]; then
+                attempt=$((attempt + 1))
+                UNIT_RETRIED=1
+                continue
+            fi
+            UNIT_TIMED_OUT=1
+            return "$rc"
+        fi
+        return "$rc"
+    done
+}
+
 export -f normalize_monitor_addr
 export -f c128_target_is_stale
 export -f test128_tmp_file
 export -f test128_now_ms
-export KICKASS VICE VICE_CONFIG TEST128_TMP_DIR TEST_JOBS TEST_JOBS_RESOLVED TEST_TIMINGS TEST128_TIMINGS_FILE
+export -f c128_run_with_unit_timeout
+export KICKASS VICE VICE_CONFIG TEST128_TMP_DIR TEST_JOBS TEST_JOBS_RESOLVED TEST_TIMINGS TEST128_TIMINGS_FILE TEST_UNIT_TIMEOUT TEST_SOAK_TIMEOUT TEST_UNIT_TIMEOUT_RETRIES
 
 # c128_overlay_break <addr> <overlay id>: a breakpoint on an overlay address that
 # stops only while that overlay is loaded. Every overlay shares $E000-$EFFF, so
@@ -3959,21 +3990,33 @@ run_test() {
     # -initbreak ready: the C128 powers up on its Z80, and monitor commands
     # run before the 8502 takes over set the Z80's PC, so the test never runs.
     # Every C128 launch whose monitor commands set the PC passes it.
-    "$VICE" -config "$VICE_CONFIG" -default +saveres -VDC16KB +autostart-delay-random -exitscreenshot "$(c128_exit_png)" -console -nativemonitor -warp -80col -initbreak ready \
+    c128_run_with_unit_timeout "$log_file" "$(c128_exit_png)" \
+        "$VICE" -config "$VICE_CONFIG" -default +saveres -VDC16KB +autostart-delay-random -exitscreenshot "$(c128_exit_png)" -console -nativemonitor -warp -80col -initbreak ready \
         -moncommands "$mon_file" -monlogname "$log_file" -monlog \
         -limitcycles "$cycles" +sound -sounddev dummy \
         +remotemonitor +binarymonitor >/dev/null 2>&1
 
     local duration_ms
     duration_ms="$(( $(test128_now_ms) - start_ms ))"
-    if boot_log_has_stop_at "$log_file" "${pass_addr}"; then
+    if [ "$UNIT_TIMED_OUT" -ne 0 ]; then
         if [ "$TEST_TIMINGS" != "0" ]; then
-            echo "PASS (${duration_ms}ms)"
+            echo "FAIL (timeout after ${TEST_UNIT_TIMEOUT}s; ${duration_ms}ms)"
         else
-            echo "PASS"
+            echo "FAIL (timeout after ${TEST_UNIT_TIMEOUT}s)"
+        fi
+        FAIL=$((FAIL + 1))
+        failed=1
+        record_suite_result "FAIL" "$name" "$duration_ms" "timeout after ${TEST_UNIT_TIMEOUT}s"
+    elif boot_log_has_stop_at "$log_file" "${pass_addr}"; then
+        local retry_note=""
+        [ "$UNIT_RETRIED" -ne 0 ] && retry_note=" [retry]"
+        if [ "$TEST_TIMINGS" != "0" ]; then
+            echo "PASS (${duration_ms}ms)${retry_note}"
+        else
+            echo "PASS${retry_note}"
         fi
         PASS=$((PASS + 1))
-        record_suite_result "PASS" "$name" "$duration_ms" ""
+        record_suite_result "PASS" "$name" "$duration_ms" "${retry_note# }"
     else
         if [ "$TEST_TIMINGS" != "0" ]; then
             echo "FAIL (${duration_ms}ms)"
@@ -7471,10 +7514,18 @@ run_memory128_256k() {
         echo "quit"
     } > "$mon_file"
 
-    "$VICE" -config "$VICE_CONFIG" -default +saveres -VDC16KB -c128fullbanks +autostart-delay-random -exitscreenshot "$(c128_exit_png)" -console -nativemonitor -warp -80col -initbreak ready \
+    c128_run_with_unit_timeout "$log_file" "$(c128_exit_png)" \
+        "$VICE" -config "$VICE_CONFIG" -default +saveres -VDC16KB -c128fullbanks +autostart-delay-random -exitscreenshot "$(c128_exit_png)" -console -nativemonitor -warp -80col -initbreak ready \
         -moncommands "$mon_file" -monlogname "$log_file" -monlog \
         -limitcycles 20000000 +sound -sounddev dummy \
         +remotemonitor +binarymonitor >/dev/null 2>&1
+
+    if [ "$UNIT_TIMED_OUT" -ne 0 ]; then
+        echo "FAIL (timeout after ${TEST_UNIT_TIMEOUT}s)"
+        FAIL=$((FAIL + 1))
+        TOTAL=$((TOTAL + 1))
+        return
+    fi
 
     if ! boot_log_has_stop_at "$log_file" "$pass_addr"; then
         echo "FAIL (did not reach test_pass under -c128fullbanks)"
@@ -7621,7 +7672,11 @@ PY
         return
     fi
 
-    echo "PASS"
+    if [ "$UNIT_RETRIED" -ne 0 ]; then
+        echo "PASS [retry]"
+    else
+        echo "PASS"
+    fi
     PASS=$((PASS + 1))
     TOTAL=$((TOTAL + 1))
 }

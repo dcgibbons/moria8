@@ -7,6 +7,8 @@
 REPO_ROOT="${REPO_ROOT:-$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)}"
 RUN_TESTS64_DIR="${RUN_TESTS64_DIR:-$REPO_ROOT/platforms/commodore/c64}"
 export PYTHONDONTWRITEBYTECODE=1
+TEST_UNIT_TIMEOUT="${TEST_UNIT_TIMEOUT:-30}"
+TEST_UNIT_TIMEOUT_RETRIES="${TEST_UNIT_TIMEOUT_RETRIES:-1}"
 
 # c64_break_cmd <addr>: a monitor breakpoint on game code. Code under the BASIC
 # ROM ($A000-$BFFF) or KERNAL ROM ($E000-$FFFF) shares its address with ROM
@@ -70,7 +72,7 @@ script() {
         for arg in "$@"; do
             cmd_str="${cmd_str} $(printf '%q' "$arg")"
         done
-        command script -q -c "${cmd_str# }" "$log_path"
+        command script -e -q -c "${cmd_str# }" "$log_path"
     else
         command script "$@"
     fi
@@ -634,24 +636,53 @@ run_test_in() {
 
     # Run in VICE with an all-in-one monitor script; piping monitor commands
     # can race VICE startup and leave suites hanging.
-    local tty_log="$prg_dir/tty.log"
-    run_vice_once() {
+    c64_run_vice_with_timeout() {
         local log_path="$1"
-        script -q "$log_path" \
-            "$VICE" -warp -config "$VICE_CONFIG" -default +saveres +autostart-delay-random -console -nativemonitor -autostartprgmode 1 \
-            -autostart "$prg_file" -moncommands "$mon_file" \
-            -limitcycles "$cycles" +sound -sounddev dummy \
-            +remotemonitor +binarymonitor > /dev/null 2>&1
+        shift
+
+        UNIT_TIMED_OUT=0
+        UNIT_RETRIED=0
+        local attempt=0
+        local empty_retried=0
+        local rc=0
+        while :; do
+            : > "$log_path"
+            rc=0
+            script -q "$log_path" \
+                timeout --kill-after=5 "$TEST_UNIT_TIMEOUT" "$@" > /dev/null 2>&1 || rc=$?
+            if [ "$rc" -eq 124 ] || [ "$rc" -eq 137 ]; then
+                if [ "$attempt" -lt "$TEST_UNIT_TIMEOUT_RETRIES" ]; then
+                    attempt=$((attempt + 1))
+                    UNIT_RETRIED=1
+                    continue
+                fi
+                UNIT_TIMED_OUT=1
+                return "$rc"
+            fi
+            if ! grep -qa "^>C:0" "$log_path" && [ "$empty_retried" -eq 0 ]; then
+                empty_retried=1
+                continue
+            fi
+            return "$rc"
+        done
     }
 
-    run_vice_once "$tty_log"
+    local tty_log="$prg_dir/tty.log"
+    c64_run_vice_with_timeout "$tty_log" \
+        "$VICE" -warp -config "$VICE_CONFIG" -default +saveres +autostart-delay-random -console -nativemonitor -autostartprgmode 1 \
+        -autostart "$prg_file" -moncommands "$mon_file" \
+        -limitcycles "$cycles" +sound -sounddev dummy \
+        +remotemonitor +binarymonitor
+
+    if [ "$UNIT_TIMED_OUT" -ne 0 ]; then
+        echo "FAIL (timeout after ${TEST_UNIT_TIMEOUT}s)"
+        FAIL=$((FAIL + 1))
+        TOTAL=$((TOTAL + 1))
+        return
+    fi
 
     local result
     result=$(grep -a "^>C:0" "$tty_log")
-    if [ -z "$result" ]; then
-        run_vice_once "$tty_log"
-        result=$(grep -a "^>C:0" "$tty_log")
-    fi
 
     # Count $01 bytes (passes) in result
     local pass_count
@@ -669,7 +700,11 @@ run_test_in() {
         echo "FAIL (ran parked code: $parked_hit)"
         FAIL=$((FAIL + 1))
     elif [ "$pass_count" -ge "$expected_count" ]; then
-        echo "PASS ($pass_count/$expected_count tests)"
+        if [ "$UNIT_RETRIED" -ne 0 ]; then
+            echo "PASS ($pass_count/$expected_count tests) [retry]"
+        else
+            echo "PASS ($pass_count/$expected_count tests)"
+        fi
         PASS=$((PASS + 1))
     else
         echo "FAIL ($pass_count/$expected_count tests passed)"
@@ -4261,7 +4296,7 @@ TEST_JOBS="${TEST_JOBS:-4}"
 TEST_JOBS_RESOLVED="$(resolve_test_jobs "$TEST_JOBS")"
 
 export REPO_ROOT RUN_TESTS64_DIR C64_TEST_OUT C64_BUILD_OUT C64_SHARED_ASSETS_DIR C64_VARIANTS_DIR C64_MAIN_ASM_DIR
-export TMPDIR KICKASS VICE VICE_CONFIG C1541 DEBUG_FEAT_DISK_TRACE PLAYTEST_DOS1541
+export TMPDIR KICKASS VICE VICE_CONFIG C1541 DEBUG_FEAT_DISK_TRACE PLAYTEST_DOS1541 TEST_UNIT_TIMEOUT TEST_UNIT_TIMEOUT_RETRIES
 
 PASS=0
 FAIL=0
