@@ -210,58 +210,6 @@ about 900 B a port. Each is also a row in `docs/FEATURE_MAP.md`.
 Acceptance target: each item decided as faithful (then implemented with tests
 and a measured byte cost) or recorded as an intentional 8-bit difference.
 
-### Align shared monster distance with upstream
-
-Moria8's shared `monster_distance_to_player` currently returns Chebyshev
-distance. VMS Moria and Umoria use `max(dx,dy) + floor(min(dx,dy)/2)`. The
-shared helper currently controls both ordinary monster wake eligibility and
-monster spell range, so changing it as part of a wake-pressure repair would
-silently alter casting behavior without dedicated diagonal-range coverage.
-
-Required work:
-
-- Replace the shared distance helper with the upstream metric, including a
-  defined saturation policy for C128's larger map dimensions.
-- Audit every caller, especially `monster_wake_check` and
-  `monster_can_cast`, before changing the helper.
-- Add deterministic horizontal, vertical, and diagonal fixtures at every
-  awareness and casting boundary.
-- Decide separately whether visibility, infravision, projectile range, and
-  group-wake radius should retain their current Chebyshev metrics or converge
-  on the same upstream distance function.
-- Preserve the C64/C128 resident layout boundaries.
-
-Acceptance target:
-
-- Monster wake eligibility and spell range use the upstream distance metric
-  with explicit tests for diagonal boundaries and no regressions in visibility,
-  targeting, or platform memory layout.
-
-### Add Balrog victory and retirement flow
-
-Product support and cross-port victory coverage are shipped: killing the Balrog
-(`catalog_slot_is_balrog` / `CATALOG_BALROG_ID`, `core/monster_catalog.s`,
-`core/combat.s` `combat_note_kill`, and `catalog_place_win_creature`) sets
-`GAME_FLAG_WINNER`, prints the victory notice, blocks ordinary save-and-exit,
-and routes `SHIFT+Q` through retirement, the royal overlay
-(`score_death_screen`, `core/score.s`), and the winner high-score marker across
-all seven ports (`test_balrog_victory.s`, `test_combat` `t41`, `test_bash` `t9`,
-`test_score` `t12`, `test_main_loop` `t43-t44`, C128 `test_main_loop128`
-`t33-t34`, Plus/4 `balrog_product_plus4`, and the Apple IIe, CX16, Atari 8-bit,
-and BBC Master `balrog_victory` smoke scenarios).
-
-Remaining work:
-
-- Add focused C64/C128/Plus/4 coverage for the royal-retirement winner display
-  (`score_death_screen` with `GAME_FLAG_WINNER`) and `GAME_FLAG_WIZARD +
-  GAME_FLAG_WINNER` suppressing high-score insertion.
-
-Acceptance target:
-
-- Royal-retirement presentation and wizard-mode score suppression for a
-  `GAME_FLAG_WINNER` character have automated Commodore coverage alongside the
-  existing kill, save-block, and high-score tests.
-
 ### Optional: drop the SHIFT+Q quit confirmation to recover memory
 
 `SHIFT+Q` asks "Do you really want to quit? Y/N" (added 2026-10-30 so the
@@ -354,56 +302,6 @@ Acceptance target:
 
 - Each is applied only when a feature needs the room, with its cost measured
   (cycles on the hot path, or the disk loads added) and accepted.
-
-### Optional: C128 64 KB VDC auto-detection and full disk-asset caching
-
-C128DCR (`8568`) and upgraded flat C128 (`8563`) machines provide `64 KB` of
-physical VDC RAM (`$0000-$FFFF`, adding `+48 KB` at `$4000-$FFFF`), whereas
-stock flat C128s provide `16 KB` (`$0000-$3FFF`). C128 never uses REU
-(`reu_present = 0`). On `16 KB` VDC disk builds (`docs/C128_MEMORY_CONTRACT.md`
-`C128M-015`, `platforms/commodore/c128/item_cat_vdc128.s`), Bank 1 RAM plus
-`16 KB` VDC RAM (`$1100-$1FFF` and unused cell scanlines `8..15` at
-`$2008-$3D2C`) already cache `128.CAT`/`128.CNM`/`128.CEX`, `ITEM.CAT`,
-`128.HUFF`, and 8 of 12 `$E000` overlays, leaving only `ovl.storage`,
-`ovl.chest`, `ovl.home`, `ovl.start`, `legalui` (plus `license,s` /
-`source-offer,s`), and the `$AF00-$CFFF` `128.play`/`128.persist` modal-slot
-pair (`~36 KB` total) on disk.
-
-Hardware guardrail: toggling VDC Register 28 (`$1C`) bit 4 (`4416` 16K vs
-`4164`/`4464` 64K DRAM row/column mux) alters row/column addressing across
-`$0000-$3FFF` as well. The `64 KB` vs `16 KB` probe (`$1100` vs `$5100`
-non-aliasing pattern + bit-flip test) must therefore run once at early cold
-boot in `entry_main` *before* `JDLCHR` (`$FF62`) copies the `$2000-$3FFF`
-charsets, screen/attribute init, and `ITEM.CAT` preload — restoring Reg 28
-bit 4 = `0` immediately when `16 KB` aliases, and preserving Reg 28 bit 4 = `1`
-across any subsequent `JDLCHR` call when `64 KB` is present.
-
-Required work:
-
-- Add an early-boot `64 KB` vs `16 KB` VDC probe (`vdc_64k_present` in
-  `entry_main`); keep `16 KB` behavior (`C128M-015`) identical when
-  `vdc_64k_present = 0` (and keep `C128_CARTRIDGE` asset reads on MD128 ROM).
-- When `vdc_64k_present = 1` on disk builds: store `ITEM.CAT` contiguously at
-  VDC `$4000+` (for a linear byte reader) and preload the remaining uncached
-  `$E000` overlays (`OVL_STORAGE`, `OVL_CHEST`, `OVL_HOME`, `OVL_STARTUP`,
-  `legalui`, and legal text streams if Help `L` / Title `A` also stay
-  disk-free) plus `128.play` and `128.persist` into `$6000-$FFFF`, bypassing
-  `disk_prompt_game` / `"INSERT PROGRAM DISK"` swaps so single-drive C128
-  players can leave their Save Disk in Drive 8 after boot.
-- Display `64KB VDC` vs `16KB VDC` on the C128 title/system-info readout
-  (`title_show_sysinfo_banked`).
-- Update `docs/C128_MEMORY_CONTRACT.md` (CPU + Physical VDC records and
-  overlap `.assert`s in `memory128.s`) and add headless `x128` runtime smokes
-  covering both `-vdc16k` and `-vdc64k`, including single-drive save/resume
-  without program-disk reinsert on `-vdc64k`.
-
-Acceptance target:
-
-- Stock `-vdc16k` C128 disk builds behave identically to `C128M-015`, while
-  `-vdc64k` disk builds report `64KB VDC`, perform zero post-boot program-disk
-  reads across all overlays and `128.play`/`128.persist` transitions, and
-  complete single-drive Drive 8 save/load/resume cycles without program-disk
-  swaps.
 
 ## Apple IIe
 
@@ -543,40 +441,6 @@ Acceptance target:
 
 - The block reads are in a released `x16emu`.
 
-### Collapse disk matrix execution into one shared runner
-
-The disk test catalog now defines strict C64, C128, and Plus/4 coverage for the
-named disk scenarios, but the execution layer is still platform-specific. The
-matrix blocks on the same scenario IDs across all three platforms, while the
-underlying shell functions, monitor labels, scripted input, and media-swap
-adapters remain separate enough to drift.
-
-This is architecture debt, not currently missing release-gate coverage.
-
-Required work:
-
-- Replace the three product-disk shell/harness paths with one Python scenario
-  executor.
-- Keep platform differences behind small adapters: emulator command/options,
-  product image path, symbol names, scripted input encoding, and drive attach
-  behavior.
-- Move prompt/event recording into one common contract so event order, exact
-  counts, no-repeat assertions, screen text, and disk-image proof are checked
-  uniformly.
-- Remove scenario-name translation where practical so the catalog scenario ID
-  is the runnable test identity instead of mapping to three differently named
-  platform smokes.
-- Reduce C128-specific test-only hooks once the common executor can drive the
-  same product flow deterministically.
-- Keep `make test-disk` behavior and scenario coverage unchanged during the
-  refactor; this should be a harness cleanup, not a product-behavior change.
-
-Acceptance target:
-
-- `make test-disk` runs the same scenario executor for C64, C128, and Plus/4,
-  with only adapter data varying by platform, and no platform can silently
-  satisfy a scenario through a materially different test flow.
-
 ### Playtester: disk scenarios on the MAME ports and the X16
 
 `make playtest-disk` (`playtest/moria_playtest/disk.py`,
@@ -600,29 +464,22 @@ audit (hand-counted cycle estimates; full analysis in
   updates (batch consecutive cells under one VDC address setup).
   **BACKLOGGED** (maintainer, 2026-07-28). ~400 -> ~45 cy/cell on the
   per-step hot path.
-- **P10** — Mirror the Huffman decode tree (`huff_tree_left` +
-  `huff_tree_right`, 112 B) into resident Bank 0 RAM (C128). Today every
-  tree-node read crosses into Bank 1 through the MMU (~82 cy/read, ~16 ms
-  per 30-char message); a resident mirror eliminates ~84% of those
-  switches during text rendering. Costs 112 resident bytes on the
-  tightest-resident platform and duplicates shared data, so it needs a
-  C128 memory-contract budget check first. (Perf review, 2026-08-20.)
 
 Completed: P1 (glyph/item scan early-outs), P2 (A2 AUX row block read),
 P3 (C128 leftward block-copy + V-strip burst), P4 (A2 scroll-delta
 renderer + V half-row overflow fix), P5 (immediate tile render at mark
 time + cheap-path scene dispatch), P6 (A2 128-byte staged `a2_map_char`
-table), P8 (A2 parity branch before `a2_map_char`).
+table), P8 (A2 parity branch before `a2_map_char`), P10 (C128 Bank 0
+112 B Huffman corpus tree mirror).
 
 ## Data Width
 
 ### Audit byte-clamped rolls that could use the 16-bit helpers
 
 The monster door bash roll showed `math_multiply` + `rng_range_word` make
-16-bit probability math cheap (~25 bytes). Some existing rolls/thresholds
-may have been byte-clamped or table-approximated for lack of that pattern;
-audit call sites of `rng_range` where the upstream oracle uses
-`randint(n)` with n > 255 (or products like `(hp+1)*80`) and convert the
-ones where fidelity matters. Started from the door-bash design discussion
-(2026-09-02).
+16-bit probability math cheap (~25 bytes). `tunnel_spawn_gold` and
+`spawn_nest_gold` have been converted to 16-bit (`math_multiply` +
+`rng_range_word` on 6502, `_mc_rng_range_16` on Z80/CP/M). Larger remaining
+candidates (`monster_initial_sleep`, 1-byte ZP effect timers, and
+`combat_roll_tohit`) remain deferred pending Plus/4 `$C800` resident headroom.
 
