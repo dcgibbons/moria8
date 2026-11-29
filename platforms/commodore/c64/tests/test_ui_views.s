@@ -159,6 +159,7 @@ ccl_adj_2: .byte 0
 #import "../../../../core/6502/item.s"
 #import "item_cat_resident_helper.s"
 #import "../../../../core/6502/ego_items.s"
+#define ITEM_ACTIONS_OVERLAY_EXTERNAL   // item_actions_overlay.s not exercised here; frees room below MAP_BASE
 #import "../../../../core/6502/player_items.s"
 #import "../../../../core/6502/spell_data.s"
 #import "../../../../core/6502/ui_inventory.s"
@@ -1319,7 +1320,24 @@ test_home_view:
     jsr reset_shared_state
     jsr screen_clear
 
-    :PatchJump(ui_help_clear_all, test_ui_help_clear_all)
+    // Pre-fill STORE_MENU_ROW with stale Store footer text (18 chars >
+    // 15-char hm_menu_str) and a distinct non-Home Color RAM byte (COL_RED).
+    ldx #0
+!fill_stale:
+    lda stale_store_footer,x
+    beq !fill_done+
+    sta SCREEN_RAM + STORE_MENU_ROW * 40 + 1,x
+    lda #COL_RED
+    sta COLOR_RAM + STORE_MENU_ROW * 40 + 1,x
+    inx
+    bne !fill_stale-
+!fill_done:
+
+    // Let home_draw_screen run ui_clear_full_screen_safe once, then skip
+    // home_enter's exit clear so assertions can inspect the rendered screen.
+    lda #1
+    sta test_home_clear_countdown
+    :PatchJump(ui_help_clear_all, test_home_clear_once)
 
     lda #1
     sta $c6
@@ -1340,9 +1358,12 @@ test_home_view:
     jsr home_enter
     :PatchJump(ui_help_clear_all, ui_clear_full_screen_safe)
 
-    lda #<sn_home
+    lda test_home_clear_countdown
+    bne !fail+
+
+    lda #<hm_title_str
     sta zp_ptr0
-    lda #>sn_home
+    lda #>hm_title_str
     sta zp_ptr0_hi
     lda #0
     ldx #1
@@ -1375,6 +1396,21 @@ test_home_view:
     ldx #1
     jsr assert_screen_string
     bcc !fail+
+
+    // Trailing columns past hm_menu_str (cols 16..20 before HOME_GOLD_COL)
+    // must be cleared to $20 with COL_BLACK (no stale text or Color RAM residue).
+    ldx #16
+!chk_trailing:
+    lda SCREEN_RAM + STORE_MENU_ROW * 40,x
+    cmp #$20
+    bne !fail+
+    lda COLOR_RAM + STORE_MENU_ROW * 40,x
+    and #$0f
+    cmp #COL_BLACK
+    bne !fail+
+    inx
+    cpx #HOME_GOLD_COL
+    bcc !chk_trailing-
 
     lda #$01
     bne !store+
@@ -2140,8 +2176,16 @@ test_key_script: .fill 4, 0
 test_key_len:    .byte 0
 test_key_idx:    .byte 0
 
-test_ui_help_clear_all:
+test_home_clear_once:
+    lda test_home_clear_countdown
+    beq !skip+
+    dec test_home_clear_countdown
+    jmp ui_clear_full_screen_safe
+!skip:
     rts
+test_home_clear_countdown: .byte 0
+stale_store_footer:
+    .text "B)uy  S)ell  Q)uit" ; .byte 0
 
 test_player_name:
     .text "TESTER" ; .byte 0

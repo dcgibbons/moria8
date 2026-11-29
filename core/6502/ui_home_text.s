@@ -1,14 +1,11 @@
 // ui_home_text.s — Shared Home/Store helper macros and Home UI strings
 //
 // Module ownership:
-//   owner:
-//     !HOME_OVERLAY_SEPARATE: same segment as ui_home.s (RuntimeBanked on C64/C128,
-//       TownOverlay on Plus4/Atari8/Apple2/CX16/BBC Master)
-//     HOME_OVERLAY_SEPARATE: HomeOverlay (`ovl.home`)
-//     Helper macros (`UI_HOME_TEXT_MACROS_ONLY`): expanded by store.s / ui_store.s
-//       (TownOverlay) and ui_home.s without duplicating shared logic.
-//   lifetime: transient overlay/banked during store or home UI (strings); inline
-//     macro expansions live in their caller segments.
+//   owner: HomeOverlay (`ovl.home`) for strings; helper macros
+//     (`UI_HOME_TEXT_MACROS_ONLY`) are expanded by store.s / ui_store.s
+//     (TownOverlay) and ui_home.s without duplicating shared logic.
+//   lifetime: transient overlay during home UI (strings); inline macro
+//     expansions live in their caller segments.
 //   callers: ui_home.s (strings & macros); store.s, ui_store.s (macros only).
 
 #if !HOME_STORE_SHARED_MACROS_DEFINED
@@ -83,7 +80,7 @@
 
 // Render rows 3-18 of store/home inventory items.
 // Macro parameters keep store (TownOverlay) and home (HomeOverlay) self-contained
-// without sharing overlay subroutines when HOME_OVERLAY_SEPARATE is enabled.
+// without sharing overlay subroutines.
 .macro StoreDrawSlotListBody(abs_slot_var, row_var, counter_var, put_letter_fn, put_slot_fn, with_price, price_hook_fn) {
     lda #COL_LGREY
     sta zp_text_color
@@ -168,16 +165,14 @@
 #if !UI_HOME_TEXT_MACROS_ONLY && !UI_HOME_TEXT_EMITTED
 #define UI_HOME_TEXT_EMITTED
 
-#if HOME_OVERLAY_SEPARATE
 hm_title_str:
     .text "Home" ; .byte 0
 hm_gold_str:
     .text "Gold: " ; .byte 0
-#endif
 
-// Padded to the store menu's 18 columns: it is written over that menu.
+// Home menu footer on STORE_MENU_ROW (screen is cleared before drawing).
 hm_menu_str:
-    .text "D)ep R)et Q)uit   " ; .byte 0
+    .text "D)ep R)et Q)uit" ; .byte 0
 hm_retrieve_str:
     .text "Which? (a-p)" ; .byte 0
 hm_deposit_title:

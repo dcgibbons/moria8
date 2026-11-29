@@ -23,7 +23,6 @@
 #define PLATFORM_PRODUCT_OVERLAY_RUNTIME
 #define STORAGE_STATUS_HELPER
 #define HELP_TITLE_EXTERNAL
-#define HOME_OVERLAY_SEPARATE
 #define SAVE_IN_STORAGE_OVERLAY
 // Wave 5.2 cold evictions: keep Default (< $C800) and 4.bank (< $FC00) roomy
 // for Phase 5 full monster parity while leaving Plus4HighBss ($DF00) untouched.

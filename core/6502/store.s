@@ -6,9 +6,9 @@
 //     (test_store/main fixtures) link store.s and store_data.s in main RAM.
 //   lifetime: transient overlay during TownOverlay visits (except persistent
 //     store_hot_data.s / store_inventory_data.s which stay resident).
-//   callers: ui_store.s; store_restock_overlay.s shares scratch layout. When
-//     HOME_OVERLAY_SEPARATE is enabled, HomeOverlay uses :StoreFindEmptySlotBody
-//     from ui_home_text.s directly and never calls into store.s.
+//   callers: ui_store.s; store_restock_overlay.s shares scratch layout.
+//     HomeOverlay uses :StoreFindEmptySlotBody from ui_home_text.s directly
+//     and never calls into store.s.
 //   .assert: protected by each port's TownOverlay window end .assert.
 //
 // 8 town stores/buildings with persistent inventory (SoA layout, 12 slots each).
