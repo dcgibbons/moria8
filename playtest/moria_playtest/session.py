@@ -194,6 +194,8 @@ def load_brain(snapshot: Path, goal: Goal) -> Brain:
     # and every restore fainted first (C64 Balrog, 2026-11-18).
     brain.magic.ever_books |= brain.magic.listed_books
     brain.magic.books = None
+    # Disk saves can resume on a newer build with different creature speeds.
+    brain._moves_steps = None
     return brain
 
 
@@ -516,14 +518,15 @@ class Character:
                 self.log.decision(obs, {**decision.as_dict(), "clw": self.brain.clw, "oil": self.brain.oil})
                 self.record_fight(obs)
                 if self.result.steps % CharacterLog.STATUS_EVERY == 0:
-                    self.log.status(game, obs, self.result.steps, {"character_seed": self.seed})
+                    self.log.status(game, obs, self.result.steps,
+                                    {"character_seed": self.seed, "balrog_fight": self.brain.balrog_fight_on(obs)})
                 obs = self.press(decision.key)
                 self.result.steps += 1
             self.result.dlvl, self.result.clvl = obs.dlvl, obs.clvl
             if self.worker.game is not None:
                 self.result.max_resume_wall_s = round(self.worker.game.stats["max_resume_wall"], 3)
                 self.log.status(self.worker.game, obs, self.result.steps,
-                                {"outcome": self.result.outcome})
+                                {"outcome": self.result.outcome, "balrog_fight": self.brain.balrog_fight_on(obs)})
         except GameFault as fault:
             self.result.outcome = "finding"
             self.file_finding(fault.kind, "game", fault.detail, None, fault.pc)

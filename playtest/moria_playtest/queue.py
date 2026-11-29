@@ -94,11 +94,12 @@ ARMOUR_CHECKPOINT_AC = 5
 # 729,169 start and began again from 729,169).
 CHECKPOINT_XP_SHARE = 20     # 1/20 (5%) of the start's experience
 CHECKPOINT_XP_FLOOR = 10_000
+CHECKPOINT_XP_CAP = 25_000   # late training must survive deaths before another 5% is earned
 
 
 def checkpoint_xp(last_xp: int) -> int:
     """The experience a checkpoint at the start's level must add."""
-    return max(CHECKPOINT_XP_FLOOR, last_xp // CHECKPOINT_XP_SHARE)
+    return max(CHECKPOINT_XP_FLOOR, min(CHECKPOINT_XP_CAP, last_xp // CHECKPOINT_XP_SHARE))
 # A checkpoint waits for a character out of danger: not poisoned, at least
 # half its HP. The C64 Human Warrior's clvl 10 checkpoint was taken on its
 # arrival in town poisoned, short of the Temple, and all 1,722 of its
@@ -172,12 +173,16 @@ DEFAULTS: dict[str, Any] = {
 
 
 def checkpoint_wanted(clvl: int, ac: int | None, last_clvl: int | None, last_ac: int | None,
-                      xp: int = 0, last_xp: int | None = None, *, dlvl: int) -> bool:
+                      xp: int = 0, last_xp: int | None = None, *, dlvl: int,
+                      handed_over: bool = False) -> bool:
     """A Balrog run's arrival in town (``dlvl`` 0) is a checkpoint past its
     latest start's character level, or at it with ARMOUR_CHECKPOINT_AC more
-    AC or ``checkpoint_xp`` more experience."""
+    AC or ``checkpoint_xp`` more experience. A handover also keeps shopping
+    progress at unchanged experience."""
     if dlvl != 0 or last_clvl is None or clvl < last_clvl:
         return False
+    if handed_over:
+        return last_xp is not None and xp >= last_xp
     if clvl > last_clvl:
         return True
     if last_xp is not None and xp >= last_xp + checkpoint_xp(last_xp):
@@ -846,7 +851,7 @@ def run_one(run_dir: Path) -> int:
 
         def rotate(self, obs) -> None:   # type: ignore[no-untyped-def]
             """In town with a newer build waiting: keep a checkpoint (if
-            experience was gained since the last) and end the run, so the
+            experience has not gone backward) and end the run, so the
             next one plays the new code from here. Replaces ending on a short
             step budget, which cut runs off on their way back down to the
             Balrog (maintainer, 2026-11-11). A saved-game port ends after
@@ -859,7 +864,8 @@ def run_one(run_dir: Path) -> int:
                 return   # in danger: the next poll (checkpoint_safe)
             self.rotating = True
             self.session.event("rotate", seed=self.seed, step=self.result.steps, build=newer)
-            if self.checkpoint_xp is not None and obs.xp > self.checkpoint_xp:
+            if checkpoint_wanted(obs.clvl, status_ac(obs), self.checkpoint_clvl, self.checkpoint_ac,
+                                 obs.xp, self.checkpoint_xp, dlvl=obs.dlvl, handed_over=True):
                 self.keep_checkpoint(obs)
             if not self.checkpoint_due:
                 self.end_now()
@@ -1330,8 +1336,8 @@ class Balrog:
         ARMOUR_CHECKPOINT_AC more AC (§23.9): the start before it goes on the
         history. ``restores``: the runs of the chain that ended before this
         start. ``handed_over``: the run ended in town for a newer build or a
-        waiting character (rotate, yield), cut short, and any experience it
-        gained is kept: six builds on 2026-11-22 ended runs an hour in, and a
+        waiting character (rotate, yield), cut short, and its supplies and any
+        experience gained are kept: six builds on 2026-11-22 ended runs an hour in, and a
         clvl 39 Elf Priest's 184,000 since its 5,764,000 start, short of 5%,
         was thrown away."""
         item = self.state["items"].get(f"{record['platform']}/{record['character']}")
@@ -1346,7 +1352,7 @@ class Balrog:
                 base = start.get("base_ac")   # a start from before 2026-11-07: the run's own AC at it
             more_ac = base is not None and start.get("ac") is not None and start["ac"] >= base + ARMOUR_CHECKPOINT_AC \
                 and start.get("xp", 0) >= current.get("xp", 0)   # better armour, never for less experience
-            more_xp = start.get("xp", 0) >= current.get("xp", 0) + (1 if handed_over else checkpoint_xp(current.get("xp", 0)))
+            more_xp = start.get("xp", 0) >= current.get("xp", 0) + (0 if handed_over else checkpoint_xp(current.get("xp", 0)))
             if not (more_ac or more_xp):
                 return False
         resume = job.get("resume") or {}
@@ -1449,6 +1455,7 @@ class Balrog:
         restores = (record.get("resumed_from") or {}).get("restores", 0)
         item["last"].update(deepest=deepest(record), cause=(record.get("death") or {}).get("cause"), restores=restores)
         if record["outcome"] == "reached":   # a win through checkpoints counts (maintainer, 2026-11-05)
+            item.pop("handover_starts", None)
             item.setdefault("wins", []).append({"id": record["id"], "restores": restores, "ended": record.get("ended")})
         # Best by character level, then depth (maintainer: clvl over depth;
         # 2026-11-06: an L27 game ranked below an L24 one that went deeper).
@@ -2126,6 +2133,9 @@ class Service:
                 self.save_running()
                 continue
             start = job["first_xp"]
+            # Finish a live Balrog battle before judging lost training XP.
+            if status.get("balrog_fight") and (status.get("dlvl") or 0) >= 50 and (status.get("hp") or 0) > 0:
+                continue
             recent = [t for t in self.drain_restarts.get(job["character"], []) if t > time.time() - 3600]
             if xp < start * (1 - DRAIN_RESTART) and len(recent) < DRAIN_RESTARTS_PER_HOUR:
                 self.drain_restarts[job["character"]] = [*recent, time.time()]
@@ -2304,11 +2314,21 @@ class Service:
         self.log(f"balrog queue: {record['character']} starts from {source.name} (run {record['id']})")
 
     def balrog_checkpoint(self, record: dict[str, Any], job: dict[str, Any]) -> bool:
-        """A finished Balrog run's highest checkpoint (run_one's
-        QueueCharacter) becomes its combination's start when it is past the
-        start's level: copied to ``balrog/<run>-clvl<N>/``, played in the
-        run's build (§23.9). True when it did."""
+        """Promote a recovery checkpoint, or retain a rotating copy's own town
+        checkpoint without replacing a better global start. Each retained
+        handover is consumed once by start_balrog, including after a restart."""
         root = self.home / "runs" / record["id"] / CHECKPOINTS
+        events = self.home / "runs" / record["id"] / "events.jsonl"
+        event_text = events.read_text(errors="replace") if events.exists() else ""
+        handed_over = '"kind": "rotate"' in event_text
+        rotate_step = None
+        for line in event_text.splitlines() if handed_over else ():
+            try:
+                event = json.loads(line)
+            except json.JSONDecodeError:
+                continue
+            if event.get("kind") == "rotate" and isinstance(event.get("step"), int):
+                rotate_step = max(rotate_step or 0, event["step"])
         found = []
         for ckpt in root.glob("clvl*"):
             state = read_json(ckpt / "checkpoint.json") or {}
@@ -2316,7 +2336,8 @@ class Service:
                 found.append((int(state["clvl"]), state.get("xp") or 0, state.get("ac") or 0, ckpt, state))
         if not found:
             return False
-        clvl, _, _, ckpt, state = max(found, key=lambda f: f[:3])
+        clvl, _, _, ckpt, state = max(found, key=lambda f: (f[0], f[1], f[4].get("step", 0), f[2])
+                                      if handed_over else f[:3])
         name = f"{record['id']}-{ckpt.name}"
         dest = self.home / "balrog" / name
         start: dict[str, Any] = {"run": name, "build": job["build"], "step": state.get("step", 0),
@@ -2328,13 +2349,28 @@ class Service:
             start["snapshot"] = str(dest / state["snapshot"])
         else:
             start["save"] = str(dest)
-        events = self.home / "runs" / record["id"] / "events.jsonl"
-        handed_over = events.exists() and '"kind": "rotate"' in events.read_text(errors="replace")
-        if not self.balrog.checkpoint(record, job, start, handed_over):
+        item = self.balrog.state["items"].get(f"{record['platform']}/{record['character']}")
+        resume = job.get("resume") or {}
+        resume_level = resume.get("clvl") or 0
+        own_handover = (item is not None and not item.get("won")
+                        and record["outcome"] == "budget" and rotate_step is not None
+                        and state.get("dlvl") == 0 and start["step"] >= rotate_step
+                        and clvl >= ((item.get("start") or {}).get("clvl") or 0)
+                        and (clvl > resume_level or (clvl == resume_level
+                             and (start.get("xp") or 0) >= (resume.get("xp") or 0))))
+        promoted = self.balrog.checkpoint(record, job, start, handed_over)
+        if not promoted and not own_handover:
             return False
         shutil.copytree(ckpt, dest, dirs_exist_ok=True)
-        self.log(f"balrog queue: {record['character']} goes on from its {ckpt.name} checkpoint (run {record['id']}, "
-                 f"{start['restores']} restores)")
+        if own_handover:
+            assert item is not None
+            item.setdefault("handover_starts", []).append({
+                **start, "checkpoint": True, "graduate": resume.get("graduate") or resume.get("run"),
+                "restores": (resume.get("restores") or 0) + (resume.get("fails") or 0) + 1})
+            self.log(f"balrog queue: {record['character']} keeps its own town handover from {record['id']}")
+        if promoted:
+            self.log(f"balrog queue: {record['character']} goes on from its {ckpt.name} checkpoint (run {record['id']}, "
+                     f"{start['restores']} restores)")
         return True
 
     def balrog_takes(self, platform: str) -> bool:
@@ -2498,6 +2534,13 @@ class Service:
         if build is None:
             return False
         start = item.get("start")
+        for_level = (start or {}).get("clvl") or 0
+        while item.get("handover_starts"):
+            candidate = item["handover_starts"].pop(0)
+            if ((candidate.get("clvl") or 0) >= for_level and not self.balrog.doomed(candidate)
+                    and start_loads(candidate, build, item["platform"], self.home)):
+                start = candidate
+                break
         if start and not start_loads(start, build, item["platform"], self.home):
             self.log(f"balrog queue: {item['character']}'s start (run {start.get('run')}, build "
                      f"{start.get('build')}) does not load in {build}: a new character from level 1")

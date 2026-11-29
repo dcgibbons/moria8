@@ -44,6 +44,7 @@ SPEED_VERY_FAST = 3
 SPEED_SLOW = 0
 SPEED_NORMAL = 1
 SPEED_MASK = 0x03         # cr_speed bits 3-5 hold random-move flags (MON-013)
+CR_MAX_HP = 0x80         # cr_speed bit 7: fixed N*S HP (monster_spawn_one)
 RANDOM_MASK = 0x38
 ATK_TYPE_MASK = 0x7F      # cr_atk*_type bit 7 holds ADESC verb bit 0 (core/6502/monster_attack.s)
 ATK_SIDES_MASK = 0x0F     # cr_atk*_sides bits 4-7 hold ADESC verb bits 1-4
@@ -86,12 +87,12 @@ def _catalog() -> tuple[list[str], dict[str, list[int]]]:
         return [int(v, 16) for v in re.findall(r"\$([0-9a-fA-F]{2})", body)]
 
     keep = range(town, len(names))
-    tables = {label: [values(f"cat_cr_{label}")[i] for i in keep]
+    tables = {label: values(f"cat_cr_{label}")[town:]
               for label in re.findall(r"^cat_cr_(\w+):$", bank, re.M)}
     for label in ("atk2_type", "atk2_dice", "atk2_sides",
                   "atk3_type", "atk3_dice", "atk3_sides",
                   "spell_flags2", "cdefense"):
-        tables[label] = [values(f"cat_{label}")[i] for i in keep]
+        tables[label] = values(f"cat_{label}")[town:]
     for slot in range(4):
         tables[f"atk{slot}_type"] = [v & ATK_TYPE_MASK for v in tables[f"atk{slot}_type"]]
         tables[f"atk{slot}_sides"] = [v & ATK_SIDES_MASK for v in tables[f"atk{slot}_sides"]]
@@ -194,15 +195,15 @@ def _creatures() -> list[tuple[str, str, int, int]]:
 
 @lru_cache(maxsize=1)
 def strength() -> dict[tuple[str, int], tuple[float, int]]:
-    """(screen glyph, creature level) -> (average HP, AC), the strongest
+    """(screen glyph, creature level) -> (expected HP, AC), the strongest
     shipped creature drawn that way at that level: what a player knows from
     the monster lore."""
     out: dict[tuple[str, int], tuple[float, int]] = {}
     for _, tables in _tiers():
-        for code, level, num, sides, ac in zip(tables["display"], tables["level"], tables["hd_num"],
-                                               tables["hd_sides"], tables["ac"]):
+        for code, level, num, sides, ac, speed in zip(tables["display"], tables["level"], tables["hd_num"],
+                                                      tables["hd_sides"], tables["ac"], tables["speed"]):
             key = (screen_code_to_char(code), level)
-            hp = num * (sides + 1) / 2
+            hp = num * sides if speed & CR_MAX_HP else num * (sides + 1) / 2
             old = out.get(key, (0.0, 0))
             out[key] = (max(old[0], hp), max(old[1], ac))
     return out
@@ -321,14 +322,21 @@ def hurt_kinds() -> dict[tuple[str, int], frozenset[str]]:
 
 
 @lru_cache(maxsize=1)
+def experience() -> dict[str, int]:
+    """Name -> base XP times native level; divide by the player's level for kill XP."""
+    return {name: (lo | hi << 8) * level for names, tables in _tiers()
+            for name, lo, hi, level in zip(names, tables["xp_lo"], tables["xp_hi"], tables["level"])}
+
+
+@lru_cache(maxsize=1)
 def strength_by_name() -> dict[str, tuple[float, int]]:
-    """Creature name -> (average HP, AC) of that one creature: ``strength``
+    """Creature name -> (expected HP, AC) of that one creature: ``strength``
     keeps the strongest drawn alike (2026-11-10: an Ancient Red Dragon took
     the Ancient Multi-Hued's HP)."""
     out: dict[str, tuple[float, int]] = {}
     for names, tables in _tiers():
-        for name, num, sides, ac in zip(names, tables["hd_num"], tables["hd_sides"], tables["ac"]):
-            out[name] = (num * (sides + 1) / 2, ac)
+        for name, num, sides, ac, speed in zip(names, tables["hd_num"], tables["hd_sides"], tables["ac"], tables["speed"]):
+            out[name] = (num * sides if speed & CR_MAX_HP else num * (sides + 1) / 2, ac)
     return out
 
 

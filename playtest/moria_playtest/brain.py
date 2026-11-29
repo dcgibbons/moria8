@@ -165,6 +165,7 @@ ESSENTIAL_BUYS = ("Ration of Food", "Slime Mold", "Piece of Elvish Waybread", "S
 TRY_HP = 0.9             # unknown potions and scrolls are tried at this share of max HP or more
 IDENTIFY = "Identify"    # the Mage and Ranger spell (Magick I; magic.ON_ITEM)
 IDENTIFY_SCROLL = "Scroll of Identify"
+REMOVE_CURSE_SCROLL = "Scroll of Remove Curse"
 
 
 CPM_WEIGHT_TAIL = re.compile(r"\s+\d+\.\d+\s+lb\s*$")
@@ -464,6 +465,7 @@ WEAPON_LINE = re.compile(
     r"^\s*[a-z]\) (?:Weapon|Wielding)\s*:\s+(?:an? )?(.+?)(?:\s+\d+\.\d+\s+lb)?\s*$"
 )   # the equipment list's wielded weapon
 MARKET_GEAR_GOLD = 50000 # gold at which the Black Market is shopped for armour and weapons too
+GOLD_CAP_SHOWN = 16_777_000  # 24-bit gold cap as the status line's thousands show it
 HURT_OUT_HP = 0.35       # below this share of HP with no healing potion left: Word of Recall
 HURT_OUT_HP_NO_ESCAPE = 0.5   # ... with no escape at hand either: Recall takes 15-35 turns to come
 LIT_EVERY = 4            # squares walked, lightless, between light spells
@@ -548,7 +550,7 @@ PROTECT_EVIL = "Protection from Evil"           # ... the Priest's prayer (Chant
 EXTRA_ITEMS = (SUPER_HEROISM, INVULNERABILITY, PROTECT_SCROLL)   # counted in Brain.extra
 INVULN_TURNS = 14        # 10 + randint(10) turns: the shortest, less the turn the potion takes (balrog_damage)
 INVULN_RESERVE = 3       # carried Balrog-bound, bought rich
-INVULN_MAX = 30          # ... and no more for a fighter's blows (invuln_reserve): 120 lb of potions
+INVULN_MAX = 30          # ... and no more for a fighter's blows (invuln_reserve): 12 lb of potions
 SUPER_HEROISM_RESERVE = 2   # carried from SCOUT_FROM deep, bought rich: drunk as the Balrog comes
 PROTECT_RESERVE = 2      # scrolls carried from SCOUT_FROM deep without the prayer, bought rich
 PROTECT_TURNS = 3        # turns a level it lasts at the least (randint(25) + 3 x level, VMS protect_evil)
@@ -557,7 +559,8 @@ INVULNERABLE = "You feel invulnerable."
 PROTECTED = "You feel protected."
 RESTORE_MANA = "Potion of Restore Mana"   # all the mana back (iq_effect_restore_mana); found, or the Black Market's
 RESTORE_MANA_RESERVE = 3   # carried for the Balrog, bought rich (restore_mana_reserve)
-RESTORE_MANA_MAX = 8       # ... at most, a Mage's bars to the Balrog's 3,000
+RESTORE_MANA_MAX = 30      # planned stock cap: 12 lb; lower mana can need more than eight bars
+RESTORE_MANA_SEARCH_RESERVE = 8  # search spends only above this and the calculated fight reserve
 RESTORE_MANA_SPARE = 2     # bars carried that keep Resist Heat up at any mana (resist_sustained)
 # The potions of gain stat (VMS potions.inc; Moria8 since 2026-11-07) and the
 # status label of the stat each raises: drunk when carried, and, rich, bought
@@ -595,7 +598,7 @@ RESTORE_LIFE_DRAIN_STOCKED = 0.01   # ... with RESTORE_LIFE_RESERVE or more carr
 RESTORE_LIFE_DRAIN = 0.05  # share of the peak experience drained before Restore Life Levels is drunk
 RESTORE_LIFE_RESERVE = 6   # (3 until 2026-11-24: the Temple stocks one or two a visit, and Balrog characters
                            # restocked to 1-2 used them on DL37-39 drains within the hour and fell back to DL23)
-RESTORE_LIFE_DEEP_SCUM = 3 # floor below which rich clvl < 40 Warriors scum for Restore Life Levels
+RESTORE_LIFE_DEEP_SCUM = 3 # floor below which rich clvl < 40 trainers scum for Restore Life Levels
 DRAIN_BARE_DLVL = 23     # deepest a fighter without Restore Life Levels goes past the margin (threat_ready):
                          # above every walking drainer (Banshee and Forest Wight 24, White Wraith 26,
                          # Vampire 27, Grave Wight 30, Ghost 31). At 32, clvl 33-34 Half-Elf and Dwarf
@@ -630,7 +633,7 @@ HEALING_DEEP_SCUM = 2   # floor below which rich clvl < 40 non-healers scum for 
 # Light Wounds and died to a Young Multi-Hued Dragon's breaths waiting for
 # Word of Recall (C64 Balrog, 2026-11-16). At most this many a visit.
 RESTOCK_SCUMS = 3
-RESTOCK_SCUMS_DEEP_SOFT = 12  # cap for Restore Life Levels when already carrying >= 1 potion
+RESTOCK_SCUMS_DEEP_SOFT = 12  # cap with some restorative potions or a short escape, or for Mapping
 RESTOCK_SCUMS_DEEP = 50     # rich deep (clvl < 40) fast scum cap for Restore Life Levels / Healing / Resist Heat
 RESTOCK_SCUMS_BALROG = 150  # clvl 40 unready for Balrog: full-town scums (ammo / Balrog weapons)
 RESTOCK_SCUMS_MARKET = 2000 # clvl 40 unready for Balrog: fast Black Market-only scums (Resist Heat / Healing)
@@ -694,7 +697,7 @@ PHASE_RESERVE = 3        # scrolls to carry for a fight with no step out (M5b)
 PHASE_PER_DLVL = 3       # ... and one more per this many levels of the deepest (10 by DL30)
 PHASE_RESERVE_RICH = 20  # ... and once rich (MARKET_GEAR_GOLD): 15 gp each, and a level-34 Priest
                          # with millions read its last two to a dragon and died (2026-11-07)
-TELEPORT_SCROLL = "Scroll of Teleportation"   # VMS teleport(100), at the Alchemist (40 gp): the staff's long jump
+TELEPORT_SCROLL = "Scroll of Teleportation"   # VMS teleport(100), found or at the Black Market: the staff's long jump
 MAGIC_MAPPING = "Scroll of Magic Mapping"     # reveals floorplan, secret doors, and stairs (Alchemy 2/26 weight)
 MAPPING_RESERVE = 35                          # scrolls carried when rich for DL1-34 walkdowns / blind stair-scum
 MAPPING_DEEP_KEEP = 2                         # scrolls held back from transit reads for DL35+ way_on stair-scumming
@@ -710,7 +713,7 @@ HELD_TURNS = 4           # the fewest helpless turns of a paralysing blow (randi
 DOOR_BURST = "You hear a door burst open!"   # something awake forcing its way: scout again
 HEROIC = "You feel heroic!"   # a Potion of Heroism's first drink: +10 HP (iq_effect_heroism)
                          # half a screen: Detect Evil sees only the screen (VMS detect_evil, the panel)
-CASTER_JUST_CAST = 2      # steps after a caster's cast in which leave_caster teleports rather than walks
+CASTER_JUST_CAST = 2      # command stops after a cast in which leave_caster teleports rather than walks
 CASTER_TELEPORT_PAST = 3  # ... unless the stairs are this close
 BREATH_LETHAL = 0.9      # a caster in view whose biggest spell or breath is this share of HP or more: out of its sight
 UNSEEN_BREATH_STEPS = 40 # steps a breath from out of sight is remembered as the next one's size
@@ -872,6 +875,8 @@ SPELL_ELEMENTS = {FIRE_BOLT: "fire", FIRE_BALL: "fire", FROST_BOLT: "frost", FRO
 BALROG_HP = 3000      # 75d40 at its maximum (CR_MAX_HP; docs/FEATURE_MAP.md): what balrog_damage must cover
 BALROG_HEAT_POTIONS = 2   # Resist Heat carried to dive: with the ring its 1,000 breath is 111 (resist_fire)
 BALROG_SHOT_HITS = 0.5    # share of the launcher's shots counted as landing on its AC 125 (balrog_damage)
+BALROG_SPELL_HITS = 0.95  # Mage's best-case success: calc_spell_failure has a 5% floor
+MAGE_DRAIN_BARS = 2      # the encounter stole 184 MP from a Mage starting with a 121-MP maximum
 BALROG_AMMO = 255     # shots carried once Balrog-bound, one stack (51 lb of bolts): AMMO_RESERVE before
 BALROG_FIRE_RING = 1100   # a Ring of Resist Fire at the top level on the Balrog goal: over a Ring of Speed's 1000
 # A Ring of Gain Constitution whose CON reaches the Balrog's HP line
@@ -933,7 +938,7 @@ CLIMB_HOPS = 6           # down-and-back hops without getting higher before Reca
 
 
 def strength_of(creature: Creature) -> tuple[float, int]:
-    """(average HP, AC) from the monster lore: a named creature's own
+    """(expected HP, AC) from the monster lore: a named creature's own
     (``Creature.name``, the catalog's), else the strongest drawn alike."""
     if creature.name:
         own = knowledge.strength_by_name().get(creature.name)
@@ -1055,6 +1060,7 @@ class LevelMemory:
     deadly_jump: Pos | None = None    # the deadly creature already teleported away from (leave_deadly)
     balrog_seen: int | None = None    # step the Balrog was last in view on this level (resist_fire, balrog_fight)
     balrog_pos: Pos | None = None     # where it was then, walked back to while the fight can go on (balrog_fight)
+    iggy_floor: bool = False          # Evil Iggy observed instead of the catalog's alternative Balrog placement
     breath: tuple[int, int] | None = None   # (step, HP lost) of the last breath taken
     breaths_taken: int = 0            # breaths taken on this level (BREATHS_TO_LEAVE)
     caught: int = 0                   # Teleport Selfs cast after a phase landed back in contact (CAUGHT_TO_LEAVE)
@@ -1087,6 +1093,7 @@ class Brain:
         self.messages = ""                     # the latest screen's message lines
         self.prompt_messages = ""              # message lines seen on prompt screens since the last command screen
         self.seen_messages = ""                # this command screen's messages and the -more- screens' before it
+        self.command_steps: list[int] = []     # recent command stops; item/book prompts do not age caster warnings
         self.pending_item: int | None = None   # answer for the next item prompt
         self.eat_listing = False               # a meal's food list is wanted (eat_prompt)
         self.pack_check_due = False            # a meal eaten: list the pack (check_pack)
@@ -1128,6 +1135,8 @@ class Brain:
         self.armour = dict(STARTING_ARMOUR.get(goal.klass, {"ICAT_CLOAK": 1}))    # armour slot -> AC worn or bought to wear
         self.to_wear: list[str] = []           # bought, not yet worn or wielded
         self.gear: dict[str, tuple[str, object]] = {}   # store name -> what buying it changes
+        self.wearing_name: str | None = None   # picked from the pack, awaiting the game's wear result
+        self.cursed_equipment = False
         self.recall = 0                        # Word of Recall scrolls carried
         self.recalling = False                 # read one; the yank comes in 15-29 turns
         self.max_dlvl = 0                      # deepest level reached (where recall returns)
@@ -1165,6 +1174,7 @@ class Brain:
         self.phase = 0                         # Phase Door scrolls carried
         self.teleports = 0                     # Scrolls of Teleportation carried
         self.mapping_scrolls = 0               # Scrolls of Magic Mapping carried
+        self.remove_curse_scrolls = 0
         self.neutralize = 0                    # Neutralize Poison potions carried
         self.shop_buys = 0                     # purchases started on this town visit
         self.store_letter: str | None = None   # item letter for the next "Buy which item?"
@@ -1289,6 +1299,7 @@ class Brain:
 
     def decide(self, obs: Observation, view: View | None) -> Decision:
         messages = obs.rows[0] + obs.rows[1]
+        self.finish_wear(messages, obs.mode == Mode.COMMAND)
         self.messages = messages
         fear_news = self.track_fear(messages)   # on every screen: -more- too (round 14)
         if "Your spell fails." in messages:
@@ -1367,7 +1378,10 @@ class Brain:
             self.track_light(messages)
             if any(m in messages for m in LIFE_DRAINED):
                 self.drained.add(LIFE)
-                self.drainers.update(DRAIN_BLOW.findall(messages))
+                # Another attacker can share the drain's message screen.
+                self.drainers.update(name for name in DRAIN_BLOW.findall(messages)
+                                     if not knowledge.uses_catalog() or name not in knowledge.creature_levels()
+                                     or name in knowledge.drainer_names())
                 self.level.drained_bare = self.level.drained_bare or not self.restores.get(RESTORE_LIFE)
                 self.level.drains += 1
             if "You feel yourself moving faster." in messages:
@@ -1405,7 +1419,10 @@ class Brain:
                 self.prompt_messages = (self.prompt_messages + " " + messages)[-PROMPT_MESSAGES_KEPT:]
             return self.prompt(obs)
         assert view is not None
+        self.command_steps = (self.command_steps + [obs.step])[-(CASTER_JUST_CAST + 1):]
         self.track_stats(obs)
+        if obs.abi is not None and hasattr(obs.abi, "zp_eff_speed"):
+            self.hasted = 1 < obs.zp8("zp_eff_speed") < 128
         if obs.dlvl and "You create food." in messages:
             self.created_food = view.pos
         self.pending = self.pending_item = self.picking = None   # their prompts are past
@@ -1461,6 +1478,12 @@ class Brain:
         self.met.extend(named)
         if obs.dlvl >= BALROG_DLVL and BALROG in named:
             self.level.balrog_seen = obs.step
+        if self.goal.name == "balrog" and obs.dlvl >= BALROG_DLVL and knowledge.uses_catalog():
+            balrog = knowledge.kinds_by_name().get(BALROG)
+            if self.level.balrog_seen is not None or any((c.glyph, c.level) == balrog for c in view.creatures.values()):
+                self.level.iggy_floor = False
+            elif "Evil Iggy" in named or any(c.name == "Evil Iggy" for c in view.creatures.values()):
+                self.level.iggy_floor = True
         if BREATHES.search(seen_messages) and self.last_hp is not None and self.last_hp > obs.hp and obs.dlvl:
             element = BREATH_ELEMENT.search(seen_messages)
             self.note_breath(obs, view, self.last_hp - obs.hp, element.group(1) if element else None)
@@ -1596,6 +1619,8 @@ class Brain:
             # Five deep runs spent 1.9M of 2M steps re-reading Word of
             # Recall (M7 queue, 2026-11-01). Do something that takes turns.
             self.blind_until = obs.step + BLIND_READ_WAIT
+        if "You can see again." in messages:
+            self.blind_until = 0
         ghost = (attacker is not None and GHOST_GLYPH in knowledge.glyphs_of().get(attacker, frozenset())
                  and not (self.goal.threat_depth and obs.clvl >= THREAT_DEPTH_FROM
                           and self.restores.get(RESTORE_LIFE, 0) > 0))
@@ -1707,7 +1732,7 @@ class Brain:
             self.level.blocked.clear()
             self.level.door_attempts.clear()
         last = (self.stair_scum, self.search) if self.food_low() else (self.search, self.stair_scum)
-        for layer in (self.check_equipment, self.check_pack, self.read_enchantments, self.recharge, self.search_mode, self.take_off_for_food, self.make_room_for_food, self.drop_junk, self.swat, self.shake_paralyzer, self.resist_fire, self.balrog_fight, self.breath_guard, self.leave_deadly, self.protect_evil, self.quaff, self.balrog_teleport_hunt, self.support_staffs, self.take_created_food, self.press_on, self.pray, self.avoid_drainer, self.invoke, self.devices, self.aim, self.shoot, self.throw, self.crowded, self.shun, self.retreat, self.phase_door, self.swarm_recall, self.hurt_out, self.caution, self.look,
+        for layer in (self.cure_blindness, self.check_equipment, self.check_pack, self.read_enchantments, self.recharge, self.search_mode, self.take_off_for_food, self.make_room_for_food, self.drop_junk, self.swat, self.shake_paralyzer, self.resist_fire, self.balrog_fight, self.breath_guard, self.leave_deadly, self.leave_iggy_floor, self.protect_evil, self.quaff, self.balrog_teleport_hunt, self.support_staffs, self.take_created_food, self.press_on, self.pray, self.avoid_drainer, self.invoke, self.devices, self.aim, self.shoot, self.throw, self.crowded, self.shun, self.retreat, self.phase_door, self.swarm_recall, self.hurt_out, self.caution, self.look,
                       self.cornered_cast, self.unseen_foe_attack, self.fight, self.leave_caster, self.eat,
                       self.light,
                       self.wear,
@@ -1979,13 +2004,16 @@ class Brain:
         slot = self.jewel_slot(jewel.group(2))
         return self.jewel_worth(name, slot) > max(0, self.jewels.get(slot, 0))
 
+    def balrog_protection_short(self) -> bool:
+        return self.balrog_preparing() and (not self.fire_ring_worn() or not self.free_action())
+
     def jewels_wanted(self, obs: Observation) -> bool:
         """Rich, and the ring or the amulet worn could be better: at the top
         level for the Balrog, a Ring of Resist Fire over two Rings of Speed."""
         return (self.gold(obs) >= JEWEL_GOLD + self.gear_reserve(obs)
                 and (min(self.jewels.get("Ring", 0), self.jewels.get("Ring2", 0)) < 1000
                      or self.jewels.get("Amulet", 0) < 300
-                     or (self.balrog_preparing() and not self.fire_ring_worn())))
+                     or self.balrog_protection_short()))
 
     def jewel_pick(self, obs: Observation) -> tuple[str, str] | None:
         """At the Magic Shop or the Black Market, rich: the ring or amulet
@@ -2063,8 +2091,12 @@ class Brain:
         2026-11-12)."""
         if not self.recharge_scrolls or obs.step < self.blind_until or self.close_threats(obs, view):
             return None
-        empty = next((w for w in (*ATTACK_WANDS, *FIGHT_DEVICES, *FOUND_DEVICES, TELEPORT_STAFF)
-                      if w in self.wands and self.wands[w] == 0), None)
+        order = ((TELEPORT_STAFF, *ATTACK_WANDS, *FIGHT_DEVICES, *FOUND_DEVICES) if self.no_escape()
+                 else (*ATTACK_WANDS, *FIGHT_DEVICES, *FOUND_DEVICES, TELEPORT_STAFF))
+        carried = {name.split(" (", 1)[0] for name, count in self.pack_listed or [] if count > 0}
+        empty = next((w for w in order
+                      if w in self.wands and self.wands[w] == 0
+                      and (self.pack_listed is None or w in carried)), None)
         if empty is None:
             return None
         self.picking, self.picking_next, self.listed = RECHARGE_SCROLL, empty, False
@@ -2081,15 +2113,24 @@ class Brain:
         self.picking, self.listed = scroll, False
         return Decision(ord("R"), "gear", f"read {scroll.removeprefix('Scroll of ')}")
 
+    def restore_reserve(self, kind: str) -> int:
+        """Potions against drains of capacity, HP or blows; CON/DEX include
+        the current cure before the spare."""
+        if kind == RESTORE_STR:
+            return RESTORE_STR_DRAINED if self.str_drained_ever else \
+                RESTORE_STR_RESERVE if self.clvl >= RESTORE_STR_LEVEL else 0
+        stat = RESTORE_POTIONS.get(kind)
+        if self.balrog_preparing() and (stat == "CO" or (stat == "DX" and self.goal.klass in MELEE_KLASSES)):
+            return 1 + int(stat in self.drained)
+        return 0
+
     def restores_wanted(self) -> list[str]:
-        """The Restore potion of each drained stat not carried. The Potion of
+        """Missing Restore potions for drained stats and the reserves. The Potion of
         Restoration (every stat at once) left the catalog with the
         renumbering (b268b63); VMS sells a potion a stat."""
         wanted = [name for name, stat in RESTORE_POTIONS.items() if stat in self.drained and not self.restores.get(name)]
-        reserve = RESTORE_STR_DRAINED if self.str_drained_ever else \
-            RESTORE_STR_RESERVE if self.clvl >= RESTORE_STR_LEVEL else 0
-        if RESTORE_STR not in wanted and self.restores.get(RESTORE_STR, 0) < reserve:
-            wanted.append(RESTORE_STR)   # the reserve against strength darts
+        wanted += [kind for kind in RESTORE_POTIONS if kind not in wanted
+                   and self.restores.get(kind, 0) < self.restore_reserve(kind)]
         return wanted
 
     def life_restore_wanted(self) -> bool:
@@ -2111,10 +2152,11 @@ class Brain:
         self.restore_due = bool(self.drained)
 
     def restorer_wanted(self, name: str) -> bool:
-        """A restorer (RESTORERS) for a drained stat, none of it carried."""
+        """A restorer for a drained stat or a missing reserve."""
         stats = next((v for k, v in RESTORERS.items() if name.startswith(k)), ())
         kind = next((k for k in RESTORERS if name.startswith(k)), None)
-        return bool(self.drained.intersection(stats)) and not self.restores.get(kind)
+        return kind is not None and self.restores.get(kind, 0) < max(
+            int(bool(self.drained.intersection(stats))), self.restore_reserve(kind))
 
     def weapon_enchant_wanted(self, gold: int) -> bool:
         """Rich and the weapon's to-dam short of ENCHANT_WEAPON_MAX: Scrolls of
@@ -2322,6 +2364,33 @@ class Brain:
             return self.turn_burst(balrog, obs, assume=frozenset({"fire"}))
         return self.turn_burst(balrog, obs, lasting=True)
 
+    def cure_blindness(self, obs: Observation, view: View) -> Decision | None:
+        """Restore sight in a Balrog fight; every cure-wounds potion cures blindness."""
+        if (not self.balrog_fight_on(obs) or obs.abi is None
+                or not hasattr(obs.abi, "zp_eff_blind") or not obs.zp8("zp_eff_blind")):
+            return None
+        cures = [p for p in (CLW, CSW, CCW, HEALING)
+                 if (self.clw if p == CLW else self.strong.get(p, 0)) > 0]
+        if not cures:
+            return None
+        potion = cures[0]
+        if not self.invulnerable(obs):
+            if self.extra[INVULNERABILITY]:
+                potion = INVULNERABILITY
+            else:
+                bursts = self.remembered_bursts(obs) + [self.turn_burst(c, obs) for c in view.creatures.values()]
+                kind = knowledge.kinds_by_name().get(BALROG)
+                if kind is not None:
+                    bursts.append(self.turn_burst(Creature(*kind, BALROG), obs))
+                worst = max(bursts, default=0)
+                # Survive even the minimum roll: 2d7, 4d7, 6d7 or 1000 HP.
+                minimum = {CLW: 2, CSW: 4, CCW: 6, HEALING: 1000}
+                potion = next((p for p in cures if min(obs.mhp, obs.hp + minimum[p]) > worst), None)
+                if potion is None:
+                    return None   # an escape before a cure that cannot survive the next turn
+        self.picking, self.listed = potion, False
+        return Decision(ord("Q"), "quaff", f"blind: drink {potion.removeprefix('Potion of ')}")
+
     def resist_fire(self, obs: Observation, view: View) -> Decision | None:
         """A breather in view whose breath, resisted as now, is RESIST_WORTH
         of the HP: Resist Heat and Cold (Priest), else a Potion of Resist
@@ -2332,6 +2401,10 @@ class Brain:
         (review, 2026-11-08)."""
         if obs.dlvl == 0:
             return None
+        if self.invulnerable(obs):
+            kind = knowledge.kinds_by_name().get(BALROG)
+            if any((c.glyph, c.level) == kind for c in view.creatures.values()):
+                return None   # attack while protected; save Resist Heat for its expiry
         both = frozenset({"fire", "frost"})
 
         def threats(assume: frozenset[str]) -> list[int]:
@@ -2364,9 +2437,9 @@ class Brain:
             # DL50, and the Balrog found it with 22 (C64 Balrog, 2026-11-12);
             # a player rests to full first and resists when it comes.
             if self.balrog_bound() and obs.dlvl >= BALROG_DLVL and balrog is not None \
-                    and (met or self.resist_upkeep(obs)):
-                # From its level on it is always there, awake (catalog_place_
-                # win_creature): kept resisted, as a player would. A ready
+                    and not self.level.iggy_floor and (met or self.resist_upkeep(obs)):
+                # An unscouted deep floor can hold an awake Balrog (catalog_place_
+                # win_creature): keep resisted until its alternative is known. A ready
                 # clvl 40 Priest fought a Mature Black Dragon on DL50 down to
                 # 323/443, teleported, and an unseen breath did 332 through
                 # the ring alone (C64 Balrog, 2026-11-11). With mana to spare
@@ -2405,6 +2478,12 @@ class Brain:
         self.picking, self.listed = best[1], False
         return Decision(ord("Q"), "quaff", f"a breath of {best[0]} in view: drink {best[1][len('Potion of '):]}")
 
+    def invulnerable(self, obs: Observation) -> bool:
+        """Protection lasting through another turn; prompt keys do not age it."""
+        if obs.abi is not None and hasattr(obs.abi, "eff_invuln_timer"):
+            return obs.zp8("eff_invuln_timer") > 1
+        return obs.step < self.invulnerable_until
+
     def balrog_fight(self, obs: Observation, view: View) -> Decision | None:
         """The Balrog in view on its levels, both fire resistances up (the
         armour or ring and the Resist Heat timer: its 1000 breath as 111):
@@ -2418,7 +2497,11 @@ class Brain:
         of the three, landed 4 blows, and died a median two decisions after
         it came (C64 Balrog, 2026-11-11; maintainer: "yes" to a fight plan)."""
         kind = knowledge.kinds_by_name().get(BALROG)
-        if kind is None or obs.dlvl < BALROG_DLVL or not self.balrog_bound():
+        # Life drain during a fight can lose clvl 40 even while protected.
+        # Continue that fight; the separate dive gate still requires clvl 40.
+        continuing = (self.goal.threat_depth and self.max_clvl >= MAX_CLVL
+                      and self.balrog_fight_on(obs))
+        if kind is None or obs.dlvl < BALROG_DLVL or not (self.balrog_bound() or continuing):
             return None
         balrog = Creature(kind[0], kind[1], BALROG)
         spots = [p for p, c in view.creatures.items() if (c.glyph, c.level) == kind]
@@ -2471,10 +2554,25 @@ class Brain:
         self.level.balrog_seen = obs.step
         self.level.balrog_pos = min(spots, key=lambda p: chebyshev(p, view.pos))
         magic = self.magic
-        if self.resist_div(obs, "fire") < 9:
+        invulnerable = self.invulnerable(obs)
+        if self.resist_div(obs, "fire") < 9 and not invulnerable:
+            # The renewal margin is too short for another attack, but two
+            # actual timer turns still cover one guaranteed healing action.
+            # At 207 HP and three turns left a Priest cast Portal repeatedly
+            # instead, exhausted its mana, and lost the fight.
+            if (obs.abi is not None and hasattr(obs.abi, "zp_eff_resist")
+                    and 1 < obs.zp8("zp_eff_resist") <= RESIST_TIMER_LOW
+                    and self.resist_div(obs, "fire", lasting=True) >= 3
+                    and self.strong.get(HEALING, 0) and obs.step >= self.blind_until):
+                assume = frozenset({"fire"})
+                bursts = [self.turn_burst(c, obs, assume=assume) for c in view.creatures.values()]
+                bursts += self.remembered_bursts(obs, assume=assume)
+                worst = max(bursts, default=0)
+                if obs.hp < balrog_stand_hp(worst, obs.mhp) and worst < BREATH_LETHAL * obs.mhp:
+                    self.picking, self.listed = HEALING, False
+                    return Decision(ord("Q"), "quaff", "the Balrog's fire timer low: drink Healing before renewing it")
             return None   # resist_fire (just before) brings the timer up; without it, the escapes
         burst = self.turn_burst(balrog, obs)
-        invulnerable = obs.step < self.invulnerable_until
         # Two of its turns, capped below full while a heal is left (balrog_
         # stand_hp); with none, nothing to loop on: the two turns.
         heal_left = self.strong.get(HEALING, 0) or self.extra[INVULNERABILITY] or any(
@@ -2508,7 +2606,10 @@ class Brain:
         pos = min(spots, key=lambda p: chebyshev(p, view.pos))
         step = self.line_to(view, pos, missile=True)
         adjacent = chebyshev(pos, view.pos) == 1
-        blows = self.balrog_melee(obs) > 0
+        melee_damage = self.balrog_melee(obs)
+        blows = melee_damage > 0
+        # Ranged attacks must beat the adjacent melee counted in the budget.
+        melee = melee_damage if adjacent and blows else 0.0
         # At hand (beside it, or in line for the Orb or a wand): its turns
         # that cannot hurt first, then Super Heroism, as a player drinks them
         # when the fight starts. Counted in balrog_damage, kept for it.
@@ -2527,7 +2628,8 @@ class Brain:
         mage = self.balrog_spell(obs, castable=True)
         in_line = step is not None and chebyshev(pos, view.pos) <= FIRE_RANGE
         best = self.balrog_spell(obs)
-        if best is not None and self.restore_mana and (mage is None or mage[1] < best[1] / 2) and in_line:
+        if (best is not None and best[1] > melee and self.restore_mana
+                and (mage is None or mage[1] < best[1] / 2) and in_line):
             # The bar spent to Magic Missile's 7: another bar for Frost Ball's 33.
             self.picking, self.listed = RESTORE_MANA, False
             return Decision(ord("Q"), "quaff", f"mana short of {best[0]} at the Balrog: drink Restore Mana")
@@ -2535,7 +2637,7 @@ class Brain:
             if not self.hasted and magic.can(obs, HASTE_SELF):
                 return Decision(*magic.pray(HASTE_SELF, "the Balrog in line: cast Haste Self, two turns to its one"))
             charged = [w for w in ATTACK_WANDS if self.wands.get(w, 0) > 0]
-            if not charged or mage[1] >= max(self.balrog_hurt(w, ATTACK_WANDS[w]) for w in charged):
+            if mage[1] > melee and (not charged or mage[1] >= max(self.balrog_hurt(w, ATTACK_WANDS[w]) for w in charged)):
                 self.pending = DIRS[step]
                 self.aimed = (pos, view.creatures[pos].glyph)
                 return Decision(*magic.pray(mage[0], f"the Balrog in line, its fire resisted: cast {mage[0]} ({mage[1]:.0f})"))
@@ -2545,9 +2647,9 @@ class Brain:
             if magic.can(obs, spell):
                 return Decision(*magic.pray(spell, f"the Balrog in view, its fire resisted: pray {spell}"))
         if any(magic.can(obs, spell) for spell in (ORB, DISPEL_EVIL, HOLY_WORD)) or (mage is not None and not in_line):
-            return None   # mana for a prayer or spell, the Balrog out of line: close in, wands
+            return self.approach_balrog(obs, view, pos)
         prays = any(spell in magic.known for spell in (ORB, DISPEL_EVIL, HOLY_WORD)) or self.balrog_spell(obs) is not None
-        if self.restore_mana and prays:
+        if self.restore_mana and prays and (best is None or best[1] > melee):
             self.picking, self.listed = RESTORE_MANA, False
             return Decision(ord("Q"), "quaff", "out of mana with the Balrog: drink Restore Mana")
         # No prayer for it, or none castable: the attack wands, the strongest
@@ -2557,9 +2659,10 @@ class Brain:
         wands = [w for w in ATTACK_WANDS if self.wands.get(w, 0) > 0]
         if wands and step is not None and chebyshev(pos, view.pos) <= FIRE_RANGE:
             wand = max(wands, key=lambda w: self.balrog_hurt(w, ATTACK_WANDS[w]))
-            self.picking, self.listed, self.pending, self.last_aimed = wand, False, DIRS[step], wand
-            self.aimed = (pos, view.creatures[pos].glyph)
-            return Decision(KEY_AIM, "aim", f"the Balrog in line, its fire resisted: aim the {wand} at it")
+            if self.balrog_hurt(wand, ATTACK_WANDS[wand]) > melee:
+                self.picking, self.listed, self.pending, self.last_aimed = wand, False, DIRS[step], wand
+                self.aimed = (pos, view.creatures[pos].glyph)
+                return Decision(KEY_AIM, "aim", f"the Balrog in line, its fire resisted: aim the {wand} at it")
         if blows and adjacent:
             # A fighter's blows, which balrog_damage counted: a night of
             # Warriors and Rogues read Word of Recall once their wands were
@@ -2568,9 +2671,9 @@ class Brain:
             return Decision(DIRS[(pos[0] - view.pos[0], pos[1] - view.pos[1])], "fight",
                             "the Balrog beside, its fire resisted: attack it")
         if wands or (not prays and self.launcher is not None and self.ammo > 0):
-            return None
+            return None if in_line else self.approach_balrog(obs, view, pos)
         if blows and not prays:
-            return None   # close in for the blows, not a recall
+            return self.approach_balrog(obs, view, pos)
         # Out of mana: another bar if carried, else Word of Recall while the
         # HP holds, and the wands and escapes until it comes (maintainer,
         # 2026-11-12: "out of mana is ok if they don't have any gain mana
@@ -2579,6 +2682,39 @@ class Brain:
         if not self.recalling and self.recall and obs.step >= self.blind_until:
             self.picking, self.listed = RECALL, False
             return Decision(ord("R"), "recall", "out of mana with the Balrog: read Word of Recall")
+        return None
+
+    def approach_balrog(self, obs: Observation, view: View, pos: Pos) -> Decision | None:
+        """Close with the known boss; reveal a missing route before abandoning its floor."""
+        if self.level.deadly is not None or self.recalling:
+            return None
+        if chebyshev(pos, view.pos) == 1 and view.type_at(*pos) not in WALKABLE_TYPES | {UNKNOWN}:
+            # A phasing boss in a wall cannot be hit by bolts: draw it onto floor.
+            away = ((view.pos[0] > pos[0]) - (view.pos[0] < pos[0]),
+                    (view.pos[1] > pos[1]) - (view.pos[1] < pos[1]))
+            current = self.danger(view.pos, view, obs)
+            choices = []
+            for order, step in enumerate(sorted(DIRS, key=lambda d: d != away)):
+                target = (view.pos[0] + step[0], view.pos[1] + step[1])
+                if (view.passable(*target, avoid_monsters=True) and view.type_at(*target) != TYPE_TRAP
+                        and chebyshev(target, pos) > 1
+                        and (danger := self.danger(target, view, obs)) <= current):
+                    choices.append((danger, order, step))
+            for _, _, step in sorted(choices):
+                decision = self.move(view, step, "fight", "draw the Balrog out of blocking terrain")
+                if decision is not None:
+                    return decision
+            return None
+        step = view.step_toward({pos}, avoid_monsters=True)
+        decision = self.move(view, step, "fight", "approach the Balrog to get into attack range")
+        if decision is not None:
+            return decision
+        if (self.mapping_scrolls > 0 and not self.level.mapped and obs.step >= self.blind_until
+                and chebyshev(pos, view.pos) > DANGER_RANGE
+                and self.danger(view.pos, view, obs) <= REST_DANGER * max(obs.hp, 1)):
+            self.level.mapped = True
+            self.picking, self.listed = MAGIC_MAPPING, False
+            return Decision(ord("R"), "scout", "Balrog seen but no known route: read Scroll of Magic Mapping")
         return None
 
     def protect_evil(self, obs: Observation, view: View) -> Decision | None:
@@ -2693,7 +2829,7 @@ class Brain:
             return
         burst, infos, moves = knowledge.spell_burst(), knowledge.breath_info(), self.moves()
         for pos, c in view.creatures.items():
-            if self.turn_burst(c, obs, lasting=True) >= BREATH_LETHAL * obs.mhp:
+            if self.departure_burst(c, obs) >= BREATH_LETHAL * obs.mhp:
                 # The level is one to leave the moment such a creature is seen,
                 # whichever layer decides this turn: a level-37 Priest saw an
                 # Ancient White Dragon (468 a turn), resisted and made for the
@@ -2734,6 +2870,16 @@ class Brain:
         # Resistance is by element (monster_cast_breath): an element not known
         # was not resisted.
         raw = loss * (self.resist_div(obs, element) if element else 1)
+        named = BREATHER_NAMED.findall(self.seen_messages)
+        balrog = knowledge.kinds_by_name().get(BALROG)
+        if element == "fire" and named and set(named) == {BALROG} and balrog is not None \
+                and len(named) == len(BREATHES.findall(self.seen_messages)) \
+                and self.protected_balrog(Creature(*balrog, BALROG), obs):
+            # Known fire from the prepared-for boss is handled by balrog_fight;
+            # it is not an unknown breath that might double after resistance expires.
+            self.level.breath = None
+            self.remember_burst(obs, frozenset({"fire"}), raw)
+            return
         loss = raw // (self.resist_div(obs, element, lasting=True) if element else 1)
         # A named breather by its own lore too: the element taken need not be
         # its worst. A clvl 40 Priest at 806 took an unseen Ancient
@@ -2741,7 +2887,7 @@ class Brain:
         # stairs at 575, and its gas (693, nothing resists it) killed it (C64
         # Balrog, 2026-11-12).
         kinds = knowledge.kinds_by_name()
-        for name in BREATHER_NAMED.findall(self.seen_messages):
+        for name in named:
             kind = kinds.get(name)
             if kind is not None:
                 loss = max(loss, self.burst_now(kind, obs, lasting=True, name=name))
@@ -2944,7 +3090,10 @@ class Brain:
         origin = self.view_origin(obs)
         able = magic.can
         if self.level.scouted_at is not None:
-            if not self.view_moved(obs, origin) and obs.step - self.level.scouted_at < SCOUT_EVERY \
+            landing = (self.balrog_bound() and obs.dlvl >= BALROG_DLVL
+                       and self.level.balrog_pos is None and TELEPORT_SELF in magic.known
+                       and origin is not None and origin != self.level.scouted_view)
+            if not (landing or self.view_moved(obs, origin)) and obs.step - self.level.scouted_at < SCOUT_EVERY \
                     and not self.level.heard_burst:
                 return None
             able = magic.spare
@@ -2956,25 +3105,69 @@ class Brain:
         return Decision(*magic.pray(spell, f"scout the level: {spell}"))
 
     def balrog_teleport_hunt(self, obs: Observation, view: View) -> Decision | None:
-        """On DL50 with double fire resistance up and Detect Monsters active,
-        use Teleport Self to scan fresh viewports for the Balrog in one turn
-        instead of burning finite Resist Heat potions walking empty corridors."""
+        """Protected on DL50, jump to fresh views with Teleport Self after
+        scouting, or spare fighter scrolls once the current view is clear."""
         if (not self.balrog_bound() or obs.dlvl < BALROG_DLVL
                 or self.level.balrog_pos is not None or self.level.deadly is not None
-                or self.recalling or self.adjacent or self.attacked):
+                or self.recalling or self.adjacent or self.attacked or self.level.iggy_floor):
             return None
         kind = knowledge.kinds_by_name().get(BALROG)
         if kind is not None and any((c.glyph, c.level) == kind for c in view.creatures.values()):
             return None
-        if (self.level.scouted_at is None or obs.step - self.level.scouted_at > 30
-                or self.resist_div(obs, "fire") < 9 or obs.hp < HUNT_HP * obs.mhp):
+        if self.resist_div(obs, "fire") < 9 or obs.hp < HUNT_HP * obs.mhp:
+            return None
+        if (self.goal.klass in MELEE_KLASSES and self.teleports > 3
+                and not self.magic.can(obs, TELEPORT_SELF) and obs.step >= self.blind_until
+                and not view.creatures and not view.unknown):
+            # Three remain for escape, also preserving balrog_fighter_no_devices.
+            self.picking, self.listed = TELEPORT_SCROLL, False
+            return Decision(ord("R"), "phase", "Balrog not seen in this view: read spare Teleportation to search")
+        if self.level.scouted_at is None or obs.step - self.level.scouted_at > 30:
+            return None
+        origin = self.view_origin(obs)
+        if origin is not None and self.level.scouted_view is not None and origin != self.level.scouted_view:
             return None
         if DETECT_MONSTERS not in self.magic.known or not self.magic.can(obs, TELEPORT_SELF):
             return None
         mp, mmp = self.magic.mana(obs)
-        if mmp <= 0 or mp < 0.75 * mmp:
+        if mmp <= 0:
+            return None
+        if mp < 0.75 * mmp:
+            # Spare bars keep scouting moving instead of spending fire
+            # protection walking with low mana. Keep the full fight reserve.
+            if mp < 0.5 * mmp and self.restore_mana > max(RESTORE_MANA_SEARCH_RESERVE, self.restore_mana_reserve(obs)):
+                self.picking, self.listed = RESTORE_MANA, False
+                return Decision(ord("Q"), "quaff", "mana low while hunting Balrog: drink surplus Restore Mana")
             return None
         return Decision(*self.magic.pray(TELEPORT_SELF, "DL50 scouted without Balrog: cast Teleport Self to hunt it"))
+
+    def leave_iggy_floor(self, obs: Observation, view: View) -> Decision | None:
+        """The catalog places Evil Iggy or Balrog (catalog_place_win_creature).
+        Once Iggy is observed, save the fight supplies for a fresh floor."""
+        if self.goal.name != "balrog" or obs.dlvl < BALROG_DLVL or not self.level.iggy_floor or self.recalling:
+            return None
+        self.level.scum = True
+        decision = self.eat(obs, view)
+        if decision is None and not view.stairs_up() and self.mapping_scrolls > 0 \
+                and not self.level.mapped and obs.step >= self.blind_until:
+            self.level.mapped = True
+            self.picking, self.listed = MAGIC_MAPPING, False
+            return Decision(ord("R"), "scout", "Evil Iggy here instead of Balrog: read Magic Mapping for the up stairs")
+        if decision is None:
+            exits = view.stairs_up() | view.stairs_down()
+            reachable = bool(exits) and view.step_toward(exits, avoid_monsters=True) is not None
+            if not reachable:
+                mp, mmp = self.magic.mana(obs)
+                if self.magic.can(obs, TELEPORT_SELF) and mmp > 0 and mp >= 0.75 * mmp:
+                    decision = Decision(*self.magic.pray(TELEPORT_SELF, "stairs unreachable: cast Teleport Self to find an exit"))
+                elif self.recall >= 2 and obs.step >= self.blind_until:
+                    self.picking, self.listed = RECALL, False
+                    decision = Decision(ord("R"), "recall", "stairs unreachable: read Word of Recall")
+        if decision is None:
+            decision = self.stair_scum(obs, view)
+        if decision is None:
+            return None
+        return Decision(decision.key, decision.layer, f"Evil Iggy here instead of Balrog: {decision.reason}")
 
     @staticmethod
     def view_origin(obs: Observation) -> Pos | None:
@@ -3026,6 +3219,18 @@ class Brain:
         one = self.burst_now((c.glyph, c.level), obs, lasting, assume, c.name)
         return int(one * max(1.0, self.moves().get((c.glyph, c.level), 1.0)))
 
+    def protected_balrog(self, c: Creature, obs: Observation) -> bool:
+        continuing = (self.goal.threat_depth and self.max_clvl >= MAX_CLVL and self.balrog_fight_on(obs))
+        return (obs.dlvl >= BALROG_DLVL and (self.balrog_bound() or continuing)
+                and (c.glyph, c.level) == knowledge.kinds_by_name().get(BALROG)
+                and (self.resist_sustained(obs) or self.resist_div(obs, "fire") >= 9))
+
+    def departure_burst(self, c: Creature, obs: Observation) -> int:
+        """A reason to leave the floor, including protection sustained for the Balrog."""
+        if self.protected_balrog(c, obs):
+            return self.turn_burst(c, obs, assume=frozenset({"fire"}))
+        return self.turn_burst(c, obs, lasting=True)
+
     def leave_deadly(self, obs: Observation, view: View) -> Decision | None:
         """A creature seen or detected that could kill from full HP with one
         breath or spell (BREATH_LETHAL of max HP): leave the level, by the
@@ -3036,17 +3241,8 @@ class Brain:
         on for 690 (C64 Balrog, 2026-11-10)."""
         if obs.dlvl == 0:
             return None
-        balrog_kind = knowledge.kinds_by_name().get(BALROG)
-
-        def burst_of(c: Creature) -> int:
-            if (self.balrog_bound() and obs.dlvl >= BALROG_DLVL and balrog_kind is not None
-                    and (c.glyph, c.level) == balrog_kind
-                    and (self.resist_sustained(obs) or self.resist_div(obs, "fire") >= 9)):
-                return self.turn_burst(c, obs, assume=frozenset({"fire"}))
-            return self.turn_burst(c, obs, lasting=True)
-
         for p, c in view.creatures.items():
-            if burst_of(c) >= BREATH_LETHAL * obs.mhp:
+            if self.departure_burst(c, obs) >= BREATH_LETHAL * obs.mhp:
                 self.level.deadly, self.level.deadly_drain, self.level.deadly_oneshot = p, False, True
         kinds = knowledge.kinds_by_name()
         for name in NAMED_ACT.findall(self.seen_messages):
@@ -3058,7 +3254,7 @@ class Brain:
             # spell" came behind -more-, and it explored on (same day).
             kind = kinds.get(name)
             if self.level.deadly is None and kind is not None \
-                    and burst_of(Creature(*kind, name)) >= BREATH_LETHAL * obs.mhp:
+                    and self.departure_burst(Creature(*kind, name), obs) >= BREATH_LETHAL * obs.mhp:
                 self.level.deadly, self.level.deadly_drain, self.level.deadly_oneshot = view.pos, False, True
         if self.level.deadly is None and self.level.drains >= DRAINS_TO_LEAVE:
             # Drained again and again here, potions or not: something keeps
@@ -3105,6 +3301,10 @@ class Brain:
                 self.level.deadly_jump = deadly
                 return jump
         beside = [p for p, c in view.creatures.items() if chebyshev(p, view.pos) == 1 and not self.stationary(c)]
+        drainer_beside = self.drainer_contact(view)
+        if self.level.deadly_drain and drainer_beside and self.magic.can(obs, PORTAL):
+            self.level.phased = obs.step
+            return Decision(*self.magic.pray(PORTAL, "a drainer is still beside: pray Portal"))
         if beside and self.phase and obs.step >= self.blind_until \
                 and (self.level.phased is None or obs.step - self.level.phased > PHASE_AGAIN):
             # In its reach with no long escape: out of contact first, then
@@ -3115,7 +3315,6 @@ class Brain:
             self.picking, self.listed = PHASE, False
             self.level.phased = obs.step
             return Decision(ord("R"), "phase", "a creature that could kill in one breath is beside: read Phase Door")
-        drainer_beside = [p for p in beside if self.drainer(view.creatures[p])]
         if self.level.deadly_drain and drainer_beside:
             # A wall-passing Ghost that catches back up inside PHASE_AGAIN must
             # not drain the bot step after step on the walk to the stairs:
@@ -3143,7 +3342,7 @@ class Brain:
         hidden = deadly != view.pos and not recent_breath and chebyshev(deadly, view.pos) > LEAVE_HIDDEN_NEAR \
             and self.line_to(view, deadly, missile=True) is None
         if hidden and far is None and not self.level.stairs_sought and obs.step >= self.blind_until:
-            finder = next((name for name in (DETECT_DOORS, FIND_TRAPS) if self.magic.can(obs, name)), None)
+            finder = DETECT_DOORS if self.magic.can(obs, DETECT_DOORS) else None
             if finder is not None:
                 self.level.stairs_sought = True
                 return Decision(*self.magic.pray(finder, f"a creature that could kill in one breath, out of sight: pray {finder} for the stairs"))
@@ -3187,7 +3386,7 @@ class Brain:
                 and self.short_escape(obs)):
             self.level.scum = True
             if not stairs and not self.level.stairs_sought and obs.step >= self.blind_until:
-                finder = next((name for name in (DETECT_DOORS, FIND_TRAPS) if self.magic.can(obs, name)), None)
+                finder = DETECT_DOORS if self.magic.can(obs, DETECT_DOORS) else None
                 if finder is not None:
                     self.level.stairs_sought = True
                     return Decision(*self.magic.pray(finder, f"a breather here: pray {finder} for the stairs"))
@@ -3541,7 +3740,8 @@ class Brain:
             return False
         optional = (ENCHANT_ARMOR, ENCHANT_WEAPON, PROTECT_SCROLL, HEROISM,
                     SUPER_HEROISM, RESIST_COLD, RECHARGE_SCROLL,
-                    *(k for k, s in RESTORE_POTIONS.items() if s not in self.drained),
+                    *(k for k, s in RESTORE_POTIONS.items()
+                      if s not in self.drained and (k == RESTORE_STR or not self.restore_reserve(k))),
                     *((TORCH,) if self.lamp else ()))
         if want not in optional:
             return False
@@ -3635,6 +3835,8 @@ class Brain:
             # the reserve (M4 round 57: rations only once the reserve was
             # made bought nothing when the store had none, and 8 starved).
             wants = list(FOODS) if self.food < self.food_reserve() + 2 else [FOODS[0]]
+        if self.curse_scroll_wanted():
+            wants.append(REMOVE_CURSE_SCROLL)
         if not (self.lamp or self.lamp_packed) and not (self.clvl < EARLY_LEVELS and self.torches >= TORCH_RESERVE):
             # Early, the kit's torches light the first trips and a lantern's
             # 40 gp is thirteen flasks to throw: a level-1 Priest bought
@@ -3661,7 +3863,7 @@ class Brain:
             # lantern's flasks (M5b round 13: 8 of 13 deaths in melee on DL1-2,
             # about four flasks thrown a character).
             wants.append(OIL)
-        if self.clw < self.clw_reserve() and self.strong.get(HEALING, 0) < 5 and self.strong.get(CCW, 0) < 5:
+        if self.clw < self.clw_reserve() and not self.clw_replaced():
             wants.append(CLW)
         if self.strong_wanted():
             wants += [CCW, CSW]   # the best the Temple has and the gold allows
@@ -3725,7 +3927,7 @@ class Brain:
             # found, its experience 115,738 to 67,788 in one run (C64 Balrog,
             # 2026-11-21).
             keep = (RECALL, PHASE, TELEPORT_SCROLL, MAGIC_MAPPING, HEALING, CCW, CSW, ENCHANT_ARMOR, ENCHANT_WEAPON, RESIST_HEAT, RESIST_COLD,
-                    HEROISM, RESTORE_MANA, RESTORE_LIFE, LANTERN, *EXTRA_ITEMS) if rich else (RECALL,)
+                    HEROISM, RESTORE_MANA, RESTORE_LIFE, LANTERN, REMOVE_CURSE_SCROLL, *EXTRA_ITEMS) if rich else (RECALL,)
             wants = [w for w in wants if w in keep]
             if rich and "strong_potions" in self.goal.tactics and self.strong[HEALING] < HEALING_RESERVE:
                 wants.insert(0, HEALING)   # the big heal first: the Temple never has it
@@ -3735,7 +3937,7 @@ class Brain:
                 order = sorted(GAIN_POTIONS, key=lambda k: GAIN_POTIONS[k] not in ("CO", "ST", "DX"))
                 wants += [k for k in order if self.stat_now.get(GAIN_POTIONS[k], 0) < STAT_MAXED]
         elif self.at_store == ALCHEMIST:
-            wants = [w for w in wants if w in (RECALL, PHASE, TELEPORT_SCROLL, MAGIC_MAPPING, ENCHANT_ARMOR,
+            wants = [w for w in wants if w in (RECALL, PHASE, MAGIC_MAPPING, ENCHANT_ARMOR,
                                                ENCHANT_WEAPON, RECHARGE_SCROLL, *RESTORE_POTIONS)]
         else:
             wants = [w for w in wants if w not in EXTRA_ITEMS]   # the Black Market's alone
@@ -3825,6 +4027,12 @@ class Brain:
     def clw_reserve(self) -> int:
         """Potions to carry: fewer while saving for a wanted prayer book."""
         return CLW_SAVING if self.book_next is not None else CLW_RESERVE
+
+    def clw_replaced(self) -> bool:
+        """Strong healing replaces light cures, except cheap blindness cures
+        for the Balrog: save Healing for missing HP."""
+        return (self.strong.get(HEALING, 0) >= 5 or self.strong.get(CCW, 0) >= 5) and not (
+            self.balrog_bound() and self.strong.get(CSW, 0) + self.strong.get(CCW, 0) < CLW_RESERVE)
 
     def gear_pick(self, obs: Observation) -> tuple[str, str] | None:
         """At the Armoury or Weaponsmith: the item that most improves what is
@@ -3933,6 +4141,8 @@ class Brain:
             self.lamp_packed = n > 0
         elif item.startswith(OIL):
             self.oil += n
+        elif item.startswith(REMOVE_CURSE_SCROLL):
+            self.remove_curse_scrolls = max(0, self.remove_curse_scrolls + n)
         elif item.startswith(tuple(RESTORERS)):
             kind = next(k for k in RESTORERS if item.startswith(k))
             self.restores[kind] = max(0, self.restores.get(kind, 0) + n)
@@ -4027,6 +4237,7 @@ class Brain:
             self.recall, self.phase, self.identify_scrolls = held(RECALL), held(PHASE), held(IDENTIFY_SCROLL)
             self.teleports = held(TELEPORT_SCROLL)
             self.mapping_scrolls = held(MAGIC_MAPPING)
+            self.remove_curse_scrolls = held(REMOVE_CURSE_SCROLL)
             self.enchant_scrolls = held(ENCHANT_ARMOR)
             self.weapon_scrolls = held(ENCHANT_WEAPON)
             self.recharge_scrolls = held(RECHARGE_SCROLL)
@@ -4123,6 +4334,8 @@ class Brain:
                     self.teleports = max(0, self.teleports - 1)
                 elif self.picking == MAGIC_MAPPING:
                     self.mapping_scrolls = max(0, self.mapping_scrolls - 1)
+                elif self.picking == REMOVE_CURSE_SCROLL:
+                    self.remove_curse_scrolls = max(0, self.remove_curse_scrolls - 1)
                 elif self.picking == NEUTRALIZE:
                     self.neutralize = max(0, self.neutralize - 1)
                 elif self.picking == RESIST_HEAT:
@@ -4157,20 +4370,7 @@ class Brain:
                     left = int(charges.group(1)) if charges else self.wands.get(self.picking, 1)
                     self.wands[self.picking] = max(0, left - 1)   # this use spends one
                 elif self.picking in self.gear:
-                    # Counted as worn only once it is in the pack to put on:
-                    # a refused purchase never got there (M4: a haggled price
-                    # over the gold).
-                    kind, change = self.gear.pop(self.picking)
-                    if kind == "weapon":
-                        self.weapon = change
-                    elif kind == "jewel":
-                        self.jewels[change[0]] = change[1]
-                        self.jewel_names[change[0]] = self.picking
-                    else:
-                        old = self.resists_of(self.armour_names.get(change[0], ""))
-                        self.armour[change[0]] = change[1]
-                        self.armour_names[change[0]] = self.picking
-                        self.worn_resists = (self.worn_resists - old) | self.resists_of(self.picking)
+                    self.wearing_name = self.picking
                 self.picking, self.picking_next = self.picking_next, None   # a second prompt to come, or none
                 if self.picking is not None:
                     self.listed = False
@@ -4589,7 +4789,11 @@ class Brain:
                              or any((r != RESTORE_STR or self.restores.get(RESTORE_STR, 0) < 1)
                                     and not self.pack_blocks_optional_buy(r, r)
                                     for r in self.restores_wanted()))
-                self.shopped = self.magic_done = True
+                self.shopped = True
+                # Long escape restocks also need the Magic Shop's teleport staffs;
+                # Alchemy stocks Phase Door and Mapping, not Teleportation scrolls.
+                # Protection jewels are still needed even with long escape available.
+                self.magic_done = not self.no_escape() and not self.balrog_protection_short()
                 self.armoury_done = self.weapons_done = True
                 self.alchemist_done = not need_alch
                 if self.market_only_scum(obs) or self.alchemist_market_scum(obs):
@@ -4749,10 +4953,18 @@ class Brain:
         # nothing to buy at the gold cap, and walked down from town again, for
         # hours (C64 Balrog, 2026-11-14).
         optional = self.wants_gear(obs) or self.wants_book_trip(obs) or restock
+        # Before the first dive, fight stock can make Recall's return safe;
+        # waiting for that return first leaves a new clvl 40 farming without it.
+        balrog_stock_short = (self.balrog_bound() and self.max_dlvl < BALROG_DLVL
+                              and RECALL_FROM <= obs.dlvl < BALROG_DLVL
+                              and restock_ready and self.recall >= 3
+                              and self.gold(obs) >= MARKET_GEAR_GOLD
+                              and self.restock_needed(obs) in ("Balrog weapons", "Balrog protection", "Resist Heat")
+                              and not self.balrog_ready(obs))
         balrog_resist_short = (self.balrog_bound() and self.max_dlvl == BALROG_DLVL
                                and self.resist_heat < BALROG_HEAT_POTIONS
                                and self.fire_ring_worn() and self.free_action()
-                               and self.balrog_damage(obs) >= BALROG_HP
+                               and self.balrog_damage(obs) >= self.balrog_hp_budget(obs)
                                and obs.dlvl >= RECALL_FROM
                                and self.gold(obs) >= MARKET_GEAR_GOLD and self.recall >= 3)
         return ((low and obs.step >= self.resupply_after) or self.wants_recall(obs)
@@ -4760,7 +4972,7 @@ class Brain:
                 or (restock and self.life_restore_short())   # the trip that lets Recall return
                 or (restock and self.no_escape() and obs.dlvl > DRAIN_BARE_DLVL
                     and (not self.short_escape(obs) or low_phase_escape))
-                or balrog_resist_short)   # the trip that lets Recall return to DL50
+                or balrog_stock_short or balrog_resist_short)   # fight stock can make Recall return safely
 
     def recall_returns(self, obs: Observation) -> bool:
         """Word of Recall read in town comes back down: the deepest level it
@@ -5041,10 +5253,7 @@ class Brain:
 
     @staticmethod
     def life_drained_enough(obs: Observation, held: int = 0) -> bool:
-        """RESTORE_LIFE_DRAIN of the peak gone: one potion for several 2%
-        touches, as a player drinks it, not one each. A clvl 39 Human Mage
-        drank five in 25 minutes on DL38-39, the Temple stocks one or two a
-        visit, and the drain limit held it on DL23 (C64 Balrog, 2026-11-24)."""
+        """Batch scarce doses before final training; at clvl 39, preserve new XP."""
         try:
             peak = obs.max_xp
         except (AssertionError, AttributeError):
@@ -5056,6 +5265,10 @@ class Brain:
         # peak waiting for 5% (same day).
         share = max(RESTORE_LIFE_DRAIN_STOCKED,
                     RESTORE_LIFE_DRAIN * (RESTORE_LIFE_RESERVE - held) / RESTORE_LIFE_RESERVE)
+        if obs.clvl == MAX_CLVL - 1 and held > 0:
+            # Kills below the peak are lost when restoration returns to it.
+            # All training classes refill at the Temple before running bare.
+            share = RESTORE_LIFE_DRAIN_STOCKED
         return not peak or peak - obs.xp >= share * peak
 
     def drain_bare_too_deep(self, dlvl: int) -> bool:
@@ -5129,7 +5342,7 @@ class Brain:
         # 40 Rogues with the ring alone, no Resist Heat and two attack wands
         # took its breath at 333 twice a turn and died within minutes of
         # each dive, one healing with a 15-HP spell (C64 Balrog, 2026-11-14).
-        if self.resist_heat < BALROG_HEAT_POTIONS or self.balrog_damage(obs) < BALROG_HP:
+        if self.resist_heat < BALROG_HEAT_POTIONS or self.balrog_damage(obs) < self.balrog_hp_budget(obs):
             return False
         if (self.goal.klass not in ("priest", "paladin")
                 and not any(s in self.magic.known for s in (HOLY_WORD, HEAL))
@@ -5141,6 +5354,12 @@ class Brain:
         # in 90 minutes, the Balrog first breathing 333 through the ring with
         # the timer down (maintainer, 2026-11-23).
         return self.balrog_ready_burst(obs) < BREATH_LETHAL * obs.mhp
+
+    def balrog_hp_budget(self, obs: Observation) -> int:
+        """Health to overcome: Drain Mana heals six HP per stolen MP. A
+        Rogue's unused bar, or a Mage's replenished bars, can feed it."""
+        bars = MAGE_DRAIN_BARS if self.goal.klass == "mage" else int(self.goal.klass == "rogue")
+        return BALROG_HP + (6 * self.magic.mana(obs)[1] * bars if bars else 0)
 
     def balrog_damage(self, obs: Observation) -> float:
         """What one fight can do to the Balrog, counted as a player counts it
@@ -5165,8 +5384,12 @@ class Brain:
             # A Mage's bars as the Orb's: the spell doing most a turn
             # through the Balrog's resistance, each Restore Mana another bar.
             name, each = spell
-            casts = (self.magic.mana(obs)[1] // self.magic.known[name].mana) * (1 + self.restore_mana)
-            total += casts * each
+            per_bar = self.magic.mana(obs)[1] // self.magic.known[name].mana
+            casts = per_bar * (1 + self.restore_mana)
+            if self.goal.klass == "mage":
+                # Drain Mana removes casting mana as well as healing the boss.
+                casts = min(max(0, casts - MAGE_DRAIN_BARS * per_bar), max(0, math.floor(self.balrog_turns(obs) - self.restore_mana)))
+            total += casts * each * (BALROG_SPELL_HITS if self.goal.klass == "mage" else 1.0)
             actions += casts
         charges = {wand: self.wands.get(wand, 0) for wand in ATTACK_WANDS}
         total += sum(n * self.balrog_hurt(wand, ATTACK_WANDS[wand]) for wand, n in charges.items())
@@ -5216,10 +5439,9 @@ class Brain:
 
     def restore_mana_reserve(self, obs: Observation | None = None) -> int:
         """Potions of Restore Mana to carry: RESTORE_MANA_RESERVE, and for a
-        Mage the bars its best spell needs for the Balrog's 3,000 (Frost
-        Ball, 13 a bar at 157 mana: 7 bars, 6 potions), at most
-        RESTORE_MANA_MAX. Three left a Mage at four bars, ~1,700. Without an
-        observation (a pickup), the last one counted."""
+        Mage enough bars of its best spell for the fight health budget,
+        including Drain Mana healing and stolen bars, at most RESTORE_MANA_MAX. Without an
+        observation (a pickup), keep the last calculated reserve."""
         if obs is None:
             return getattr(self, "mana_reserve_seen", RESTORE_MANA_RESERVE)
         if ORB in self.magic.known:
@@ -5229,9 +5451,14 @@ class Brain:
         if spell is None or top <= 0:
             return RESTORE_MANA_RESERVE
         per_bar = (top // self.magic.known[spell[0]].mana) * spell[1]
+        if self.goal.klass == "mage":
+            per_bar *= BALROG_SPELL_HITS
         if per_bar <= 0:
             return RESTORE_MANA_RESERVE
-        self.mana_reserve_seen = min(RESTORE_MANA_MAX, max(RESTORE_MANA_RESERVE, math.ceil(BALROG_HP / per_bar) - 1))
+        bars = math.ceil(self.balrog_hp_budget(obs) / per_bar)
+        # A Mage also replaces the bars stolen by Drain Mana.
+        potions = bars + (MAGE_DRAIN_BARS if self.goal.klass == "mage" else 0) - 1
+        self.mana_reserve_seen = min(RESTORE_MANA_MAX, max(RESTORE_MANA_RESERVE, potions))
         return self.mana_reserve_seen
 
     @staticmethod
@@ -5246,7 +5473,10 @@ class Brain:
         key = (creature.glyph, creature.level)
         if element in knowledge.hurt_kinds().get(key, frozenset()):
             return damage * 2
-        if element in knowledge.breath_info().get(key, (0, frozenset(), 0))[1]:
+        breath = knowledge.breath_by_name().get(creature.name) if creature.name else None
+        if breath is None:
+            breath = knowledge.breath_info().get(key, (0, frozenset(), 0))
+        if element in breath[1]:
             return damage / 4
         return damage
 
@@ -5298,16 +5528,30 @@ class Brain:
 
     def invuln_reserve(self, obs: Observation | None = None) -> int:
         """Potions of Invulnerability to carry: INVULN_RESERVE, and for a
-        fighter as many as its blows need to finish the Balrog
+        caster or fighter as many as its attacks need to finish the Balrog
         (``balrog_damage``): at 230 a turn against its 11 a turn, a clvl 40
         Warrior's 650 HP and healing last three turns, each potion 14."""
-        if self.goal.klass not in MELEE_KLASSES or obs is None:
+        if obs is None:
+            return INVULN_RESERVE
+        if self.goal.klass == "mage":
+            spell = self.balrog_spell(obs)
+            if spell is not None:
+                name, damage = spell
+                per_bar = self.magic.mana(obs)[1] // self.magic.known[name].mana
+                if per_bar > 0:
+                    casts = math.ceil(self.balrog_hp_budget(obs) / (damage * BALROG_SPELL_HITS))
+                    actions = casts + math.ceil(casts / per_bar) + MAGE_DRAIN_BARS - 1
+                    short = max(0.0, actions - self.balrog_turns(obs))
+                    return min(INVULN_MAX, max(INVULN_RESERVE,
+                        self.extra[INVULNERABILITY] + math.ceil(short / INVULN_TURNS)))
+            return INVULN_RESERVE
+        if self.goal.klass not in MELEE_KLASSES:
             return INVULN_RESERVE
         blows = self.balrog_melee(obs)
-        short = BALROG_HP - self.balrog_damage(obs)
+        short = self.balrog_hp_budget(obs) - self.balrog_damage(obs)
         if blows <= 0 or short <= 0:
             return min(self.extra[INVULNERABILITY], INVULN_MAX) if short <= 0 else INVULN_RESERVE
-        melee_short = max(0.0, BALROG_HP - self.balrog_melee_path(obs, self.balrog_turns(obs)))
+        melee_short = max(0.0, self.balrog_hp_budget(obs) - self.balrog_melee_path(obs, self.balrog_turns(obs)))
         return min(INVULN_MAX, max(INVULN_RESERVE, self.extra[INVULNERABILITY] + math.ceil(melee_short / (blows * INVULN_TURNS))))
 
     def jewel_bonus(self, kind: str) -> int:
@@ -5355,16 +5599,15 @@ class Brain:
 
     def balrog_turns(self, obs: Observation) -> float:
         """Turns a fight with the Balrog lasts at its expected damage
-        (``balrog_turn_damage``): the HP and every healing potion carried
-        (a turn each to drink), and INVULN_TURNS for each Potion of
+        (``balrog_turn_damage``): the HP and healing worth its drinking turn,
+        and INVULN_TURNS for each Potion of
         Invulnerability, which it cannot hurt."""
         each = self.balrog_turn_damage(obs)
         if each <= 0:
             return 0.0
         potions = {CLW: self.clw, **self.strong}
-        healed = sum(n * min(POTION_HEAL[k], obs.mhp) for k, n in potions.items())
-        drinks = sum(potions.values())
-        return max(0.0, (obs.mhp + healed) / each - drinks) + self.extra[INVULNERABILITY] * INVULN_TURNS
+        healing = sum(n * max(0.0, min(POTION_HEAL[k], obs.mhp) / each - 1) for k, n in potions.items())
+        return max(0.0, obs.mhp / each + healing) + self.extra[INVULNERABILITY] * INVULN_TURNS
 
     def ammo_reserve(self) -> int:
         """Shots to carry: AMMO_RESERVE, and a stack once Balrog-bound, where
@@ -5623,16 +5866,22 @@ class Brain:
             return None
         return Decision(best[2], "caution", f"danger {here:.0f} at HP {obs.hp}: back away to {best[0]:.0f}")
 
+    def drainer_contact(self, view: View) -> bool:
+        """Adjacent drainers, including invisible ones named by a melee attack."""
+        messages = self.seen_messages.rsplit("You feel disoriented.", 1)[-1]
+        return (any(chebyshev(p, view.pos) == 1 and self.drainer(c) for p, c in view.creatures.items())
+                or any(name in knowledge.drainer_names() for name in DRAIN_BLOW.findall(messages)))
+
     def avoid_drainer(self, obs: Observation, view: View) -> Decision | None:
-        """Step away from or Phase Door past an adjacent XP drainer before casting."""
+        """Step or teleport away from an adjacent XP drainer before casting."""
         if (obs.dlvl == 0 or not self.goal.threat_depth or obs.clvl < RESTORE_LIFE_LEVEL
                 or (self.balrog_bound() and obs.dlvl >= BALROG_DLVL) or self.level.since_progress >= STALL_STEPS):
             return None
         adj = [p for p, c in view.creatures.items() if chebyshev(p, view.pos) == 1 and self.drainer(c)]
-        if not adj:
+        if not adj and not self.drainer_contact(view):
             return None
         moves = self.moves()
-        if all(moves.get((view.creatures[p].glyph, view.creatures[p].level), 1.0) < 1 for p in adj):
+        if adj and all(moves.get((view.creatures[p].glyph, view.creatures[p].level), 1.0) < 1 for p in adj):
             earlier = self.positions[-3] if len(self.positions) >= 3 else None
             here = self.danger(view.pos, view, obs)
             best: tuple[float, int, int] | None = None
@@ -5651,7 +5900,8 @@ class Brain:
                     best = cand
             if best is not None:
                 return Decision(best[2], "caution", "drainer beside: step back")
-        can_phase = self.magic.can(obs, PHASE_DOOR)
+        phase_spell = next((s for s in (PHASE_DOOR, PORTAL) if self.magic.can(obs, s)), None)
+        can_phase = phase_spell is not None
         if self.afraid and (not can_phase or "Your spell fails." in self.seen_messages):
             if self.phase > 1 and obs.step >= self.blind_until:
                 self.picking, self.listed = PHASE, False
@@ -5660,7 +5910,7 @@ class Brain:
             far = self.far_escape(obs, "afraid beside drainer")
             if far is not None:
                 return far
-        if (not can_phase and self.goal.klass in MELEE_KLASSES and not self.afraid
+        if (adj and not can_phase and self.goal.klass in MELEE_KLASSES and not self.afraid
                 and self.restores.get(RESTORE_LIFE, 0) > 0):
             name, to_dam = self.weapon
             score = self.melee_score(name, to_dam + self.jewel_bonus("Increase Damage"), obs)
@@ -5678,7 +5928,7 @@ class Brain:
             return Decision(ord("R"), "phase", "drainer beside: read Phase Door")
         if can_phase:
             self.level.phased = obs.step
-            return Decision(*self.magic.pray(PHASE_DOOR, "drainer beside: cast Phase Door"))
+            return Decision(*self.magic.pray(phase_spell, f"drainer beside: cast {phase_spell}"))
         if self.phase and (self.phase <= PHASE_DRAINER_KEEP or self.level.drainer_phases >= DRAINER_PHASE_CAP) \
                 and obs.dlvl >= HUNT_DLVL and not self.walking_down(obs):
             self.level.scum = True
@@ -5742,17 +5992,17 @@ class Brain:
             return float("inf")
         return (hp / mine) / (max(obs.hp, 1) / theirs)
 
-    @staticmethod
-    def incoming(c: Creature, obs: Observation) -> float:
+    def incoming(self, c: Creature, obs: Observation) -> float:
         """Damage a turn ``c`` is expected to do by the lore, each attack's
         dice against its chance to hit the character's armour, times its
-        moves a turn: a Black Mamba (fast, 4d4 poison) bites twice, and 45
+        moves a turn at the player's lasting speed: a Black Mamba (fast,
+        4d4 poison) bites twice without a speed ring, and 45
         characters at clvl 12-18 fought one at half its damage and drank
         their potions beside it until they died (M7 queue, 2026-11-02)."""
         match = STATUS_AC.search(obs.rows[23])
         armour = int(match.group(1)) if match else 0
         tohit = knowledge.attack_tohit()
-        return knowledge.moves().get((c.glyph, c.level), 1.0) * sum(
+        return self.moves().get((c.glyph, c.level), 1.0) * sum(
             dice * (sides + 1) / 2
             * knowledge.hit_chance((tohit[kind] if kind < len(tohit) else 0) + 3 * c.level, armour)
             for kind, dice, sides in knowledge.attacks().get((c.glyph, c.level), ()))
@@ -5805,10 +6055,16 @@ class Brain:
         """Its blows drain experience (knowledge.drainer_names, from the
         catalog before any touch; or one that has touched, DRAIN_BLOW)."""
         if creature.name:
+            # Saved brains may have blamed every attacker on a drain screen.
+            if knowledge.uses_catalog() and creature.name in knowledge.creature_levels():
+                return creature.name in knowledge.drainer_names()
             return creature.name in knowledge.drainer_names() or creature.name in self.drainers
         return (creature.glyph, creature.level) in knowledge.drainer_kinds()
 
     def engageable(self, creature: Creature, obs: Observation) -> bool:
+        reward = knowledge.experience().get(creature.name)
+        if self.hunting_deep(obs) and reward is not None and reward < obs.clvl:
+            return False   # integer XP is zero: no pursuit or hunting-floor timer reset
         # Never closed with: a drainer's touch takes 2% of the experience. On
         # a deeper level sixteen clvl 36-39 runs were drained 13 times a
         # run-hour as hunt walked them into its reach (C64 Balrog,
@@ -6456,6 +6712,10 @@ class Brain:
         none has, or, rich, while its charges are under TELEPORT_CHARGES_RICH."""
         if self.balrog_no_devices():
             return []
+        if self.balrog_bound():
+            # Restocking after a fight must not refill the slots needed for
+            # potions and scrolls with devices the Balrog can feed on.
+            return [TELEPORT_STAFF] if self.no_escape() else []
         # Each kind not carried charged, the best first (maintainer,
         # 2026-11-11: "warriors should be using magic items like wands and
         # staves"): one Wand of Frost was half an Ancient Blue Dragon.
@@ -6467,7 +6727,8 @@ class Brain:
             want = [w for w in WAND_BUYS if not self.wands.get(w, 0)][:max(0, KEEP_ATTACK_WANDS - charged)]
         want += [w for w in FIGHT_DEVICES if not self.wands.get(w, 0)]
         keep = TELEPORT_CHARGES_RICH if self.gold_seen >= MARKET_GEAR_GOLD else 1
-        return want + ([TELEPORT_STAFF] if self.wands.get(TELEPORT_STAFF, 0) < keep else [])
+        escape = [TELEPORT_STAFF] if self.wands.get(TELEPORT_STAFF, 0) < keep else []
+        return escape + want if self.no_escape() else want + escape
 
     def missile_pick(self, obs: Observation) -> tuple[str, str] | None:
         """At the Weaponsmith, for a class whose strength is missiles (M5d):
@@ -6531,7 +6792,7 @@ class Brain:
         balrog_kind = knowledge.kinds_by_name().get(BALROG)
         shot_dmg = LAUNCHERS[self.launcher][1] * AMMO_AVERAGE[LAUNCHERS[self.launcher][0]] * BALROG_SHOT_HITS
         prefer_melee = (obs.dlvl >= BALROG_DLVL and balrog_kind is not None
-                        and (obs.step < self.invulnerable_until or self.extra[INVULNERABILITY] > 0)
+                        and (self.invulnerable(obs) or self.extra[INVULNERABILITY] > 0)
                         and self.balrog_melee(obs) > shot_dmg)
         for pos in sorted(self.threats(view), key=lambda p: chebyshev(p, view.pos)):
             creature = view.creatures[pos]
@@ -6873,7 +7134,8 @@ class Brain:
         keep_off = view.hazards | self.hazards(view)
         def worth(glyph: str, name: str) -> bool:
             if glyph == COIN_GLYPH:
-                return not (self.balrog_bound() and obs.dlvl >= BALROG_DLVL) and not (
+                return self.gold(obs) < GOLD_CAP_SHOWN and not (
+                    self.balrog_bound() and obs.dlvl >= BALROG_DLVL) and not (
                     self.walking_down(obs) and self.gold(obs) >= MARKET_GEAR_GOLD)
             if self.carried_enough(name):
                 return False
@@ -7014,7 +7276,8 @@ class Brain:
                 (HEROISM, self.heroism, HEROISM_RESERVE), (TORCH, self.torches, self.torch_reserve()),
                 (SUPER_HEROISM, self.extra[SUPER_HEROISM], SUPER_HEROISM_RESERVE),
                 (INVULNERABILITY, self.extra[INVULNERABILITY],
-                 INVULN_MAX if self.balrog_bound() and self.goal.klass in MELEE_KLASSES else INVULN_RESERVE),
+                 INVULN_MAX if self.balrog_bound() and (self.goal.klass in MELEE_KLASSES
+                                                       or self.goal.klass == "mage") else INVULN_RESERVE),
                 (PROTECT_SCROLL, self.extra[PROTECT_SCROLL], PROTECT_RESERVE),
                 (RESTORE_LIFE, self.restores.get(RESTORE_LIFE, 0), RESTORE_LIFE_RESERVE),
                 *((kind, count, self.strong_reserve()) for kind, count in self.strong.items())]
@@ -7239,7 +7502,6 @@ class Brain:
             or (self.restores_wanted() and gold >= RESTORE_GOLD)
             or self.enchant_wanted(gold)
             or (self.phase < self.phase_reserve() and gold >= PHASE_GOLD)
-            or (self.teleports < self.teleport_reserve() and gold >= TELEPORT_GOLD)
             or (self.mapping_scrolls < self.mapping_reserve() and gold >= TELEPORT_GOLD)
         )
 
@@ -7311,9 +7573,6 @@ class Brain:
         elif not self.alchemist_done and len(view.stores) > ALCHEMIST and self.phase < self.phase_reserve() \
                 and self.gold(obs) >= PHASE_GOLD:
             store, why = ALCHEMIST, "walk to the Alchemy shop for Phase Door"
-        elif not self.alchemist_done and len(view.stores) > ALCHEMIST and self.teleports < self.teleport_reserve() \
-                and self.gold(obs) >= TELEPORT_GOLD:
-            store, why = ALCHEMIST, "walk to the Alchemy shop for Teleportation"
         elif not self.alchemist_done and len(view.stores) > ALCHEMIST and self.mapping_scrolls < self.mapping_reserve() \
                 and self.gold(obs) >= TELEPORT_GOLD:
             store, why = ALCHEMIST, "walk to the Alchemy shop for Magic Mapping"
@@ -7339,29 +7598,30 @@ class Brain:
 
     def restock_needed(self, obs: Observation) -> str | None:
         """Supply or Balrog-prep shortfall worth a town-DL1 restock trip when rich."""
+        if self.curse_scroll_wanted():
+            return "Remove Curse"
         if self.strong_wanted():
             return "strong potions"
         if self.drain_bare_too_deep(self.max_dlvl) and self.life_restore_wanted():
             return "Restore Life Levels"
-        if (self.goal.threat_depth and not self.short_escape(obs) and self.teleport_reserve() > 0
-                and self.goal.klass not in ("mage", "priest")
-                and PORTAL not in self.magic.known):
+        if self.goal.threat_depth and self.no_escape() and not self.short_escape(obs):
             return "Teleportation"
         if (self.goal.threat_depth and "strong_potions" in self.goal.tactics
                 and self.clvl >= STRONG_LEVEL and self.goal.klass not in ("priest", "paladin")
                 and not any(s in self.magic.known for s in (HOLY_WORD, HEAL))
                 and self.strong.get(HEALING, 0) < (HEALING_RESERVE if self.clvl >= MAX_CLVL else HEALING_DEEP_SCUM)):
             return "Healing"
-        if (self.goal.klass in ("warrior", "ranger") and self.goal.threat_depth
+        if (self.goal.threat_depth
                 and self.clvl >= RESTORE_LIFE_LEVEL and self.clvl < MAX_CLVL
                 and self.max_dlvl > DRAIN_BARE_DLVL and self.restores.get(RESTORE_LIFE, 0) < RESTORE_LIFE_DEEP_SCUM):
             return "Restore Life Levels"
-        if (self.goal.threat_depth and self.teleport_reserve() > 0 and not self.teleports
-                and self.wands.get(TELEPORT_STAFF, 0) <= 0
-                and self.goal.klass not in ("mage", "priest")
-                and PORTAL not in self.magic.known):
+        if self.goal.threat_depth and self.no_escape():
             return "Teleportation"
-        if (self.goal.threat_depth and self.goal.klass in ("warrior", "ranger")
+        for kind, stat in RESTORE_POTIONS.items():
+            if (stat in self.drained and kind != RESTORE_STR
+                    and self.restores.get(kind, 0) < self.restore_reserve(kind)):
+                return kind.removeprefix("Potion of ")
+        if (self.goal.threat_depth
                 and self.clvl < MAX_CLVL and self.free_action()
                 and self.max_dlvl < BALROG_DLVL
                 and not self.depth_ready(obs, self.max_dlvl, slack=1)
@@ -7375,27 +7635,31 @@ class Brain:
         if self.balrog_bound() and self.resist_heat < BALROG_HEAT_POTIONS:
             return "Resist Heat"
         if (self.balrog_bound() and obs.clvl >= MAX_CLVL and self.launcher is not None
-                and self.ammo < self.ammo_reserve() and self.balrog_damage(obs) < BALROG_HP):
+                and self.ammo < self.ammo_reserve() and self.balrog_damage(obs) < self.balrog_hp_budget(obs)):
             return "ammunition"
-        if self.balrog_bound() and obs.clvl >= MAX_CLVL and self.balrog_damage(obs) < BALROG_HP:
+        if self.balrog_bound() and obs.clvl >= MAX_CLVL and self.balrog_damage(obs) < self.balrog_hp_budget(obs):
             return "Balrog weapons"
+        if self.balrog_protection_short():
+            return "Balrog protection"
         return None
 
-    def balrog_invuln_scum(self, obs: Observation) -> bool:
-        """Balrog-bound fighter only needing Black Market Potions of Invulnerability."""
+    def balrog_market_scum(self, obs: Observation) -> bool:
+        """Fight budget short of Black Market Invulnerability or a Mage's Restore Mana."""
         return (self.balrog_bound() and obs.clvl >= MAX_CLVL
-                and self.goal.klass in MELEE_KLASSES
-                and self.balrog_damage(obs) < BALROG_HP
+                and (self.goal.klass in MELEE_KLASSES or self.goal.klass == "mage")
+                and self.balrog_damage(obs) < self.balrog_hp_budget(obs)
                 and (self.launcher is None or self.ammo >= self.ammo_reserve())
-                and self.extra[INVULNERABILITY] < self.invuln_reserve(obs))
+                and (self.extra[INVULNERABILITY] < self.invuln_reserve(obs)
+                     or (self.goal.klass == "mage" and self.restore_mana < self.restore_mana_reserve(obs))))
 
     def market_only_scum(self, obs: Observation) -> bool:
-        """Mid-scum return to town for a Black Market-only supply (Resist Heat,
-        Healing, or Invulnerability) with essentials full: skip the other five stores."""
+        """Mid-scum return with essentials full: check the Black Market and
+        the Magic Shop when escape or protection jewels are still needed."""
         need = self.restock_needed(obs)
         return (self.restock_scums > 0
-                and (need in ("Resist Heat", "Healing")
-                     or (need == "Balrog weapons" and self.balrog_invuln_scum(obs)))
+                and (need in ("Resist Heat", "Healing", "Balrog protection")
+                     or (need == "Balrog weapons" and self.balrog_market_scum(obs)))
+                and (not self.balrog_bound() or self.clw >= self.clw_reserve() or self.clw_replaced())
                 and not self.supplies_low() and self.recall >= 3
                 and not self.poisoned and self.food >= FOOD_RESERVE and not self.to_wear)
 
@@ -7403,7 +7667,7 @@ class Brain:
         """Mid-scum return to town for Restore Life Levels with essentials full:
         visit only the Temple and Black Market."""
         return (self.restock_scums > 0
-                and self.restock_needed(obs) == "Restore Life Levels"
+                and self.restock_needed(obs) in ("Restore Life Levels", "Remove Curse")
                 and not self.supplies_low() and self.recall >= 3
                 and not self.poisoned and self.food >= FOOD_RESERVE and not self.to_wear)
 
@@ -7422,6 +7686,24 @@ class Brain:
         to the deepest level. Waiting for the yank, stay put: stairs would
         undo the trip."""
         if self.recalling:
+            deadly = self.level.deadly
+            if self.level.deadly_oneshot and deadly is not None and deadly != view.pos:
+                # Recall is delayed: keep cover and distance from the remembered
+                # breather instead of standing still while it catches up.
+                best = (not self.sees(view, view.pos, deadly), chebyshev(view.pos, deadly))
+                escape = None
+                danger = self.danger(view.pos, view, obs)
+                for (dx, dy), key in sorted(DIRS.items()):
+                    target = (view.pos[0] + dx, view.pos[1] + dy)
+                    if (not view.passable(*target, avoid_monsters=True)
+                            or view.type_at(*target) in (TYPE_TRAP, TYPE_STAIRS_UP, TYPE_STAIRS_DN)
+                            or any(chebyshev(target, p) <= 1 for p in view.creatures)):
+                        continue
+                    score = (not self.sees(view, target, deadly), chebyshev(target, deadly))
+                    if score > best and self.danger(target, view, obs) <= danger:
+                        best, escape = score, key
+                if escape is not None:
+                    return Decision(escape, "recall", "Word of Recall read: keep away from the lethal breather")
             beside = [p for p in view.creatures if chebyshev(p, view.pos) == 1] if view is not None else []
             if beside:
                 # Wait out of reach of what the fight layers left alone: a
@@ -7464,20 +7746,26 @@ class Brain:
                 )) and (
                 self.market_done or not self.market_worth_it(obs)) and not self.to_wear and (
                 self.weapons_done or self.goal.klass == "mage" or not spare) and (self.armoury_done or not spare)
+            # Finish escape and protection shopping before recall/restock
+            # preempts the shop layer.
+            if (not self.magic_done and len(view.stores) > MAGIC_SHOP
+                    and ((self.no_escape() and self.wands_wanted()
+                          and self.gold(obs) >= WAND_GOLD + self.gear_reserve(obs))
+                         or (self.balrog_protection_short() and self.jewels_wanted(obs)))):
+                ready = False
             if not ready or self.max_dlvl < RECALL_FROM or self.supplies_low() or self.recall < 2:
                 # The last scroll is the way home, not the way down (M5a).
                 return None
             need = self.restock_needed(obs)
             scum_cap = (RESTOCK_SCUMS_MARKET if (self.balrog_bound() and not self.balrog_ready(obs)
                                                  and (need in ("Resist Heat", "Healing")
-                                                      or (need == "Balrog weapons" and self.balrog_invuln_scum(obs))))
+                                                      or (need == "Balrog weapons" and self.balrog_market_scum(obs))))
                         else RESTOCK_SCUMS_BALROG if (self.balrog_bound() and not self.balrog_ready(obs))
                         else RESTOCK_SCUMS_DEEP_SOFT if (self.goal.threat_depth
                                                          and ((need == "Restore Life Levels" and self.restores.get(RESTORE_LIFE, 0) > 0)
                                                               or (need == "Healing" and self.strong.get(HEALING, 0) > 0)
                                                               or need == "Magic Mapping"
                                                               or (need == "Teleportation" and self.short_escape(obs)
-                                                                  and self.phase <= PHASE_DRAINER_KEEP
                                                                   and not any(s in self.magic.known
                                                                               for s in (PHASE_DOOR, TELEPORT_SELF, PORTAL)))))
                         else RESTOCK_SCUMS_DEEP if (self.goal.threat_depth
@@ -7631,10 +7919,58 @@ class Brain:
         match = STATUS_GOLD.search(obs.rows[23])
         return int(match.group(1)) * (1000 if match.group(2) else 1) if match else 0
 
+    def curse_scroll_wanted(self) -> bool:
+        prayer = self.magic.known.get("Remove Curse")
+        return (self.cursed_equipment and not self.remove_curse_scrolls
+                and (prayer is None or prayer.level > self.clvl or "Remove Curse" in self.magic.refused))
+
+    def finish_wear(self, messages: str, command: bool = False) -> None:
+        """Change equipment knowledge only after the game confirms wearing it."""
+        if "You feel cleansed." in messages:
+            self.cursed_equipment = False
+        cursed = "cannot remove" in messages and "cursed" in messages
+        if cursed:
+            self.cursed_equipment = True
+            self.potions_done = False
+        name = self.wearing_name
+        if name is None:
+            return
+        if cursed:
+            if name not in self.to_wear:
+                self.to_wear.insert(0, name)
+            self.wearing_name = None
+            return
+        if "You are wearing" not in messages and "You are wielding" not in messages:
+            if command:
+                self.wearing_name = None
+                self.equip_checked = False
+            return
+        self.wearing_name = None
+        kind, change = self.gear.pop(name)
+        if kind == "weapon":
+            self.weapon = change
+        elif kind == "jewel":
+            self.jewels[change[0]] = change[1]
+            self.jewel_names[change[0]] = name
+        else:
+            old = self.resists_of(self.armour_names.get(change[0], ""))
+            self.armour[change[0]] = change[1]
+            self.armour_names[change[0]] = name
+            self.worn_resists = (self.worn_resists - old) | self.resists_of(name)
+
     def wear(self, obs: Observation, view: View) -> Decision | None:
         """Wield or wear what was bought, in town before going down; a ring or
         amulet found below as soon as nothing is close (jewel_better)."""
         if not self.to_wear:
+            return None
+        if self.cursed_equipment:
+            if obs.dlvl != 0 or self.close_threats(obs, view):
+                return None
+            if self.magic.can(obs, "Remove Curse"):
+                return Decision(*self.magic.pray("Remove Curse", "equipment is cursed: cast Remove Curse before replacing it"))
+            if self.remove_curse_scrolls and obs.step >= self.blind_until:
+                self.picking, self.listed = REMOVE_CURSE_SCROLL, False
+                return Decision(ord("R"), "wear", "equipment is cursed: read Remove Curse before replacing it")
             return None
         found_below = JEWEL_NAME.match(self.to_wear[0].strip()) or EGO_RESIST.search(self.to_wear[0])
         if obs.dlvl != 0 and not (found_below and not self.close_threats(obs, view)):
@@ -7662,6 +7998,7 @@ class Brain:
         gold = self.gold(obs)
         book = self.book_wanted(obs)
         return (self.clw < self.clw_reserve() and gold >= CLW_GOLD) or \
+            self.curse_scroll_wanted() or \
             (self.strong_wanted() and gold >= STRONG_GOLD[CSW]) or \
             (self.recall < self.recall_reserve() and gold >= RECALL_GOLD) or \
             (self.life_restore_wanted() and gold >= RESTORE_GOLD) or \
@@ -7800,11 +8137,13 @@ class Brain:
         return Decision(ord("Q"), "quaff", f"HP {obs.hp}/{obs.mhp}: drink {drink_name(potion)}")
 
     def no_escape(self) -> bool:
-        """Deep with no long escape left: no Scroll of Teleportation and no
-        charged Staff of Teleportation."""
+        """Deep with no long escape item or learned, usable long escape spell."""
         return (self.teleport_reserve() > 0 and not self.teleports
                 and self.wands.get(TELEPORT_STAFF, 0) <= 0
-                and not (self.goal.klass == "mage" and TELEPORT_SELF in self.magic.known))
+                and not any(name in self.magic.known
+                            and self.magic.known[name].level <= self.clvl
+                            and name not in self.magic.refused
+                            for name in (TELEPORT_SELF, PORTAL)))
 
     def restock_short(self) -> bool:
         """Short enough of strong potions or Phase Door for a town trip (M7),
@@ -7844,7 +8183,7 @@ class Brain:
         if (self.goal.threat_depth and self.max_dlvl >= SCOUT_FROM
                 and self.gold_seen >= MARKET_GEAR_GOLD
                 and (self.goal.klass in ("warrior", "ranger")
-                     or not any(s in self.magic.known for s in (DETECT_DOORS, FIND_TRAPS)))):
+                     or DETECT_DOORS not in self.magic.known)):
             return MAPPING_RESERVE
         return 0
 
@@ -8009,9 +8348,7 @@ class Brain:
             self.regroup = False
             return Decision(KEY_PICKUP, "drop", "pick the stack up again: it joins its twin")
         if "No room on the floor." in obs.rows[0] + obs.rows[1]:
-            # The square is taken: not here, and not again at once. A level-39
-            # Priest tried to drop a Potion of Gain Dexterity every third step
-            # on one DL49 square (C64 Balrog, 2026-11-10).
+            # The level's floor-item table is full. Avoid repeated failed drops.
             self.more_junk = self.pack_full = False
             self.drop_after = obs.step + DROP_RETRY
             return None
@@ -8021,6 +8358,13 @@ class Brain:
             # or nothing was ever dropped in town and every visit's purchases
             # were refused (2026-11-06: 70 and 170 Word of Recall refusals).
             threats = {p for p in threats if chebyshev(p, view.pos) <= 2}
+        if (self.pack_full and self.dark and self.torches and self.clw and self.clw_replaced()
+                and not threats):
+            # A stacked spare torch cannot replace a burnt one in a full
+            # pack; drinking redundant cures frees a slot even if the floor
+            # item table is full and dropping anything is impossible.
+            self.picking, self.listed, self.dropping = CLW, False, False
+            return Decision(ord("Q"), "light", "full pack: drink spare light cures to replace the torch")
         if obs.dlvl == 0 and not (self.pack_full or threats) and obs.step >= self.drop_after \
                 and (limit := self.weight_limit()) is not None and (carried := self.carried_weight()) is not None \
                 and carried > limit - WEIGHT_HEADROOM:
@@ -8127,6 +8471,7 @@ class Brain:
             devices = () if self.balrog_no_devices() else (
                 *ATTACK_WANDS, TELEPORT_STAFF, TELEPORT_AWAY, *FIGHT_DEVICES, *FOUND_DEVICES)
             useful = (*devices,
+                      *((REMOVE_CURSE_SCROLL,) if self.cursed_equipment else ()),
                       *(RECHARGEABLE if recharging else ()),
                       *((RESTORE_MANA,) if self.mana_klass() else ()))
             keep = KEEP_PREFIXES + missiles + ((self.weapon[0],) if self.wielding_launcher else ()) + tuple(useful)
@@ -8348,6 +8693,10 @@ class Brain:
                 return Decision(ord(slot.group(1).upper()), "prompt", reason)
 
             room_for = ("Word of Recall" if self.recall < self.recall_reserve()
+                        else REMOVE_CURSE_SCROLL if (self.cursed_equipment
+                            and (self.refused_item or "").startswith(REMOVE_CURSE_SCROLL))
+                        else LANTERN if ((self.refused_item or "").startswith(LANTERN)
+                                         and not (self.lamp or self.lamp_packed))
                         else "Restore Life Levels" if (
                             (self.refused_item or "").startswith(RESTORE_LIFE[:20]) and self.life_restore_wanted())
                         else "Resist Heat" if (
@@ -8355,6 +8704,8 @@ class Brain:
                             and self.resist_heat < self.resist_heat_reserve())
                         else "Healing" if (
                             (self.refused_item or "").startswith(HEALING) and self.strong.get(HEALING, 0) < HEALING_RESERVE)
+                        else CLW if ((self.refused_item or "").startswith(CLW) and self.balrog_bound()
+                                     and self.clw < self.clw_reserve() and not self.clw_replaced())
                         else self.ammo_kinds()[0] if (
                             self.balrog_bound() and self.launcher is not None and self.ammo < self.ammo_reserve()
                             and self.ammo_kinds() and (self.refused_item or "").startswith(self.ammo_kinds()))
@@ -8379,7 +8730,8 @@ class Brain:
                                 for w in (*ATTACK_WANDS, SPEED_STAFF, DISPEL_STAFF, TELEPORT_STAFF)))
                         else self.refused_item if (
                             self.refused_item and any(
-                                self.refused_item.startswith(k[:20]) for k, s in RESTORE_POTIONS.items() if s in self.drained))
+                                self.refused_item.startswith(k[:20]) for k, s in RESTORE_POTIONS.items()
+                                if s in self.drained or (k != RESTORE_STR and self.restore_reserve(k))))
                         else None)
             if obs.dlvl == 0 and self.refused_at is not None and room_for is not None:
                 # A full pack of keepers refused Word of Recall: the stack
@@ -8408,7 +8760,7 @@ class Brain:
                     SLOW_WAND, RESIST_COLD, HEROISM,
                     *(("Slime Mold",) if self.food >= FOOD_RESERVE + 1 else ()),
                     *((TORCH,) if self.lamp else ()),
-                    *((CLW,) if self.strong.get(HEALING, 0) >= 5 or self.strong.get(CCW, 0) >= 5 else ()),
+                    *((CLW,) if self.clw_replaced() else ()),
                     *((CSW,) if self.strong.get(HEALING, 0) >= 10 else ()),
                     *((CCW,) if self.strong.get(HEALING, 0) >= 10 else ()),
                     *((RESTORE_MANA,) if self.goal.klass not in ("priest", "mage") else ()),
@@ -8417,9 +8769,9 @@ class Brain:
                     "Staff of Door/Stair",
                     SUPER_HEROISM,
                     *(tuple(ATTACK_WANDS) if self.goal.klass == "mage" else ()),
-                    *(k for k, s in RESTORE_POTIONS.items() if k != RESTORE_STR and s not in self.drained),
-                    *(w for w in ("Wand of Magic Missile", "Wand of Stinking Cloud", "Wand of Lightning", "Wand of Frost")
-                      if self.balrog_bound()),
+                    *(k for k, s in RESTORE_POTIONS.items()
+                      if k != RESTORE_STR and s not in self.drained and not self.restore_reserve(k)),
+                    *(tuple(reversed(ATTACK_WANDS)) + FIGHT_DEVICES if self.balrog_bound() else ()),
                     TELEPORT_AWAY,
                     *((DISPEL_STAFF,) if self.balrog_bound() else ()),
                     *((TELEPORT_STAFF,) if self.balrog_bound() and (self.teleports > 0 or TELEPORT_SELF in self.magic.known) else ()),
@@ -8438,7 +8790,7 @@ class Brain:
                     *((TORCH,) if self.lamp else ()),
                     *((SLOW_WAND,) if self.clvl >= STRONG_LEVEL else ()),
                     *((PHASE,) if PHASE_DOOR in self.magic.known else ()),
-                    *((CLW,) if self.strong.get(HEALING, 0) >= 5 or self.strong.get(CCW, 0) >= 5 else ()),
+                    *((CLW,) if self.clw_replaced() else ()),
                 )
                 spare_at = next((i for kind in town_obsolete for i, m in enumerate(matches)
                                  if m and names[i].startswith(kind)), None)
@@ -8451,7 +8803,8 @@ class Brain:
                     SUPER_HEROISM,
                     *(tuple(ATTACK_WANDS) if self.mage_has_balls() else ()),
                     *((PHASE,) if PHASE_DOOR in self.magic.known else ()),
-                    *(k for k, s in RESTORE_POTIONS.items() if k != RESTORE_STR and s not in self.drained),
+                    *(k for k, s in RESTORE_POTIONS.items()
+                      if k != RESTORE_STR and s not in self.drained and not self.restore_reserve(k)),
                 )
                 spare_at = next((i for kind in dungeon_order for i, m in enumerate(matches)
                                  if m and names[i].startswith(kind)), None)
@@ -8848,7 +9201,9 @@ class Brain:
         far = view.path_steps(exits, avoid_monsters=True) if exits else None
         latest = max((seen for kind, seen in self.level.casters.items()
                       if kind != balrog and self.burst_now(kind, obs, lasting=True) == burst), default=None)
-        if 2 * burst >= obs.hp and latest is not None and obs.step - latest <= CASTER_JUST_CAST \
+        recent_since = (self.command_steps[0] if len(self.command_steps) > CASTER_JUST_CAST
+                        else obs.step - CASTER_JUST_CAST)
+        if 2 * burst >= obs.hp and latest is not None and latest >= recent_since \
                 and (far is None or far > CASTER_TELEPORT_PAST):
             # Two of its casts kill and it has just cast: away at once, not a
             # walk in its sight. A clvl 33 Half-Elf Mage at 265/265 walked
@@ -8932,6 +9287,18 @@ class Brain:
             return self.run_or_move(obs, view, step, "descend", "path to known down staircase")
         return self.move(view, step, "descend", "path to known down staircase")
 
+    def avoiding_step(self, obs: Observation, view: View, targets: set[Pos]) -> tuple[int, int] | None:
+        """Route without passing beside drainers or creatures already avoided."""
+        avoid = self.avoid_positions(view, obs)
+        blocked = view.blocked
+        view.blocked = blocked | {(x + dx, y + dy) for x, y in avoid
+                                  for dx in (-1, 0, 1) for dy in (-1, 0, 1)
+                                  if (x + dx, y + dy) != view.pos and view.inside(x + dx, y + dy)}
+        try:
+            return view.step_toward(targets, avoid_monsters=True)
+        finally:
+            view.blocked = blocked
+
     def hunt(self, obs: Observation, view: View) -> Decision | None:
         if obs.dlvl == 0 or self.afraid or not (self.goal.want_xp or self.underleveled(obs) or self.standing):
             return None
@@ -8943,7 +9310,7 @@ class Brain:
         if not targets and self.hunting_deep(obs) and self.level.marks and obs.hp >= HUNT_HP * obs.mhp \
                 and not self.under_spell(obs, view):
             # Out of view: after it, to where it was last seen (Level.marks).
-            step = view.step_toward(set(self.level.marks), avoid_monsters=True)
+            step = self.avoiding_step(obs, view, set(self.level.marks))
             if step is None:
                 self.level.marks.clear()   # none reachable
                 return None
@@ -8956,7 +9323,7 @@ class Brain:
             self.waited += 1
             return Decision(KEY_REST, "hunt", "wait for it to step into contact: first strike")
         self.waited = 0
-        return self.move(view, view.step_toward(targets, avoid_monsters=True), "hunt",
+        return self.move(view, self.avoiding_step(obs, view, targets), "hunt",
                          "approach a creature worth fighting")
 
     @staticmethod
@@ -9056,6 +9423,12 @@ class Brain:
         x, y = view.pos
         path = view.last_path[:RUN_STRAIGHT]
         if not path:
+            return decision
+        # Run may pass its four-square prefix before returning control.
+        # Keep single steps toward a recently detected drainer so scouting
+        # and escape can act before entering its reach.
+        if any(obs.step - seen < SLOW_AVOID and any(chebyshev(pos, sq) <= 1 for sq in view.last_path)
+               for pos, seen in self.level.drainers_seen.items()):
             return decision
         for sx, sy in path:
             if (sx - x, sy - y) != step or view.type_at(sx, sy) != 0x0:   # floor only (WALKABLE_TYPES 0x0)
@@ -9424,12 +9797,24 @@ class Brain:
         if (here == TYPE_STAIRS_UP and not down) or (here == TYPE_STAIRS_DN and deeper_ok):
             return Decision(ord("<") if here == TYPE_STAIRS_UP else ord(">"), "stair-scum",
                             "level exhausted: take the stairs to a fresh level")
+        avoid = self.avoid_positions(view, obs)
+        blocked_by_avoided = False
         for exits in (down, view.stairs_up()):   # down when ready, else (or unreachable) up
             if exits:
-                decision = self.run_or_move(obs, view, self.committed_step(view, exits), "stair-scum",
+                step = self.avoiding_step(obs, view, exits) if avoid else self.committed_step(view, exits)
+                if step is None and avoid and view.step_toward(exits, avoid_monsters=True) is not None:
+                    blocked_by_avoided = True
+                decision = self.run_or_move(obs, view, step, "stair-scum",
                                             "level exhausted: path to the nearest staircase")
                 if decision is not None:
                     return decision
+        if blocked_by_avoided:
+            spell = next((s for s in (TELEPORT_SELF, PORTAL) if self.magic.can(obs, s)), None)
+            if spell is not None:
+                return Decision(*self.magic.pray(spell, f"avoided creatures block the stairs: cast {spell}"))
+            jump = self.far_escape(obs, "avoided creatures block the stairs")
+            if jump is not None:
+                return jump
         if self.lightless():
             # No known way in the dark: feel it, as resupply does. Too poor
             # for town to help, resupply never walks it there: a level-3 Apple
@@ -9507,7 +9892,7 @@ class Brain:
             if decision is not None:
                 return decision
         magic = self.magic
-        finder = next((name for name in (DETECT_DOORS, FIND_TRAPS) if magic.spare(obs, name)), None)
+        finder = DETECT_DOORS if magic.spare(obs, DETECT_DOORS) else None
         if finder is not None and obs.step >= self.level.detect_after and obs.step >= self.blind_until:
             self.level.detect_after = obs.step + DETECT_EVERY
             return Decision(*magic.pray(finder, f"no staircase in reach: pray {finder}"))
