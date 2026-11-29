@@ -358,32 +358,26 @@ spawn_nest_gold:
     sta fi_add_x
     sty fi_add_y
 
-    // Gold type 0, qty = rng(dlvl*10) + 5 (same formula as Phase 1)
+    // Gold type 0, qty = rng_range_word(dlvl*10) + 5 (16-bit, matching Phase 1 & chests)
     .assert "Nest gold spawner uses Page-0 ID 0", ITEM_GOLD_SMALL == 0 && ITEM_PAGE_GOLD_SMALL == 0, true
     lda #ITEM_SLOT_GOLD_SMALL
     sta fi_add_id
     jsr fi_add_clear_plain_meta
 
-    // dlvl * 10 = dlvl*8 + dlvl*2
     lda zp_player_dlvl
-    asl                         // *2
-    sta sr_fixed_type           // Temp: dlvl*2
-    lda zp_player_dlvl
-    asl
-    asl
-    asl                         // *8
+    ldx #10
+    jsr math_multiply           // zp_math_a = lo, zp_math_b = hi
+    sta zp_temp0
+    lda zp_math_b
+    sta zp_temp1                // N = dlvl * 10 (nests only exist at dlvl >= 5)
+    jsr rng_range_word          // result in zp_temp2/3
+    lda zp_temp2
     clc
-    adc sr_fixed_type           // *10
-    bcc !sng_no_cap+
-    lda #255
-!sng_no_cap:
-    jsr rng_range               // [0, dlvl*10-1]
-    clc
-    adc #5                      // [5, dlvl*10+4]
-    bcc !sng_qty_ok+
-    lda #255
-!sng_qty_ok:
+    adc #5
     sta fi_add_qty
+    lda zp_temp3
+    adc #0
+    sta fi_add_qty_hi
 
     jsr floor_item_add
     // Ignore failure (table full)

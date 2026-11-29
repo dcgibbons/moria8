@@ -626,8 +626,9 @@ monster_apply_sleep:
 .segment RuntimeLowData
 #endif
 
-// monster_distance_to_player — Chebyshev distance from zp_mon_x/y to player.
-// Output: A = distance. Clobbers zp_mon_scratch0.
+// monster_distance_to_player — VMS/Umoria distance from zp_mon_x/y to player:
+// max(dx, dy) + floor(min(dx, dy) / 2), saturated to $ff (0..255).
+// Output: A = distance. Preserves Y. Clobbers X, zp_mon_scratch0.
 monster_distance_to_player:
     lda zp_player_x
     sec
@@ -645,8 +646,16 @@ monster_distance_to_player:
     adc #1
 !mdtp_dy:
     cmp zp_mon_scratch0
-    bcs !mdtp_done+
-    lda zp_mon_scratch0
+    bcc !mdtp_add+              // dy < dx: A = min = dy, zp_mon_scratch0 = max = dx
+    ldx zp_mon_scratch0
+    sta zp_mon_scratch0         // zp_mon_scratch0 = max = dy
+    txa                         // A = min = dx
+!mdtp_add:
+    lsr                         // A = floor(min / 2)
+    clc
+    adc zp_mon_scratch0         // A = max + floor(min / 2)
+    bcc !mdtp_done+
+    lda #$ff
 !mdtp_done:
     rts
 
@@ -689,7 +698,7 @@ monster_aggravate_all:
     jsr monster_wake
 !maa_next:
     inx
-    jmp !maa_loop-
+    bne !maa_loop-
 !maa_done:
     rts
 
@@ -744,7 +753,7 @@ monster_find_free_slot:
     cmp #EMPTY_SLOT
     beq !found+
     inx
-    jmp !loop-
+    bne !loop-
 !found:
     sec
     rts
@@ -1164,7 +1173,7 @@ monster_spawn_level:
 
 !msl_skip:
     inc msl_idx
-    jmp !msl_loop-
+    bne !msl_loop-
 
 !msl_done:
     jmp tramp_spawn_special_room_monsters
@@ -1204,7 +1213,7 @@ monster_spawn_town:
 
 !mst_skip:
     inc msl_idx
-    jmp !mst_loop-
+    bne !mst_loop-
 
 !mst_done:
     rts
@@ -1246,7 +1255,7 @@ monster_find_at:
 
 !mfa_next:
     inx
-    jmp !mfa_loop-
+    bne !mfa_loop-
 
 !mfa_miss:
     clc
@@ -1534,12 +1543,11 @@ monster_remove:
 
     // Mark slot empty (fill with $ff)
     lda #EMPTY_SLOT
-    ldy #0
+    ldy #MONSTER_ENTRY_SIZE - 1
 !mr_clear:
     sta (zp_ptr0),y
-    iny
-    cpy #MONSTER_ENTRY_SIZE
-    bne !mr_clear-
+    dey
+    bpl !mr_clear-
 
     // Clear FLAG_OCCUPIED on map tile
     ldx mfa_y

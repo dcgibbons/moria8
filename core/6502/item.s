@@ -1185,20 +1185,25 @@ tunnel_spawn_gold:
     sta fi_add_id
     jsr fi_add_clear_plain_meta
 
-    // Gold amount: (5 + dlvl*3) base, rng(base)*2 + 1
-    // Gives ~6-60 GP on DL1, ~15-170 GP on DL10
+    // Gold amount: (5 + dlvl*3) base, rng_range_word(base)*2 + 1 (16-bit)
+    // Gives ~6-60 GP on DL1, ~15-170 GP on DL10 without 8-bit wrap at DL42+
     lda zp_player_dlvl
     ldx #3
-    jsr math_multiply           // zp_math_a = lo
-    lda zp_math_a
+    jsr math_multiply           // zp_math_a = lo, zp_math_b = hi
     clc
-    adc #5                      // base = 5 + dlvl*3
+    adc #5                      // base lo = 5 + dlvl*3
     sta zp_temp0
-    jsr rng_range               // rng(base)
-    asl                         // × 2
-    clc
-    adc #1                      // At least 1 GP
+    lda zp_math_b
+    adc #0
+    sta zp_temp1
+    jsr rng_range_word          // zp_temp2/3 in [0, base-1]
+    lda zp_temp2
+    asl
+    rol zp_temp3
+    ora #1                      // * 2 + 1 (bit 0 was 0 after asl)
     sta fi_add_qty
+    lda zp_temp3
+    sta fi_add_qty_hi
 
     jmp floor_item_add
     // Ignore failure (table full)

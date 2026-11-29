@@ -1609,6 +1609,13 @@ test_start:
     ldy #MX_FLAGS
     lda #MF_VISIBLE
     sta (zp_ptr0),y
+    // Diagonal VMS boundary: (dx=13,dy=13)->19 < 20 changes; (dx=14,dy=14)->21 >= 20 stays
+    lda #33
+    ldy #25
+    jsr tst_spawn_t5
+    lda #34
+    ldy #26
+    jsr tst_spawn_t5
     jsr ep1_mass_polymorph
     pla
     sta cr_level + 6
@@ -1629,6 +1636,16 @@ test_start:
     lda (zp_ptr0),y
     cmp #5
     bne !t28_fail+              // the far one stayed
+    ldx #3
+    jsr tst_slot_awake
+    beq !t28_fail+              // (13,13)->19 < 20 changed
+    ldx #4
+    jsr tst_slot_awake
+    bne !t28_fail+
+    ldy #MX_TYPE
+    lda (zp_ptr0),y
+    cmp #5
+    bne !t28_fail+              // (14,14)->21 >= 20 stayed
     lda #$01
     .byte $2c
 !t28_fail:

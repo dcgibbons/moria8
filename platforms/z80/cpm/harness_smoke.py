@@ -5192,9 +5192,12 @@ def scenario_monster_ai_combat_and_drops(
 def scenario_monster_attacks_and_magic(
     runner: Path, _runcpm: Path, sjasmplus: Path, build_dir: Path
 ) -> None:
-    """Test OVL_MON_EXT (MON-007/008/009/028..031): monster multi-attack, dragon breath, resist, recall bits, & player death."""
+    """Test OVL_MON_EXT (MON-007/008/009/028..031, MON-048): monster multi-attack, dragon breath, resist, recall bits, distance, 16-bit gold, & player death."""
     com_src = build_dir / "MORIA8.COM"
     dat_src = build_dir / "MORIA8.DAT"
+    se_syms = _parse_sym_addrs(build_dir / "ovl_spell_eff.sym")
+    ie_syms = _parse_sym_addrs(build_dir / "ovl_items_eff.sym")
+    act_syms = _parse_sym_addrs(build_dir / "ovl_actions.sym")
     with tempfile.TemporaryDirectory() as td:
         tmp = Path(td)
         drv_a = tmp / "drive_a"
@@ -6174,6 +6177,300 @@ me_probe_start:
     LD   HL, (abi_player_hp)
     LD   (res_0d0_hp), HL
 
+    ; 3n. MON-048: _mai_dist_to_player deterministic cases + C preservation
+    LD   HL, m48_cases
+    LD   DE, res_mai_dist
+    LD   B, 19
+    LD   A, 1
+    LD   (res_mai_c_ok), A
+.m48_lp:
+    LD   A, (HL)
+    INC  HL
+    LD   (abi_player_x), A
+    LD   A, (HL)
+    INC  HL
+    LD   (abi_player_y), A
+    LD   A, (HL)
+    INC  HL
+    LD   (zp_mon_x), A
+    LD   A, (HL)
+    INC  HL
+    LD   (zp_mon_y), A
+    PUSH BC
+    PUSH DE
+    PUSH HL
+    LD   C, 0x5A
+    CALL _mai_dist_to_player
+    LD   E, A
+    LD   A, C
+    CP   0x5A
+    JR   Z, .m48_c_ok
+    XOR  A
+    LD   (res_mai_c_ok), A
+.m48_c_ok:
+    LD   A, E
+    POP  HL
+    POP  DE
+    POP  BC
+    LD   (DE), A
+    INC  DE
+    DJNZ .m48_lp
+
+    ; Production monster_ai_tick wake boundary at cr_aaf=15: (10,10)->15 wakes vs (11,10)->16 stays asleep
+    LD   HL, monster_table + MX_TYPE
+    LD   DE, MONSTER_ENTRY_SIZE
+    LD   B, MAX_MONSTERS
+.m48_clr:
+    LD   (HL), EMPTY_SLOT
+    ADD  HL, DE
+    DJNZ .m48_clr
+    LD   HL, 0x3232                 ; player (50, 50)
+    LD   (abi_player_x), HL
+    XOR  A
+    LD   (auto_rest_active), A
+    LD   (player_pflags2), A
+    LD   (cr_mflags + 0), A
+    LD   (cr_spell_chance + 0), A
+    LD   A, 1
+    LD   (cr_speed + 0), A
+    LD   A, 15
+    LD   (cr_aaf + 0), A
+    LD   HL, monster_table
+    LD   (HL), 60                   ; slot 0: (60, 60) -> dist 15 <= 15
+    INC  HL
+    LD   (HL), 60
+    INC  HL
+    LD   (HL), 0
+    INC  HL
+    LD   (HL), 10
+    INC  HL
+    LD   (HL), 0
+    INC  HL
+    LD   (HL), 0                    ; MF_AWAKE=0, MF_VISIBLE=0
+    LD   HL, monster_table + MONSTER_ENTRY_SIZE
+    LD   (HL), 61                   ; slot 1: (61, 60) -> dist 16 > 15
+    INC  HL
+    LD   (HL), 60
+    INC  HL
+    LD   (HL), 0
+    INC  HL
+    LD   (HL), 10
+    INC  HL
+    LD   (HL), 0
+    INC  HL
+    LD   (HL), 0
+    LD   A, 2
+    LD   (zp_mon_count), A
+    CALL monster_ai_tick
+    LD   A, (monster_table + MX_FLAGS)
+    AND  MF_AWAKE
+    LD   (res_wake_in), A
+    LD   A, (monster_table + MONSTER_ENTRY_SIZE + MX_FLAGS)
+    AND  MF_AWAKE
+    LD   (res_wake_out), A
+
+    ; OVL_SPELL_EFF: ovl_spell_eff_dist_to_player, ovl_spell_eff_dist_de_player (Chebyshev), and production mass_polymorph
+    LD   A, OVL_SPELL_EFF
+    CALL overlay_load
+    LD   HL, m48_cases
+    LD   DE, res_se_dist
+    LD   B, 19
+.m48_se_lp:
+    LD   A, (HL)
+    INC  HL
+    LD   (abi_player_x), A
+    LD   A, (HL)
+    INC  HL
+    LD   (abi_player_y), A
+    LD   A, (HL)
+    INC  HL
+    LD   (monster_table + MX_X), A
+    LD   A, (HL)
+    INC  HL
+    LD   (monster_table + MX_Y), A
+    PUSH BC
+    PUSH DE
+    PUSH HL
+    LD   HL, monster_table
+    CALL {se_syms["ovl_spell_eff_dist_to_player"]}
+    POP  HL
+    POP  DE
+    POP  BC
+    LD   (DE), A
+    INC  DE
+    DJNZ .m48_se_lp
+
+    ; ovl_spell_eff_dist_de_player stays Chebyshev for Mass Genocide parity: (50,50) to (64,64) = 14
+    LD   HL, 0x3232
+    LD   (abi_player_x), HL
+    LD   D, 64
+    LD   E, 64
+    CALL {se_syms["ovl_spell_eff_dist_de_player"]}
+    LD   (res_de_cheb14), A
+
+    ; Production ovl_spell_eff_mass_polymorph via tramp_spell_eff_poly(A=1): (13,13)->19 < 20 vs (14,14)->21 >= 20
+    LD   HL, monster_table + MX_TYPE
+    LD   DE, MONSTER_ENTRY_SIZE
+    LD   B, MAX_MONSTERS
+.m48_pclr:
+    LD   (HL), EMPTY_SLOT
+    ADD  HL, DE
+    DJNZ .m48_pclr
+    LD   HL, 0x3232                 ; player (50, 50)
+    LD   (abi_player_x), HL
+    LD   A, 1
+    LD   (abi_player_dlvl), A
+    LD   A, 1
+    LD   (cr_level + 5), A
+    LD   HL, monster_table
+    LD   (HL), 63                   ; slot 0: (63, 63) -> 19 < 20
+    INC  HL
+    LD   (HL), 63
+    INC  HL
+    LD   (HL), 5
+    INC  HL
+    LD   (HL), 10
+    INC  HL
+    LD   (HL), 0
+    INC  HL
+    LD   (HL), 0
+    LD   HL, monster_table + MONSTER_ENTRY_SIZE
+    LD   (HL), 64                   ; slot 1: (64, 64) -> 21 >= 20
+    INC  HL
+    LD   (HL), 64
+    INC  HL
+    LD   (HL), 5
+    INC  HL
+    LD   (HL), 10
+    INC  HL
+    LD   (HL), 0
+    INC  HL
+    LD   (HL), 0
+    LD   A, 2
+    LD   (zp_mon_count), A
+    LD   A, 1
+    CALL tramp_spell_eff_poly
+    LD   A, (monster_table + MX_FLAGS)
+    AND  MF_AWAKE
+    LD   (res_poly_in), A
+    LD   A, (monster_table + MONSTER_ENTRY_SIZE + MX_FLAGS)
+    AND  MF_AWAKE
+    LD   (res_poly_out), A
+
+    ; 16-bit nest gold (OVL_ITEMS_EFF) & vein gold (OVL_ACTIONS) at deep dlvl
+    LD   A, OVL_ITEMS_EFF
+    CALL overlay_load
+    LD   A, 2
+    LD   (room_count), A
+    XOR  A
+    LD   (room_type + 0), A
+    LD   A, RT_NEST
+    LD   (room_type + 1), A
+    LD   A, 10
+    LD   (room_x + 1), A
+    LD   (room_y + 1), A
+    LD   A, 5
+    LD   (room_w + 1), A
+    LD   (room_h + 1), A
+    LD   A, 50
+    LD   (abi_player_dlvl), A
+    LD   HL, 0
+    LD   (res_nest_max_gold), HL
+    LD   B, 16
+.m48_nest_lp:
+    PUSH BC
+    LD   HL, fi_item_id
+    LD   DE, fi_item_id + 1
+    LD   BC, MAX_FLOOR_ITEMS - 1
+    LD   (HL), FI_EMPTY
+    LDIR
+    XOR  A
+    LD   (zp_item_count), A
+    CALL {ie_syms["_ie_spawn_nest_gold"]}
+    LD   B, 0
+    LD   A, (zp_item_count)
+    OR   A
+    JR   Z, .m48_nest_nx
+    LD   C, A
+.m48_nest_chk:
+    LD   E, B
+    LD   D, 0
+    LD   HL, fi_qty
+    ADD  HL, DE
+    LD   A, (HL)
+    LD   HL, fi_p1
+    ADD  HL, DE
+    LD   H, (HL)
+    LD   L, A
+    LD   DE, (res_nest_max_gold)
+    OR   A
+    PUSH HL
+    SBC  HL, DE
+    POP  HL
+    JR   C, .m48_nest_notmax
+    LD   (res_nest_max_gold), HL
+.m48_nest_notmax:
+    INC  B
+    DEC  C
+    JR   NZ, .m48_nest_chk
+.m48_nest_nx:
+    POP  BC
+    DJNZ .m48_nest_lp
+
+    LD   A, OVL_ACTIONS
+    CALL overlay_load
+    LD   A, 85
+    LD   (abi_player_dlvl), A
+    LD   A, 12
+    LD   (df_target_x), A
+    LD   (df_target_y), A
+    LD   HL, fi_item_id
+    LD   DE, fi_item_id + 1
+    LD   BC, MAX_FLOOR_ITEMS - 1
+    LD   (HL), FI_EMPTY
+    LDIR
+    XOR  A
+    LD   (zp_item_count), A
+    LD   B, 16
+.m48_vein_lp:
+    PUSH BC
+    CALL {act_syms["ovl_actions_spawn_vein_gold"]}
+    POP  BC
+    DJNZ .m48_vein_lp
+    LD   HL, 0
+    LD   (res_vein_max_gold), HL
+    LD   A, 1
+    LD   (res_vein_odd_ok), A
+    LD   B, 0
+.m48_vein_chk:
+    LD   E, B
+    LD   D, 0
+    LD   HL, fi_qty
+    ADD  HL, DE
+    LD   A, (HL)
+    AND  1
+    JR   NZ, .m48_vein_odd
+    XOR  A
+    LD   (res_vein_odd_ok), A
+.m48_vein_odd:
+    LD   A, (HL)
+    LD   HL, fi_p1
+    ADD  HL, DE
+    LD   H, (HL)
+    LD   L, A
+    LD   DE, (res_vein_max_gold)
+    OR   A
+    PUSH HL
+    SBC  HL, DE
+    POP  HL
+    JR   C, .m48_vein_nx
+    LD   (res_vein_max_gold), HL
+.m48_vein_nx:
+    INC  B
+    LD   A, B
+    CP   16
+    JR   C, .m48_vein_chk
+
     LD   A, 0xAA
     LD   (res_me_ok), A
     JR   me_exit
@@ -6251,6 +6548,37 @@ res_0d0_rng_snap: DS 4, 0
 res_0d0_rng_ok:   DB 0
 res_0d0_hit:      DB 0
 res_0d0_hp:       DW 0
+m48_cases:
+    DB 100, 100, 100, 100
+    DB 100, 100, 115, 100
+    DB 100, 100,  85, 100
+    DB 100, 100, 120, 100
+    DB 100, 100, 100, 115
+    DB 100, 100, 100,  85
+    DB 100, 100, 100, 120
+    DB 100, 100, 110, 110
+    DB 100, 100,  90,  90
+    DB 100, 100, 111, 108
+    DB 100, 100, 108, 111
+    DB 100, 100, 111, 110
+    DB 100, 100, 110, 111
+    DB 100, 100, 111, 111
+    DB 100, 100, 114, 114
+    DB   0,   0, 170, 170
+    DB   0,   0, 171, 170
+    DB   0,   0, 170, 171
+    DB   0,   0, 255, 255
+res_mai_dist:      DS 19, 0
+res_mai_c_ok:      DB 0
+res_wake_in:       DB 0
+res_wake_out:      DB 0
+res_se_dist:       DS 19, 0
+res_de_cheb14:     DB 0
+res_poly_in:       DB 0
+res_poly_out:      DB 0
+res_nest_max_gold: DW 0
+res_vein_max_gold: DW 0
+res_vein_odd_ok:   DB 0
 
     SAVEBIN "{probe_com}", RESIDENT_BASE, $ - RESIDENT_BASE
 """,
@@ -6342,6 +6670,25 @@ res_0d0_hp:       DW 0
             assert cli.read_mem(psyms["res_0d0_rng_ok"], 1)[0] == 1, "roll_dice_bc(0,0) mutated RNG or returned non-zero"
             assert cli.read_mem(psyms["res_0d0_hit"], 1)[0] != 0, "0d0 melee test never connected"
             assert _read_u16_sym(cli, psyms, "res_0d0_hp") == 500, "0d0 melee dealt non-zero damage"
+            # MON-048 Z80 distance & 16-bit gold assertions
+            expected_dist = [0, 15, 15, 20, 15, 15, 20, 15, 15, 15, 15, 16, 16, 16, 21, 255, 255, 255, 255]
+            assert list(cli.read_mem(psyms["res_mai_dist"], 19)) == expected_dist, (
+                f"_mai_dist_to_player mismatch: {list(cli.read_mem(psyms['res_mai_dist'], 19))} != {expected_dist}"
+            )
+            assert cli.read_mem(psyms["res_mai_c_ok"], 1)[0] == 1, "_mai_dist_to_player clobbered C"
+            assert cli.read_mem(psyms["res_wake_in"], 1)[0] != 0, "monster_ai_tick failed to wake at (10,10)->15 <= 15"
+            assert cli.read_mem(psyms["res_wake_out"], 1)[0] == 0, "monster_ai_tick falsely woke at (11,10)->16 > 15"
+            assert list(cli.read_mem(psyms["res_se_dist"], 19)) == expected_dist, (
+                f"ovl_spell_eff_dist_to_player mismatch: {list(cli.read_mem(psyms['res_se_dist'], 19))} != {expected_dist}"
+            )
+            assert cli.read_mem(psyms["res_de_cheb14"], 1)[0] == 14, "ovl_spell_eff_dist_de_player must stay Chebyshev (14)"
+            assert cli.read_mem(psyms["res_poly_in"], 1)[0] != 0, "mass_polymorph missed (13,13)->19 < 20"
+            assert cli.read_mem(psyms["res_poly_out"], 1)[0] == 0, "mass_polymorph hit (14,14)->21 >= 20"
+            nest_max = _read_u16_sym(cli, psyms, "res_nest_max_gold")
+            assert 255 < nest_max <= 504, f"dlvl 50 nest gold max {nest_max} expected in (255..504]"
+            vein_max = _read_u16_sym(cli, psyms, "res_vein_max_gold")
+            assert 255 < vein_max <= 519, f"dlvl 85 vein gold max {vein_max} expected in (255..519]"
+            assert cli.read_mem(psyms["res_vein_odd_ok"], 1)[0] == 1, "vein gold produced even quantity"
             assert cli.read_stack_canary() == STACK_CANARY_BYTES
             assert cli.close() == 0
         finally:

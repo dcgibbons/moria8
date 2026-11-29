@@ -1753,6 +1753,7 @@ _mc_add_signed_hl:
     RET
 
 ; _mc_rng_range_16 — HL=limit (>=1) -> HL in [0..limit-1]. Preserves BC, DE, IX, IY.
+    EXPORT _mc_rng_range_16
 _mc_rng_range_16:
     LD   A, H
     OR   A

@@ -2225,18 +2225,22 @@ ovl_actions_spawn_vein_gold:
     ADD  HL, BC
     PUSH HL
     LD   A, (abi_player_dlvl)
-    LD   D, A
-    ADD  A, A
-    ADD  A, D
-    ADD  A, 5                   ; (dlvl * 3 + 5) & 0xFF
-    CALL rng_range
-    ADD  A, A
-    INC  A                      ; rng(base) * 2 + 1
+    LD   E, A
+    LD   D, 0
+    LD   A, 3
+    CALL mul_de_a               ; HL = dlvl * 3
+    LD   DE, 5
+    ADD  HL, DE                 ; HL = 5 + dlvl * 3
+    CALL _mc_rng_range_16       ; HL = [0, 4 + dlvl * 3]
+    ADD  HL, HL
+    INC  HL                     ; HL = 2 * roll + 1
+    EX   DE, HL                 ; DE = 16-bit qty
     POP  HL
-    LD   (HL), A
+    LD   (HL), E
+    LD   B, 0
     LD   HL, fi_p1
     ADD  HL, BC
-    LD   (HL), 0
+    LD   (HL), D
     LD   HL, fi_to_hit
     ADD  HL, BC
     LD   (HL), 0

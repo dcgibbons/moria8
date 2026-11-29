@@ -1209,10 +1209,10 @@ test_start:
     lda #5
     sta (zp_ptr0),y
 
-    // Player far away (won't affect direction)
-    lda #5
+    // Player far away (10+5=15 <= cr_aaf=20 in VMS distance, won't affect direction)
+    lda #15
     sta zp_player_x
-    lda #5
+    lda #15
     sta zp_player_y
 
     // Run AI tick

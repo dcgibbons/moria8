@@ -1647,7 +1647,7 @@ _ie_random_floor_in_room:
     SCF
     RET
 
-; _ie_spawn_nest_gold — Spawn 2..4 gold piles in RT_NEST (ID=0, qty=rng(min(255,dlvl*10))+5)
+; _ie_spawn_nest_gold — Spawn 2..4 gold piles in RT_NEST (ID=0, qty=rng_range_16(dlvl*10)+5)
 _ie_spawn_nest_gold:
     LD   A, RT_NEST
     CALL _ie_find_special_room
@@ -1683,20 +1683,13 @@ _ie_spawn_nest_gold:
     LD   E, A
     LD   D, 0
     LD   A, 10
-    CALL mul_de_a                   ; HL = dlvl * 10
-    LD   A, H
-    OR   A
+    CALL mul_de_a                   ; HL = dlvl * 10 (nests only exist at dlvl >= 5)
+    CALL _mc_rng_range_16           ; HL = [0, dlvl*10 - 1]
+    LD   DE, 5
+    ADD  HL, DE                     ; HL = [5, dlvl*10 + 4]
     LD   A, L
-    JR   Z, .cap_ok
-    LD   A, 255
-.cap_ok:
-    CALL rng_range
-    ADD  A, 5
-    JR   NC, .qty_ok
-    LD   A, 255
-.qty_ok:
     LD   (fi_add_qty), A
-    XOR  A
+    LD   A, H
     LD   (fi_add_qty_hi), A
     CALL floor_item_add
 .next:

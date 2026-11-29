@@ -19,7 +19,7 @@ test_bootstrap:
     :BankOutBasic()
     jmp test_start
 test_exit_trampoline:
-    ldx #23
+    ldx #28
 !tc_copy:
     lda tc_results,x
     sta $0400,x
@@ -124,7 +124,7 @@ t7_count:  .byte 0
 t7_ok:     .byte 0
 t9_count:  .byte 0
 t9_mask:   .byte 0
-tc_results: .fill 24, $ff       // Test results buffer (copied to $0400 by trampoline)
+tc_results: .fill 29, $ff       // Test results buffer (copied to $0400 by trampoline)
 test_force_deep_tier_spawn: .byte 0
 
 .macro PatchJump(target, replacement) {
@@ -852,6 +852,12 @@ test_start:
     sta tc_results+17
 
     // Test 19: maximum creature sleep saturates instead of wrapping.
+    ldx #2
+!t18_save_rr:
+    lda rng_range,x
+    sta t18_rr_orig,x
+    dex
+    bpl !t18_save_rr-
     lda #$4c
     sta rng_range
     lda #<test_rng_max_sleep
@@ -860,6 +866,14 @@ test_start:
     sta rng_range + 2
     lda #250
     jsr monster_initial_sleep
+    pha
+    ldx #2
+!t18_rest_rr:
+    lda t18_rr_orig,x
+    sta rng_range,x
+    dex
+    bpl !t18_rest_rr-
+    pla
     cmp #$ff
     bne !t18_fail+
     lda #$01
@@ -973,13 +987,384 @@ test_start:
     beq !t23_fail+
     lda #$01
     sta tc_results+23
-    jmp !tests_done+
+    jmp !t24+
 !t23_fail:
     lda #$00
     sta tc_results+23
 
+    // ==========================================
+    // Test 25 (MON-048): monster_distance_to_player VMS/Umoria metric
+    // max(dx,dy) + floor(min(dx,dy)/2), saturated to $FF, preserving Y.
+    // Covers horizontal, vertical, diagonal <= 15, diagonal > 15, and $FF saturation.
+    // ==========================================
+!t24:
+    ldx #0
+!t24_loop:
+    lda t24_cases,x
+    cmp #$ff
+    bne !t24_run+
+    lda t24_cases + 1,x
+    cmp #$ff
+    beq !t24_pass+
+!t24_run:
+    lda t24_cases,x
+    sta zp_player_x
+    lda t24_cases + 1,x
+    sta zp_player_y
+    lda t24_cases + 2,x
+    sta zp_mon_x
+    lda t24_cases + 3,x
+    sta zp_mon_y
+    stx t24_idx
+    ldy #$5a
+    jsr monster_distance_to_player
+    cpy #$5a
+    bne !t24_fail+
+    ldx t24_idx
+    cmp t24_cases + 4,x
+    bne !t24_fail+
+    txa
+    clc
+    adc #5
+    tax
+    bne !t24_loop-
+!t24_pass:
+    lda #$01
+    sta tc_results+24
+    jmp !t25+
+!t24_fail:
+    lda #$00
+    sta tc_results+24
+
+    // ==========================================
+    // Test 26 (MON-048): monster_in_awareness uses VMS distance across cr_aaf=15.
+    // Diagonal (10,10)->15 is inside (carry set); (11,10)->16 is outside (carry clear).
+    // ==========================================
+!t25:
+    lda #0
+    sta zp_mon_type
+    sta zp_mon_flags
+    lda cr_aaf + 0
+    pha
+    lda #15
+    sta cr_aaf + 0
+    lda #50
+    sta zp_player_x
+    sta zp_player_y
+    lda #60
+    sta zp_mon_x
+    sta zp_mon_y
+    jsr monster_in_awareness
+    bcc !t25_fail+
+    lda zp_mon_scratch0
+    cmp #15
+    bne !t25_fail+
+    lda #61
+    sta zp_mon_x
+    jsr monster_in_awareness
+    bcs !t25_fail+
+    lda zp_mon_scratch0
+    cmp #16
+    bne !t25_fail+
+    pla
+    sta cr_aaf + 0
+    lda #$01
+    sta tc_results+25
+    jmp !t26+
+!t25_fail:
+    pla
+    sta cr_aaf + 0
+    lda #$00
+    sta tc_results+25
+
+    // ==========================================
+    // Test 27 (MON-048): monster_can_cast uses VMS distance (MAX_CAST_RANGE=8).
+    // (dx=5,dy=6)->8 casts (carry set); (dx=6,dy=6)->9 does not (carry clear).
+    // ==========================================
+!t26:
+    lda #20
+    sta zp_mon_type
+    lda cr_spell_chance + 20
+    pha
+    lda cr_spell_flags + 20
+    pha
+    lda #1
+    sta cr_spell_chance + 20
+    sta cr_spell_flags + 20
+    jsr fill_map_rock
+    ldx #18
+!t26_r2:
+    stx t24_idx
+    jsr map_row_ptr0_x
+    ldy #18
+    lda #TILE_FLOOR | FLAG_LIT
+!t26_c2:
+    sta (zp_ptr0),y
+    iny
+    cpy #28
+    bne !t26_c2-
+    ldx t24_idx
+    inx
+    cpx #28
+    bne !t26_r2-
+    lda #20
+    sta zp_player_x
+    sta zp_player_y
+    lda #25
+    sta zp_mon_x
+    lda #26
+    sta zp_mon_y
+    jsr monster_can_cast
+    bcs !t26_ok1+
+    jsr monster_distance_to_player
+    ora #$80
+    bne !t26_fail_code+
+!t26_ok1:
+    lda #26
+    sta zp_mon_x
+    jsr monster_can_cast
+    bcc !t26_ok2+
+    lda #$e2
+    bne !t26_fail_code+
+!t26_ok2:
+    pla
+    sta cr_spell_flags + 20
+    pla
+    sta cr_spell_chance + 20
+    lda #$01
+    sta tc_results+26
+    jmp !t27+
+!t26_fail_code:
+    sta tc_results+26
+    pla
+    sta cr_spell_flags + 20
+    pla
+    sta cr_spell_chance + 20
+
+    // ==========================================
+    // Test 28: tunnel_spawn_gold 16-bit range (dlvl=50 base=155, dlvl=85 base=260)
+    // and 16-bit odd quantity without 8-bit asl/adc wrap.
+    // ==========================================
+!t27:
+    ldx #2
+!t27_save_rrw:
+    lda rng_range_word,x
+    sta t27_rrw_orig,x
+    dex
+    bpl !t27_save_rrw-
+    :PatchJump(rng_range_word, t27_mock_rrw)
+    jsr fill_map_rock
+    jsr item_init_floor
+    lda #10
+    sta df_target_x
+    sta df_target_y
+    lda #50
+    sta zp_player_dlvl
+    lda #<200
+    sta t27_ret_lo
+    lda #>200
+    sta t27_ret_hi
+    jsr tunnel_spawn_gold
+    lda t27_seen_lo
+    cmp #155
+    beq !t27_c1+
+    lda #$f1
+    bne !t27_fail_code+
+!t27_c1:
+    lda t27_seen_hi
+    beq !t27_c2+
+    lda #$f2
+    bne !t27_fail_code+
+!t27_c2:
+    lda fi_qty + 0
+    cmp #<401
+    beq !t27_c3+
+    lda #$f3
+    bne !t27_fail_code+
+!t27_c3:
+    lda fi_p1 + 0
+    cmp #>401
+    beq !t27_c4+
+    // Non-zero high byte mismatch; encode non-zero failure in tc_results
+    ora #$80
+    bne !t27_fail_code+
+!t27_c4:
+
+    jsr item_init_floor
+    lda #85
+    sta zp_player_dlvl
+    lda #<259
+    sta t27_ret_lo
+    lda #>259
+    sta t27_ret_hi
+    jsr tunnel_spawn_gold
+    lda t27_seen_lo
+    cmp #<260
+    beq !t27_c5+
+    lda #$f5
+    bne !t27_fail_code+
+!t27_c5:
+    lda t27_seen_hi
+    cmp #>260
+    beq !t27_c6+
+    lda #$f6
+    bne !t27_fail_code+
+!t27_c6:
+    lda fi_qty + 0
+    cmp #<519
+    beq !t27_c7+
+    lda #$f7
+    bne !t27_fail_code+
+!t27_c7:
+    lda fi_p1 + 0
+    cmp #>519
+    beq !t27_c8+
+    lda #$f8
+    bne !t27_fail_code+
+!t27_c8:
+    ldx #2
+!t27_rest_ok:
+    lda t27_rrw_orig,x
+    sta rng_range_word,x
+    dex
+    bpl !t27_rest_ok-
+    lda #$01
+    sta tc_results+27
+    jmp !t28+
+!t27_fail_code:
+    sta tc_results+27
+    ldx #2
+!t27_rest_fail:
+    lda t27_rrw_orig,x
+    sta rng_range_word,x
+    dex
+    bpl !t27_rest_fail-
+
+    // ==========================================
+    // Test 29: spawn_nest_gold 16-bit range at dlvl=50 (N=500=$01F4, qty=499+5=504)
+    // ==========================================
+!t28:
+    ldx #2
+!t28_save_rrw:
+    lda rng_range_word,x
+    sta t27_rrw_orig,x
+    dex
+    bpl !t28_save_rrw-
+    :PatchJump(rng_range_word, t27_mock_rrw)
+    jsr fill_map_rock
+    jsr item_init_floor
+    lda #2
+    sta room_count
+    lda #RT_NORMAL
+    sta room_type + 0
+    lda #RT_NEST
+    sta room_type + 1
+    lda #10
+    sta room_x + 1
+    sta room_y + 1
+    lda #5
+    sta room_w + 1
+    sta room_h + 1
+    // Carve room 1 floor so floor_item_add succeeds cleanly
+    ldx #10
+!t28_r:
+    stx t24_idx
+    jsr map_row_ptr0_x
+    ldy #10
+    lda #TILE_FLOOR | FLAG_LIT
+!t28_c:
+    sta (zp_ptr0),y
+    iny
+    cpy #15
+    bne !t28_c-
+    ldx t24_idx
+    inx
+    cpx #15
+    bne !t28_r-
+    lda #50
+    sta zp_player_dlvl
+    lda #<499
+    sta t27_ret_lo
+    lda #>499
+    sta t27_ret_hi
+    jsr spawn_nest_gold
+    lda t27_seen_lo
+    cmp #<500
+    bne !t28_fail+
+    lda t27_seen_hi
+    cmp #>500
+    bne !t28_fail+
+    lda zp_item_count
+    cmp #2
+    bcc !t28_fail+
+    lda fi_qty + 0
+    cmp #<504
+    bne !t28_fail+
+    lda fi_p1 + 0
+    cmp #>504
+    bne !t28_fail+
+    ldx #2
+!t28_rest_ok:
+    lda t27_rrw_orig,x
+    sta rng_range_word,x
+    dex
+    bpl !t28_rest_ok-
+    lda #$01
+    sta tc_results+28
+    jmp !tests_done+
+!t28_fail:
+    ldx #2
+!t28_rest_fail:
+    lda t27_rrw_orig,x
+    sta rng_range_word,x
+    dex
+    bpl !t28_rest_fail-
+    lda #$00
+    sta tc_results+28
+
 !tests_done:
     jmp test_exit_trampoline
+
+t24_idx: .byte 0
+// (px, py, mx, my, expected)
+t24_cases:
+    .byte 100, 100, 100, 100, 0     // zero
+    .byte 100, 100, 115, 100, 15    // horizontal +15
+    .byte 100, 100,  85, 100, 15    // horizontal -15
+    .byte 100, 100, 120, 100, 20    // horizontal +20
+    .byte 100, 100, 100, 115, 15    // vertical +15
+    .byte 100, 100, 100,  85, 15    // vertical -15
+    .byte 100, 100, 100, 120, 20    // vertical +20
+    .byte 100, 100, 110, 110, 15    // diagonal <=15 (10,10)
+    .byte 100, 100,  90,  90, 15    // diagonal <=15 (-10,-10)
+    .byte 100, 100, 111, 108, 15    // diagonal <=15 (11,8)
+    .byte 100, 100, 108, 111, 15    // diagonal <=15 (8,11)
+    .byte 100, 100, 111, 110, 16    // diagonal >15 (11,10)
+    .byte 100, 100, 110, 111, 16    // diagonal >15 (10,11)
+    .byte 100, 100, 111, 111, 16    // diagonal >15 (11,11)
+    .byte 100, 100, 114, 114, 21    // diagonal >15 (14,14)
+    .byte   0,   0, 170, 170, 255   // exact $FF
+    .byte   0,   0, 171, 170, 255   // $FF carry saturation (dx>dy)
+    .byte   0,   0, 170, 171, 255   // $FF carry saturation (dy>dx)
+    .byte   0,   0, 255, 255, 255   // $FF max saturation
+    .byte $ff, $ff
+
+t27_mock_rrw:
+    lda zp_temp0
+    sta t27_seen_lo
+    lda zp_temp1
+    sta t27_seen_hi
+    lda t27_ret_lo
+    sta zp_temp2
+    lda t27_ret_hi
+    sta zp_temp3
+    rts
+t27_rrw_orig: .fill 3, 0
+t18_rr_orig:  .fill 3, 0
+t27_seen_lo:  .byte 0
+t27_seen_hi:  .byte 0
+t27_ret_lo:   .byte 0
+t27_ret_hi:   .byte 0
 
 test_rng_max_sleep:
     lda #249

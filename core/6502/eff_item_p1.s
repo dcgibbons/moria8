@@ -1125,8 +1125,8 @@ ep1_slowness:
     jmp huff_print_msg
 
 // Staff of Mass Polymorph: VMS staffs.inc 19 -> spells.inc mass_poly. Every
-// creature nearer than max_sight (Chebyshev, as Moria8 measures monster
-// distance), seen or not, except the win creatures, with no resistance roll.
+// creature nearer than max_sight (VMS distance via monster_distance_to_player),
+// seen or not, except the win creatures, with no resistance roll.
 ep1_mass_polymorph:
     jsr tier_check_transition
     lda #0
