@@ -124,12 +124,17 @@ ovl_mon_ext_attack:
     LD   A, C
     LD   (me_hit_verb), A
 .verb_ok:
-    ; Roll base damage (D = dice, E = sides) -> HL
+    ; Roll base damage (D = dice, E = sides) -> HL; explicit 0dN skip
+    LD   HL, 0
+    LD   A, D
+    OR   A
+    JR   Z, .dmg_zero
     PUSH BC
     LD   B, D
     LD   C, E
     CALL roll_dice_bc           ; HL = sum
     POP  BC                     ; B = adtype
+.dmg_zero:
 
     ; Dispatch attack type B (1..24)
     CALL _me_dispatch_attack    ; CF = 1 if player died (stop round)
@@ -163,7 +168,7 @@ ovl_mon_ext_attack:
     CP   ADESC_BITES
     JR   C, .sum_hits
     CALL _me_print_verb_msg
-    JR   .exit_ret
+    JP   .exit_ret
 .sum_hits:
     LD   B, HSTR_MAT_HITS
     CALL _me_print_mon_hstr
@@ -1900,10 +1905,15 @@ _me_thief_dodged:
     RET
 
 _me_reduce_by_ac:
-    ; VMS: dam -= (dam * eff_ac) / 200
+    ; VMS: dam -= (dam * eff_ac) / 200; eff_ac >= 200 reduces damage to 0
     CALL _me_eff_ac
     OR   A
     RET  Z
+    CP   200
+    JR   C, .ok
+    LD   HL, 0
+    RET
+.ok:
     PUSH HL                     ; save dam
     LD   B, H
     LD   C, L

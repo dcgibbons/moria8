@@ -5984,6 +5984,169 @@ me_probe_start:
     LD   (res_m44_r1_res), A
 .r1_done:
 
+    ; 3m. Backlog #1: AC=199 vs AC>=200 clamp (unblessed 200, 255, and blessed 199)
+    XOR  A
+    LD   (abi_game_flags), A
+    LD   (eff_invuln_timer), A
+    LD   (zp_eff_protect), A
+    LD   (zp_mon_type), A
+    LD   (cr_mflags), A
+    LD   A, 60
+    LD   (cr_level), A
+    LD   A, ATK_NORMAL
+    LD   (cr_atk0_type), A
+    LD   A, 10
+    LD   (cr_atk0_dice), A
+    LD   (cr_atk0_sides), A
+    XOR  A
+    LD   (cr_atk1_type), A
+
+    ; AC=199, bless=0: 10d10 (<=100) reduces to 1 HP on first connecting hit
+    LD   HL, 500
+    LD   (player_data + PL_HP_LO), HL
+    LD   (abi_player_hp), HL
+    LD   A, 199
+    LD   (player_data + PL_AC), A
+    XOR  A
+    LD   (zp_eff_bless), A
+    LD   B, 100
+.ac199_lp:
+    PUSH BC
+    CALL tramp_mon_ext_attack
+    CALL msg_clear
+    POP  BC
+    LD   A, (me_any_hit)
+    OR   A
+    JR   NZ, .ac199_hit
+    DJNZ .ac199_lp
+.ac199_hit:
+    LD   (res_ac199_hit), A
+    LD   HL, (abi_player_hp)
+    LD   (res_ac199_hp), HL
+
+    ; AC=200, bless=0: connecting hits deal 0 HP
+    LD   HL, 500
+    LD   (player_data + PL_HP_LO), HL
+    LD   (abi_player_hp), HL
+    LD   A, 200
+    LD   (player_data + PL_AC), A
+    XOR  A
+    LD   (res_ac200_hit), A
+    LD   B, 120
+.ac200_lp:
+    PUSH BC
+    CALL tramp_mon_ext_attack
+    CALL msg_clear
+    POP  BC
+    LD   A, (me_any_hit)
+    OR   A
+    JR   Z, .ac200_nx
+    LD   (res_ac200_hit), A
+.ac200_nx:
+    DJNZ .ac200_lp
+    LD   HL, (abi_player_hp)
+    LD   (res_ac200_hp), HL
+
+    ; AC=255, bless=0: connecting hits deal 0 HP
+    LD   HL, 500
+    LD   (player_data + PL_HP_LO), HL
+    LD   (abi_player_hp), HL
+    LD   A, 255
+    LD   (player_data + PL_AC), A
+    XOR  A
+    LD   (res_ac255_hit), A
+    LD   B, 120
+.ac255_lp:
+    PUSH BC
+    CALL tramp_mon_ext_attack
+    CALL msg_clear
+    POP  BC
+    LD   A, (me_any_hit)
+    OR   A
+    JR   Z, .ac255_nx
+    LD   (res_ac255_hit), A
+.ac255_nx:
+    DJNZ .ac255_lp
+    LD   HL, (abi_player_hp)
+    LD   (res_ac255_hp), HL
+
+    ; AC=199, bless=1 (eff_ac=201): connecting hits deal 0 HP
+    LD   HL, 500
+    LD   (player_data + PL_HP_LO), HL
+    LD   (abi_player_hp), HL
+    LD   A, 199
+    LD   (player_data + PL_AC), A
+    LD   A, 1
+    LD   (zp_eff_bless), A
+    XOR  A
+    LD   (res_ac199b_hit), A
+    LD   B, 120
+.ac199b_lp:
+    PUSH BC
+    CALL tramp_mon_ext_attack
+    CALL msg_clear
+    POP  BC
+    LD   A, (me_any_hit)
+    OR   A
+    JR   Z, .ac199b_nx
+    LD   (res_ac199b_hit), A
+.ac199b_nx:
+    DJNZ .ac199b_lp
+    LD   HL, (abi_player_hp)
+    LD   (res_ac199b_hp), HL
+    XOR  A
+    LD   (zp_eff_bless), A
+
+    ; 3n. Backlog #2: explicit 0d0 skip (roll_dice_bc no-RNG + tramp_mon_ext_attack 0 dmg)
+    LD   HL, abi_rng_seed
+    LD   DE, res_0d0_rng_snap
+    LD   BC, 4
+    LDIR
+    LD   BC, 0x0000
+    CALL roll_dice_bc
+    LD   A, H
+    OR   L
+    JR   NZ, .z0d0_bad
+    LD   HL, abi_rng_seed
+    LD   DE, res_0d0_rng_snap
+    LD   B, 4
+.z0d0_cmp:
+    LD   A, (DE)
+    CP   (HL)
+    JR   NZ, .z0d0_bad
+    INC  HL
+    INC  DE
+    DJNZ .z0d0_cmp
+    LD   A, 1
+    JR   .z0d0_st
+.z0d0_bad:
+    XOR  A
+.z0d0_st:
+    LD   (res_0d0_rng_ok), A
+
+    XOR  A
+    LD   (player_data + PL_AC), A
+    LD   (cr_atk0_dice), A
+    LD   (cr_atk0_sides), A
+    LD   (res_0d0_hit), A
+    LD   HL, 500
+    LD   (player_data + PL_HP_LO), HL
+    LD   (abi_player_hp), HL
+    LD   B, 12
+.z0d0_lp:
+    PUSH BC
+    CALL tramp_mon_ext_attack
+    CALL msg_clear
+    POP  BC
+    LD   A, (me_any_hit)
+    OR   A
+    JR   Z, .z0d0_nx
+    LD   (res_0d0_hit), A
+.z0d0_nx:
+    DJNZ .z0d0_lp
+    LD   HL, (abi_player_hp)
+    LD   (res_0d0_hp), HL
+
     LD   A, 0xAA
     LD   (res_me_ok), A
     JR   me_exit
@@ -6049,6 +6212,18 @@ res_m44_r10_cur:  DB 0
 res_m44_r10_res:  DB 0
 res_m44_r1_cur:   DB 0
 res_m44_r1_res:   DB 0
+res_ac199_hit:    DB 0
+res_ac199_hp:     DW 0
+res_ac200_hit:    DB 0
+res_ac200_hp:     DW 0
+res_ac255_hit:    DB 0
+res_ac255_hp:     DW 0
+res_ac199b_hit:   DB 0
+res_ac199b_hp:    DW 0
+res_0d0_rng_snap: DS 4, 0
+res_0d0_rng_ok:   DB 0
+res_0d0_hit:      DB 0
+res_0d0_hp:       DW 0
 
     SAVEBIN "{probe_com}", RESIDENT_BASE, $ - RESIDENT_BASE
 """,
@@ -6126,6 +6301,20 @@ res_m44_r1_res:   DB 0
             assert cli.read_mem(psyms["res_m44_r10_cur"], 1)[0] == 118 and 7 <= cli.read_mem(psyms["res_m44_r10_res"], 1)[0] <= 9
             r1_cur = cli.read_mem(psyms["res_m44_r1_cur"], 1)[0]
             assert r1_cur in (116, 117) and cli.read_mem(psyms["res_m44_r1_res"], 1)[0] == 0, f"de_statp res=1 spill bad: cur={r1_cur}"
+            # Backlog #1 & #2 Z80 assertions
+            assert cli.read_mem(psyms["res_ac199_hit"], 1)[0] != 0, "AC=199 test never connected"
+            assert _read_u16_sym(cli, psyms, "res_ac199_hp") == 499, (
+                f"AC=199 expected 499 HP (1 dmg), got {_read_u16_sym(cli, psyms, 'res_ac199_hp')}"
+            )
+            assert cli.read_mem(psyms["res_ac200_hit"], 1)[0] != 0, "AC=200 test never connected"
+            assert _read_u16_sym(cli, psyms, "res_ac200_hp") == 500, "AC=200 dealt non-zero damage"
+            assert cli.read_mem(psyms["res_ac255_hit"], 1)[0] != 0, "AC=255 test never connected"
+            assert _read_u16_sym(cli, psyms, "res_ac255_hp") == 500, "AC=255 dealt non-zero damage"
+            assert cli.read_mem(psyms["res_ac199b_hit"], 1)[0] != 0, "blessed AC=199 test never connected"
+            assert _read_u16_sym(cli, psyms, "res_ac199b_hp") == 500, "blessed AC=199 (eff_ac=201) dealt non-zero damage"
+            assert cli.read_mem(psyms["res_0d0_rng_ok"], 1)[0] == 1, "roll_dice_bc(0,0) mutated RNG or returned non-zero"
+            assert cli.read_mem(psyms["res_0d0_hit"], 1)[0] != 0, "0d0 melee test never connected"
+            assert _read_u16_sym(cli, psyms, "res_0d0_hp") == 500, "0d0 melee dealt non-zero damage"
             assert cli.read_stack_canary() == STACK_CANARY_BYTES
             assert cli.close() == 0
         finally:
