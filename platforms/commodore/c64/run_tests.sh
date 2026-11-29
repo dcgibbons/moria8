@@ -163,20 +163,8 @@ c64_variant_defines() {
         retirement) printf '%s\n' -define C64_TEST_SCRIPTED_RETIREMENT_PRODUCT ;;
         game_over) printf '%s\n' -define C64_TEST_SCRIPTED_GAME_OVER_PRODUCT ;;
         disk_setup) printf '%s\n' -define C64_TEST_SCRIPTED_DISK_SETUP_PRODUCT ;;
-        disk_setup_single_drive_return) printf '%s\n' -define C64_TEST_SCRIPTED_DISK_SETUP_SINGLE_DRIVE_RETURN_PRODUCT ;;
         disk_setup_then_load) printf '%s\n' -define C64_TEST_SCRIPTED_DISK_SETUP_THEN_LOAD_PRODUCT ;;
         slot2_load) printf '%s\n' -define C64_TEST_SCRIPTED_SLOT2_LOAD_PRODUCT ;;
-        single_drive_load_return) printf '%s\n' -define C64_TEST_SCRIPTED_SINGLE_DRIVE_LOAD_RETURN_PRODUCT ;;
-        load_then_save_new_empty) printf '%s\n' -define C64_TEST_SCRIPTED_LOAD_THEN_SAVE_NEW_EMPTY_PRODUCT ;;
-        change_save_drive) printf '%s\n' -define C64_TEST_SCRIPTED_CHANGE_SAVE_DRIVE_PRODUCT ;;
-        single_drive_save_wrong_media) printf '%s\n' -define C64_TEST_SCRIPTED_SINGLE_DRIVE_SAVE_WRONG_MEDIA_PRODUCT ;;
-        single_drive_load_wrong_media) printf '%s\n' -define C64_TEST_SCRIPTED_SINGLE_DRIVE_LOAD_WRONG_MEDIA_PRODUCT ;;
-        single_drive_load_corrupt) printf '%s\n' -define C64_TEST_SCRIPTED_SINGLE_DRIVE_LOAD_CORRUPT_PRODUCT ;;
-        single_drive_fresh_save) printf '%s\n' -define C64_TEST_SCRIPTED_SINGLE_DRIVE_FRESH_SAVE_PRODUCT ;;
-        single_drive_fresh_save_no_init) printf '%s\n' -define C64_TEST_SCRIPTED_SINGLE_DRIVE_FRESH_SAVE_PRODUCT -define C64_TEST_SCRIPTED_SINGLE_DRIVE_FRESH_SAVE_NO_INIT ;;
-        load_missing_save) printf '%s\n' -define C64_TEST_SCRIPTED_LOAD_MISSING_SAVE_PRODUCT ;;
-        save_media_fail) printf '%s\n' -define C64_TEST_SCRIPTED_SAVE_MEDIA_FAIL_PRODUCT ;;
-        save_write) printf '%s\n' -define C64_TEST_SCRIPTED_SAVE_WRITE_PRODUCT ;;
         slot2_save) printf '%s\n' -define C64_TEST_SCRIPTED_SLOT2_SAVE_PRODUCT ;;
         *)
             echo "Unknown C64 variant key: $key" >&2
@@ -204,20 +192,7 @@ c64_variant_spec_for_fn() {
         run_retirement_royal_product_smoke) echo "retirement" ;;
         run_game_over_product_smoke) echo "game_over" ;;
         run_disk_setup_product_smoke) echo "disk_setup" ;;
-        run_disk_setup_single_drive_return_product_smoke) echo "disk_setup_single_drive_return" ;;
         run_disk_setup_then_load_prompts_save_product_smoke) echo "disk_setup_then_load" ;;
-        run_load_resume_product_smoke) echo "slot2_load" ;;
-        run_single_drive_load_return_product_smoke) echo "single_drive_load_return" ;;
-        run_load_then_save_new_empty_product_smoke) echo "load_then_save_new_empty" ;;
-        run_change_save_drive_product_smoke) echo "change_save_drive" ;;
-        run_single_drive_save_wrong_media_product_smoke) echo "single_drive_save_wrong_media" ;;
-        run_single_drive_load_wrong_media_product_smoke) echo "single_drive_load_wrong_media" ;;
-        run_single_drive_load_corrupt_product_smoke) echo "single_drive_load_corrupt" ;;
-        run_single_drive_fresh_save_product_smoke) echo "single_drive_fresh_save" ;;
-        run_single_drive_fresh_save_no_init_product_smoke) echo "single_drive_fresh_save_no_init" ;;
-        run_load_missing_savefile_product_smoke) echo "load_missing_save" ;;
-        run_save_media_fail_product_smoke) echo "save_media_fail" ;;
-        run_save_write_product_smoke) echo "save_write" ;;
         run_slot2_save_product_smoke) echo "slot2_save slot2_load" ;;
         *) ;;
     esac
@@ -226,7 +201,15 @@ c64_variant_spec_for_fn() {
 c64_suite_needs_disk64() {
     local fn="$1"
     case "$fn" in
-        run_hot_residency_product_smoke|run_item_cat_level_entry_product_smoke|run_save_write_product_smoke)
+        run_hot_residency_product_smoke|run_item_cat_level_entry_product_smoke|\
+        run_save_write_product_smoke|run_save_media_fail_product_smoke|\
+        run_change_save_drive_product_smoke|run_disk_setup_single_drive_return_product_smoke|\
+        run_load_resume_product_smoke|run_single_drive_load_return_product_smoke|\
+        run_load_then_save_new_empty_product_smoke|run_single_drive_save_wrong_media_product_smoke|\
+        run_single_drive_load_wrong_media_product_smoke|run_single_drive_load_corrupt_product_smoke|\
+        run_single_drive_fresh_save_product_smoke|run_single_drive_fresh_save_no_init_product_smoke|\
+        run_load_missing_savefile_product_smoke|run_wrong_media_detection_selected_devices_smoke|\
+        run_balrog_retirement_product_smoke)
             return 0
             ;;
         run_item_cat_level_entry_jiffydos1541_product_smoke)
@@ -2582,6 +2565,40 @@ run_retirement_royal_product_smoke() {
     TOTAL=$((TOTAL + 1))
 }
 
+run_balrog_retirement_product_smoke() {
+    local name="balrog_retirement_product_smoke"
+    echo -n "  $name: "
+
+    local suite_dir smoke_log suite_d64
+    suite_dir="$(c64_suite_dir "$name")"
+    smoke_log="$suite_dir/smoke.log"
+    suite_d64="$suite_dir/moria8-c64.d64"
+    if [ ! -f "$REPO_ROOT/build/moria8-c64.d64" ] || [ ! -f "$C64_BUILD_OUT/main.sym" ] || [ ! -f "$C64_BUILD_OUT/moria8.prg" ]; then
+        echo "FAIL (missing prebuilt disk64 artifacts)"
+        FAIL=$((FAIL + 1))
+        TOTAL=$((TOTAL + 1))
+        return
+    fi
+    cp "$REPO_ROOT/build/moria8-c64.d64" "$suite_d64"
+
+    if python3 -u "$REPO_ROOT/platforms/commodore/test_balrog_retirement_product.py" c64 \
+            --symbols "$C64_BUILD_OUT/main.sym" \
+            --disk-image "$suite_d64" \
+            --program "$C64_BUILD_OUT/moria8.prg" \
+            --vice "$VICE" \
+            --c1541 "$C1541" \
+            --output "$suite_dir" >"$smoke_log" 2>&1; then
+        echo "PASS"
+        rm -f -- "$smoke_log" "$suite_d64"
+        PASS=$((PASS + 1))
+    else
+        echo "FAIL"
+        sed 's/^/    /' "$smoke_log"
+        FAIL=$((FAIL + 1))
+    fi
+    TOTAL=$((TOTAL + 1))
+}
+
 # Production game over (death overlay + high-score I/O) from the title: first
 # with no save media configured (the Disk Setup "Back" path), then with a
 # separate save disk in drive 9 that must receive HALL.OF.FAME.
@@ -2635,13 +2652,41 @@ run_game_over_product_smoke() {
 }
 
 
-run_save_write_product_smoke() {
-    run_save_write_product_smoke_impl "save_write_product_smoke" \
-        "C64_TEST_SCRIPTED_SAVE_WRITE_PRODUCT" \
-        "the.game,s" \
-        '"THE.GAME".*SEQ'
+run_c64_disk_matrix_scenario() {
+    local name="$1"
+    local scenario_id="$2"
+    local suite_dir
+    suite_dir="$(c64_suite_dir "$name")"
+    local log_file="$suite_dir/${scenario_id}.log"
+    echo -n "  $name: "
+    if [ ! -f "$REPO_ROOT/build/moria8-c64.d64" ] || [ ! -f "$C64_BUILD_OUT/main.vs" ] || [ ! -f "$C64_BUILD_OUT/moria8.prg" ]; then
+        make -s -C "$REPO_ROOT/platforms/commodore" KICKASS="$KICKASS" OUT="$REPO_ROOT/build" disk64 >"$suite_dir/build.log" 2>&1 || {
+            echo "FAIL (disk64 build failed)"
+            tail -20 "$suite_dir/build.log" | sed "s/^/    /"
+            FAIL=$((FAIL + 1))
+            TOTAL=$((TOTAL + 1))
+            return
+        }
+    fi
+    if python3 -u -B "$RUN_TESTS64_DIR/../disk_matrix_runner.py" \
+            --platform c64 \
+            --vice "$VICE" \
+            --c1541 "$C1541" \
+            --jobs 1 \
+            --scenarios "$scenario_id" >"$log_file" 2>&1; then
+        echo "PASS"
+        PASS=$((PASS + 1))
+    else
+        echo "FAIL (disk_matrix_runner --scenarios $scenario_id)"
+        tail -25 "$log_file" | sed "s/^/    /"
+        FAIL=$((FAIL + 1))
+    fi
+    TOTAL=$((TOTAL + 1))
 }
 
+run_save_write_product_smoke() {
+    run_c64_disk_matrix_scenario "save_write_product_smoke" "save_existing_overwrite"
+}
 
 run_slot2_save_product_smoke() {
     run_save_write_product_smoke_impl "slot2_save_product_smoke" \
@@ -2707,143 +2752,6 @@ print(f"0x{I.ITEM_SLOT_DAGGER:02x} 0x{EGO_DEFENDER | I.ITEM_PAGE_DAGGER:02x}")
 }
 
 
-# c64_v2_fixture_upgrade_check <name> <suite_dir>: stage the archived C64 V2 ($22)
-# save fixture from tests/fixtures/save_v2/c64_v2.bin on Drive 9, boot the current
-# moria8-c64.d64 product build, load it, verify loaded RAM invariants against
-# manifest.json, re-save, and verify the resulting V3 M8SV/$23 save file.
-c64_v2_fixture_upgrade_check() {
-    local name="$1" suite_dir="$2"
-    local v2_fixture="$REPO_ROOT/tests/fixtures/save_v2/c64_v2.bin"
-    local prod_d64="$REPO_ROOT/build/moria8-c64.d64"
-    local prod_vs="$C64_BUILD_OUT/main.vs"
-    local build_log="$suite_dir/${name}_v2.log"
-    local boot_d64="$suite_dir/${name}_v2_boot.d64"
-    local v2_save_d64="$suite_dir/${name}_v2_save.d64"
-    local marker_blob="$suite_dir/${name}_v2_moria8.id"
-    local mon_file="$suite_dir/${name}_v2_mon"
-    local tty_log="$suite_dir/${name}_v2_tty.log"
-    local v3_save="$suite_dir/${name}_v2_upgraded_the_game.seq"
-
-    if [ ! -f "$v2_fixture" ]; then
-        echo "FAIL (missing V2 fixture $v2_fixture)"
-        return 1
-    fi
-    if [ ! -f "$prod_d64" ] || [ ! -f "$prod_vs" ]; then
-        echo "FAIL (missing prebuilt disk64 artifacts)"
-        return 1
-    fi
-    cp "$prod_d64" "$boot_d64" || return 1
-    printf 'M8SAVE' > "$marker_blob"
-    rm -f "$v2_save_d64" "$v3_save"
-    if ! "$C1541" -format "moria8 v2,m8" d64 "$v2_save_d64" \
-            -attach "$v2_save_d64" \
-            -write "$marker_blob" "moria8.id,s" \
-            -write "$v2_fixture" "the.game,s" >"$build_log" 2>&1; then
-        echo "FAIL (V2 save disk build error)"
-        tail -15 "$build_log" | sed 's/^/    /'
-        return 1
-    fi
-
-    c64_vs_hex4() {
-        local sym="$1" raw
-        raw=$(awk -v s=".$sym" '$3 == s { split($2,a,":"); print a[2]; exit }' "$prod_vs")
-        [ -n "${raw:-}" ] || return 1
-        printf '%04X' "$((16#$raw))"
-    }
-    local igk_entry igk_rts main_loop title_loop pl_start pl_end inv_start inv_end mt_start mt_end
-    igk_entry=$(c64_vs_hex4 "input_get_key") || { echo "FAIL (missing input_get_key in $prod_vs)"; return 1; }
-    igk_rts=$(c64_vs_hex4 "igk_rts") || { echo "FAIL (missing igk_rts in $prod_vs)"; return 1; }
-    main_loop=$(c64_vs_hex4 "main_loop") || { echo "FAIL (missing main_loop in $prod_vs)"; return 1; }
-    title_loop=$(c64_vs_hex4 "title_menu_loop") || { echo "FAIL (missing title_menu_loop in $prod_vs)"; return 1; }
-    pl_start=$(c64_vs_hex4 "player_data") || { echo "FAIL (missing player_data in $prod_vs)"; return 1; }
-    inv_start=$(c64_vs_hex4 "inv_item_id") || { echo "FAIL (missing inv_item_id in $prod_vs)"; return 1; }
-    mt_start=$(c64_vs_hex4 "monster_table") || { echo "FAIL (missing monster_table in $prod_vs)"; return 1; }
-    pl_end=$(printf '%04X' "$((16#$pl_start + 113))")
-    inv_end=$(printf '%04X' "$((16#$inv_start + 271))")
-    mt_end=$(printf '%04X' "$((16#$mt_start + 383))")
-
-    local title_lc
-    title_lc=$(echo "$title_loop" | tr '[:upper:]' '[:lower:]')
-
-    {
-        echo "break \$${igk_entry}"
-        echo "g"
-        echo "r a=\$4c"
-        echo "r pc=\$${igk_rts}"
-        echo "g"
-        echo "r a=\$33"
-        echo "r pc=\$${igk_rts}"
-        echo "g"
-        echo "r a=\$20"
-        echo "r pc=\$${igk_rts}"
-        echo "g"
-        echo "r a=\$31"
-        echo "r pc=\$${igk_rts}"
-        echo "del"
-        c64_break_cmd "${main_loop}"
-        echo "g"
-        echo "m \$${pl_start} \$${pl_end}"
-        echo "m \$${inv_start} \$${inv_end}"
-        echo "m \$${mt_start} \$${mt_end}"
-        echo "del"
-        echo "break \$${igk_entry}"
-        echo "g"
-        echo "r a=\$d3"
-        echo "r pc=\$${igk_rts}"
-        echo "g"
-        echo "r a=\$31"
-        echo "r pc=\$${igk_rts}"
-        echo "g"
-        echo "r a=\$59"
-        echo "r pc=\$${igk_rts}"
-        echo "g"
-        echo "r a=\$20"
-        echo "r pc=\$${igk_rts}"
-        echo "del"
-        c64_break_cmd "${title_loop}"
-        echo "g"
-        echo "quit"
-    } > "$mon_file"
-
-    rm -f "$suite_dir/${name}_v2_exit.png"
-    local v2_rc=0
-    script -q "$tty_log" \
-        timeout --kill-after=5 "$TEST_UNIT_TIMEOUT" \
-        "$VICE" -warp -config "$VICE_CONFIG" -default +saveres +autostart-delay-random -console -nativemonitor -autostartprgmode 1 \
-        -drive9type 1541 -8 "$boot_d64" -attach9rw -9 "$v2_save_d64" -autostart "$boot_d64" \
-        -moncommands "$mon_file" \
-        -limitcycles 900000000 +sound -sounddev dummy \
-        +remotemonitor +binarymonitor -exitscreenshot "$suite_dir/${name}_v2_exit.png" > /dev/null 2>&1 || v2_rc=$?
-
-    if [ "$v2_rc" -eq 124 ] || [ "$v2_rc" -eq 137 ]; then
-        echo "FAIL (V2 fixture load/re-save timed out)"
-        echo "    Log: $tty_log"
-        c64_exit_screen_note "$suite_dir/${name}_v2_exit.png"
-        return 1
-    fi
-
-    if ! grep -qiE "Stop on  exec ${title_lc}" "$tty_log"; then
-        echo "FAIL (V2 fixture load/re-save did not return to title_menu_loop)"
-        echo "    Log: $tty_log"
-        c64_exit_screen_note "$suite_dir/${name}_v2_exit.png"
-        return 1
-    fi
-    if ! python3 -B "$REPO_ROOT/tools/check_save_schema.py" \
-            --verify-vice-dump c64 "$tty_log" "$pl_start" "$inv_start" "$mt_start" >>"$build_log" 2>&1; then
-        echo "FAIL (V2 fixture loaded RAM invariants mismatch)"
-        tail -10 "$build_log" | sed 's/^/    /'
-        return 1
-    fi
-    if ! "$C1541" -attach "$v2_save_d64" -read "the.game,s" "$v3_save" >>"$build_log" 2>&1 \
-            || ! python3 -B "$REPO_ROOT/tools/check_save_schema.py" --verify-v3 c64 "$v3_save" >>"$build_log" 2>&1; then
-        echo "FAIL (V2->V3 upgraded save validation failed)"
-        tail -10 "$build_log" | sed 's/^/    /'
-        return 1
-    fi
-    return 0
-}
-
-
 run_save_write_product_smoke_impl() {
     local name="$1"
     local test_define="$2"
@@ -2851,8 +2759,13 @@ run_save_write_product_smoke_impl() {
     local expected_save_re="$4"
     echo -n "  $name: "
 
-    local vkey="save_write"
-    [ "$test_define" = "C64_TEST_SCRIPTED_SLOT2_SAVE_PRODUCT" ] && vkey="slot2_save"
+    if [ "$test_define" != "C64_TEST_SCRIPTED_SLOT2_SAVE_PRODUCT" ]; then
+        echo "FAIL (unsupported variant define: $test_define)"
+        FAIL=$((FAIL + 1))
+        TOTAL=$((TOTAL + 1))
+        return
+    fi
+    local vkey="slot2_save"
     local SUITE_DIR VARIANT_DIR MAIN_VS SCRIPTED_D64
     c64_prepare_smoke_suite "$name" "$vkey" || return
     local scripted_d64="$SCRIPTED_D64"
@@ -2955,11 +2868,6 @@ run_save_write_product_smoke_impl() {
                 TOTAL=$((TOTAL + 1))
                 return
             fi
-            if [ "$test_define" = "C64_TEST_SCRIPTED_SAVE_WRITE_PRODUCT" ] && ! c64_v2_fixture_upgrade_check "$name" "$SUITE_DIR"; then
-                FAIL=$((FAIL + 1))
-                TOTAL=$((TOTAL + 1))
-                return
-            fi
             echo "PASS"
             PASS=$((PASS + 1))
         else
@@ -3012,184 +2920,16 @@ run_save_write_product_smoke_impl() {
 
 
 run_save_media_fail_product_smoke() {
-    local name="save_media_fail_product_smoke"
-    echo -n "  $name: "
-
-    local SUITE_DIR VARIANT_DIR MAIN_VS SCRIPTED_D64
-    c64_prepare_smoke_suite "$name" "save_media_fail" || return
-    local scripted_d64="$SCRIPTED_D64"
-    local main_vs="$MAIN_VS"
-    local build_log="$SUITE_DIR/build.log"
-    local save_d64="$SUITE_DIR/moria_save_media_fail_save.d64"
-    rm -f "$save_d64"
-    if ! "$C1541" -format "moria8 save,m8" d64 "$save_d64" >"$build_log" 2>&1; then
-        echo "FAIL (save disk build error)"
-        tail -20 "$build_log"
-        FAIL=$((FAIL + 1))
-        TOTAL=$((TOTAL + 1))
-        return
-    fi
-
-    local pass_addr fail_addr
-    pass_addr=$(awk '/\.c64_test_after_save_media_fail$/ { split($2,a,":"); print toupper(a[2]); exit }' "$main_vs")
-    fail_addr=$(awk '/\.save_select_output_name_c64$/ { split($2,a,":"); print toupper(a[2]); exit }' "$main_vs")
-    if [ -z "${pass_addr:-}" ] || [ -z "${fail_addr:-}" ]; then
-        echo "FAIL (missing save-media-fail smoke symbols in $main_vs)"
-        FAIL=$((FAIL + 1))
-        TOTAL=$((TOTAL + 1))
-        return
-    fi
-
-    if python3 -u ../plus4/tests/product_scripted_smoke.py \
-            --name "$name" \
-            --exit-screenshot "$SUITE_DIR/${name}_exit.png" \
-            --vice "$VICE" \
-            --boot-d64 "$scripted_d64" \
-            --save-d64 "$save_d64" \
-            --enable-drive9-bus \
-            --main-vs "$main_vs" \
-            --start-symbol ".c64_test_save_media_fail_wait_for_harness" \
-            --resume-symbol ".c64_test_save_media_fail_before_save" \
-            --pass-symbol ".c64_test_after_save_media_fail" \
-            --fail-symbol ".c64_test_save_media_fail_unexpected_return" \
-            --screen-base 0x0400; then
-        PASS=$((PASS + 1))
-    else
-        FAIL=$((FAIL + 1))
-    fi
-    TOTAL=$((TOTAL + 1))
+    run_c64_disk_matrix_scenario "save_media_fail_product_smoke" "write_protected_or_forced_write_error"
 }
-
 
 run_change_save_drive_product_smoke() {
-    local name="change_save_drive_product_smoke"
-    echo -n "  $name: "
-
-    local SUITE_DIR VARIANT_DIR MAIN_VS SCRIPTED_D64
-    c64_prepare_smoke_suite "$name" "change_save_drive" || return
-    local scripted_d64="$SCRIPTED_D64"
-    local main_vs="$MAIN_VS"
-    local build_log="$SUITE_DIR/build.log"
-
-
-    local save10_d64="$SUITE_DIR/moria_change_save_drive_save10.d64"
-    local marker_blob="$SUITE_DIR/MORIA8.ID"
-    if ! printf 'M8SAVE' > "$marker_blob"; then
-        echo "FAIL (marker generation error)"
-        FAIL=$((FAIL + 1))
-        TOTAL=$((TOTAL + 1))
-        return
-    fi
-    rm -f "$save10_d64"
-    if ! "$C1541" -format "moria8 save,m8" d64 "$save10_d64" \
-            -attach "$save10_d64" \
-            -write "$marker_blob" "moria8.id,s" >"$build_log" 2>&1; then
-        echo "FAIL (drive-10 save disk build error)"
-        tail -20 "$build_log"
-        FAIL=$((FAIL + 1))
-        TOTAL=$((TOTAL + 1))
-        return
-    fi
-
-    if python3 -u ../plus4/tests/product_scripted_smoke.py \
-            --name "$name" \
-            --exit-screenshot "$SUITE_DIR/${name}_exit.png" \
-            --vice "$VICE" \
-            --boot-d64 "$scripted_d64" \
-            --save10-d64 "$save10_d64" \
-            --main-vs "$main_vs" \
-            --start-symbol ".c64_test_change_save_drive_wait_for_harness" \
-            --resume-symbol ".c64_test_change_save_drive_before_save" \
-            --pass-symbol ".c64_test_change_save_drive_pass" \
-            --fail-symbol ".c64_test_change_save_drive_unexpected_return" \
-            --screen-base 0x0400; then
-        local dir_list
-        if ! dir_list=$("$C1541" -attach "$save10_d64" -list 2>&1); then
-            echo "FAIL (drive-10 save disk listing error)"
-            echo "$dir_list" | tail -20 | sed 's/^/    /'
-            FAIL=$((FAIL + 1))
-        elif echo "$dir_list" | grep -qi '"THE.GAME".*SEQ'; then
-            echo "PASS"
-            PASS=$((PASS + 1))
-        else
-            echo "FAIL (drive-10 save disk missing THE.GAME)"
-            echo "$dir_list" | tail -20 | sed 's/^/    /'
-            FAIL=$((FAIL + 1))
-        fi
-    else
-        FAIL=$((FAIL + 1))
-    fi
-    TOTAL=$((TOTAL + 1))
+    run_c64_disk_matrix_scenario "change_save_drive_product_smoke" "change_save_drive_after_save"
 }
-
 
 run_disk_setup_single_drive_return_product_smoke() {
-    local name="disk_setup_single_drive_return_product_smoke"
-    echo -n "  $name: "
-
-    local SUITE_DIR VARIANT_DIR MAIN_VS SCRIPTED_D64
-    c64_prepare_smoke_suite "$name" "disk_setup_single_drive_return" || return
-    local scripted_d64="$SCRIPTED_D64"
-    local main_vs="$MAIN_VS"
-    local build_log="$SUITE_DIR/build.log"
-
-
-    local save_d64="$SUITE_DIR/moria_disk_setup_single_drive_return_save.d64"
-    local program_d64="$SUITE_DIR/moria_disk_setup_single_drive_return_program.d64"
-    local marker_blob="$SUITE_DIR/MORIA8.ID"
-    rm -f "$save_d64" "$program_d64"
-    if ! printf 'M8SAVE' > "$marker_blob"; then
-        echo "FAIL (marker generation error)"
-        FAIL=$((FAIL + 1))
-        TOTAL=$((TOTAL + 1))
-        return
-    fi
-    if ! "$C1541" -format "moria8 save,m8" d64 "$save_d64" >"$build_log" 2>&1; then
-        echo "FAIL (save disk build error)"
-        tail -20 "$build_log"
-        FAIL=$((FAIL + 1))
-        TOTAL=$((TOTAL + 1))
-        return
-    fi
-    cp "$scripted_d64" "$program_d64"
-
-    # main_vs set by c64_prepare_smoke_suite
-    if python3 -u ../plus4/tests/product_scripted_smoke.py \
-            --name "$name" \
-            --exit-screenshot "$SUITE_DIR/${name}_exit.png" \
-            --vice "$VICE" \
-            --boot-d64 "$scripted_d64" \
-            --main-vs "$main_vs" \
-            --start-symbol ".c64_test_disk_setup_single_drive_return_wait_for_harness" \
-            --resume-symbol ".c64_test_disk_setup_single_drive_return_before_disk_setup" \
-            --pass-symbol ".c64_test_after_disk_setup_single_drive_return" \
-            --swap-symbol ".disk_prompt_game_required_error_shown" \
-            --swap-attach8-d64 "$program_d64" \
-            --attach8-at-start-d64 "$save_d64" \
-            --expect-screen-symbol ".title_menu_str:18:4" \
-            --screen-base 0x0400; then
-        local dir_list
-        if ! dir_list=$("$C1541" -attach "$save_d64" -list 2>&1); then
-            echo "FAIL (save disk listing error)"
-            echo "$dir_list" | tail -20 | sed 's/^/    /'
-            FAIL=$((FAIL + 1))
-            TOTAL=$((TOTAL + 1))
-            return
-        fi
-        if echo "$dir_list" | grep -qi '"MORIA8.ID".*SEQ'; then
-            echo "PASS"
-            PASS=$((PASS + 1))
-        else
-            echo "FAIL (save marker not present as SEQ)"
-            echo "$dir_list" | tail -20 | sed 's/^/    /'
-            FAIL=$((FAIL + 1))
-        fi
-    else
-        FAIL=$((FAIL + 1))
-    fi
-    TOTAL=$((TOTAL + 1))
+    run_c64_disk_matrix_scenario "disk_setup_single_drive_return_product_smoke" "title_disk_setup_single_drive_returns_program_prompt"
 }
-
 
 run_disk_setup_then_load_prompts_save_product_smoke() {
     local name="disk_setup_then_load_prompts_save_product_smoke"
@@ -3238,631 +2978,44 @@ run_disk_setup_then_load_prompts_save_product_smoke() {
 
 
 run_load_resume_product_smoke() {
-    local name="load_resume_product_smoke"
-    echo -n "  $name: "
-
-    local SUITE_DIR VARIANT_DIR MAIN_VS SCRIPTED_D64
-    c64_prepare_smoke_suite "$name" "slot2_load" || return
-    local scripted_d64="$SCRIPTED_D64"
-    local main_vs="$MAIN_VS"
-    local build_log="$SUITE_DIR/build.log"
-    local save_blob="$SUITE_DIR/THE.GAME2"
-    local marker_blob="$SUITE_DIR/MORIA8.ID"
-    local save_d64="$SUITE_DIR/moria_load_resume_save.d64"
-    if ! python3 tests/make_load_resume_save64.py "$save_blob" "$marker_blob" >"$build_log" 2>&1; then
-        echo "FAIL (save generation error)"
-        tail -20 "$build_log"
-        FAIL=$((FAIL + 1))
-        TOTAL=$((TOTAL + 1))
-        return
-    fi
-    rm -f "$save_d64"
-    if ! "$C1541" -format "moria8 save,m8" d64 "$save_d64" \
-            -attach "$save_d64" \
-            -write "$marker_blob" "moria8.id,s" \
-            -write "$save_blob" "the.game2,s" >>"$build_log" 2>&1; then
-        echo "FAIL (save disk build error)"
-        tail -20 "$build_log"
-        FAIL=$((FAIL + 1))
-        TOTAL=$((TOTAL + 1))
-        return
-    fi
-
-    local pass_addr fail_addr prompt_fail_addr
-    pass_addr=$(awk '/\.c64_test_after_load_resume_game$/ { split($2,a,":"); print toupper(a[2]); exit }' "$main_vs")
-    fail_addr=$(awk '/\.c64_test_load_resume_fail_input_sym$/ { split($2,a,":"); print toupper(a[2]); exit }' "$main_vs")
-    prompt_fail_addr=$(awk '/\.disk_prompt_game_required_error_shown$/ { split($2,a,":"); print toupper(a[2]); exit }' "$main_vs")
-    if [ -z "${pass_addr:-}" ] || [ -z "${fail_addr:-}" ] || [ -z "${prompt_fail_addr:-}" ]; then
-        echo "FAIL (missing load-resume smoke symbols in $main_vs)"
-        FAIL=$((FAIL + 1))
-        TOTAL=$((TOTAL + 1))
-        return
-    fi
-
-    local mon_file
-    mon_file="$SUITE_DIR/mon"
-    local tty_log
-    tty_log="$SUITE_DIR/tty.log"
-    local pass_lc fail_lc prompt_fail_lc
-    pass_lc=$(echo "$pass_addr" | tr '[:upper:]' '[:lower:]')
-    fail_lc=$(echo "$fail_addr" | tr '[:upper:]' '[:lower:]')
-    prompt_fail_lc=$(echo "$prompt_fail_addr" | tr '[:upper:]' '[:lower:]')
-
-    {
-        c64_break_cmd "${fail_addr}"
-        c64_break_cmd "${prompt_fail_addr}"
-        c64_break_cmd "${pass_addr}"
-        echo "g"
-        echo "quit"
-    } > "$mon_file"
-
-    rm -f "$SUITE_DIR/${name}_exit.png"    # never name a stale screen
-    script -q "$tty_log" \
-        "$VICE" -warp -config "$VICE_CONFIG" -default +saveres +autostart-delay-random -console -nativemonitor -autostartprgmode 1 \
-        -drive9type 1541 -8 "$scripted_d64" -attach9rw -9 "$save_d64" -autostart "$scripted_d64" \
-        -moncommands "$mon_file" \
-        -limitcycles 900000000 +sound -sounddev dummy \
-        +remotemonitor +binarymonitor -exitscreenshot "$SUITE_DIR/${name}_exit.png" > /dev/null 2>&1
-
-    if grep -qiE "Stop on  exec ${pass_lc}" "$tty_log"; then
-        echo "PASS"
-        PASS=$((PASS + 1))
-        TOTAL=$((TOTAL + 1))
-        return
-    fi
-
-    if grep -qiE "Stop on  exec ${fail_lc}" "$tty_log"; then
-        echo "FAIL (scripted input exhausted)"
-        echo "    Log: $tty_log"
-        FAIL=$((FAIL + 1))
-        TOTAL=$((TOTAL + 1))
-        return
-    fi
-
-    if grep -qiE "Stop on  exec ${prompt_fail_lc}" "$tty_log"; then
-        echo "FAIL (program-media verify prompt shown)"
-        echo "    Log: $tty_log"
-        FAIL=$((FAIL + 1))
-        TOTAL=$((TOTAL + 1))
-        return
-    fi
-
-    if grep -qiE "JAM|Invalid opcode" "$tty_log"; then
-        echo "FAIL (load-resume flow hung or jammed)"
-        echo "    Log: $tty_log"
-        FAIL=$((FAIL + 1))
-        TOTAL=$((TOTAL + 1))
-        return
-    fi
-
-    if grep -qi "cycle limit reached" "$tty_log"; then
-        echo "FAIL (load-resume flow timed out)"
-        echo "    Log: $tty_log"
-        c64_exit_screen_note "$SUITE_DIR/${name}_exit.png"
-        FAIL=$((FAIL + 1))
-        TOTAL=$((TOTAL + 1))
-        return
-    fi
-
-    echo "FAIL (did not reach load-resume pass trap)"
-    echo "    Log: $tty_log"
-    FAIL=$((FAIL + 1))
-    TOTAL=$((TOTAL + 1))
+    run_c64_disk_matrix_scenario "load_resume_product_smoke" "load_initialized_save"
 }
-
 
 run_single_drive_load_return_product_smoke() {
-    local name="single_drive_load_return_product_smoke"
-    echo -n "  $name: "
-
-    local SUITE_DIR VARIANT_DIR MAIN_VS SCRIPTED_D64
-    c64_prepare_smoke_suite "$name" "single_drive_load_return" || return
-    local scripted_d64="$SCRIPTED_D64"
-    local main_vs="$MAIN_VS"
-    local build_log="$SUITE_DIR/build.log"
-
-
-    local save_blob="$SUITE_DIR/THE.GAME"
-    local marker_blob="$SUITE_DIR/MORIA8.ID"
-    local save_d64="$SUITE_DIR/moria_single_drive_load_return_save.d64"
-    if ! python3 tests/make_load_resume_save64.py "$save_blob" "$marker_blob" >"$build_log" 2>&1; then
-        echo "FAIL (save generation error)"
-        tail -20 "$build_log"
-        FAIL=$((FAIL + 1))
-        TOTAL=$((TOTAL + 1))
-        return
-    fi
-
-    rm -f "$save_d64"
-    if ! "$C1541" -format "moria8 save,m8" d64 "$save_d64" \
-            -attach "$save_d64" \
-            -write "$marker_blob" "moria8.id,s" \
-            -write "$save_blob" "the.game,s" >"$build_log" 2>&1; then
-        echo "FAIL (save disk build error)"
-        tail -20 "$build_log"
-        FAIL=$((FAIL + 1))
-        TOTAL=$((TOTAL + 1))
-        return
-    fi
-
-    if ! "$C1541" -attach "$scripted_d64" \
-            -write "$marker_blob" "moria8.id,s" \
-            -write "$save_blob" "the.game,s" >>"$build_log" 2>&1; then
-        echo "FAIL (combined single-drive disk build error)"
-        tail -20 "$build_log"
-        FAIL=$((FAIL + 1))
-        TOTAL=$((TOTAL + 1))
-        return
-    fi
-
-    if python3 -u ../plus4/tests/product_scripted_smoke.py \
-            --name "$name" \
-            --exit-screenshot "$SUITE_DIR/${name}_exit.png" \
-            --vice "$VICE" \
-            --boot-d64 "$scripted_d64" \
-            --main-vs "$main_vs" \
-            --start-symbol ".c64_test_single_drive_load_return_wait_for_harness" \
-            --resume-symbol ".c64_test_single_drive_load_return_resume_low" \
-            --pass-symbol ".c64_test_single_drive_load_return_loaded_low" \
-            --fail-symbol ".c64_test_single_drive_load_return_load_fail" \
-            --screen-base 0x0400; then
-        PASS=$((PASS + 1))
-    else
-        FAIL=$((FAIL + 1))
-    fi
-    TOTAL=$((TOTAL + 1))
+    run_c64_disk_matrix_scenario "single_drive_load_return_product_smoke" "prompt_sequence_no_repeat"
 }
-
 
 run_load_then_save_new_empty_product_smoke() {
-    local name="load_then_save_new_empty_product_smoke"
-    echo -n "  $name: "
-
-    local SUITE_DIR VARIANT_DIR MAIN_VS SCRIPTED_D64
-    c64_prepare_smoke_suite "$name" "load_then_save_new_empty" || return
-    local scripted_d64="$SCRIPTED_D64"
-    local main_vs="$MAIN_VS"
-    local build_log="$SUITE_DIR/build.log"
-
-
-    local save_blob="$SUITE_DIR/THE.GAME"
-    local marker_blob="$SUITE_DIR/MORIA8.ID"
-    local load_save_d64="$SUITE_DIR/lts_load.d64"
-    local new_save_d64="$SUITE_DIR/lts_new.d64"
-    local swap_program_d64="$SUITE_DIR/lts_prog.d64"
-    if ! python3 tests/make_load_resume_save64.py "$save_blob" "$marker_blob" >"$build_log" 2>&1; then
-        echo "FAIL (save generation error)"
-        tail -20 "$build_log"
-        FAIL=$((FAIL + 1))
-        TOTAL=$((TOTAL + 1))
-        return
-    fi
-
-    rm -f "$load_save_d64" "$new_save_d64" "$swap_program_d64"
-    if ! "$C1541" -format "moria8 load,m8" d64 "$load_save_d64" \
-            -attach "$load_save_d64" \
-            -write "$marker_blob" "moria8.id,s" \
-            -write "$save_blob" "the.game,s" >>"$build_log" 2>&1; then
-        echo "FAIL (load save disk build error)"
-        tail -20 "$build_log"
-        FAIL=$((FAIL + 1))
-        TOTAL=$((TOTAL + 1))
-        return
-    fi
-
-    if ! "$C1541" -format "moria8 save,m8" d64 "$new_save_d64" >>"$build_log" 2>&1; then
-        echo "FAIL (new save disk build error)"
-        tail -20 "$build_log"
-        FAIL=$((FAIL + 1))
-        TOTAL=$((TOTAL + 1))
-        return
-    fi
-    if ! cp "$scripted_d64" "$swap_program_d64"; then
-        echo "FAIL (program disk swap copy error)"
-        FAIL=$((FAIL + 1))
-        TOTAL=$((TOTAL + 1))
-        return
-    fi
-
-    if python3 -u ../plus4/tests/product_scripted_smoke.py \
-            --name "$name" \
-            --exit-screenshot "$SUITE_DIR/${name}_exit.png" \
-            --vice "$VICE" \
-            --boot-d64 "$scripted_d64" \
-            --main-vs "$main_vs" \
-            --start-symbol ".c64_test_load_then_save_new_empty_wait_for_harness" \
-            --resume-symbol ".c64_test_load_then_save_new_empty_resume_low" \
-            --attach8-at-start-d64 "$load_save_d64" \
-            --swap-symbol ".c64_test_load_then_save_new_empty_before_save" \
-            --swap-attach8-d64 "$new_save_d64" \
-            --swap2-symbol ".disk_prompt_game_required_error_shown" \
-            --swap2-attach8-d64 "$swap_program_d64" \
-            --pass-symbol ".c64_test_load_then_save_new_empty_done" \
-            --fail-symbol ".c64_test_load_then_save_new_empty_fail" \
-            --limitcycles 900000000 \
-            --screen-base 0x0400; then
-        local dir_list
-        if ! dir_list=$("$C1541" -attach "$new_save_d64" -list 2>&1); then
-            echo "FAIL (new save disk listing error)"
-            echo "$dir_list" | tail -20 | sed 's/^/    /'
-            FAIL=$((FAIL + 1))
-            TOTAL=$((TOTAL + 1))
-            return
-        fi
-        if echo "$dir_list" | grep -qi '"MORIA8.ID".*SEQ' && \
-                echo "$dir_list" | grep -qi '"THE.GAME".*SEQ'; then
-            echo "PASS"
-            PASS=$((PASS + 1))
-        else
-            echo "FAIL (new save disk missing marker or save file)"
-            echo "$dir_list" | tail -20 | sed 's/^/    /'
-            FAIL=$((FAIL + 1))
-        fi
-    else
-        FAIL=$((FAIL + 1))
-    fi
-    TOTAL=$((TOTAL + 1))
+    run_c64_disk_matrix_scenario "load_then_save_new_empty_product_smoke" "load_then_save_new_empty_disk"
 }
-
 
 run_single_drive_save_wrong_media_product_smoke() {
-    local name="single_drive_save_wrong_media_product_smoke"
-    echo -n "  $name: "
-
-    local SUITE_DIR VARIANT_DIR MAIN_VS SCRIPTED_D64
-    c64_prepare_smoke_suite "$name" "single_drive_save_wrong_media" || return
-    local scripted_d64="$SCRIPTED_D64"
-    local main_vs="$MAIN_VS"
-    local build_log="$SUITE_DIR/build.log"
-
-
-    if python3 -u ../plus4/tests/product_scripted_smoke.py \
-            --name "$name" \
-            --exit-screenshot "$SUITE_DIR/${name}_exit.png" \
-            --vice "$VICE" \
-            --boot-d64 "$scripted_d64" \
-            --main-vs "$main_vs" \
-            --start-symbol ".c64_test_single_drive_save_wrong_media_wait_for_harness" \
-            --resume-symbol ".c64_test_single_drive_save_wrong_media_before_save" \
-            --pass-symbol ".title_menu_loop" \
-            --fail-symbol ".c64_test_single_drive_save_wrong_media_unexpected_return" \
-            --pass-on-script-exhausted \
-            --expect-byte-symbol ".disk_test_program_warning_seen=1" \
-            --expect-screen-symbol ".uds_insert_one_drive_str:3:8" \
-            --expect-screen-symbol ".press_key_str:6:10" \
-            --screen-base 0x0400; then
-        PASS=$((PASS + 1))
-    else
-        FAIL=$((FAIL + 1))
-    fi
-    TOTAL=$((TOTAL + 1))
+    run_c64_disk_matrix_scenario "single_drive_save_wrong_media_product_smoke" "single_drive_save_program_disk_rejected"
 }
-
 
 run_single_drive_load_wrong_media_product_smoke() {
-    local name="single_drive_load_wrong_media_product_smoke"
-    echo -n "  $name: "
-
-    local SUITE_DIR VARIANT_DIR MAIN_VS SCRIPTED_D64
-    c64_prepare_smoke_suite "$name" "single_drive_load_wrong_media" || return
-    local scripted_d64="$SCRIPTED_D64"
-    local main_vs="$MAIN_VS"
-    local build_log="$SUITE_DIR/build.log"
-
-
-    if python3 -u ../plus4/tests/product_scripted_smoke.py \
-            --name "$name" \
-            --exit-screenshot "$SUITE_DIR/${name}_exit.png" \
-            --vice "$VICE" \
-            --boot-d64 "$scripted_d64" \
-            --main-vs "$main_vs" \
-            --start-symbol ".c64_test_single_drive_load_wrong_media_wait_for_harness" \
-            --resume-symbol ".c64_test_single_drive_load_wrong_media_before_load" \
-            --pass-symbol ".title_menu_loop" \
-            --pass-on-script-exhausted \
-            --expect-byte-symbol ".disk_test_program_warning_seen=1" \
-            --expect-screen-symbol ".uds_program_disk_str:3:8" \
-            --expect-screen-symbol ".press_key_str:5:10" \
-            --screen-base 0x0400; then
-        PASS=$((PASS + 1))
-    else
-        FAIL=$((FAIL + 1))
-    fi
-    TOTAL=$((TOTAL + 1))
+    run_c64_disk_matrix_scenario "single_drive_load_wrong_media_product_smoke" "single_drive_load_program_disk_rejected"
 }
 
+run_wrong_media_detection_selected_devices_smoke() {
+    run_c64_disk_matrix_scenario "wrong_media_detection_selected_devices" "wrong_media_detection_selected_devices"
+}
 
 run_single_drive_load_corrupt_product_smoke() {
-    local name="single_drive_load_corrupt_product_smoke"
-    echo -n "  $name: "
-
-    local SUITE_DIR VARIANT_DIR MAIN_VS SCRIPTED_D64
-    c64_prepare_smoke_suite "$name" "single_drive_load_corrupt" || return
-    local scripted_d64="$SCRIPTED_D64"
-    local main_vs="$MAIN_VS"
-    local build_log="$SUITE_DIR/build.log"
-
-
-    local save_blob="$SUITE_DIR/THE.GAME"
-    local marker_blob="$SUITE_DIR/MORIA8.ID"
-    local save_d64="$SUITE_DIR/moria_single_drive_load_corrupt_save.d64"
-    local program_d64="$SUITE_DIR/moria_single_drive_load_corrupt_program.d64"
-    if ! python3 ../c128/tests/make_load_resume_save.py "$save_blob" >"$build_log" 2>&1; then
-        echo "FAIL (c128 save generation error)"
-        tail -20 "$build_log"
-        FAIL=$((FAIL + 1))
-        TOTAL=$((TOTAL + 1))
-        return
-    fi
-    printf 'M8SAVE' > "$marker_blob"
-
-    rm -f "$save_d64" "$program_d64"
-    if ! "$C1541" -format "moria8 save,m8" d64 "$save_d64" \
-            -attach "$save_d64" \
-            -write "$marker_blob" "moria8.id,s" \
-            -write "$save_blob" "the.game,s" >"$build_log" 2>&1; then
-        echo "FAIL (save disk build error)"
-        tail -20 "$build_log"
-        FAIL=$((FAIL + 1))
-        TOTAL=$((TOTAL + 1))
-        return
-    fi
-    cp "$scripted_d64" "$program_d64"
-
-    if python3 -u ../plus4/tests/product_scripted_smoke.py \
-            --name "$name" \
-            --exit-screenshot "$SUITE_DIR/${name}_exit.png" \
-            --vice "$VICE" \
-            --boot-d64 "$scripted_d64" \
-            --main-vs "$main_vs" \
-            --start-symbol ".c64_test_single_drive_load_corrupt_wait_for_harness" \
-            --resume-symbol ".c64_test_single_drive_load_corrupt_before_load" \
-            --pass-symbol ".title_menu_loop" \
-            --fail-symbol ".main_loop" \
-            --swap-symbol ".disk_prompt_game_required_error_shown" \
-            --swap-attach8-d64 "$program_d64" \
-            --attach8-at-start-d64 "$save_d64" \
-            --pass-on-script-exhausted \
-            --expect-screen-symbol ".title_menu_str:18:4" \
-            --screen-base 0x0400; then
-        PASS=$((PASS + 1))
-    else
-        FAIL=$((FAIL + 1))
-    fi
-    TOTAL=$((TOTAL + 1))
+    run_c64_disk_matrix_scenario "single_drive_load_corrupt_product_smoke" "single_drive_corrupt_save_recovery_requires_program_disk"
 }
-
 
 run_single_drive_fresh_save_product_smoke() {
-    local name="single_drive_fresh_save_product_smoke"
-    echo -n "  $name: "
-
-    local SUITE_DIR VARIANT_DIR MAIN_VS SCRIPTED_D64
-    c64_prepare_smoke_suite "$name" "single_drive_fresh_save" || return
-    local scripted_d64="$SCRIPTED_D64"
-    local main_vs="$MAIN_VS"
-    local build_log="$SUITE_DIR/build.log"
-    local save_d64="$SUITE_DIR/moria_single_drive_fresh_save.d64"
-    local swap_program_d64="$SUITE_DIR/moria_single_drive_fresh_save_prog.d64"
-    rm -f "$save_d64" "$swap_program_d64"
-    if ! "$C1541" -format "moria8 save,m8" d64 "$save_d64" >"$build_log" 2>&1; then
-        echo "FAIL (save disk build error)"
-        tail -20 "$build_log"
-        FAIL=$((FAIL + 1))
-        TOTAL=$((TOTAL + 1))
-        return
-    fi
-    if ! cp "$scripted_d64" "$swap_program_d64"; then
-        echo "FAIL (program disk copy error)"
-        FAIL=$((FAIL + 1))
-        TOTAL=$((TOTAL + 1))
-        return
-    fi
-
-    local start_addr resume_addr swap_addr pass_addr fail_addr
-    start_addr=$(awk '/\.c64_test_single_drive_fresh_save_wait_for_harness$/ { split($2,a,":"); print toupper(a[2]); exit }' "$main_vs")
-    resume_addr=$(awk '/\.c64_test_single_drive_fresh_save_resume_low$/ { split($2,a,":"); print toupper(a[2]); exit }' "$main_vs")
-    swap_addr=$(awk '/\.disk_prompt_game_required_error_shown$/ { split($2,a,":"); print toupper(a[2]); exit }' "$main_vs")
-    pass_addr=$(awk '/\.c64_test_after_save_restart_start$/ { split($2,a,":"); print toupper(a[2]); exit }' "$main_vs")
-    fail_addr=$(awk '/\.c64_test_single_drive_fresh_save_unexpected_return$/ { split($2,a,":"); print toupper(a[2]); exit }' "$main_vs")
-    if [ -z "${start_addr:-}" ] || [ -z "${resume_addr:-}" ] || [ -z "${swap_addr:-}" ] || \
-            [ -z "${pass_addr:-}" ] || [ -z "${fail_addr:-}" ]; then
-        echo "FAIL (missing fresh-save smoke symbols in $main_vs)"
-        FAIL=$((FAIL + 1))
-        TOTAL=$((TOTAL + 1))
-        return
-    fi
-
-    if python3 -u ../plus4/tests/product_scripted_smoke.py \
-            --name "$name" \
-            --exit-screenshot "$SUITE_DIR/${name}_exit.png" \
-            --vice "$VICE" \
-            --boot-d64 "$scripted_d64" \
-            --main-vs "$main_vs" \
-            --start-symbol ".c64_test_single_drive_fresh_save_wait_for_harness" \
-            --resume-symbol ".c64_test_single_drive_fresh_save_resume_low" \
-            --swap-symbol ".c64_test_single_drive_fresh_save_before_save" \
-            --swap-attach8-d64 "$save_d64" \
-            --swap2-symbol ".disk_prompt_game_required_error_shown" \
-            --swap2-attach8-d64 "$swap_program_d64" \
-            --pass-symbol ".c64_test_after_save_restart_start" \
-            --fail-symbol ".c64_test_single_drive_fresh_save_unexpected_return" \
-            --limitcycles 900000000 \
-            --screen-base 0x0400; then
-        local dir_list
-        if ! dir_list=$("$C1541" -attach "$save_d64" -list 2>&1); then
-            echo "FAIL (save disk listing error)"
-            echo "$dir_list" | tail -20 | sed 's/^/    /'
-            FAIL=$((FAIL + 1))
-            TOTAL=$((TOTAL + 1))
-            return
-        fi
-        if echo "$dir_list" | grep -qi '"MORIA8.ID".*SEQ' && \
-                echo "$dir_list" | grep -qi '"THE.GAME".*SEQ'; then
-            echo "PASS"
-            PASS=$((PASS + 1))
-        else
-            echo "FAIL (fresh save disk missing marker or save file)"
-            echo "$dir_list" | tail -20 | sed 's/^/    /'
-            FAIL=$((FAIL + 1))
-        fi
-    else
-        FAIL=$((FAIL + 1))
-    fi
-    TOTAL=$((TOTAL + 1))
+    run_c64_disk_matrix_scenario "single_drive_fresh_save_product_smoke" "new_save_empty_init_writes"
 }
-
 
 run_single_drive_fresh_save_no_init_product_smoke() {
-    local name="single_drive_fresh_save_no_init_product_smoke"
-    echo -n "  $name: "
-
-    local SUITE_DIR VARIANT_DIR MAIN_VS SCRIPTED_D64
-    c64_prepare_smoke_suite "$name" "single_drive_fresh_save_no_init" || return
-    local scripted_d64="$SCRIPTED_D64"
-    local main_vs="$MAIN_VS"
-    local build_log="$SUITE_DIR/build.log"
-
-
-    local save_d64="$SUITE_DIR/moria_single_drive_fresh_save_no_init.d64"
-    rm -f "$save_d64"
-    if ! "$C1541" -format "moria8 save,m8" d64 "$save_d64" >"$build_log" 2>&1; then
-        echo "FAIL (save disk build error)"
-        tail -20 "$build_log"
-        FAIL=$((FAIL + 1))
-        TOTAL=$((TOTAL + 1))
-        return
-    fi
-
-    if python3 -u ../plus4/tests/product_scripted_smoke.py \
-            --name "$name" \
-            --exit-screenshot "$SUITE_DIR/${name}_exit.png" \
-            --vice "$VICE" \
-            --boot-d64 "$scripted_d64" \
-            --main-vs "$main_vs" \
-            --start-symbol ".c64_test_single_drive_fresh_save_wait_for_harness" \
-            --resume-symbol ".c64_test_single_drive_fresh_save_resume_low" \
-            --swap-symbol ".c64_test_single_drive_fresh_save_before_save" \
-            --swap-attach8-d64 "$save_d64" \
-            --pass-symbol ".c64_test_single_drive_fresh_save_no_init_return" \
-            --fail-symbol ".c64_test_single_drive_fresh_save_unexpected_return" \
-            --limitcycles 900000000 \
-            --screen-base 0x0400; then
-        local dir_list
-        if ! dir_list=$("$C1541" -attach "$save_d64" -list 2>&1); then
-            echo "FAIL (save disk listing error)"
-            echo "$dir_list" | tail -20 | sed 's/^/    /'
-            FAIL=$((FAIL + 1))
-            TOTAL=$((TOTAL + 1))
-            return
-        fi
-        if echo "$dir_list" | grep -qi '"THE.GAME"'; then
-            echo "FAIL (no-init path wrote THE.GAME)"
-            echo "$dir_list" | tail -20 | sed 's/^/    /'
-            FAIL=$((FAIL + 1))
-        else
-            echo "PASS"
-            PASS=$((PASS + 1))
-        fi
-    else
-        FAIL=$((FAIL + 1))
-    fi
-    TOTAL=$((TOTAL + 1))
+    run_c64_disk_matrix_scenario "single_drive_fresh_save_no_init_product_smoke" "new_save_empty_no_init_returns_setup"
 }
-
 
 run_load_missing_savefile_product_smoke() {
-    local name="load_missing_savefile_product_smoke"
-    echo -n "  $name: "
-
-    local SUITE_DIR VARIANT_DIR MAIN_VS SCRIPTED_D64
-    c64_prepare_smoke_suite "$name" "load_missing_save" || return
-    local scripted_d64="$SCRIPTED_D64"
-    local main_vs="$MAIN_VS"
-    local build_log="$SUITE_DIR/build.log"
-    local marker_blob="$SUITE_DIR/MORIA8.ID"
-    local save_d64="$SUITE_DIR/moria_load_missing_save.d64"
-    printf 'M8SAVE' >"$marker_blob"
-    rm -f "$save_d64"
-    if ! "$C1541" -format "moria8 save,m8" d64 "$save_d64" \
-            -attach "$save_d64" \
-            -write "$marker_blob" "moria8.id,s" >"$build_log" 2>&1; then
-        echo "FAIL (save disk build error)"
-        tail -20 "$build_log"
-        FAIL=$((FAIL + 1))
-        TOTAL=$((TOTAL + 1))
-        return
-    fi
-
-    local pass_addr fail_addr
-    pass_addr=$(awk '/\.c64_test_after_load_missing_save_return$/ { split($2,a,":"); print toupper(a[2]); exit }' "$main_vs")
-    fail_addr=$(awk '/\.c64_test_load_missing_save_fail_input_sym$/ { split($2,a,":"); print toupper(a[2]); exit }' "$main_vs")
-    if [ -z "${pass_addr:-}" ] || [ -z "${fail_addr:-}" ]; then
-        echo "FAIL (missing load-missing-save smoke symbol in $main_vs)"
-        FAIL=$((FAIL + 1))
-        TOTAL=$((TOTAL + 1))
-        return
-    fi
-
-    local mon_file
-    mon_file="$SUITE_DIR/mon"
-    local tty_log
-    tty_log="$SUITE_DIR/tty.log"
-    local pass_lc fail_lc
-    pass_lc=$(echo "$pass_addr" | tr '[:upper:]' '[:lower:]')
-    fail_lc=$(echo "$fail_addr" | tr '[:upper:]' '[:lower:]')
-
-    {
-        c64_break_cmd "${fail_addr}"
-        c64_break_cmd "${pass_addr}"
-        echo "g"
-        echo "quit"
-    } > "$mon_file"
-
-    script -q "$tty_log" \
-        "$VICE" -warp -config "$VICE_CONFIG" -default +saveres +autostart-delay-random -console -nativemonitor -autostartprgmode 1 \
-        -drive9type 1541 -8 "$scripted_d64" -attach9rw -9 "$save_d64" -autostart "$scripted_d64" \
-        -moncommands "$mon_file" \
-        -limitcycles 900000000 +sound -sounddev dummy \
-        +remotemonitor +binarymonitor > /dev/null 2>&1
-
-    if grep -qiE "Stop on  exec ${pass_lc}" "$tty_log"; then
-        echo "PASS"
-        PASS=$((PASS + 1))
-        TOTAL=$((TOTAL + 1))
-        return
-    fi
-
-    if grep -qiE "Stop on  exec ${fail_lc}" "$tty_log"; then
-        echo "FAIL (scripted input exhausted before single-prompt return)"
-        echo "    Log: $tty_log"
-        FAIL=$((FAIL + 1))
-        TOTAL=$((TOTAL + 1))
-        return
-    fi
-
-    if grep -qiE "JAM|Invalid opcode" "$tty_log"; then
-        echo "FAIL (load-missing-save flow hung or jammed)"
-        echo "    Log: $tty_log"
-        FAIL=$((FAIL + 1))
-        TOTAL=$((TOTAL + 1))
-        return
-    fi
-
-    if grep -qi "cycle limit reached" "$tty_log"; then
-        echo "FAIL (load-missing-save flow timed out)"
-        echo "    Log: $tty_log"
-        FAIL=$((FAIL + 1))
-        TOTAL=$((TOTAL + 1))
-        return
-    fi
-
-    echo "FAIL (did not return to title input after missing save)"
-    echo "    Log: $tty_log"
-    FAIL=$((FAIL + 1))
-    TOTAL=$((TOTAL + 1))
+    run_c64_disk_matrix_scenario "load_missing_savefile_product_smoke" "missing_device_or_no_disk"
 }
-
 
 run_hot_residency_product_smoke() {
     local name="hot_residency_product_smoke"
@@ -4196,7 +3349,7 @@ run_test "run_visibility_bank" "tests/test_run_visibility_bank.s" "0400 0400" 1 
 run_test "turn" "tests/test_turn.s" "0400 0426" 39 500000000
 run_test "player" "tests/test_player.s" "0400 040b" 12
 run_test "dungeon" "tests/test_dungeon.s" "0400 0447" 72 500000000
-run_test "monster" "tests/test_monster.s" "0400 0417" 24 500000000
+run_test "monster" "tests/test_monster.s" "0400 041c" 29 500000000
 run_test "monster_ai" "tests/test_monster_ai.s" "0400 0447" 72 500000000
 run_test "monster_ai2" "tests/test_monster_ai2.s" "0400 0417" 24 500000000
 run_test "combat" "tests/test_combat.s" "0400 042d" 46 500000000
@@ -4231,6 +3384,7 @@ run_test "chest_disarm" "tests/test_chest_disarm.s" "0400 0407" 8 500000000
 run_test "chest_bash" "tests/test_chest_bash.s" "0400 0404" 5 500000000
 run_test "chest_loot" "tests/test_chest_loot.s" "0400 0410" 17 500000000
 run_test "balrog_victory" "tests/test_balrog_victory.s" "0400 0405" 6 500000000
+run_test "balrog_retirement" "tests/test_balrog_retirement.s" "0400 0404" 5 500000000
 run_test "stinking_cloud" "tests/test_stinking_cloud.s" "0400 0402" 3 500000000
 run_test "frost_ball" "tests/test_frost_ball.s" "0400 0402" 3 500000000
 run_test "teleport_other" "tests/test_teleport_other.s" "0400 0402" 3 500000000
@@ -4331,6 +3485,7 @@ run_suite_function "chest_open_product_smoke" run_chest_open_product_smoke
 run_suite_function "chest_open_product_reu_smoke" run_chest_open_product_reu_smoke
 run_suite_function "chest_open_product_genfail_smoke" run_chest_open_product_genfail_smoke
 run_suite_function "retirement_royal_product_smoke" run_retirement_royal_product_smoke "retirement_flow_product_smoke"
+run_suite_function "balrog_retirement_product_smoke" run_balrog_retirement_product_smoke
 run_suite_function "game_over_product_smoke" run_game_over_product_smoke
 run_suite_function "disk_setup_product_smoke" run_disk_setup_product_smoke
 run_suite_function "title_disk_setup_single_drive_returns_program_prompt" run_disk_setup_single_drive_return_product_smoke "disk_setup_single_drive_return_product_smoke"
@@ -4340,12 +3495,13 @@ run_suite_function "prompt_sequence_no_repeat" run_single_drive_load_return_prod
 run_suite_function "load_then_save_new_empty_disk" run_load_then_save_new_empty_product_smoke "load_then_save_new_empty_product_smoke"
 run_suite_function "change_save_drive_after_save" run_change_save_drive_product_smoke "change_save_drive_product_smoke" "alternate_drive_change_smoke" "alternate_drive_prompt_no_repeat"
 run_suite_function "single_drive_save_program_disk_rejected" run_single_drive_save_wrong_media_product_smoke "single_drive_save_wrong_media_product_smoke" "wrong_media_recovery"
-run_suite_function "single_drive_load_program_disk_rejected" run_single_drive_load_wrong_media_product_smoke "single_drive_load_wrong_media_product_smoke" "wrong_media_recovery" "wrong_media_detection_selected_devices"
+run_suite_function "single_drive_load_program_disk_rejected" run_single_drive_load_wrong_media_product_smoke "single_drive_load_wrong_media_product_smoke" "wrong_media_recovery"
+run_suite_function "wrong_media_detection_selected_devices" run_wrong_media_detection_selected_devices_smoke
 run_suite_function "single_drive_corrupt_save_recovery_requires_program_disk" run_single_drive_load_corrupt_product_smoke "single_drive_load_corrupt_product_smoke" "corrupt_save_file"
 run_suite_function "new_save_empty_init_writes" run_single_drive_fresh_save_product_smoke "single_drive_fresh_save_product_smoke"
 run_suite_function "new_save_empty_no_init_returns_setup" run_single_drive_fresh_save_no_init_product_smoke "single_drive_fresh_save_no_init_product_smoke" "cancel_supported_prompts"
 run_suite_function "load_missing_savefile_product_smoke" run_load_missing_savefile_product_smoke "missing_device_or_no_disk"
-run_suite_function "save_media_fail_product_smoke" run_save_media_fail_product_smoke "wrong_media_detection_selected_devices" "write_protected_or_forced_write_error"
+run_suite_function "save_media_fail_product_smoke" run_save_media_fail_product_smoke "write_protected_or_forced_write_error"
 run_suite_function "dual_drive_load_then_save_no_program_prompt" run_save_write_product_smoke "save_existing_overwrite" "save_write_product_smoke"
 run_suite_function "slot2_save_product_smoke" run_slot2_save_product_smoke
 run_suite_function "hot_residency_product_smoke" run_hot_residency_product_smoke

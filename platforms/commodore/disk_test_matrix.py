@@ -4,17 +4,16 @@ from __future__ import annotations
 import argparse
 import os
 import re
-import shlex
 import subprocess
 import sys
 from dataclasses import dataclass
 from pathlib import Path
 
+import disk_matrix_runner
 from disk_test_catalog import ADAPTER_MODES, PLATFORMS, SCENARIOS, SCENARIO_ID_RE, Scenario
 
 
-RESULT_RE = re.compile(r"=== Results: \d+ passed, \d+ failed \(of (\d+) suites\) ===")
-PLUS4_RESULT_RE = re.compile(r"=== Plus/4 runtime summary: \d+ passed, \d+ failed, (\d+) total ===")
+RUNNER_RESULT_RE = re.compile(r"Summary \[(?:c64|c128|plus4)\]:\s+\d+/(\d+) passed,\s+0 failed")
 
 
 @dataclass(frozen=True)
@@ -28,9 +27,9 @@ class PlatformAdapter:
 
 
 PLATFORM_ADAPTERS = {
-    "c64": PlatformAdapter("c64", "./run_tests.sh", "TEST_FILTER", "VICE", "vice64", RESULT_RE),
-    "c128": PlatformAdapter("c128", "./run_tests128.sh", "TEST_FILTER", "VICE", "vice128", RESULT_RE),
-    "plus4": PlatformAdapter("plus4", "./run_testsplus4.sh", "TEST_FILTER", "VICEPLUS4", "viceplus4", PLUS4_RESULT_RE),
+    "c64": PlatformAdapter("c64", "disk_matrix_runner.py", "TEST_FILTER", "VICE", "vice64", RUNNER_RESULT_RE),
+    "c128": PlatformAdapter("c128", "disk_matrix_runner.py", "TEST_FILTER", "VICE", "vice128", RUNNER_RESULT_RE),
+    "plus4": PlatformAdapter("plus4", "disk_matrix_runner.py", "TEST_FILTER", "VICEPLUS4", "viceplus4", RUNNER_RESULT_RE),
 }
 
 
@@ -75,34 +74,8 @@ def unknown_scenarios(pattern: str | None) -> tuple[str, ...]:
 
 
 def declared_filter_names(root: Path, platform: str) -> tuple[str, ...]:
-    adapter = PLATFORM_ADAPTERS[platform]
-    script_path = root / adapter.workdir / adapter.script.removeprefix("./")
-    text = script_path.read_text()
-    names: set[str] = set()
-    if platform == "c64":
-        for line in text.splitlines():
-            if "run_suite_function" in line or "run_test" in line:
-                names.update(re.findall(r'"([a-z0-9_]+)"', line))
-    elif platform == "c128":
-        for line in text.splitlines():
-            stripped = line.strip()
-            if stripped.startswith("run_named_suite"):
-                tokens = shlex.split(stripped)
-                names.add(tokens[1])
-                for index, token in enumerate(tokens[:-1]):
-                    if token == "--alias":
-                        names.add(tokens[index + 1])
-            for quoted in re.findall(r'"([a-z0-9_]+ [^"]+)"', line):
-                names.add(quoted.split()[0])
-    elif platform == "plus4":
-        for line in text.splitlines():
-            match = re.search(r'local name="([a-z0-9_]+)"', line)
-            if match:
-                names.add(match.group(1))
-            if "suite_selected" in line:
-                for name in re.findall(r'"([a-z0-9_]+)"', line):
-                    names.add(name)
-    return tuple(sorted(names))
+    del root
+    return tuple(sorted(disk_matrix_runner.supported_scenarios(platform)))
 
 
 def validate_contract(scenario: Scenario) -> list[str]:
@@ -328,17 +301,47 @@ def print_plan(scenarios: tuple[Scenario, ...], filters: dict[str, str]) -> None
     print("")
 
 
+def _ensure_platform_disk(root: Path, platform: str, args: argparse.Namespace) -> None:
+    # Invoke make incrementally on each selected platform so edited sources rebuild
+    # the shipping disk image and symbols instead of testing stale artifacts.
+    target = {"c64": "disk64", "c128": "disk128", "plus4": "diskplus4"}[platform]
+    subprocess.run(
+        ["make", "-s", "-C", str(root), f"KICKASS={args.kickass}", target],
+        check=True,
+    )
+
+
 def run_platform(root: Path, platform: str, test_filter: str, args: argparse.Namespace) -> int:
     adapter = PLATFORM_ADAPTERS[platform]
     env = build_platform_env(adapter, test_filter, args)
+    scenarios = [tok for tok in test_filter.split("|") if tok]
+    default_jobs = "1" if platform == "c128" else "2"
+    jobs = os.environ.get("DISK_MATRIX_JOBS", default_jobs)
+    vice_bin = getattr(args, adapter.vice_arg)
 
-    command = [adapter.script]
-    print(f"=== {platform}: {adapter.filter_var}={test_filter} ===", flush=True)
+    command = [
+        sys.executable,
+        "-u",
+        "-B",
+        str(root / adapter.script),
+        "--platform",
+        platform,
+        "--vice",
+        vice_bin,
+        "--c1541",
+        args.c1541,
+        "--jobs",
+        str(jobs),
+        "--scenarios",
+        *scenarios,
+    ]
+    print(f"=== {platform}: scenarios={','.join(scenarios)} ===", flush=True)
     if args.dry_run:
         return 0
+    _ensure_platform_disk(root, platform, args)
     process = subprocess.Popen(
         command,
-        cwd=root / adapter.workdir,
+        cwd=root,
         env=env,
         stdout=subprocess.PIPE,
         stderr=subprocess.STDOUT,
@@ -409,7 +412,7 @@ def main() -> int:
     args = parser.parse_args()
 
     root = Path(__file__).resolve().parent
-    repo_root = root.parent
+    repo_root = root.parent.parent
     if not args.kickass.is_absolute():
         args.kickass = repo_root / args.kickass
 

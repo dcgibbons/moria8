@@ -129,11 +129,8 @@ SCRIPTED_SPELL_CANCEL_BOOT_ASSETS_BUILT=0
 SCRIPTED_BOOK_OVERLAY_BOOT_ASSETS_BUILT=0
 SCRIPTED_SPELL_LIST_OVERLAY_BOOT_ASSETS_BUILT=0
 SCRIPTED_PRAYER_BOOT_ASSETS_BUILT=0
-SAVE_WRITE_PRODUCT_BOOT_ASSETS_BUILT=0
-LOAD_RESUME_BOOT_ASSETS_BUILT=0
 REAL_BOOT_DIAG_ASSETS_BUILT=0
 TITLE_ART_BOOT_ASSETS_BUILT=0
-TITLE_LOAD_MISSING_SAVE_ASSETS_BUILT=0
 TITLE_LOAD_MOUNTED_SAVE_ASSETS_BUILT=0
 OVERLAY_TRANSITION_DIAG_ASSETS_BUILT=0
 
@@ -620,17 +617,6 @@ c128_disk_payload_args() {
     fi
 }
 
-# c128_disk_payload_delete_args: a -delete for every file c128_disk_payload_args
-# writes (run it first), for a disk that replaces another build's payloads;
-# sets C128_DISK_PAYLOAD_DELETE_ARGS.
-c128_disk_payload_delete_args() {
-    local f
-    C128_DISK_PAYLOAD_DELETE_ARGS=()
-    for ((f = 2; f < ${#C128_DISK_PAYLOAD_ARGS[@]}; f += 3)); do
-        C128_DISK_PAYLOAD_DELETE_ARGS+=(-delete "${C128_DISK_PAYLOAD_ARGS[f]}")
-    done
-}
-
 # c128_disk_payload_files <dir>: the payload source files c128_disk_payload_args
 # writes, for freshness checks; sets C128_DISK_PAYLOAD_FILES.
 c128_disk_payload_files() {
@@ -659,10 +645,10 @@ describe_phase_token() {
             printf 'guards\tmain128_asm,c128_artifact_budget,c128_symbol_placement,c128_user_visible_string_guard,c128_prompt_irq_guard,c128_item_overlay_key_guard,c128_input_run_guard,c128_look_overlay_guard,c128_80col_layout_guard,c128_ref_hal_guard,c128_save_load_guard,c128_item_catalog_guard\n'
             ;;
         units)
-            printf 'units\tminimal128,config128,memory128,memory128_256k,db128,tier128,input128,disk_swap128,main_loop128,msg_prompt128,vdc_attr128,item_desc128,speed_equipment128,vdc_scroll_delta128,status_coherence128,dungeon128,look_trampoline128,soak128,monster128,detect_monsters128,detect_evil128,cure_light_wounds128,cure_poison128,cure_light_wounds_prayer128,bless_prayer128,remove_fear_prayer128,call_light_prayer128,find_traps_prayer128,detect_doors_stairs_prayer128,slow_poison_prayer128,blind_creature_prayer128,portal_prayer128,cure_medium_wounds_prayer128,cure_serious_wounds_prayer128,sense_invisible_prayer128,protection_from_evil_prayer128,earthquake_prayer128,sense_surroundings_prayer128,cure_critical_wounds_prayer128,turn_undead_prayer128,prayer_prayer128,dispel_undead_prayer128,dispel_evil_prayer128,glyph_of_warding_prayer128,holy_word_prayer128,heal_prayer128,chant_prayer128,sanctuary_prayer128,neutralize_poison_prayer128,create_food_prayer128,remove_curse_prayer128,resist_heat_cold_prayer128,orb_of_draining_prayer128,find_hidden_traps_doors128,stinking_cloud128,frost_ball128,teleport_other128,haste_self128,fire_ball128,word_of_destruction128,genocide128,confusion128,lightning_bolt128,trap_door_destruction128,sleep_i128,sleep_ii128,sleep_iii128,fire_bolt128,slow_monster128,polymorph_other128,identify128,teleport_self128,recharge_item_ii128\n'
+            printf 'units\tminimal128,config128,memory128,memory128_256k,db128,tier128,input128,disk_swap128,main_loop128,msg_prompt128,vdc_attr128,item_desc128,speed_equipment128,vdc_scroll_delta128,status_coherence128,dungeon128,look_trampoline128,soak128,monster128,detect_monsters128,detect_evil128,cure_light_wounds128,cure_poison128,cure_light_wounds_prayer128,bless_prayer128,remove_fear_prayer128,call_light_prayer128,find_traps_prayer128,detect_doors_stairs_prayer128,slow_poison_prayer128,blind_creature_prayer128,portal_prayer128,cure_medium_wounds_prayer128,cure_serious_wounds_prayer128,sense_invisible_prayer128,protection_from_evil_prayer128,earthquake_prayer128,sense_surroundings_prayer128,cure_critical_wounds_prayer128,turn_undead_prayer128,prayer_prayer128,dispel_undead_prayer128,dispel_evil_prayer128,glyph_of_warding_prayer128,holy_word_prayer128,heal_prayer128,chant_prayer128,sanctuary_prayer128,neutralize_poison_prayer128,create_food_prayer128,remove_curse_prayer128,resist_heat_cold_prayer128,orb_of_draining_prayer128,find_hidden_traps_doors128,stinking_cloud128,frost_ball128,teleport_other128,haste_self128,fire_ball128,word_of_destruction128,genocide128,confusion128,lightning_bolt128,trap_door_destruction128,sleep_i128,sleep_ii128,sleep_iii128,fire_bolt128,slow_monster128,polymorph_other128,identify128,teleport_self128,recharge_item_ii128,balrog_retirement128\n'
             ;;
         smokes)
-            printf 'smokes\tboot_d64_smoke,boot_title_idle_smoke,title_art_smoke,marker_init_d64_smoke,c128_command_status_byte1_timeout_smoke,boot_title_load_missing_savefile_smoke,boot_title_load_mounted_save_smoke,boot_title_save_write_product_smoke,boot_title_save_media_fail_product_smoke,boot_title_single_drive_save_wrong_media_smoke,boot_title_single_drive_load_wrong_media_smoke,boot_title_single_drive_load_corrupt_smoke,boot_title_single_drive_load_return_smoke,boot_title_single_drive_fresh_save_smoke,vic40_blanked_boot_smoke,new_key_stability_smoke,boot_title_newgame_smoke,boot_title_load_resume_smoke,boot_tier_transition_smoke,catalog_spawn_smoke,town_overlay_smoke,town_overlay_female_smoke,town_overlay_state_smoke,scroll_p3_return_smoke,scripted_summary_to_town_smoke,scripted_spell_cast_smoke,chest_open_product_smoke128,exchange_product_smoke128,scripted_book_overlay_smoke,scripted_spell_list_overlay_smoke,scripted_spell_list_cancel_smoke,scripted_prayer_cast_smoke,cache_survival_smoke,c128_256k_cache_smoke,hot_path_zero_disk_smoke,dungeon_attack_stability_smoke,death_overlay_smoke,restart_to_title_smoke,overlay_partial_failure_smoke\n'
+            printf 'smokes\tboot_d64_smoke,boot_title_idle_smoke,title_art_smoke,marker_init_d64_smoke,c128_command_status_byte1_timeout_smoke,boot_title_load_missing_savefile_smoke,boot_title_load_mounted_save_smoke,boot_title_save_write_product_smoke,change_save_drive_after_save,boot_title_save_media_fail_product_smoke,wrong_media_detection_selected_devices,boot_title_single_drive_save_wrong_media_smoke,boot_title_single_drive_load_wrong_media_smoke,boot_title_single_drive_load_corrupt_smoke,boot_title_single_drive_load_return_smoke,load_then_save_new_empty_disk,title_disk_setup_single_drive_returns_program_prompt,boot_title_single_drive_fresh_save_smoke,new_save_empty_no_init_returns_setup,vic40_blanked_boot_smoke,new_key_stability_smoke,boot_title_newgame_smoke,boot_title_load_resume_smoke,boot_tier_transition_smoke,catalog_spawn_smoke,town_overlay_smoke,town_overlay_female_smoke,town_overlay_state_smoke,scroll_p3_return_smoke,scripted_summary_to_town_smoke,scripted_spell_cast_smoke,chest_open_product_smoke128,exchange_product_smoke128,scripted_book_overlay_smoke,scripted_spell_list_overlay_smoke,scripted_spell_list_cancel_smoke,scripted_prayer_cast_smoke,cache_survival_smoke,c128_256k_cache_smoke,c128_vdc16k_smoke,c128_vdc64k_smoke,hot_path_zero_disk_smoke,dungeon_attack_stability_smoke,death_overlay_smoke,restart_to_title_smoke,overlay_partial_failure_smoke,balrog_retirement_product_smoke\n'
             ;;
         boot)
             printf 'boot\tboot_d64_smoke,boot_title_idle_smoke,title_art_smoke,c128_command_status_byte1_timeout_smoke,boot_title_load_missing_savefile_smoke,boot_title_load_mounted_save_smoke,boot_title_save_write_product_smoke,boot_title_save_media_fail_product_smoke,vic40_blanked_boot_smoke,new_key_stability_smoke,boot_title_newgame_smoke,boot_title_load_resume_smoke,boot_tier_transition_smoke,boot_diag_copy\n'
@@ -671,7 +657,7 @@ describe_phase_token() {
             printf 'town\ttown_overlay_smoke,town_overlay_female_smoke,town_overlay_state_smoke,scroll_p3_return_smoke,scripted_summary_to_town_smoke,scripted_spell_cast_smoke,chest_open_product_smoke128,exchange_product_smoke128,scripted_book_overlay_smoke,scripted_spell_list_overlay_smoke,scripted_spell_list_cancel_smoke,scripted_prayer_cast_smoke,real_input_town_move_diag,real_boot_crash_harness\n'
             ;;
         cache)
-            printf 'cache\tcache_survival_smoke,c128_256k_cache_smoke,hot_path_zero_disk_smoke,overlay_partial_failure_smoke,overlay_data_transition_smoke\n'
+            printf 'cache\tcache_survival_smoke,c128_256k_cache_smoke,c128_vdc16k_smoke,c128_vdc64k_smoke,hot_path_zero_disk_smoke,overlay_partial_failure_smoke,overlay_data_transition_smoke\n'
             ;;
         diag)
             printf 'diag\treal_input_town_move_diag,real_boot_crash_harness,overlay_data_transition_smoke,boot_diag_copy\n'
@@ -698,12 +684,12 @@ suite_matches_phase_token() {
             case "$suite_name" in
                 look_trampoline128) return 0 ;;
                 speed_equipment128) return 0 ;;
-                minimal128|config128|memory128|memory128_256k|db128|tier128|input128|disk_swap128|main_loop128|msg_prompt128|vdc_attr128|item_desc128|vdc_scroll_delta128|status_coherence128|dungeon128|soak128|monster128|detect_monsters128|detect_evil128|cure_light_wounds128|cure_poison128|cure_light_wounds_prayer128|bless_prayer128|remove_fear_prayer128|call_light_prayer128|find_traps_prayer128|detect_doors_stairs_prayer128|slow_poison_prayer128|blind_creature_prayer128|portal_prayer128|cure_medium_wounds_prayer128|cure_serious_wounds_prayer128|sense_invisible_prayer128|protection_from_evil_prayer128|earthquake_prayer128|sense_surroundings_prayer128|cure_critical_wounds_prayer128|turn_undead_prayer128|prayer_prayer128|dispel_undead_prayer128|dispel_evil_prayer128|glyph_of_warding_prayer128|holy_word_prayer128|heal_prayer128|chant_prayer128|sanctuary_prayer128|neutralize_poison_prayer128|create_food_prayer128|remove_curse_prayer128|resist_heat_cold_prayer128|orb_of_draining_prayer128|find_hidden_traps_doors128|stinking_cloud128|frost_ball128|teleport_other128|haste_self128|fire_ball128|word_of_destruction128|genocide128|confusion128|lightning_bolt128|frost_bolt128|turn_stone_to_mud128|create_food128|recharge_item_i128|recharge_item_ii128|trap_door_destruction128|sleep_i128|sleep_ii128|sleep_iii128|fire_bolt128|slow_monster128|polymorph_other128|identify128|teleport_self128|remove_curse128) return 0 ;;
+                minimal128|config128|memory128|memory128_256k|db128|tier128|input128|disk_swap128|main_loop128|msg_prompt128|vdc_attr128|item_desc128|vdc_scroll_delta128|status_coherence128|dungeon128|soak128|monster128|detect_monsters128|detect_evil128|cure_light_wounds128|cure_poison128|cure_light_wounds_prayer128|bless_prayer128|remove_fear_prayer128|call_light_prayer128|find_traps_prayer128|detect_doors_stairs_prayer128|slow_poison_prayer128|blind_creature_prayer128|portal_prayer128|cure_medium_wounds_prayer128|cure_serious_wounds_prayer128|sense_invisible_prayer128|protection_from_evil_prayer128|earthquake_prayer128|sense_surroundings_prayer128|cure_critical_wounds_prayer128|turn_undead_prayer128|prayer_prayer128|dispel_undead_prayer128|dispel_evil_prayer128|glyph_of_warding_prayer128|holy_word_prayer128|heal_prayer128|chant_prayer128|sanctuary_prayer128|neutralize_poison_prayer128|create_food_prayer128|remove_curse_prayer128|resist_heat_cold_prayer128|orb_of_draining_prayer128|find_hidden_traps_doors128|stinking_cloud128|frost_ball128|teleport_other128|haste_self128|fire_ball128|word_of_destruction128|genocide128|confusion128|lightning_bolt128|frost_bolt128|turn_stone_to_mud128|create_food128|recharge_item_i128|recharge_item_ii128|trap_door_destruction128|sleep_i128|sleep_ii128|sleep_iii128|fire_bolt128|slow_monster128|polymorph_other128|identify128|teleport_self128|remove_curse128|balrog_retirement128) return 0 ;;
             esac
             ;;
         smokes)
             case "$suite_name" in
-                boot_d64_smoke|boot_title_idle_smoke|title_art_smoke|marker_init_d64_smoke|c128_command_status_byte1_timeout_smoke|boot_title_load_missing_savefile_smoke|boot_title_load_mounted_save_smoke|boot_title_save_write_product_smoke|boot_title_save_media_fail_product_smoke|boot_title_single_drive_save_wrong_media_smoke|boot_title_single_drive_load_wrong_media_smoke|boot_title_single_drive_load_corrupt_smoke|boot_title_single_drive_load_return_smoke|boot_title_single_drive_fresh_save_smoke|vic40_blanked_boot_smoke|new_key_stability_smoke|boot_title_newgame_smoke|boot_title_load_resume_smoke|boot_tier_transition_smoke|catalog_spawn_smoke|town_overlay_smoke|town_overlay_female_smoke|town_overlay_state_smoke|scroll_p3_return_smoke|scripted_summary_to_town_smoke|scripted_spell_cast_smoke|chest_open_product_smoke128|exchange_product_smoke128|scripted_book_overlay_smoke|scripted_spell_list_overlay_smoke|scripted_spell_list_cancel_smoke|scripted_prayer_cast_smoke|cache_survival_smoke|c128_256k_cache_smoke|hot_path_zero_disk_smoke|dungeon_attack_stability_smoke|death_overlay_smoke|restart_to_title_smoke|overlay_partial_failure_smoke) return 0 ;;
+                boot_d64_smoke|boot_title_idle_smoke|title_art_smoke|marker_init_d64_smoke|c128_command_status_byte1_timeout_smoke|boot_title_load_missing_savefile_smoke|boot_title_load_mounted_save_smoke|boot_title_save_write_product_smoke|change_save_drive_after_save|boot_title_save_media_fail_product_smoke|wrong_media_detection_selected_devices|boot_title_single_drive_save_wrong_media_smoke|boot_title_single_drive_load_wrong_media_smoke|boot_title_single_drive_load_corrupt_smoke|boot_title_single_drive_load_return_smoke|load_then_save_new_empty_disk|title_disk_setup_single_drive_returns_program_prompt|boot_title_single_drive_fresh_save_smoke|new_save_empty_no_init_returns_setup|vic40_blanked_boot_smoke|new_key_stability_smoke|boot_title_newgame_smoke|boot_title_load_resume_smoke|boot_tier_transition_smoke|catalog_spawn_smoke|town_overlay_smoke|town_overlay_female_smoke|town_overlay_state_smoke|scroll_p3_return_smoke|scripted_summary_to_town_smoke|scripted_spell_cast_smoke|chest_open_product_smoke128|exchange_product_smoke128|scripted_book_overlay_smoke|scripted_spell_list_overlay_smoke|scripted_spell_list_cancel_smoke|scripted_prayer_cast_smoke|cache_survival_smoke|c128_256k_cache_smoke|c128_vdc16k_smoke|c128_vdc64k_smoke|hot_path_zero_disk_smoke|dungeon_attack_stability_smoke|death_overlay_smoke|restart_to_title_smoke|overlay_partial_failure_smoke|balrog_retirement_product_smoke) return 0 ;;
             esac
             ;;
         boot)
@@ -718,7 +704,7 @@ suite_matches_phase_token() {
             ;;
         cache)
             case "$suite_name" in
-                cache_survival_smoke|c128_256k_cache_smoke|hot_path_zero_disk_smoke|overlay_partial_failure_smoke|overlay_data_transition_smoke) return 0 ;;
+                cache_survival_smoke|c128_256k_cache_smoke|c128_vdc16k_smoke|c128_vdc64k_smoke|hot_path_zero_disk_smoke|overlay_partial_failure_smoke|overlay_data_transition_smoke) return 0 ;;
             esac
             ;;
         diag)
@@ -813,8 +799,7 @@ suite_matches_filter() {
     return 0
 }
 
-# Python smokes resolve these symbols only in their own overlay:
-# royal_screen resident (OVL_NONE, 0); uds_show_insert_prompt resides in 128.persist.
+# Python smokes resolve this symbol only when resident (`OVL_NONE`, 0).
 C128_OVERLAY_COND_ARGS=(--overlay-cond ".royal_screen=0")
 
 # c128_exit_png: the screen VICE saves when it exits (-exitscreenshot) for the
@@ -2762,74 +2747,6 @@ build_title_art_boot_assets() {
     return 0
 }
 
-build_title_load_missing_save_assets() {
-    if [ "$TITLE_LOAD_MISSING_SAVE_ASSETS_BUILT" -eq 1 ] && [ -f ../../../build/test/c128/moria128_missing_save.d64 ]; then
-        return 0
-    fi
-
-    build_boot_assets || return 1
-
-    local build_log
-    build_log="$(test128_tmp_file test128_title_missing_save_build.log)"
-    local c1541_bin="${C1541:-c1541}"
-    local missing_save_d64="../../../build/test/c128/moria128_missing_save.d64"
-    local marker_blob="../../../build/test/c128/MORIA8.ID"
-    local dir_type_offset=$(((357 + 1) * 256 + 2))
-
-    if ! printf 'M8SAVE' > "$marker_blob"; then
-        echo "FAIL (marker blob generation failed)"
-        FAIL=$((FAIL + 1))
-        TOTAL=$((TOTAL + 1))
-        return 1
-    fi
-
-    if ! "$c1541_bin" -format "moria128,m8" d64 "$missing_save_d64" \
-            -attach "$missing_save_d64" \
-            -write "$marker_blob" "moria8.id" >"$build_log" 2>&1; then
-        echo "FAIL (missing-save disk build failed)"
-        tail -20 "$build_log" | sed 's/^/    /'
-        FAIL=$((FAIL + 1))
-        TOTAL=$((TOTAL + 1))
-        return 1
-    fi
-
-    if ! printf '\201' | dd of="$missing_save_d64" bs=1 seek="$dir_type_offset" conv=notrunc status=none 2>>"$build_log"; then
-        echo "FAIL (missing-save disk directory patch failed)"
-        tail -20 "$build_log" | sed 's/^/    /'
-        FAIL=$((FAIL + 1))
-        TOTAL=$((TOTAL + 1))
-        return 1
-    fi
-
-    local dir_list
-    if ! dir_list=$("$c1541_bin" -attach "$missing_save_d64" -list 2>&1); then
-        echo "FAIL (missing-save disk listing failed)"
-        echo "$dir_list" | tail -20 | sed 's/^/    /'
-        FAIL=$((FAIL + 1))
-        TOTAL=$((TOTAL + 1))
-        return 1
-    fi
-
-    if ! echo "$dir_list" | grep -qi '"MORIA8.ID".*SEQ'; then
-        echo "FAIL (missing-save disk marker is not seq)"
-        echo "$dir_list" | tail -20 | sed 's/^/    /'
-        FAIL=$((FAIL + 1))
-        TOTAL=$((TOTAL + 1))
-        return 1
-    fi
-
-    if echo "$dir_list" | grep -qi '"THE.GAME"'; then
-        echo "FAIL (missing-save disk unexpectedly contains THE.GAME)"
-        echo "$dir_list" | tail -20 | sed 's/^/    /'
-        FAIL=$((FAIL + 1))
-        TOTAL=$((TOTAL + 1))
-        return 1
-    fi
-
-    TITLE_LOAD_MISSING_SAVE_ASSETS_BUILT=1
-    return 0
-}
-
 build_title_load_mounted_save_assets() {
     if [ "$TITLE_LOAD_MOUNTED_SAVE_ASSETS_BUILT" -eq 1 ] && [ -f ../../../build/test/c128/moria128_mounted_save.d64 ]; then
         return 0
@@ -2917,182 +2834,37 @@ build_title_load_mounted_save_assets() {
     return 0
 }
 
-build_save_write_product_assets() {
-    if [ "$SAVE_WRITE_PRODUCT_BOOT_ASSETS_BUILT" -eq 1 ] && c128_active_variant_is "save_write_product"; then
-        return 0
+C128_DISK128_PREBUILT=0
+run_c128_disk_matrix_scenario() {
+    local name="$1"
+    local scenario_id="$2"
+    local log_file
+    log_file="$(test128_tmp_file "test128_${name}.log")"
+    echo -n "  $name: "
+    if [ "${C128_DISK128_PREBUILT:-0}" -eq 0 ]; then
+        make -s -C .. KICKASS="$KICKASS" OUT="$PWD/../../../build" disk128 >"$log_file" 2>&1 || {
+            echo "FAIL (disk128 build failed)"
+            tail -20 "$log_file" | sed "s/^/    /"
+            FAIL=$((FAIL + 1))
+            TOTAL=$((TOTAL + 1))
+            return
+        }
+        C128_DISK128_PREBUILT=1
     fi
-
-    build_boot_assets || return 1
-
-    local build_log
-    build_log="$(test128_tmp_file test128_save_write_product_build.log)"
-    local c1541_bin="${C1541:-c1541}"
-    local save_write_d64="../../../build/test/c128/moria128_savewrite_product.d64"
-    local save_d64="../../../build/test/c128/moria128_savewrite_product_save.d64"
-    local marker_blob="../../../build/test/c128/MORIA8.ID"
-    local save_blob="../../../build/test/c128/THE.GAME"
-    local dir_type_offset0=$(((357 + 1) * 256 + 2))
-    local dir_type_offset1=$((dir_type_offset0 + 32))
-
-    if ! java -jar "$KICKASS" main.s :OVL_OUT=../../../build/test/c128 -showmem -vicesymbols -libdir ../c64 \
-            -define C128 -define C128_TEST_SCRIPTED_SAVE_WRITE_PRODUCT \
-            -o ../../../build/test/c128/moria128.prg >"$build_log" 2>&1; then
-        echo "FAIL (save-write product main assembly failed)"
-        tail -20 "$build_log" | sed 's/^/    /'
+    if python3 -u -B ../disk_matrix_runner.py \
+            --platform c128 \
+            --vice "$VICE" \
+            --c1541 "${C1541:-c1541}" \
+            --jobs 1 \
+            --scenarios "$scenario_id" >"$log_file" 2>&1; then
+        echo "PASS"
+        PASS=$((PASS + 1))
+    else
+        echo "FAIL (disk_matrix_runner --scenarios $scenario_id)"
+        tail -25 "$log_file" | sed "s/^/    /"
         FAIL=$((FAIL + 1))
-        TOTAL=$((TOTAL + 1))
-        return 1
     fi
-
-    c128_disk_payload_args "../../../build/test/c128"
-    if ! "$c1541_bin" -format "moria128,m8" d64 "$save_write_d64" \
-            -attach "$save_write_d64" \
-            -write ../../../build/test/c128/boot128.prg "boot128" \
-            -write ../../../build/test/c128/moria128.prg "moria128" \
-            "${C128_DISK_PAYLOAD_ARGS[@]}" >>"$build_log" 2>&1; then
-        echo "FAIL (save-write product disk build failed)"
-        tail -20 "$build_log" | sed 's/^/    /'
-        FAIL=$((FAIL + 1))
-        TOTAL=$((TOTAL + 1))
-        return 1
-    fi
-
-    if ! printf 'M8SAVE' > "$marker_blob"; then
-        echo "FAIL (save-write marker blob generation failed)"
-        FAIL=$((FAIL + 1))
-        TOTAL=$((TOTAL + 1))
-        return 1
-    fi
-
-    if ! python3 tests/make_load_resume_save.py "$save_blob" >"$build_log" 2>&1; then
-        echo "FAIL (save-write save generation failed)"
-        tail -20 "$build_log" | sed 's/^/    /'
-        FAIL=$((FAIL + 1))
-        TOTAL=$((TOTAL + 1))
-        return 1
-    fi
-
-    # Lower case, as the game names them: c1541 stores "MORIA8.ID" as shifted
-    # PETSCII, a name the game never opens.
-    if ! "$c1541_bin" -format "moria128,m8" d64 "$save_d64" \
-            -attach "$save_d64" \
-            -write "$marker_blob" "moria8.id" \
-            -write "$save_blob" "the.game" >"$build_log" 2>&1; then
-        echo "FAIL (save-write save disk build failed)"
-        tail -20 "$build_log" | sed 's/^/    /'
-        FAIL=$((FAIL + 1))
-        TOTAL=$((TOTAL + 1))
-        return 1
-    fi
-
-    if ! printf '\201' | dd of="$save_d64" bs=1 seek="$dir_type_offset0" conv=notrunc status=none 2>>"$build_log"; then
-        echo "FAIL (save-write marker directory patch failed)"
-        tail -20 "$build_log" | sed 's/^/    /'
-        FAIL=$((FAIL + 1))
-        TOTAL=$((TOTAL + 1))
-        return 1
-    fi
-
-    if ! printf '\201' | dd of="$save_d64" bs=1 seek="$dir_type_offset1" conv=notrunc status=none 2>>"$build_log"; then
-        echo "FAIL (save-write savefile directory patch failed)"
-        tail -20 "$build_log" | sed 's/^/    /'
-        FAIL=$((FAIL + 1))
-        TOTAL=$((TOTAL + 1))
-        return 1
-    fi
-
-    BOOT_ASSETS_BUILT=0
-    SAVE_WRITE_PRODUCT_BOOT_ASSETS_BUILT=1
-    c128_set_active_variant "save_write_product"
-    return 0
-}
-
-build_save_media_fail_product_assets() {
-    if [ "$SAVE_WRITE_PRODUCT_BOOT_ASSETS_BUILT" -eq 1 ] && c128_active_variant_is "save_media_fail_product"; then
-        return 0
-    fi
-
-    build_boot_assets || return 1
-
-    local build_log
-    build_log="$(test128_tmp_file test128_save_media_fail_product_build.log)"
-    local c1541_bin="${C1541:-c1541}"
-    local fail_d64="../../../build/test/c128/moria128_savemediafail_product.d64"
-    local save_d64="../../../build/test/c128/moria128_savemediafail_product_save.d64"
-    local marker_blob="../../../build/test/c128/MORIA8.ID"
-    local save_blob="../../../build/test/c128/THE.GAME"
-    local dir_type_offset0=$(((357 + 1) * 256 + 2))
-    local dir_type_offset1=$((dir_type_offset0 + 32))
-
-    if ! java -jar "$KICKASS" main_save_media_fail.s -showmem -vicesymbols -libdir ../c64 \
-            -define C128 :OVL_OUT=../../../build/test/c128 \
-            -o ../../../build/test/c128/moria128.prg >"$build_log" 2>&1; then
-        echo "FAIL (save-media-fail product main assembly failed)"
-        tail -20 "$build_log" | sed 's/^/    /'
-        FAIL=$((FAIL + 1))
-        TOTAL=$((TOTAL + 1))
-        return 1
-    fi
-
-    c128_disk_payload_args "../../../build/test/c128"
-    if ! "$c1541_bin" -format "moria128,m8" d64 "$fail_d64" \
-            -attach "$fail_d64" \
-            -write ../../../build/test/c128/boot128.prg "moria8.128" \
-            -write ../../../build/test/c128/moria128.prg "moria128" \
-            "${C128_DISK_PAYLOAD_ARGS[@]}" >>"$build_log" 2>&1; then
-        echo "FAIL (save-media-fail product disk build failed)"
-        tail -20 "$build_log" | sed 's/^/    /'
-        FAIL=$((FAIL + 1))
-        TOTAL=$((TOTAL + 1))
-        return 1
-    fi
-
-    if ! printf 'M8SAVE' > "$marker_blob"; then
-        echo "FAIL (save-media-fail marker blob generation failed)"
-        FAIL=$((FAIL + 1))
-        TOTAL=$((TOTAL + 1))
-        return 1
-    fi
-
-    if ! python3 tests/make_load_resume_save.py "$save_blob" >"$build_log" 2>&1; then
-        echo "FAIL (save-media-fail save generation failed)"
-        tail -20 "$build_log" | sed 's/^/    /'
-        FAIL=$((FAIL + 1))
-        TOTAL=$((TOTAL + 1))
-        return 1
-    fi
-
-    if ! "$c1541_bin" -format "moria128,m8" d64 "$save_d64" \
-            -attach "$save_d64" \
-            -write "$marker_blob" "moria8.id,s" \
-            -write "$save_blob" "the.game,s" >"$build_log" 2>&1; then
-        echo "FAIL (save-media-fail save disk build failed)"
-        tail -20 "$build_log" | sed 's/^/    /'
-        FAIL=$((FAIL + 1))
-        TOTAL=$((TOTAL + 1))
-        return 1
-    fi
-
-    if ! printf '\201' | dd of="$save_d64" bs=1 seek="$dir_type_offset0" conv=notrunc status=none 2>>"$build_log"; then
-        echo "FAIL (save-media-fail marker directory patch failed)"
-        tail -20 "$build_log" | sed 's/^/    /'
-        FAIL=$((FAIL + 1))
-        TOTAL=$((TOTAL + 1))
-        return 1
-    fi
-
-    if ! printf '\201' | dd of="$save_d64" bs=1 seek="$dir_type_offset1" conv=notrunc status=none 2>>"$build_log"; then
-        echo "FAIL (save-media-fail savefile directory patch failed)"
-        tail -20 "$build_log" | sed 's/^/    /'
-        FAIL=$((FAIL + 1))
-        TOTAL=$((TOTAL + 1))
-        return 1
-    fi
-
-    BOOT_ASSETS_BUILT=0
-    SAVE_WRITE_PRODUCT_BOOT_ASSETS_BUILT=1
-    c128_set_active_variant "save_media_fail_product"
-    return 0
+    TOTAL=$((TOTAL + 1))
 }
 
 build_overlay_partial_failure_boot_assets() {
@@ -3547,89 +3319,6 @@ build_scripted_prayer_boot_assets() {
     return 0
 }
 
-build_load_resume_boot_assets() {
-    # Base first, even when the disk is built: a variant built since then left
-    # its main.vs (the key-feed addresses) and payloads in the shared output.
-    build_boot_assets || return 1
-    if [ "$LOAD_RESUME_BOOT_ASSETS_BUILT" -eq 1 ]; then
-        return
-    fi
-
-    c128_disk_payload_files "../../../build/test/c128"
-    if ! c128_outputs_need_refresh \
-            ../../../build/test/c128/THE.GAME ../../../build/test/c128/moria128_loadresume.d64 ../../../build/test/c128/moria128_loadresume_save.d64 -- \
-            tests/make_load_resume_save.py ../../../build/test/c128/boot128.prg ../../../build/test/c128/moria128.prg "${C128_DISK_PAYLOAD_FILES[@]}"; then
-        LOAD_RESUME_BOOT_ASSETS_BUILT=1
-        return 0
-    fi
-
-    local build_log
-    build_log="$(test128_tmp_file test128_boot_load_resume_build.log)"
-    local c1541_bin="${C1541:-c1541}"
-    local loadresume_d64="../../../build/test/c128/moria128_loadresume.d64"
-    local save_blob="../../../build/test/c128/THE.GAME"
-
-    if ! python3 tests/make_load_resume_save.py "$save_blob" >"$build_log" 2>&1; then
-        echo "FAIL (load-resume save generation failed)"
-        tail -20 "$build_log" | sed 's/^/    /'
-        FAIL=$((FAIL + 1))
-        TOTAL=$((TOTAL + 1))
-        return 1
-    fi
-
-    c128_disk_payload_args "../../../build/test/c128"
-    if ! "$c1541_bin" -format "moria128,m8" d64 "$loadresume_d64" \
-            -attach "$loadresume_d64" \
-            -write ../../../build/test/c128/boot128.prg "moria8.128" \
-            -write ../../../build/test/c128/moria128.prg "moria128" \
-            "${C128_DISK_PAYLOAD_ARGS[@]}" >>"$build_log" 2>&1; then
-        echo "FAIL (load-resume disk build failed)"
-        tail -20 "$build_log" | sed 's/^/    /'
-        FAIL=$((FAIL + 1))
-        TOTAL=$((TOTAL + 1))
-        return 1
-    fi
-
-    # The save goes on its own disk in drive 9: the product refuses the program
-    # disk as a save disk ("Program disk cannot hold saves.").
-    # C128 save disks carry the MORIA8.ID marker (SEQ "M8SAVE"; c1541 needs the
-    # names in lowercase to store the game's unshifted PETSCII); a bare save
-    # file is offered for initialization instead.
-    local loadresume_save_d64="../../../build/test/c128/moria128_loadresume_save.d64"
-    local loadresume_marker="../../../build/test/c128/MORIA8.ID.loadresume"
-    printf 'M8SAVE' > "$loadresume_marker"
-    if ! "$c1541_bin" -format "moria128 save,m8" d64 "$loadresume_save_d64" \
-            -attach "$loadresume_save_d64" \
-            -write "$loadresume_marker" "moria8.id,s" \
-            -write "$save_blob" "the.game,s" >>"$build_log" 2>&1; then
-        echo "FAIL (load-resume save disk build failed)"
-        tail -20 "$build_log" | sed 's/^/    /'
-        FAIL=$((FAIL + 1))
-        TOTAL=$((TOTAL + 1))
-        return 1
-    fi
-
-    local dir_list
-    if ! dir_list=$("$c1541_bin" -attach "$loadresume_save_d64" -list 2>&1); then
-        echo "FAIL (load-resume disk listing failed)"
-        echo "$dir_list" | tail -20 | sed 's/^/    /'
-        FAIL=$((FAIL + 1))
-        TOTAL=$((TOTAL + 1))
-        return 1
-    fi
-
-    if ! echo "$dir_list" | grep -qi '"THE.GAME".*SEQ'; then
-        echo "FAIL (save-seed disk missing THE.GAME)"
-        echo "$dir_list" | tail -20 | sed 's/^/    /'
-        FAIL=$((FAIL + 1))
-        TOTAL=$((TOTAL + 1))
-        return 1
-    fi
-
-    LOAD_RESUME_BOOT_ASSETS_BUILT=1
-    return 0
-}
-
 c128_run_with_unit_timeout() {
     local log_file="$1"
     local exit_png="$2"
@@ -3782,6 +3471,7 @@ run_parallel_unit_tests() {
         "teleport_self128 tests/test_teleport_self128.s 20000000"
         "remove_curse128 tests/test_remove_curse128.s 20000000"
         "phase_door128 tests/test_phase_door128.s 20000000"
+        "balrog_retirement128 tests/test_balrog_retirement128.s 20000000"
     )
     local filtered_tests=()
     local test_entry
@@ -4440,43 +4130,7 @@ run_title_art_smoke() {
 }
 
 run_boot_title_load_missing_savefile_smoke() {
-    local name="boot_title_load_missing_savefile_smoke"
-    echo -n "  $name: "
-
-    build_title_load_missing_save_assets || return
-
-    local main_vs="../../../build/test/c128/main.vs"
-    local title_menu_ready
-    title_menu_ready=$(awk '/\.title_menu_ready$/ { split($2,a,":"); print toupper(a[2]); exit }' "$main_vs")
-    if [ -z "${title_menu_ready:-}" ]; then
-        echo "FAIL (missing title_menu_ready in ../../../build/test/c128/main.vs)"
-        FAIL=$((FAIL + 1))
-        TOTAL=$((TOTAL + 1))
-        return
-    fi
-
-    local abs_boot_d64 abs_save_d64 abs_main_vs
-    abs_boot_d64="$(cd ../../../build/test/c128 && pwd)/moria128.d71"
-    abs_save_d64="$(cd ../../../build/test/c128 && pwd)/moria128_missing_save.d64"
-    local log_file
-    log_file="$(test128_tmp_file "test128_${name}.log")"
-    abs_main_vs="$(cd ../../../build/test/c128 && pwd)/main.vs"
-
-    if ! python3 -u tests/title_load_missing_save_smoke.py \
-            --vice "$VICE" \
-            --boot-d64 "$abs_boot_d64" \
-            --save-d64 "$abs_save_d64" \
-            --main-vs "$abs_main_vs" >"$log_file" 2>&1; then
-        echo "FAIL"
-        tail -20 "$log_file" | sed 's/^/    /'
-        FAIL=$((FAIL + 1))
-        TOTAL=$((TOTAL + 1))
-        return
-    fi
-
-    echo "PASS"
-    PASS=$((PASS + 1))
-    TOTAL=$((TOTAL + 1))
+    run_c128_disk_matrix_scenario "boot_title_load_missing_savefile_smoke" "missing_device_or_no_disk"
 }
 
 run_boot_title_load_mounted_save_smoke() {
@@ -4521,236 +4175,11 @@ run_boot_title_load_mounted_save_smoke() {
 }
 
 run_boot_title_save_write_product_smoke() {
-    local name="boot_title_save_write_product_smoke"
-    echo -n "  $name: "
+    run_c128_disk_matrix_scenario "boot_title_save_write_product_smoke" "save_existing_overwrite"
+}
 
-    build_save_write_product_assets || return
-
-    local main_vs="../../../build/test/c128/main.vs"
-    local pass_addr fail_addr diag_addr
-    pass_addr=$(awk '/\.c128_test_after_save_game$/ { split($2,a,":"); print toupper(a[2]); exit }' "$main_vs")
-    fail_addr=$(awk '/\.c128_test_unexpected_post_save_program_prompt$/ { split($2,a,":"); print toupper(a[2]); exit }' "$main_vs")
-    diag_addr=$(awk '/\.c128_test_post_save_prompt_diag$/ { split($2,a,":"); print toupper(a[2]); exit }' "$main_vs")
-    if [ -z "${pass_addr:-}" ] || [ -z "${fail_addr:-}" ] || [ -z "${diag_addr:-}" ]; then
-        echo "FAIL (missing save-write smoke symbols in ../../../build/test/c128/main.vs)"
-        FAIL=$((FAIL + 1))
-        TOTAL=$((TOTAL + 1))
-        return
-    fi
-
-    local abs_boot_d64 abs_save_d64
-    abs_boot_d64="$(cd ../../../build/test/c128 && pwd)/moria128_savewrite_product.d64"
-    abs_save_d64="$(cd ../../../build/test/c128 && pwd)/moria128_savewrite_product_save.d64"
-    local mon_file log_file
-    mon_file="$(test128_tmp_file "test128_${name}.mon")"
-    log_file="$(test128_tmp_file "test128_${name}.log")"
-    : > "$log_file"
-
-    {
-        echo "until \$${pass_addr}"
-        echo "quit"
-    } > "$mon_file"
-
-    "$VICE" -config "$VICE_CONFIG" -default +saveres -VDC16KB +autostart-delay-random -exitscreenshot "$(c128_exit_png)" -console -nativemonitor -warp -80col -autostart "$abs_boot_d64" \
-        -drive9type 1541 -attach9rw -9 "$abs_save_d64" \
-        -moncommands "$mon_file" -monlogname "$log_file" -monlog \
-        -limitcycles 320000000 +sound -sounddev dummy \
-        +remotemonitor +binarymonitor >/dev/null 2>&1
-    local vice_rc=$?
-
-    if ! boot_log_has_stop_at "$log_file" "${pass_addr}"; then
-        boot_log_report_failure "did not reach c128_test_after_save_game" "$log_file" \
-            "c128_test_after_save_game" "$pass_addr" "$vice_rc"
-        FAIL=$((FAIL + 1))
-        TOTAL=$((TOTAL + 1))
-        return
-    fi
-
-    if grep -qi "JAM\\|Invalid opcode" "$log_file"; then
-        boot_log_report_failure "jam during save-write product flow" "$log_file" \
-            "c128_test_after_save_game" "$pass_addr" "$vice_rc"
-        FAIL=$((FAIL + 1))
-        TOTAL=$((TOTAL + 1))
-        return
-    fi
-
-    local c1541_bin="${C1541:-c1541}"
-    local dir_list
-    if ! dir_list=$("$c1541_bin" -attach "$abs_save_d64" -list 2>&1); then
-        echo "FAIL (save disk listing failed)"
-        echo "$dir_list" | tail -20 | sed 's/^/    /'
-        FAIL=$((FAIL + 1))
-        TOTAL=$((TOTAL + 1))
-        return
-    fi
-
-    if ! echo "$dir_list" | grep -qi '"THE.GAME".*SEQ'; then
-        echo "FAIL (save file not present)"
-        echo "$dir_list" | tail -20 | sed 's/^/    /'
-        FAIL=$((FAIL + 1))
-        TOTAL=$((TOTAL + 1))
-        return
-    fi
-
-    # The written save carries the 34-slot Save V2 inventory, written through
-    # c128_save_stream_chunk, with the seeded secondary weapon
-    # (save_product_seed_secondary).
-    local save_seq check_log
-    save_seq="$(test128_tmp_file "test128_${name}_the_game.seq")"
-    check_log="$(test128_tmp_file "test128_${name}_check.log")"
-    rm -f "$save_seq"
-    if ! "$c1541_bin" -attach "$abs_save_d64" -read "the.game,s" "$save_seq" >"$check_log" 2>&1 \
-            || ! python3 -B tests/check_save_secondary128.py "$save_seq" 0x23 >>"$check_log" 2>&1; then
-        echo "FAIL (secondary weapon not in the written save)"
-        tail -3 "$check_log" | sed 's/^/    /'
-        FAIL=$((FAIL + 1))
-        TOTAL=$((TOTAL + 1))
-        return
-    fi
-
-    # Read side: the shipping build resumes that save from the title through
-    # c128_load_stream_chunk (a misread inventory section misaligns every
-    # later block and fails the load).
-    build_boot_assets || return
-    if ! python3 -u tests/title_load_mounted_save_smoke.py \
-            --vice "$VICE" \
-            --boot-d64 "$(cd ../../../build/test/c128 && pwd)/moria128.d71" \
-            --save-d64 "$abs_save_d64" \
-            --main-vs "$(cd ../../../build/test/c128 && pwd)/main.vs" >>"$check_log" 2>&1; then
-        echo "FAIL (written save did not load back)"
-        tail -10 "$check_log" | sed 's/^/    /'
-        FAIL=$((FAIL + 1))
-        TOTAL=$((TOTAL + 1))
-        return
-    fi
-
-    # Archived genuine Save V2 ("MORIA01\x22", 17,164 B, 32 monsters) from 1eaafb8c
-    # loads cleanly via c128_load_stream_chunk, preserves invariants, pads slots
-    # 32..47 with $FF, and upgrades to V3 on re-save.
-    local v2_save_d64 v2_seq upgraded_seq v2_mon v2_log
-    local strict_addr fast_addr modal_load_addr main_loop_addr modal_play_addr mon_table_addr player_data_addr inv_item_addr
-    v2_save_d64="$(cd ../../../build/test/c128 && pwd)/moria128_savewrite_product_save_v2.d64"
-    v2_seq="$REPO_ROOT/tests/fixtures/save_v2/c128_v2.bin"
-    upgraded_seq="$(test128_tmp_file "test128_${name}_upgraded_the_game.seq")"
-    v2_mon="$(test128_tmp_file "test128_${name}_v2.mon")"
-    v2_log="$(test128_tmp_file "test128_${name}_v2.log")"
-    cp -f "$abs_save_d64" "$v2_save_d64"
-    rm -f "$upgraded_seq"
-    : > "$v2_log"
-    if [ ! -f "$v2_seq" ]; then
-        echo "FAIL (missing archived V2 fixture $v2_seq)"
-        FAIL=$((FAIL + 1))
-        TOTAL=$((TOTAL + 1))
-        return
-    fi
-    if ! "$c1541_bin" -attach "$v2_save_d64" -delete "the.game" -write "$v2_seq" "the.game,s" >>"$check_log" 2>&1; then
-        echo "FAIL (failed writing V2 fixture to d64)"
-        tail -10 "$check_log" | sed 's/^/    /'
-        FAIL=$((FAIL + 1))
-        TOTAL=$((TOTAL + 1))
-        return
-    fi
-    local boot_main_vs
-    boot_main_vs="$(cd ../../../build/test/c128 && pwd)/main.vs"
-    strict_addr=$(awk '/\.input_key_wait_strict$/ { split($2,a,":"); print toupper(a[2]); exit }' "$boot_main_vs")
-    fast_addr=$(awk '/\.input_key_wait_fast$/ { split($2,a,":"); print toupper(a[2]); exit }' "$boot_main_vs")
-    modal_load_addr=$(awk '/\.c128_modal_load_game$/ { split($2,a,":"); print toupper(a[2]); exit }' "$boot_main_vs")
-    main_loop_addr=$(awk '/\.main_loop$/ { split($2,a,":"); print toupper(a[2]); exit }' "$boot_main_vs")
-    modal_play_addr=$(awk '/\.c128_modal_require_play$/ { split($2,a,":"); print toupper(a[2]); exit }' "$boot_main_vs")
-    mon_table_addr=$(awk '/\.monster_table$/ { split($2,a,":"); print toupper(a[2]); exit }' "$boot_main_vs")
-    player_data_addr=$(awk '/\.player_data$/ { split($2,a,":"); print toupper(a[2]); exit }' "$boot_main_vs")
-    inv_item_addr=$(awk '/\.inv_item_id$/ { split($2,a,":"); print toupper(a[2]); exit }' "$boot_main_vs")
-    if [ -z "$strict_addr" ] || [ -z "$fast_addr" ] || [ -z "$modal_load_addr" ] || [ -z "$main_loop_addr" ] || [ -z "$modal_play_addr" ] || [ -z "$mon_table_addr" ] || [ -z "$player_data_addr" ] || [ -z "$inv_item_addr" ]; then
-        echo "FAIL (missing V2 upgrade probe symbols in $boot_main_vs)"
-        FAIL=$((FAIL + 1))
-        TOTAL=$((TOTAL + 1))
-        return
-    fi
-    if ! python3 - "$v2_mon" "$strict_addr" "$fast_addr" "$modal_load_addr" "$main_loop_addr" "$modal_play_addr" "$mon_table_addr" "$player_data_addr" "$inv_item_addr" <<'PY'
-import sys
-from pathlib import Path
-
-mon_path, strict_s, fast_s, modal_load_s, main_loop_s, modal_play_s, mon_tbl_s, pd_s, inv_s = sys.argv[1:10]
-exit_pc = f"{int(strict_s, 16) + 2:04X}"
-mon_start = int(mon_tbl_s, 16)
-mon_end = mon_start + 575
-tail_start = mon_start + 384
-pd_start = int(pd_s, 16)
-pd_end = pd_start + 113
-inv_start = int(inv_s, 16)
-inv_end = inv_start + 271
-
-lines = []
-def feed(keys):
-    lines.append(f"break ${strict_s}")
-    lines.append(f"break ${fast_s}")
-    for kb in keys:
-        lines.append("g")
-        lines.append(f"r a={kb:02x}")
-        lines.append(f"r pc={exit_pc}")
-    lines.append("del")
-
-feed((0x4C, 0x33, 0x20))  # 'L' -> Disk Setup '3' -> Insert Save Disk ' '
-lines.append(f"until ${modal_load_s}")
-lines.append(f"> ${tail_start + 2:04x} 77")
-feed((0x31,))             # '1' -> Save Slot 1
-lines.append(f"until ${main_loop_s}")
-lines.append(f"m ${mon_start:04x} ${mon_end:04x}")
-lines.append(f"m ${pd_start:04x} ${pd_end:04x}")
-lines.append(f"m ${inv_start:04x} ${inv_end:04x}")
-feed((0xD3, 0x31, 0x59, 0x20))  # Shift+S -> Slot '1' -> Overwrite 'Y' -> dismiss -more-
-lines.append(f"until ${modal_play_s}")
-lines.append("quit")
-Path(mon_path).write_text("\n".join(lines) + "\n")
-PY
-    then
-        echo "FAIL (could not build V2 monitor script)"
-        FAIL=$((FAIL + 1))
-        TOTAL=$((TOTAL + 1))
-        return
-    fi
-    local v2_vice_rc=0
-    timeout --kill-after=5 "$TEST_UNIT_TIMEOUT" "$VICE" -config "$VICE_CONFIG" -default +saveres -VDC16KB +autostart-delay-random \
-        -exitscreenshot "$(c128_exit_png)" -console -nativemonitor -warp -80col \
-        -autostart "$(cd ../../../build/test/c128 && pwd)/moria128.d71" \
-        -drive9type 1541 -attach9rw -9 "$v2_save_d64" \
-        -moncommands "$v2_mon" -monlogname "$v2_log" -monlog \
-        -limitcycles 420000000 +sound -sounddev dummy \
-        +remotemonitor +binarymonitor >/dev/null 2>&1 || v2_vice_rc=$?
-    if ! boot_log_has_stop_at "$v2_log" "$modal_load_addr" \
-            || ! boot_log_has_stop_at "$v2_log" "$main_loop_addr" \
-            || ! boot_log_has_stop_at "$v2_log" "$modal_play_addr"; then
-        boot_log_report_failure "V2 load/re-save flow did not reach all expected checkpoints" "$v2_log" "c128_modal_require_play" "$modal_play_addr" "$v2_vice_rc"
-        FAIL=$((FAIL + 1))
-        TOTAL=$((TOTAL + 1))
-        return
-    fi
-    if grep -qi "JAM\\|Invalid opcode" "$v2_log"; then
-        boot_log_report_failure "jam during V2 load/upgrade flow" "$v2_log" "main_loop" "$main_loop_addr" "$v2_vice_rc"
-        FAIL=$((FAIL + 1))
-        TOTAL=$((TOTAL + 1))
-        return
-    fi
-    if ! python3 -B "$REPO_ROOT/tools/check_save_schema.py" \
-            --verify-vice-dump c128 "$v2_log" "$player_data_addr" "$inv_item_addr" "$mon_table_addr" >>"$check_log" 2>&1; then
-        echo "FAIL (archived V2 fixture invariants or monster slots 32..47 failed)"
-        tail -10 "$check_log" | sed 's/^/    /'
-        FAIL=$((FAIL + 1))
-        TOTAL=$((TOTAL + 1))
-        return
-    fi
-    if ! "$c1541_bin" -attach "$v2_save_d64" -read "the.game,s" "$upgraded_seq" >>"$check_log" 2>&1 \
-            || ! python3 -B "$REPO_ROOT/tools/check_save_schema.py" --verify-v3 c128 "$upgraded_seq" >>"$check_log" 2>&1; then
-        echo "FAIL (archived V2 save did not upgrade cleanly to V3)"
-        tail -10 "$check_log" | sed 's/^/    /'
-        FAIL=$((FAIL + 1))
-        TOTAL=$((TOTAL + 1))
-        return
-    fi
-
-    echo "PASS"
-    PASS=$((PASS + 1))
-    TOTAL=$((TOTAL + 1))
+run_boot_title_wrong_media_selected_devices_smoke() {
+    run_c128_disk_matrix_scenario "wrong_media_detection_selected_devices" "wrong_media_detection_selected_devices"
 }
 
 run_retirement_royal_smoke() {
@@ -4801,6 +4230,36 @@ run_retirement_royal_smoke() {
             --screen-base 0x0400; then
         PASS=$((PASS + 1))
     else
+        FAIL=$((FAIL + 1))
+    fi
+    TOTAL=$((TOTAL + 1))
+}
+
+run_balrog_retirement_product_smoke() {
+    local name="balrog_retirement_product_smoke"
+    echo -n "  $name: "
+
+    BOOT_ASSETS_BUILT=0
+    c128_set_active_variant "force_base"
+    build_boot_assets || return
+
+    local smoke_out smoke_log
+    smoke_out="$C128_TEST_OUT/$name"
+    rm -rf "$smoke_out"
+    mkdir -p "$smoke_out"
+    smoke_log="$smoke_out/smoke.log"
+
+    if python3 -u "$REPO_ROOT/platforms/commodore/test_balrog_retirement_product.py" c128 \
+            --symbols "../../../build/test/c128/main.sym" \
+            --disk-image "../../../build/test/c128/moria128.d64" \
+            --vice "$VICE" \
+            --c1541 "${C1541:-c1541}" \
+            --output "$smoke_out" >"$smoke_log" 2>&1; then
+        echo "PASS"
+        PASS=$((PASS + 1))
+    else
+        echo "FAIL"
+        sed 's/^/    /' "$smoke_log"
         FAIL=$((FAIL + 1))
     fi
     TOTAL=$((TOTAL + 1))
@@ -5075,926 +4534,47 @@ PY
 }
 
 run_boot_title_save_media_fail_product_smoke() {
-    local name="boot_title_save_media_fail_product_smoke"
-    echo -n "  $name: "
-
-    build_save_media_fail_product_assets || return
-
-    local main_vs="../../../build/test/c128/main_save_media_fail.vs"
-    local fail_addr
-    # The post-save drive-status check names a write-protected disk.
-    fail_addr=$(awk '/\.save_print_storage_status$/ { split($2,a,":"); print toupper(a[2]); exit }' "$main_vs")
-    if [ -z "${fail_addr:-}" ]; then
-        echo "FAIL (missing save-media-fail smoke symbols in ../../../build/test/c128/main_save_media_fail.vs)"
-        FAIL=$((FAIL + 1))
-        TOTAL=$((TOTAL + 1))
-        return
-    fi
-
-    local abs_boot_d64 abs_save_d64
-    abs_boot_d64="$(cd ../../../build/test/c128 && pwd)/moria128_savemediafail_product.d64"
-    abs_save_d64="$(cd ../../../build/test/c128 && pwd)/moria128_savemediafail_product_save.d64"
-    local mon_file log_file
-    mon_file="$(test128_tmp_file "test128_${name}.mon")"
-    log_file="$(test128_tmp_file "test128_${name}.log")"
-    : > "$log_file"
-
-    {
-        echo "until \$${fail_addr}"
-        echo "quit"
-    } > "$mon_file"
-
-    "$VICE" -config "$VICE_CONFIG" -default +saveres -VDC16KB +autostart-delay-random -exitscreenshot "$(c128_exit_png)" -console -nativemonitor -warp -80col -autostart "$abs_boot_d64" \
-        -drive9type 1541 -attach9ro -9 "$abs_save_d64" \
-        -moncommands "$mon_file" -monlogname "$log_file" -monlog \
-        -limitcycles 360000000 +sound -sounddev dummy \
-        +remotemonitor +binarymonitor >/dev/null 2>&1
-    local vice_rc=$?
-
-    if ! boot_log_has_stop_at "$log_file" "${fail_addr}"; then
-        boot_log_report_failure "save to the write-protected disk did not reach the write-error path" "$log_file" \
-            "save_print_storage_status" "$fail_addr" "$vice_rc"
-        FAIL=$((FAIL + 1))
-        TOTAL=$((TOTAL + 1))
-        return
-    fi
-
-    # A = HAL_STORAGE_STATUS_WRITE_PROTECTED (3, core/6502/storage_status.s).
-    local stop_a
-    stop_a=$(awk -v addr="$(printf '%s' "$fail_addr" | tr '[:upper:]' '[:lower:]')" '
-        tolower($0) ~ "stop on[[:space:]]+exec[[:space:]]+" addr "\\)" { want = 1; next }
-        want && /^\.C:/ { if (match($0, /A:[0-9A-Fa-f][0-9A-Fa-f]/)) print toupper(substr($0, RSTART + 2, 2)); exit }' "$log_file")
-    if [ "$stop_a" != "03" ]; then
-        boot_log_report_failure "the save failed, but not as write-protected" "$log_file" \
-            "save_print_storage_status" "$fail_addr" "$vice_rc"
-        FAIL=$((FAIL + 1))
-        TOTAL=$((TOTAL + 1))
-        return
-    fi
-
-    if grep -qi "JAM\\|Invalid opcode" "$log_file"; then
-        boot_log_report_failure "jam during save-media-fail product flow" "$log_file" \
-            "save_print_storage_status" "$fail_addr" "$vice_rc"
-        FAIL=$((FAIL + 1))
-        TOTAL=$((TOTAL + 1))
-        return
-    fi
-
-    echo "PASS"
-    PASS=$((PASS + 1))
-    TOTAL=$((TOTAL + 1))
+    run_c128_disk_matrix_scenario "boot_title_save_media_fail_product_smoke" "write_protected_or_forced_write_error"
 }
 
 run_boot_title_change_save_drive_smoke() {
-    local name="boot_title_change_save_drive_smoke"
-    echo -n "  $name: "
-
-    build_boot_assets || return
-
-    local build_log
-    build_log="$(test128_tmp_file test128_change_save_drive_build.log)"
-    local c1541_bin="${C1541:-c1541}"
-    local boot_d64="../../../build/test/c128/moria128_change_save_drive.d64"
-    local save10_d64="../../../build/test/c128/moria128_change_save_drive_save10.d64"
-    local marker_blob="../../../build/test/c128/MORIA8.ID"
-    local dir_type_offset0=$(((357 + 1) * 256 + 2))
-
-    # main.vs and the payloads become this variant's; base smokes must rebuild
-    c128_set_active_variant "${name}"
-    if ! java -jar "$KICKASS" main.s :OVL_OUT=../../../build/test/c128 -showmem -vicesymbols -libdir ../c64 \
-            -define C128 -define C128_TEST_SCRIPTED_CHANGE_SAVE_DRIVE_PRODUCT \
-            -o ../../../build/test/c128/moria128.prg >"$build_log" 2>&1; then
-        echo "FAIL (change-save-drive product main assembly failed)"
-        tail -20 "$build_log" | sed 's/^/    /'
-        FAIL=$((FAIL + 1))
-        TOTAL=$((TOTAL + 1))
-        return
-    fi
-
-    rm -f "$boot_d64"
-    c128_disk_payload_args "../../../build/test/c128"
-    if ! "$c1541_bin" -format "moria128,m8" d64 "$boot_d64" \
-            -attach "$boot_d64" \
-            -write ../../../build/test/c128/boot128.prg "moria8.128" \
-            -write ../../../build/test/c128/moria128.prg "moria128" \
-            "${C128_DISK_PAYLOAD_ARGS[@]}" >>"$build_log" 2>&1; then
-        echo "FAIL (change-save-drive product disk build failed)"
-        tail -20 "$build_log" | sed 's/^/    /'
-        FAIL=$((FAIL + 1))
-        TOTAL=$((TOTAL + 1))
-        return
-    fi
-
-    if ! printf 'M8SAVE' > "$marker_blob"; then
-        echo "FAIL (marker generation failed)"
-        FAIL=$((FAIL + 1))
-        TOTAL=$((TOTAL + 1))
-        return
-    fi
-    rm -f "$save10_d64"
-    if ! "$c1541_bin" -format "moria128 save,m8" d64 "$save10_d64" \
-            -attach "$save10_d64" \
-            -write "$marker_blob" "moria8.id" >>"$build_log" 2>&1; then
-        echo "FAIL (drive-10 save disk build failed)"
-        tail -20 "$build_log" | sed 's/^/    /'
-        FAIL=$((FAIL + 1))
-        TOTAL=$((TOTAL + 1))
-        return
-    fi
-    if ! printf '\201' | dd of="$save10_d64" bs=1 seek="$dir_type_offset0" conv=notrunc status=none 2>>"$build_log"; then
-        echo "FAIL (drive-10 marker directory patch failed)"
-        tail -20 "$build_log" | sed 's/^/    /'
-        FAIL=$((FAIL + 1))
-        TOTAL=$((TOTAL + 1))
-        return
-    fi
-
-    if python3 -u ../plus4/tests/product_scripted_smoke.py \
-            --name "$name" \
-            --vice "$VICE" \
-            --boot-d64 "$boot_d64" \
-            --save10-d64 "$save10_d64" \
-            --main-vs ../../../build/test/c128/main.vs \
-            "${C128_OVERLAY_COND_ARGS[@]}" \
-            --start-symbol ".c128_test_change_save_drive_wait_for_harness" \
-            --resume-symbol ".c128_test_change_save_drive_before_save" \
-            --pass-symbol ".c128_test_change_save_drive_pass" \
-            --fail-symbol ".c128_test_change_save_drive_unexpected_return" \
-            --screen-base 0x0400; then
-        local dir_list
-        if ! dir_list=$("$c1541_bin" -attach "$save10_d64" -list 2>&1); then
-            echo "FAIL (drive-10 save disk listing failed)"
-            echo "$dir_list" | tail -20 | sed 's/^/    /'
-            FAIL=$((FAIL + 1))
-        elif echo "$dir_list" | grep -qi '"THE.GAME".*SEQ'; then
-            echo "PASS"
-            PASS=$((PASS + 1))
-        else
-            echo "FAIL (drive-10 save disk missing THE.GAME)"
-            echo "$dir_list" | tail -20 | sed 's/^/    /'
-            FAIL=$((FAIL + 1))
-        fi
-    else
-        FAIL=$((FAIL + 1))
-    fi
-    TOTAL=$((TOTAL + 1))
+    run_c128_disk_matrix_scenario "boot_title_change_save_drive_smoke" "change_save_drive_after_save"
 }
 
 run_boot_title_single_drive_save_wrong_media_smoke() {
-    local name="boot_title_single_drive_save_wrong_media_smoke"
-    echo -n "  $name: "
-
-    build_boot_assets || return
-
-    local build_log
-    build_log="$(test128_tmp_file test128_single_drive_save_wrong_media_build.log)"
-    local c1541_bin="${C1541:-c1541}"
-    local wrong_media_d64="../../../build/test/c128/moria128_single_drive_save_wrong_media.d64"
-
-    # main.vs and the payloads become this variant's; base smokes must rebuild
-    c128_set_active_variant "${name}"
-    if ! java -jar "$KICKASS" main.s :OVL_OUT=../../../build/test/c128 -showmem -vicesymbols -libdir ../c64 \
-            -define C128 -define C128_TEST_SCRIPTED_SINGLE_DRIVE_SAVE_WRONG_MEDIA_PRODUCT \
-            -o ../../../build/test/c128/moria128.prg >"$build_log" 2>&1; then
-        echo "FAIL (single-drive save wrong-media product main assembly failed)"
-        tail -20 "$build_log" | sed 's/^/    /'
-        FAIL=$((FAIL + 1))
-        TOTAL=$((TOTAL + 1))
-        return
-    fi
-
-    rm -f "$wrong_media_d64"
-    c128_disk_payload_args "../../../build/test/c128"
-    if ! "$c1541_bin" -format "moria128,m8" d64 "$wrong_media_d64" \
-            -attach "$wrong_media_d64" \
-            -write ../../../build/test/c128/boot128.prg "moria8.128" \
-            -write ../../../build/test/c128/moria128.prg "moria128" \
-            "${C128_DISK_PAYLOAD_ARGS[@]}" >>"$build_log" 2>&1; then
-        echo "FAIL (single-drive save wrong-media product disk build failed)"
-        tail -20 "$build_log" | sed 's/^/    /'
-        FAIL=$((FAIL + 1))
-        TOTAL=$((TOTAL + 1))
-        return
-    fi
-
-    local pass_addr
-    pass_addr=$(awk '/\.c128_test_single_drive_save_wrong_media_script_exhausted$/ { split($2,a,":"); print toupper(a[2]); exit }' ../../../build/test/c128/main.vs)
-    if [ -z "${pass_addr:-}" ]; then
-        echo "FAIL (missing single-drive save wrong-media smoke symbols)"
-        FAIL=$((FAIL + 1))
-        TOTAL=$((TOTAL + 1))
-        return
-    fi
-
-    local mon_file log_file
-    mon_file="$(test128_tmp_file "test128_${name}.mon")"
-    log_file="$(test128_tmp_file "test128_${name}.log")"
-    {
-        echo "until \$${pass_addr}"
-        echo "quit"
-    } > "$mon_file"
-
-    "$VICE" -config "$VICE_CONFIG" -default +saveres -VDC16KB +autostart-delay-random -exitscreenshot "$(c128_exit_png)" -console -nativemonitor -warp -80col -autostart "$wrong_media_d64" \
-        -moncommands "$mon_file" -monlogname "$log_file" -monlog \
-        -limitcycles 360000000 +sound -sounddev dummy \
-        +remotemonitor +binarymonitor >/dev/null 2>&1
-    local vice_rc=$?
-
-    if ! boot_log_has_stop_at "$log_file" "${pass_addr}"; then
-        echo "FAIL"
-        boot_log_report_failure "single-drive save wrong-media did not reach final insert prompt" "$log_file" \
-            "script_exhausted" "$pass_addr" "$vice_rc"
-        FAIL=$((FAIL + 1))
-        TOTAL=$((TOTAL + 1))
-        return
-    fi
-    echo "PASS"
-    PASS=$((PASS + 1))
-    TOTAL=$((TOTAL + 1))
+    run_c128_disk_matrix_scenario "boot_title_single_drive_save_wrong_media_smoke" "single_drive_save_program_disk_rejected"
 }
 
 run_boot_title_single_drive_load_wrong_media_smoke() {
-    local name="boot_title_single_drive_load_wrong_media_smoke"
-    echo -n "  $name: "
-
-    build_boot_assets || return
-
-    local build_log
-    build_log="$(test128_tmp_file test128_single_drive_load_wrong_media_build.log)"
-    local c1541_bin="${C1541:-c1541}"
-    local wrong_media_d64="../../../build/test/c128/moria128_single_drive_load_wrong_media.d64"
-
-    # main.vs and the payloads become this variant's; base smokes must rebuild
-    c128_set_active_variant "${name}"
-    if ! java -jar "$KICKASS" main.s :OVL_OUT=../../../build/test/c128 -showmem -vicesymbols -libdir ../c64 \
-            -define C128 -define C128_TEST_SCRIPTED_SINGLE_DRIVE_LOAD_WRONG_MEDIA_PRODUCT \
-            -o ../../../build/test/c128/moria128.prg >"$build_log" 2>&1; then
-        echo "FAIL (single-drive load wrong-media product main assembly failed)"
-        tail -20 "$build_log" | sed 's/^/    /'
-        FAIL=$((FAIL + 1))
-        TOTAL=$((TOTAL + 1))
-        return
-    fi
-
-    rm -f "$wrong_media_d64"
-    c128_disk_payload_args "../../../build/test/c128"
-    if ! "$c1541_bin" -format "moria128,m8" d64 "$wrong_media_d64" \
-            -attach "$wrong_media_d64" \
-            -write ../../../build/test/c128/boot128.prg "moria8.128" \
-            -write ../../../build/test/c128/moria128.prg "moria128" \
-            "${C128_DISK_PAYLOAD_ARGS[@]}" >>"$build_log" 2>&1; then
-        echo "FAIL (single-drive load wrong-media product disk build failed)"
-        tail -20 "$build_log" | sed 's/^/    /'
-        FAIL=$((FAIL + 1))
-        TOTAL=$((TOTAL + 1))
-        return
-    fi
-
-    local pass_addr
-    pass_addr=$(awk '/\.c128_test_single_drive_load_wrong_media_script_exhausted$/ { split($2,a,":"); print toupper(a[2]); exit }' ../../../build/test/c128/main.vs)
-    if [ -z "${pass_addr:-}" ]; then
-        echo "FAIL (missing single-drive load wrong-media smoke symbols)"
-        FAIL=$((FAIL + 1))
-        TOTAL=$((TOTAL + 1))
-        return
-    fi
-
-    local mon_file log_file
-    mon_file="$(test128_tmp_file "test128_${name}.mon")"
-    log_file="$(test128_tmp_file "test128_${name}.log")"
-    {
-        echo "until \$${pass_addr}"
-        echo "quit"
-    } > "$mon_file"
-
-    "$VICE" -config "$VICE_CONFIG" -default +saveres -VDC16KB +autostart-delay-random -exitscreenshot "$(c128_exit_png)" -console -nativemonitor -warp -80col -autostart "$wrong_media_d64" \
-        -moncommands "$mon_file" -monlogname "$log_file" -monlog \
-        -limitcycles 360000000 +sound -sounddev dummy \
-        +remotemonitor +binarymonitor >/dev/null 2>&1
-    local vice_rc=$?
-
-    if ! boot_log_has_stop_at "$log_file" "${pass_addr}"; then
-        echo "FAIL"
-        boot_log_report_failure "single-drive load wrong-media did not reach final insert prompt" "$log_file" \
-            "script_exhausted" "$pass_addr" "$vice_rc"
-        FAIL=$((FAIL + 1))
-        TOTAL=$((TOTAL + 1))
-        return
-    fi
-    echo "PASS"
-    PASS=$((PASS + 1))
-    TOTAL=$((TOTAL + 1))
+    run_c128_disk_matrix_scenario "boot_title_single_drive_load_wrong_media_smoke" "single_drive_load_program_disk_rejected"
 }
 
 run_boot_title_single_drive_load_corrupt_smoke() {
-    local name="boot_title_single_drive_load_corrupt_smoke"
-    echo -n "  $name: "
-
-    build_boot_assets || return
-
-    local build_log
-    build_log="$(test128_tmp_file test128_single_drive_load_corrupt_build.log)"
-    local c1541_bin="${C1541:-c1541}"
-    local boot_d64="../../../build/test/c128/moria128_single_drive_load_corrupt.d71"
-    local save_d64="../../../build/test/c128/moria128_single_drive_load_corrupt_save.d64"
-    local program_d64="../../../build/test/c128/moria128_single_drive_load_corrupt_program.d64"
-    local save_blob="../../../build/test/c128/THE.GAME"
-    local marker_blob="../../../build/test/c128/MORIA8.ID"
-
-    # main.vs and the payloads become this variant's; base smokes must rebuild
-    c128_set_active_variant "${name}"
-    if ! java -jar "$KICKASS" main.s :OVL_OUT=../../../build/test/c128 -showmem -vicesymbols -libdir ../c64 \
-            -define C128 -define C128_TEST_SCRIPTED_SINGLE_DRIVE_LOAD_CORRUPT_PRODUCT \
-            -o ../../../build/test/c128/moria128.prg >"$build_log" 2>&1; then
-        echo "FAIL (single-drive load corrupt product main assembly failed)"
-        tail -20 "$build_log" | sed 's/^/    /'
-        FAIL=$((FAIL + 1))
-        TOTAL=$((TOTAL + 1))
-        return
-    fi
-
-    rm -f "$boot_d64"
-    cp ../../../build/test/c128/moria128.d71 "$boot_d64"
-    # This variant's own payloads and overlays: the base disk's were built
-    # against the base build's main, laid out differently.
-    c128_disk_payload_args "../../../build/test/c128"
-    c128_disk_payload_delete_args
-    if ! "$c1541_bin" -attach "$boot_d64" \
-            -delete "moria128" "${C128_DISK_PAYLOAD_DELETE_ARGS[@]}" \
-            -write ../../../build/test/c128/moria128.prg "moria128" \
-            "${C128_DISK_PAYLOAD_ARGS[@]}" >>"$build_log" 2>&1; then
-        echo "FAIL (single-drive load corrupt product disk patch failed)"
-        tail -20 "$build_log" | sed 's/^/    /'
-        FAIL=$((FAIL + 1))
-        TOTAL=$((TOTAL + 1))
-        return
-    fi
-
-    if ! python3 tests/make_load_resume_save.py "$save_blob" >"$build_log" 2>&1; then
-        echo "FAIL (c128 save generation failed)"
-        tail -20 "$build_log" | sed 's/^/    /'
-        FAIL=$((FAIL + 1))
-        TOTAL=$((TOTAL + 1))
-        return
-    fi
-    if ! python3 -c 'from pathlib import Path; import sys; p=Path(sys.argv[1]); b=bytearray(p.read_bytes()); b[0] ^= 0xff; p.write_bytes(b)' "$save_blob" >>"$build_log" 2>&1; then
-        echo "FAIL (c128 corrupt save fixture patch failed)"
-        tail -20 "$build_log" | sed 's/^/    /'
-        FAIL=$((FAIL + 1))
-        TOTAL=$((TOTAL + 1))
-        return
-    fi
-    printf 'M8SAVE' > "$marker_blob"
-
-    rm -f "$save_d64" "$program_d64"
-    if ! "$c1541_bin" -format "moria8 save,m8" d64 "$save_d64" \
-            -attach "$save_d64" \
-            -write "$marker_blob" "moria8.id,s" \
-            -write "$save_blob" "the.game,s" >>"$build_log" 2>&1; then
-        echo "FAIL (single-drive load corrupt save disk build failed)"
-        tail -20 "$build_log" | sed 's/^/    /'
-        FAIL=$((FAIL + 1))
-        TOTAL=$((TOTAL + 1))
-        return
-    fi
-    cp "$boot_d64" "$program_d64"
-
-    if python3 -u ../plus4/tests/product_scripted_smoke.py \
-            --name "$name" \
-            --vice "$VICE" \
-            --boot-d64 "$boot_d64" \
-            --main-vs ../../../build/test/c128/main.vs \
-            "${C128_OVERLAY_COND_ARGS[@]}" \
-            --start-symbol ".c128_test_single_drive_load_corrupt_wait_for_harness" \
-            --resume-symbol ".c128_test_single_drive_load_corrupt_before_load" \
-            --pass-symbol ".c128_test_single_drive_load_corrupt_program_ready" \
-            --fail-symbol ".c128_test_load_corrupt_unexpected_success" \
-            --require-hit-symbol ".c128_test_load_corrupt_detected" \
-            --swap-symbol ".disk_prompt_game" \
-            --swap-attach8-d64 "$program_d64" \
-            --attach8-at-start-d64 "$save_d64" \
-            --pass-on-script-exhausted \
-            --screen-base 0x0400; then
-        PASS=$((PASS + 1))
-    else
-        FAIL=$((FAIL + 1))
-    fi
-    TOTAL=$((TOTAL + 1))
+    run_c128_disk_matrix_scenario "boot_title_single_drive_load_corrupt_smoke" "single_drive_corrupt_save_recovery_requires_program_disk"
 }
 
 run_boot_title_single_drive_load_return_smoke() {
-    local name="boot_title_single_drive_load_return_smoke"
-    echo -n "  $name: "
-
-    build_boot_assets || return
-
-    local build_log
-    build_log="$(test128_tmp_file test128_single_drive_load_return_build.log)"
-    local c1541_bin="${C1541:-c1541}"
-    local boot_d64="../../../build/test/c128/moria128_single_drive_load_return.d71"
-    local save_d64="../../../build/test/c128/moria128_single_drive_load_return_save.d64"
-    local marker_blob="../../../build/test/c128/MORIA8.ID"
-    local save_blob="../../../build/test/c128/THE.GAME"
-
-    # main.vs and the payloads become this variant's; base smokes must rebuild
-    c128_set_active_variant "${name}"
-    if ! java -jar "$KICKASS" main.s :OVL_OUT=../../../build/test/c128 -showmem -vicesymbols -libdir ../c64 \
-            -define C128 -define C128_TEST_SCRIPTED_SINGLE_DRIVE_LOAD_RETURN_PRODUCT \
-            -o ../../../build/test/c128/moria128.prg >"$build_log" 2>&1; then
-        echo "FAIL (single-drive load return product main assembly failed)"
-        tail -20 "$build_log" | sed 's/^/    /'
-        FAIL=$((FAIL + 1))
-        TOTAL=$((TOTAL + 1))
-        return
-    fi
-
-    rm -f "$boot_d64"
-    cp ../../../build/test/c128/moria128.d71 "$boot_d64"
-    # This variant's own payloads and overlays: the base disk's were built
-    # against the base build's main, laid out differently.
-    c128_disk_payload_args "../../../build/test/c128"
-    c128_disk_payload_delete_args
-    if ! "$c1541_bin" -attach "$boot_d64" \
-            -delete "moria128" "${C128_DISK_PAYLOAD_DELETE_ARGS[@]}" \
-            -write ../../../build/test/c128/moria128.prg "moria128" \
-            "${C128_DISK_PAYLOAD_ARGS[@]}" >>"$build_log" 2>&1; then
-        echo "FAIL (single-drive load return product disk patch failed)"
-        tail -20 "$build_log" | sed 's/^/    /'
-        FAIL=$((FAIL + 1))
-        TOTAL=$((TOTAL + 1))
-        return
-    fi
-
-    if ! python3 tests/make_load_resume_save.py "$save_blob" >"$build_log" 2>&1; then
-        echo "FAIL (single-drive load return save generation failed)"
-        tail -20 "$build_log" | sed 's/^/    /'
-        FAIL=$((FAIL + 1))
-        TOTAL=$((TOTAL + 1))
-        return
-    fi
-    printf 'M8SAVE' > "$marker_blob"
-
-    rm -f "$save_d64"
-    if ! "$c1541_bin" -format "moria8 save,m8" d64 "$save_d64" \
-            -attach "$save_d64" \
-            -write "$marker_blob" "moria8.id,s" \
-            -write "$save_blob" "the.game,s" >>"$build_log" 2>&1; then
-        echo "FAIL (single-drive load return save disk build failed)"
-        tail -20 "$build_log" | sed 's/^/    /'
-        FAIL=$((FAIL + 1))
-        TOTAL=$((TOTAL + 1))
-        return
-    fi
-
-    if python3 -u ../plus4/tests/product_scripted_smoke.py \
-            --name "$name" \
-            --vice "$VICE" \
-            --boot-d64 "$boot_d64" \
-            --main-vs ../../../build/test/c128/main.vs \
-            "${C128_OVERLAY_COND_ARGS[@]}" \
-            --start-symbol ".c128_test_single_drive_load_return_wait_for_harness" \
-            --resume-symbol ".c128_test_single_drive_load_return_before_load" \
-            --pass-symbol ".c128_program_media_error_prompt" \
-            --fail-symbol ".c128_test_single_drive_load_return_load_fail" \
-            --attach8-at-start-d64 "$save_d64" \
-            --reset8-after-attach \
-            --require-hit-symbol ".c128_test_single_drive_load_return_loaded" \
-            --screen-base 0x0400; then
-        PASS=$((PASS + 1))
-    else
-        FAIL=$((FAIL + 1))
-    fi
-    TOTAL=$((TOTAL + 1))
+    run_c128_disk_matrix_scenario "boot_title_single_drive_load_return_smoke" "prompt_sequence_no_repeat"
 }
 
 run_boot_title_load_then_save_new_empty_smoke() {
-    local name="boot_title_load_then_save_new_empty_smoke"
-    echo -n "  $name: "
-
-    build_boot_assets || return
-
-    local build_log
-    build_log="$(test128_tmp_file test128_load_then_save_new_empty_build.log)"
-    local c1541_bin="${C1541:-c1541}"
-    local boot_d64="../../../build/test/c128/moria128_load_then_save_new_empty.d71"
-    local load_save_d64="../../../build/test/c128/moria128_load_then_save_new_empty_load.d64"
-    local new_save_d64="../../../build/test/c128/moria128_load_then_save_new_empty_save.d64"
-    local swap_program_d64="../../../build/test/c128/moria128_load_then_save_new_empty_program.d71"
-    local marker_blob="../../../build/test/c128/MORIA8.ID"
-    local save_blob="../../../build/test/c128/THE.GAME"
-
-    # main.vs and the payloads become this variant's; base smokes must rebuild
-    c128_set_active_variant "${name}"
-    if ! java -jar "$KICKASS" main.s :OVL_OUT=../../../build/test/c128 -showmem -vicesymbols -libdir ../c64 \
-            -define C128 -define C128_TEST_SCRIPTED_SINGLE_DRIVE_LOAD_RETURN_PRODUCT -define C128_TEST_SCRIPTED_LOAD_THEN_SAVE_NEW_EMPTY_PRODUCT \
-            -o ../../../build/test/c128/moria128.prg >"$build_log" 2>&1; then
-        echo "FAIL (load-then-save-new-empty product main assembly failed)"
-        tail -20 "$build_log" | sed 's/^/    /'
-        FAIL=$((FAIL + 1))
-        TOTAL=$((TOTAL + 1))
-        return
-    fi
-
-    rm -f "$boot_d64"
-    cp ../../../build/test/c128/moria128.d71 "$boot_d64"
-    # This variant's own payloads and overlays: the base disk's were built
-    # against the base build's main, laid out differently.
-    c128_disk_payload_args "../../../build/test/c128"
-    c128_disk_payload_delete_args
-    if ! "$c1541_bin" -attach "$boot_d64" \
-            -delete "moria128" "${C128_DISK_PAYLOAD_DELETE_ARGS[@]}" \
-            -write ../../../build/test/c128/moria128.prg "moria128" \
-            "${C128_DISK_PAYLOAD_ARGS[@]}" >>"$build_log" 2>&1; then
-        echo "FAIL (load-then-save-new-empty product disk patch failed)"
-        tail -20 "$build_log" | sed 's/^/    /'
-        FAIL=$((FAIL + 1))
-        TOTAL=$((TOTAL + 1))
-        return
-    fi
-
-    if ! python3 tests/make_load_resume_save.py "$save_blob" >"$build_log" 2>&1; then
-        echo "FAIL (load save generation failed)"
-        tail -20 "$build_log" | sed 's/^/    /'
-        FAIL=$((FAIL + 1))
-        TOTAL=$((TOTAL + 1))
-        return
-    fi
-    printf 'M8SAVE' > "$marker_blob"
-
-    rm -f "$load_save_d64" "$new_save_d64" "$swap_program_d64"
-    if ! "$c1541_bin" -format "moria8 save,m8" d64 "$load_save_d64" \
-            -attach "$load_save_d64" \
-            -write "$marker_blob" "moria8.id,s" \
-            -write "$save_blob" "the.game,s" >>"$build_log" 2>&1; then
-        echo "FAIL (load save disk build failed)"
-        tail -20 "$build_log" | sed 's/^/    /'
-        FAIL=$((FAIL + 1))
-        TOTAL=$((TOTAL + 1))
-        return
-    fi
-    if ! "$c1541_bin" -format "moria128 save,m8" d64 "$new_save_d64" >"$build_log" 2>&1; then
-        echo "FAIL (new empty save disk build failed)"
-        tail -20 "$build_log" | sed 's/^/    /'
-        FAIL=$((FAIL + 1))
-        TOTAL=$((TOTAL + 1))
-        return
-    fi
-    cp "$boot_d64" "$swap_program_d64"
-
-    if python3 -u tests/load_then_save_new_empty_smoke.py \
-            --vice "$VICE" \
-            --boot-d64 "$boot_d64" \
-            --main-vs ../../../build/test/c128/main.vs \
-            --load-save-d64 "$load_save_d64" \
-            --new-save-d64 "$new_save_d64" \
-            --program-d64 "$swap_program_d64" \
-            --attach-delay 5.0 \
-            --screen-base 0x0400; then
-        local dir_list
-        if ! dir_list=$("$c1541_bin" -attach "$new_save_d64" -list 2>&1); then
-            echo "FAIL (new save disk listing failed)"
-            echo "$dir_list" | tail -20 | sed 's/^/    /'
-            FAIL=$((FAIL + 1))
-        elif echo "$dir_list" | grep -qi '"MORIA8.ID".*SEQ' && \
-                echo "$dir_list" | grep -qi '"THE.GAME".*SEQ'; then
-            echo "PASS"
-            PASS=$((PASS + 1))
-        else
-            echo "FAIL (new save disk missing marker or save file)"
-            echo "$dir_list" | tail -20 | sed 's/^/    /'
-            FAIL=$((FAIL + 1))
-        fi
-    else
-        FAIL=$((FAIL + 1))
-    fi
-    TOTAL=$((TOTAL + 1))
+    run_c128_disk_matrix_scenario "boot_title_load_then_save_new_empty_smoke" "load_then_save_new_empty_disk"
 }
 
 run_boot_title_disk_setup_single_drive_return_smoke() {
-    local name="boot_title_disk_setup_single_drive_return_smoke"
-    echo -n "  $name: "
-
-    build_boot_assets || return
-
-    local build_log
-    build_log="$(test128_tmp_file test128_disk_setup_single_drive_return_build.log)"
-    local c1541_bin="${C1541:-c1541}"
-    local boot_d64="../../../build/test/c128/moria128_disk_setup_single_drive_return.d71"
-    local save_d64="../../../build/test/c128/moria128_disk_setup_single_drive_return_save.d64"
-    local program_d64="../../../build/test/c128/moria128_disk_setup_single_drive_return_program.d71"
-    local marker_blob="../../../build/test/c128/MORIA8.ID"
-
-    # main.vs and the payloads become this variant's; base smokes must rebuild
-    c128_set_active_variant "${name}"
-    if ! java -jar "$KICKASS" main.s :OVL_OUT=../../../build/test/c128 -showmem -vicesymbols -libdir ../c64 \
-            -define C128 -define C128_TEST_SCRIPTED_DISK_SETUP_SINGLE_DRIVE_RETURN_PRODUCT \
-            -o ../../../build/test/c128/moria128.prg >"$build_log" 2>&1; then
-        echo "FAIL (disk-setup single-drive return product main assembly failed)"
-        tail -20 "$build_log" | sed 's/^/    /'
-        FAIL=$((FAIL + 1))
-        TOTAL=$((TOTAL + 1))
-        return
-    fi
-
-    rm -f "$boot_d64"
-    cp ../../../build/test/c128/moria128.d71 "$boot_d64"
-    # This variant's own payloads and overlays: the base disk's were built
-    # against the base build's main, laid out differently.
-    c128_disk_payload_args "../../../build/test/c128"
-    c128_disk_payload_delete_args
-    if ! "$c1541_bin" -attach "$boot_d64" \
-            -delete "moria128" "${C128_DISK_PAYLOAD_DELETE_ARGS[@]}" \
-            -write ../../../build/test/c128/moria128.prg "moria128" \
-            "${C128_DISK_PAYLOAD_ARGS[@]}" >>"$build_log" 2>&1; then
-        echo "FAIL (disk-setup single-drive return product disk patch failed)"
-        tail -20 "$build_log" | sed 's/^/    /'
-        FAIL=$((FAIL + 1))
-        TOTAL=$((TOTAL + 1))
-        return
-    fi
-
-    if ! printf 'M8SAVE' > "$marker_blob"; then
-        echo "FAIL (marker generation failed)"
-        FAIL=$((FAIL + 1))
-        TOTAL=$((TOTAL + 1))
-        return
-    fi
-    rm -f "$save_d64" "$program_d64"
-    if ! "$c1541_bin" -format "moria8 save,m8" d64 "$save_d64" \
-            -attach "$save_d64" \
-            -write "$marker_blob" "moria8.id,s" >>"$build_log" 2>&1; then
-        echo "FAIL (disk-setup single-drive return save disk build failed)"
-        tail -20 "$build_log" | sed 's/^/    /'
-        FAIL=$((FAIL + 1))
-        TOTAL=$((TOTAL + 1))
-        return
-    fi
-    cp "$boot_d64" "$program_d64"
-
-    if python3 -u ../plus4/tests/product_scripted_smoke.py \
-            --name "$name" \
-            --vice "$VICE" \
-            --boot-d64 "$boot_d64" \
-            --main-vs ../../../build/test/c128/main.vs \
-            "${C128_OVERLAY_COND_ARGS[@]}" \
-            --start-symbol ".c128_test_disk_setup_single_drive_return_wait_for_harness" \
-            --resume-symbol ".c128_test_disk_setup_single_drive_return_before_disk_setup" \
-            --pass-symbol ".c128_test_after_disk_setup_single_drive_return" \
-            --swap-symbol ".c128_program_media_error_shown" \
-            --swap-attach8-d64 "$program_d64" \
-            --attach8-at-start-d64 "$save_d64" \
-            --screen-base 0x0400; then
-        PASS=$((PASS + 1))
-    else
-        FAIL=$((FAIL + 1))
-    fi
-    TOTAL=$((TOTAL + 1))
+    run_c128_disk_matrix_scenario "boot_title_disk_setup_single_drive_return_smoke" "title_disk_setup_single_drive_returns_program_prompt"
 }
 
 run_boot_title_single_drive_fresh_save_smoke() {
-    local name="boot_title_single_drive_fresh_save_smoke"
-    echo -n "  $name: "
-
-    build_boot_assets || return
-
-    local build_log
-    build_log="$(test128_tmp_file test128_single_drive_fresh_save_build.log)"
-    local c1541_bin="${C1541:-c1541}"
-    local fresh_d64="../../../build/test/c128/moria128_single_drive_fresh_save.d64"
-    local save_d64="../../../build/test/c128/moria128_single_drive_fresh_save_save.d64"
-    local swap_program_d64="../../../build/test/c128/moria128_single_drive_fresh_save_program.d64"
-
-    # main.vs and the payloads become this variant's; base smokes must rebuild
-    c128_set_active_variant "${name}"
-    if ! java -jar "$KICKASS" main.s :OVL_OUT=../../../build/test/c128 -showmem -vicesymbols -libdir ../c64 \
-            -define C128 -define C128_TEST_SCRIPTED_SINGLE_DRIVE_FRESH_SAVE_PRODUCT \
-            -o ../../../build/test/c128/moria128.prg >"$build_log" 2>&1; then
-        echo "FAIL (single-drive fresh-save product main assembly failed)"
-        tail -20 "$build_log" | sed 's/^/    /'
-        FAIL=$((FAIL + 1))
-        TOTAL=$((TOTAL + 1))
-        return
-    fi
-
-    rm -f "$fresh_d64"
-    c128_disk_payload_args "../../../build/test/c128"
-    if ! "$c1541_bin" -format "moria128,m8" d64 "$fresh_d64" \
-            -attach "$fresh_d64" \
-            -write ../../../build/test/c128/boot128.prg "moria8.128" \
-            -write ../../../build/test/c128/moria128.prg "moria128" \
-            "${C128_DISK_PAYLOAD_ARGS[@]}" >>"$build_log" 2>&1; then
-        echo "FAIL (single-drive fresh-save product disk build failed)"
-        tail -20 "$build_log" | sed 's/^/    /'
-        FAIL=$((FAIL + 1))
-        TOTAL=$((TOTAL + 1))
-        return
-    fi
-
-    rm -f "$save_d64" "$swap_program_d64"
-    if ! "$c1541_bin" -format "moria128 save,m8" d64 "$save_d64" >"$build_log" 2>&1; then
-        echo "FAIL (single-drive fresh-save blank save disk build failed)"
-        tail -20 "$build_log" | sed 's/^/    /'
-        FAIL=$((FAIL + 1))
-        TOTAL=$((TOTAL + 1))
-        return
-    fi
-    cp "$fresh_d64" "$swap_program_d64"
-
-    if python3 -u ../plus4/tests/product_scripted_smoke.py \
-            --name "$name" \
-            --vice "$VICE" \
-            --boot-d64 "$fresh_d64" \
-            --main-vs ../../../build/test/c128/main.vs \
-            "${C128_OVERLAY_COND_ARGS[@]}" \
-            --start-symbol ".c128_test_single_drive_fresh_save_wait_for_harness" \
-            --resume-symbol ".c128_test_single_drive_fresh_save_before_save" \
-            --attach-delay 5.0 \
-            --swap-symbol ".uds_show_insert_prompt" \
-            --swap-attach8-d64 "$save_d64" \
-            --swap2-symbol ".disk_prompt_game" \
-            --swap2-attach8-d64 "$swap_program_d64" \
-            --pass-symbol ".c128_test_single_drive_fresh_save_after_restart" \
-            --fail-symbol ".c128_test_single_drive_fresh_save_unexpected_return" \
-            --limitcycles 0 \
-            --reset8-after-attach \
-            --autostart-only-drive8 \
-            --screen-base 0x0400; then
-        local dir_list
-        if ! dir_list=$("$c1541_bin" -attach "$save_d64" -list 2>&1); then
-            echo "FAIL (single-drive fresh-save disk listing failed)"
-            echo "$dir_list" | tail -20 | sed 's/^/    /'
-            FAIL=$((FAIL + 1))
-            TOTAL=$((TOTAL + 1))
-            return
-        fi
-        if echo "$dir_list" | grep -qi '"MORIA8.ID".*SEQ' && \
-                echo "$dir_list" | grep -qi '"THE.GAME".*SEQ'; then
-            echo "PASS"
-            PASS=$((PASS + 1))
-        else
-            echo "FAIL (fresh save disk missing marker or save file)"
-            echo "$dir_list" | tail -20 | sed 's/^/    /'
-            FAIL=$((FAIL + 1))
-        fi
-    else
-        FAIL=$((FAIL + 1))
-    fi
-    TOTAL=$((TOTAL + 1))
+    run_c128_disk_matrix_scenario "boot_title_single_drive_fresh_save_smoke" "new_save_empty_init_writes"
 }
 
 run_boot_title_single_drive_fresh_save_no_init_smoke() {
-    local name="boot_title_single_drive_fresh_save_no_init_smoke"
-    echo -n "  $name: "
-
-    build_boot_assets || return
-
-    local build_log
-    build_log="$(test128_tmp_file test128_single_drive_fresh_save_no_init_build.log)"
-    local c1541_bin="${C1541:-c1541}"
-    local fresh_d64="../../../build/test/c128/moria128_single_drive_fresh_save_no_init.d64"
-    local save_d64="../../../build/test/c128/moria128_single_drive_fresh_save_no_init_save.d64"
-
-    # main.vs and the payloads become this variant's; base smokes must rebuild
-    c128_set_active_variant "${name}"
-    if ! java -jar "$KICKASS" main.s :OVL_OUT=../../../build/test/c128 -showmem -vicesymbols -libdir ../c64 \
-            -define C128 -define C128_TEST_SCRIPTED_SINGLE_DRIVE_FRESH_SAVE_PRODUCT \
-            -define C128_TEST_SCRIPTED_SINGLE_DRIVE_FRESH_SAVE_NO_INIT \
-            -o ../../../build/test/c128/moria128.prg >"$build_log" 2>&1; then
-        echo "FAIL (single-drive fresh-save no-init product main assembly failed)"
-        tail -20 "$build_log" | sed 's/^/    /'
-        FAIL=$((FAIL + 1))
-        TOTAL=$((TOTAL + 1))
-        return
-    fi
-
-    rm -f "$fresh_d64"
-    c128_disk_payload_args "../../../build/test/c128"
-    if ! "$c1541_bin" -format "moria128,m8" d64 "$fresh_d64" \
-            -attach "$fresh_d64" \
-            -write ../../../build/test/c128/boot128.prg "moria8.128" \
-            -write ../../../build/test/c128/moria128.prg "moria128" \
-            "${C128_DISK_PAYLOAD_ARGS[@]}" >>"$build_log" 2>&1; then
-        echo "FAIL (single-drive fresh-save no-init product disk build failed)"
-        tail -20 "$build_log" | sed 's/^/    /'
-        FAIL=$((FAIL + 1))
-        TOTAL=$((TOTAL + 1))
-        return
-    fi
-
-    rm -f "$save_d64"
-    if ! "$c1541_bin" -format "moria128 save,m8" d64 "$save_d64" >"$build_log" 2>&1; then
-        echo "FAIL (single-drive fresh-save no-init blank save disk build failed)"
-        tail -20 "$build_log" | sed 's/^/    /'
-        FAIL=$((FAIL + 1))
-        TOTAL=$((TOTAL + 1))
-        return
-    fi
-
-    if python3 -u ../plus4/tests/product_scripted_smoke.py \
-            --name "$name" \
-            --vice "$VICE" \
-            --boot-d64 "$fresh_d64" \
-            --main-vs ../../../build/test/c128/main.vs \
-            "${C128_OVERLAY_COND_ARGS[@]}" \
-            --start-symbol ".c128_test_single_drive_fresh_save_wait_for_harness" \
-            --resume-symbol ".c128_test_single_drive_fresh_save_before_save" \
-            --attach-delay 5.0 \
-            --swap-symbol ".uds_show_insert_prompt" \
-            --swap-attach8-d64 "$save_d64" \
-            --pass-symbol ".c128_test_single_drive_fresh_save_no_init_return" \
-            --fail-symbol ".c128_test_single_drive_fresh_save_unexpected_return" \
-            --limitcycles 0 \
-            --reset8-after-attach \
-            --autostart-only-drive8 \
-            --screen-base 0x0400; then
-        local dir_list
-        if ! dir_list=$("$c1541_bin" -attach "$save_d64" -list 2>&1); then
-            echo "FAIL (single-drive fresh-save no-init disk listing failed)"
-            echo "$dir_list" | tail -20 | sed 's/^/    /'
-            FAIL=$((FAIL + 1))
-            TOTAL=$((TOTAL + 1))
-            return
-        fi
-        if echo "$dir_list" | grep -qi '"THE.GAME"'; then
-            echo "FAIL (no-init path wrote THE.GAME)"
-            echo "$dir_list" | tail -20 | sed 's/^/    /'
-            FAIL=$((FAIL + 1))
-        else
-            echo "PASS"
-            PASS=$((PASS + 1))
-        fi
-    else
-        FAIL=$((FAIL + 1))
-    fi
-    TOTAL=$((TOTAL + 1))
+    run_c128_disk_matrix_scenario "boot_title_single_drive_fresh_save_no_init_smoke" "new_save_empty_no_init_returns_setup"
 }
 
 run_boot_title_load_resume_smoke() {
-    local name="boot_title_load_resume_smoke"
-    echo -n "  $name: "
-
-    build_load_resume_boot_assets || return
-
-    local main_vs="../../../build/test/c128/main.vs"
-    local load_resume_game player_data pl_flags_addr
-    load_resume_game=$(awk '/\.load_resume_game$/ { split($2,a,":"); print toupper(a[2]); exit }' "$main_vs")
-    player_data=$(awk '/\.player_data$/ { split($2,a,":"); print toupper(a[2]); exit }' "$main_vs")
-    if [ -z "${load_resume_game:-}" ] || [ -z "${player_data:-}" ]; then
-        echo "FAIL (missing load_resume_game/player_data in ../../../build/test/c128/main.vs)"
-        FAIL=$((FAIL + 1))
-        TOTAL=$((TOTAL + 1))
-        return
-    fi
-    pl_flags_addr=$(printf '%04X' $((16#${player_data} + 54)))
-    local abs_d64
-    abs_d64="$(cd ../../../build/test/c128 && pwd)/moria128_loadresume.d64"
-    local abs_save_d64
-    abs_save_d64="$(cd ../../../build/test/c128 && pwd)/moria128_loadresume_save.d64"
-    local mon_file
-    mon_file="$(test128_tmp_file "test128_${name}.mon")"
-    local log_file
-    log_file="$(test128_tmp_file "test128_${name}.log")"
-    : > "$log_file"
-
-    {
-        c128_key_feed_cmds $'L3 1'    # L = load; 3 = Disk Setup done (program 8, save 9); insert prompt; slot 1
-        echo "until \$${load_resume_game}"
-        echo "m \$${pl_flags_addr} \$${pl_flags_addr}"
-        echo "g"
-        echo "quit"     # at the next stop: a stop after the last command waited forever
-    } > "$mon_file"
-
-    "$VICE" -config "$VICE_CONFIG" -default +saveres -VDC16KB +autostart-delay-random -exitscreenshot "$(c128_exit_png)" -console -nativemonitor -warp -80col -autostart "$abs_d64" \
-        -drive9type 1541 -attach9rw -9 "$abs_save_d64" \
-        -moncommands "$mon_file" -monlogname "$log_file" -monlog \
-        -limitcycles 220000000 +sound -sounddev dummy \
-        +remotemonitor +binarymonitor >/dev/null 2>&1
-    local vice_rc=$?
-
-    if ! boot_log_has_stop_at "$log_file" "${load_resume_game}"; then
-        boot_log_report_failure "did not reach load_resume_game from title load flow" "$log_file" "load_resume_game" "$load_resume_game" "$vice_rc"
-        FAIL=$((FAIL + 1))
-        TOTAL=$((TOTAL + 1))
-        return
-    fi
-
-    if ! grep -qiE "^>C:${pl_flags_addr}[[:space:]]+00([[:space:]]|$)" "$log_file"; then
-        boot_log_report_failure "PL_FLAGS did not clear PLF_SEARCHING before load_resume_game" "$log_file" "pl_flags" "$pl_flags_addr" "$vice_rc"
-        FAIL=$((FAIL + 1))
-        TOTAL=$((TOTAL + 1))
-        return
-    fi
-
-    if grep -qi "JAM\\|Invalid opcode" "$log_file"; then
-        boot_log_report_failure "jam during title load/resume flow" "$log_file" "load_resume_game" "$load_resume_game" "$vice_rc"
-        FAIL=$((FAIL + 1))
-        TOTAL=$((TOTAL + 1))
-        return
-    fi
-
-    echo "PASS"
-    PASS=$((PASS + 1))
-    TOTAL=$((TOTAL + 1))
+    run_c128_disk_matrix_scenario "boot_title_load_resume_smoke" "load_initialized_save"
 }
 
 run_boot_title_idle_smoke() {
@@ -7809,6 +6389,236 @@ PY
     TOTAL=$((TOTAL + 1))
 }
 
+run_c128_vdc16k_smoke() {
+    local name="c128_vdc16k_smoke"
+    echo -n "  $name: "
+
+    build_boot_assets || return
+
+    local check_log
+    check_log="$(test128_tmp_file "test128_${name}_check.log")"
+    if ! python3 -B - "$REPO_ROOT" "$VICE" "${C1541:-c1541}" >"$check_log" 2>&1 <<'PY'
+import argparse
+import sys
+from pathlib import Path
+
+repo_root = Path(sys.argv[1])
+vice_bin = sys.argv[2]
+c1541_bin = sys.argv[3]
+
+sys.path.insert(0, str(repo_root / "platforms/commodore/c128"))
+import test_cartridge as tc  # noqa: E402
+
+build_dir = repo_root / "build/test/c128"
+args = argparse.Namespace(
+    crt=None,
+    bin=None,
+    symbols=build_dir / "main.sym",
+    disk_image=build_dir / "moria128.d71",
+    disk_symbols=build_dir / "main.sym",
+    vice=vice_bin,
+    c1541=c1541_bin,
+    output=build_dir / "vdc16k-smoke",
+    ntsc=False,
+)
+tc.prepare_run(args)
+exp = tc.Experiment(args, name="disk-vdc16k", disk_build=True, fullbanks=False, vdc64k=False)
+try:
+    assert exp.memory(exp.sym["vdc_64k_present"], 1) == b"\x00", "vdc_64k_present != 0 on -VDC16KB"
+    assert exp.memory(exp.sym["c128_ram_256k"], 1) == b"\x00", "c128_ram_256k != 0 on 128KB"
+    assert exp.memory(exp.sym["c128_vdc_cache_flags"], 1) == b"\x00", "c128_vdc_cache_flags != 0 on -VDC16KB"
+    assert exp.memory(exp.sym["c128_bank2_flags"], 1) == b"\x00", "c128_bank2_flags != 0 on 128KB"
+    assert exp.memory(exp.sym["c128_load_progress_total"], 1) == b"\x13", "expected 19 preload files on 128KB+16KB VDC"
+    assert exp.memory(exp.sym["c128_load_progress_count"], 1) == b"\x13", "expected 19/19 loaded on 128KB+16KB VDC"
+
+    # P10: Bank 0 Huffman corpus tree mirror matches 128.huff tree bytes verbatim.
+    assert exp.memory(exp.sym["hal_huff_tree_mirror_ready"], 1) == b"\x01", "hal_huff_tree_mirror_ready != 1"
+    huff_tree = (build_dir / "128.huff.prg").read_bytes()[2:114]
+    assert exp.memory(exp.sym["c128_huff_tree_mirror"], 112) == huff_tree, "P10 Huffman tree mirror mismatch"
+
+    # Verify 16KB VDC Reg 28 bit 4 restored to 0 ($5100 aliases $1100 ITEM.CAT lo span).
+    item_cat = (build_dir / "item.cat").read_bytes()[2:]
+    assert exp.memory(0x1100, 64, "vdc") == item_cat[:64], "16KB VDC $1100 ITEM.CAT mismatch"
+    assert exp.memory(0x5100, 64, "vdc") == item_cat[:64], "16KB VDC Reg28 bit4 aliasing broken ($5100 != $1100)"
+
+    exp.vdc_has("C128  KERNAL R1  16KB VDC")
+    exp.key("A")
+    exp.until(exp.sym["legal_menu_wait"])
+    exp.key("3")
+    exp.until(exp.sym["legal_sysinfo_wait"])
+    exp.vdc_has("128KB (2x64KB Banks), 16KB VDC")
+    exp.key(" ")
+    exp.until(exp.sym["legal_menu_wait"])
+    exp.key("Q")
+    exp.until(exp.sym["title_menu_loop"])
+
+    # Create character so P10 corpus decode and Bank 1 128.cnm monster catalog decode both run.
+    tc.create_character(exp)
+    assert exp.memory(exp.sym["hal_huff_tree_mirror_ready"], 1) == b"\x01", "P10 mirror flag clobbered"
+finally:
+    exp.close()
+PY
+    then
+        echo "FAIL ($(tail -n 1 "$check_log"))"
+        tail -20 "$check_log" | sed 's/^/    /'
+        FAIL=$((FAIL + 1))
+        TOTAL=$((TOTAL + 1))
+        return
+    fi
+
+    echo "PASS"
+    PASS=$((PASS + 1))
+    TOTAL=$((TOTAL + 1))
+}
+
+run_c128_vdc64k_smoke() {
+    local name="c128_vdc64k_smoke"
+    echo -n "  $name: "
+
+    build_boot_assets || return
+
+    local check_log
+    check_log="$(test128_tmp_file "test128_${name}_check.log")"
+    if ! python3 -B - "$REPO_ROOT" "$VICE" "${C1541:-c1541}" >"$check_log" 2>&1 <<'PY'
+import argparse
+import sys
+from pathlib import Path
+
+repo_root = Path(sys.argv[1])
+vice_bin = sys.argv[2]
+c1541_bin = sys.argv[3]
+
+sys.path.insert(0, str(repo_root / "platforms/commodore/c128"))
+import test_cartridge as tc  # noqa: E402
+import catalog_disk  # noqa: E402
+import make_c128_md128  # noqa: E402
+
+build_dir = repo_root / "build/test/c128"
+args = argparse.Namespace(
+    crt=None,
+    bin=None,
+    symbols=build_dir / "main.sym",
+    disk_image=build_dir / "moria128.d71",
+    disk_symbols=build_dir / "main.sym",
+    vice=vice_bin,
+    c1541=c1541_bin,
+    output=build_dir / "vdc64k-smoke",
+    ntsc=False,
+)
+tc.prepare_run(args)
+save_d71 = tc.blank_d71(args, "blank-save-vdc64k")
+item_cat = (build_dir / "item.cat").read_bytes()[2:]
+huff_tree = (build_dir / "128.huff.prg").read_bytes()[2:114]
+
+exp = tc.Experiment(args, name="disk-vdc64k-zero-swap", disk_build=True, fullbanks=False, vdc64k=True)
+try:
+    assert exp.memory(exp.sym["vdc_64k_present"], 1) == b"\x01", "vdc_64k_present != 1 on -VDC64KB"
+    assert exp.memory(exp.sym["c128_ram_256k"], 1) == b"\x00", "c128_ram_256k != 0 on 128KB"
+    assert exp.memory(exp.sym["c128_bank2_flags"], 1) == b"\x00", "c128_bank2_flags != 0 on 128KB"
+    assert exp.memory(exp.sym["c128_vdc_cache_flags"], 1) == b"\x07", "expected PLAY+PERSIST+LEGALUI cached in 64KB VDC"
+    assert exp.memory(exp.sym["c128_cache_overlay_bits"], 1) == b"\xff", "expected all 8 low overlays cached"
+    assert exp.memory(exp.sym["c128_cache_overlay_bits_hi"], 1) == b"\x0f", "expected all 4 high overlays cached"
+    assert exp.memory(exp.sym["c128_load_progress_total"], 1) == b"\x1a", "expected 26 preload files on 64KB VDC"
+    assert exp.memory(exp.sym["c128_load_progress_count"], 1) == b"\x1a", "expected 26/26 loaded on 64KB VDC"
+
+    # P10 Huffman corpus tree mirror matches 128.huff.
+    assert exp.memory(exp.sym["hal_huff_tree_mirror_ready"], 1) == b"\x01", "hal_huff_tree_mirror_ready != 1"
+    assert exp.memory(exp.sym["c128_huff_tree_mirror"], 112) == huff_tree, "P10 Huffman tree mirror mismatch"
+
+    # Contiguous ITEM.CAT cached at VDC $4000+ without aliasing $0000 screen RAM.
+    assert exp.memory(0x4000, 64, "vdc") == item_cat[:64], "64KB VDC $4000 ITEM.CAT head mismatch"
+    assert exp.memory(0x4000 + len(item_cat) - 64, 64, "vdc") == item_cat[-64:], "64KB VDC $4000 ITEM.CAT tail mismatch"
+    assert exp.memory(0x0000, 64, "vdc") != item_cat[:64], "64KB VDC $4000 aliased into $0000 screen RAM"
+
+    exp.vdc_has("C128  KERNAL R1  64KB VDC")
+    exp.key("A")
+    exp.until(exp.sym["legal_menu_wait"])
+    exp.key("3")
+    exp.until(exp.sym["legal_sysinfo_wait"])
+    exp.vdc_has("128KB (2x64KB Banks), 64KB VDC")
+    exp.key(" ")
+    exp.until(exp.sym["legal_menu_wait"])
+    exp.key("Q")
+    exp.until(exp.sym["title_menu_loop"])
+
+    # Remove Program Disk from Drive 8 and insert blank Save Disk (zero Program Disk swaps!).
+    exp.cmd("detach 8")
+    exp.cmd('resourceset "AttachDevice8d0Readonly" "0"')
+    exp.cmd(f'attach "{save_d71.resolve()}" 8')
+    exp.forbidden.update({
+        exp.sym["overlay_load_disk"],
+        exp.sym["c128_require_program_media"],
+        exp.sym["disk_prompt_game"],
+    })
+
+    tc.setup_disk(exp, initialize=True, disk_build=False, drive=8)
+    tc.create_character(exp)
+
+    # Shift+V System Info (LEGALUI restored from 64KB VDC, zero disk).
+    exp.key(b"\xd6")
+    exp.until(exp.sym["legal_sysinfo_wait"])
+    exp.vdc_has("128KB (2x64KB Banks), 64KB VDC")
+    exp.key(" ")
+    exp.until(exp.sym["main_loop"])
+
+    # Save + restore PLAY tail / resident gameplay state purely from 64KB VDC.
+    exp.write(exp.sym["eff_fear_timer"], b"\x07")
+    exp.write(exp.sym["light_tick_counter"], b"\x0b")
+    exp.write(exp.sym["wizard_wall_walk_enabled"], b"\x01")
+    exp.write(exp.sym["wizard_target_depth"], b"\x2a")
+    saved = tc.save_character(exp)
+    assert exp.memory(exp.sym["eff_fear_timer"], 1) == b"\x07", "eff_fear_timer clobbered across save"
+    assert exp.memory(exp.sym["wizard_target_depth"], 1) == b"\x2a", "VDC PERSIST copy clobbered $C100-$CFFF Play tail"
+
+    paused = exp.until(exp.sym["hal_input_get_key"], alternatives=(exp.sym["input_get_key_fast"],))
+    assert exp.memory(exp.sym["eff_fear_timer"], 1) == b"\x07", "eff_fear_timer lost after VDC PLAY restore"
+    assert exp.memory(exp.sym["light_tick_counter"], 1) == b"\x0b", "light_tick_counter lost after VDC PLAY restore"
+    assert exp.memory(exp.sym["wizard_wall_walk_enabled"], 1) == b"\x01", "wizard_wall_walk_enabled lost after VDC PLAY restore"
+
+    exp.cmd(f"r pc={paused:04x}")
+    exp.key(b"\xd1")
+    exp.key("Y")
+    exp.until(exp.sym["title_menu_loop"])
+    tc.load_character(exp, saved)
+    assert exp.memory(exp.sym["eff_fear_timer"], 1) == b"\x07", "eff_fear_timer lost across VDC save/load"
+
+    exp.until(exp.sym["hal_input_get_key"], alternatives=(exp.sym["input_get_key_fast"],))
+    exp.until(exp.sym["input_get_modal_dismiss_key"], start=exp.sym["game_over_finish"])
+    exp.key(" ")
+    exp.until(exp.sym["title_menu_loop"])
+    assert exp.memory(exp.sym["c128_media_state"], 1) == b"\x02", "c128_media_state poisoned after game_over"
+finally:
+    exp.close()
+
+exp2 = tc.Experiment(args, name="disk-vdc64k-overlays", disk_build=True, fullbanks=False, vdc64k=True)
+try:
+    exp2.cmd("detach 8")
+    exp2.forbidden.update({
+        exp2.sym["overlay_load_disk"],
+        exp2.sym["c128_require_program_media"],
+        exp2.sym["disk_prompt_game"],
+    })
+    ovl_consts = catalog_disk.consts(repo_root / "platforms/commodore/common/overlay.s")
+    for symbol, ovl_name in make_c128_md128.OVERLAYS:
+        exp2.call_overlay_load(ovl_consts["OVL_" + symbol])
+        expected = (build_dir / f"ovl.{ovl_name}").read_bytes()[2:]
+        assert exp2.memory(0xE000, len(expected)) == expected, ovl_name
+finally:
+    exp2.close()
+PY
+    then
+        echo "FAIL ($(tail -n 1 "$check_log"))"
+        tail -20 "$check_log" | sed 's/^/    /'
+        FAIL=$((FAIL + 1))
+        TOTAL=$((TOTAL + 1))
+        return
+    fi
+
+    echo "PASS"
+    PASS=$((PASS + 1))
+    TOTAL=$((TOTAL + 1))
+}
+
 run_hot_path_zero_disk_smoke() {
     local name="hot_path_zero_disk_smoke"
     echo -n "  $name: "
@@ -8532,10 +7342,12 @@ run_selected_suites() {
     run_named_suite boot_title_load_mounted_save_smoke run_boot_title_load_mounted_save_smoke || return 1
     run_named_suite dual_drive_load_then_save_no_program_prompt --alias save_existing_overwrite --alias boot_title_save_write_product_smoke run_boot_title_save_write_product_smoke || return 1
     run_named_suite retirement_royal_c128_smoke --alias retirement_flow_c128 run_retirement_royal_smoke || return 1
+    run_named_suite balrog_retirement_product_smoke run_balrog_retirement_product_smoke || return 1
     run_named_suite change_save_drive_after_save --alias boot_title_change_save_drive_smoke --alias alternate_drive_change_smoke --alias alternate_drive_prompt_no_repeat run_boot_title_change_save_drive_smoke || return 1
-    run_named_suite boot_title_save_media_fail_product_smoke --alias wrong_media_detection_selected_devices --alias write_protected_or_forced_write_error run_boot_title_save_media_fail_product_smoke || return 1
+    run_named_suite boot_title_save_media_fail_product_smoke --alias write_protected_or_forced_write_error run_boot_title_save_media_fail_product_smoke || return 1
+    run_named_suite wrong_media_detection_selected_devices run_boot_title_wrong_media_selected_devices_smoke || return 1
     run_named_suite single_drive_save_program_disk_rejected --alias boot_title_single_drive_save_wrong_media_smoke --alias wrong_media_recovery run_boot_title_single_drive_save_wrong_media_smoke || return 1
-    run_named_suite single_drive_load_program_disk_rejected --alias boot_title_single_drive_load_wrong_media_smoke --alias wrong_media_recovery --alias wrong_media_detection_selected_devices run_boot_title_single_drive_load_wrong_media_smoke || return 1
+    run_named_suite single_drive_load_program_disk_rejected --alias boot_title_single_drive_load_wrong_media_smoke --alias wrong_media_recovery run_boot_title_single_drive_load_wrong_media_smoke || return 1
     run_named_suite single_drive_corrupt_save_recovery_requires_program_disk --alias boot_title_single_drive_load_corrupt_smoke --alias corrupt_save_file run_boot_title_single_drive_load_corrupt_smoke || return 1
     run_named_suite prompt_sequence_no_repeat --alias boot_title_single_drive_load_return_smoke run_boot_title_single_drive_load_return_smoke || return 1
     run_named_suite load_then_save_new_empty_disk --alias boot_title_load_then_save_new_empty_smoke run_boot_title_load_then_save_new_empty_smoke || return 1
@@ -8565,6 +7377,8 @@ run_selected_suites() {
     run_named_suite overlay_data_transition_smoke run_overlay_data_transition_smoke || return 1
     run_named_suite cache_survival_smoke run_cache_survival_smoke || return 1
     run_named_suite c128_256k_cache_smoke run_c128_256k_cache_smoke || return 1
+    run_named_suite c128_vdc16k_smoke run_c128_vdc16k_smoke || return 1
+    run_named_suite c128_vdc64k_smoke run_c128_vdc64k_smoke || return 1
     run_named_suite hot_path_zero_disk_smoke run_hot_path_zero_disk_smoke || return 1
     run_named_suite dungeon_attack_stability_smoke run_dungeon_attack_stability_smoke || return 1
     run_named_suite death_overlay_smoke run_death_overlay_smoke || return 1

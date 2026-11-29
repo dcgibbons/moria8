@@ -121,9 +121,9 @@ SCENARIOS: tuple[Scenario, ...] = (
     Scenario(
         "wrong_media_detection_selected_devices",
         {
-            "c64": strict("single_drive_load_wrong_media_product_smoke", "save_media_fail_product_smoke"),
-            "c128": strict("boot_title_single_drive_load_wrong_media_smoke", "boot_title_save_media_fail_product_smoke"),
-            "plus4": strict("load_wrong_media_product_plus4", "single_drive_load_wrong_media_plus4"),
+            "c64": strict("wrong_media_detection_selected_devices"),
+            "c128": strict("wrong_media_detection_selected_devices"),
+            "plus4": strict("wrong_media_detection_selected_devices"),
         },
         ScenarioContract(
             media="selected save device contains wrong media: either the program disk or a disk with the wrong MORIA8.ID marker",
@@ -138,9 +138,9 @@ SCENARIOS: tuple[Scenario, ...] = (
     Scenario(
         "single_drive_save_program_disk_rejected",
         {
-            "c64": strict("single_drive_save_wrong_media_product_smoke"),
-            "c128": strict("boot_title_single_drive_save_wrong_media_smoke"),
-            "plus4": strict("single_drive_save_wrong_media_plus4"),
+            "c64": strict("single_drive_save_program_disk_rejected"),
+            "c128": strict("single_drive_save_program_disk_rejected"),
+            "plus4": strict("single_drive_save_program_disk_rejected"),
         },
         ScenarioContract(
             media="drive 8 contains program disk; save device is also drive 8",
@@ -155,9 +155,9 @@ SCENARIOS: tuple[Scenario, ...] = (
     Scenario(
         "single_drive_load_program_disk_rejected",
         {
-            "c64": strict("single_drive_load_wrong_media_product_smoke"),
-            "c128": strict("boot_title_single_drive_load_wrong_media_smoke"),
-            "plus4": strict("single_drive_load_wrong_media_plus4"),
+            "c64": strict("single_drive_load_program_disk_rejected"),
+            "c128": strict("single_drive_load_program_disk_rejected"),
+            "plus4": strict("single_drive_load_program_disk_rejected"),
         },
         ScenarioContract(
             media="drive 8 contains program disk; save device is also drive 8",
@@ -172,9 +172,9 @@ SCENARIOS: tuple[Scenario, ...] = (
     Scenario(
         "title_disk_setup_single_drive_returns_program_prompt",
         {
-            "c64": strict("disk_setup_single_drive_return_product_smoke"),
-            "c128": strict("boot_title_disk_setup_single_drive_return_smoke"),
-            "plus4": strict("disk_setup_single_drive_return_plus4"),
+            "c64": strict("title_disk_setup_single_drive_returns_program_prompt"),
+            "c128": strict("title_disk_setup_single_drive_returns_program_prompt"),
+            "plus4": strict("title_disk_setup_single_drive_returns_program_prompt"),
         },
         ScenarioContract(
             media="drive 8 starts as program disk, title Disk Setup validates a save disk on drive 8, then program disk is reattached only at the program-media prompt",
@@ -189,9 +189,9 @@ SCENARIOS: tuple[Scenario, ...] = (
     Scenario(
         "new_save_empty_no_init_returns_setup",
         {
-            "c64": strict("single_drive_fresh_save_no_init_product_smoke"),
-            "c128": strict("boot_title_single_drive_fresh_save_no_init_smoke"),
-            "plus4": strict("single_drive_fresh_save_no_init_plus4"),
+            "c64": strict("new_save_empty_no_init_returns_setup"),
+            "c128": strict("new_save_empty_no_init_returns_setup"),
+            "plus4": strict("new_save_empty_no_init_returns_setup"),
         },
         ScenarioContract(
             media="drive 8 starts as program disk, then an empty save disk is attached to drive 8 for the save path",
@@ -206,9 +206,9 @@ SCENARIOS: tuple[Scenario, ...] = (
     Scenario(
         "new_save_empty_init_writes",
         {
-            "c64": strict("single_drive_fresh_save_product_smoke"),
-            "c128": strict("boot_title_single_drive_fresh_save_smoke"),
-            "plus4": strict("single_drive_fresh_save_plus4"),
+            "c64": strict("new_save_empty_init_writes"),
+            "c128": strict("new_save_empty_init_writes"),
+            "plus4": strict("new_save_empty_init_writes"),
         },
         ScenarioContract(
             media="drive 8 starts as program disk, then an empty save disk is attached to drive 8 for the save path",
@@ -223,9 +223,9 @@ SCENARIOS: tuple[Scenario, ...] = (
     Scenario(
         "load_initialized_save",
         {
-            "c64": strict("load_resume_product_smoke"),
-            "c128": strict("boot_title_load_resume_smoke"),
-            "plus4": strict("load_resume_product_plus4"),
+            "c64": strict("load_initialized_save"),
+            "c128": strict("load_initialized_save"),
+            "plus4": strict("load_initialized_save"),
         },
         ScenarioContract(
             media="program disk remains mounted while initialized save media is available on the selected save device",
@@ -240,9 +240,9 @@ SCENARIOS: tuple[Scenario, ...] = (
     Scenario(
         "prompt_sequence_no_repeat",
         {
-            "c64": strict("single_drive_load_return_product_smoke"),
-            "c128": strict("boot_title_single_drive_load_return_smoke"),
-            "plus4": strict("single_drive_load_return_plus4"),
+            "c64": strict("prompt_sequence_no_repeat"),
+            "c128": strict("prompt_sequence_no_repeat"),
+            "plus4": strict("prompt_sequence_no_repeat"),
         },
         ScenarioContract(
             media="single drive 8 starts with save media for load, then requires program media before returning to title/gameplay flow",
@@ -257,9 +257,9 @@ SCENARIOS: tuple[Scenario, ...] = (
     Scenario(
         "save_existing_overwrite",
         {
-            "c64": strict("save_write_product_smoke"),
-            "c128": strict("boot_title_save_write_product_smoke"),
-            "plus4": strict("save_write_product_plus4"),
+            "c64": strict("save_existing_overwrite"),
+            "c128": strict("save_existing_overwrite"),
+            "plus4": strict("save_existing_overwrite"),
         },
         ScenarioContract(
             media="drive 8 contains program disk; selected save device contains an existing initialized save",
@@ -274,9 +274,9 @@ SCENARIOS: tuple[Scenario, ...] = (
     Scenario(
         "load_then_save_new_empty_disk",
         {
-            "c64": strict("load_then_save_new_empty_product_smoke"),
-            "c128": strict("boot_title_load_then_save_new_empty_smoke"),
-            "plus4": strict("load_then_save_new_empty_plus4"),
+            "c64": strict("load_then_save_new_empty_disk"),
+            "c128": strict("load_then_save_new_empty_disk"),
+            "plus4": strict("load_then_save_new_empty_disk"),
         },
         ScenarioContract(
             media="single drive 8 loads from an existing save disk, then the same selected save device is swapped to a new empty save disk",
@@ -291,9 +291,9 @@ SCENARIOS: tuple[Scenario, ...] = (
     Scenario(
         "dual_drive_load_then_save_no_program_prompt",
         {
-            "c64": strict("save_write_product_smoke"),
-            "c128": strict("boot_title_save_write_product_smoke"),
-            "plus4": strict("save_write_product_plus4"),
+            "c64": strict("dual_drive_load_then_save_no_program_prompt"),
+            "c128": strict("dual_drive_load_then_save_no_program_prompt"),
+            "plus4": strict("dual_drive_load_then_save_no_program_prompt"),
         },
         ScenarioContract(
             media="drive 8 contains program disk; drive 9 contains existing save disk",
@@ -308,9 +308,9 @@ SCENARIOS: tuple[Scenario, ...] = (
     Scenario(
         "change_save_drive_after_save",
         {
-            "c64": strict("change_save_drive_product_smoke"),
-            "c128": strict("boot_title_change_save_drive_smoke"),
-            "plus4": strict("change_save_drive_plus4"),
+            "c64": strict("change_save_drive_after_save"),
+            "c128": strict("change_save_drive_after_save"),
+            "plus4": strict("change_save_drive_after_save"),
         },
         ScenarioContract(
             media="drive 8 contains program media; prior save device 9 is absent; new selected save device 10 contains a valid save marker",
@@ -325,9 +325,9 @@ SCENARIOS: tuple[Scenario, ...] = (
     Scenario(
         "wrong_media_recovery",
         {
-            "c64": strict("single_drive_save_wrong_media_product_smoke", "single_drive_load_wrong_media_product_smoke"),
-            "c128": strict("boot_title_single_drive_save_wrong_media_smoke", "boot_title_single_drive_load_wrong_media_smoke"),
-            "plus4": strict("single_drive_save_wrong_media_plus4", "single_drive_load_wrong_media_plus4"),
+            "c64": strict("wrong_media_recovery"),
+            "c128": strict("wrong_media_recovery"),
+            "plus4": strict("wrong_media_recovery"),
         },
         ScenarioContract(
             media="single-drive setup keeps the program disk mounted when save media is required",
@@ -342,9 +342,9 @@ SCENARIOS: tuple[Scenario, ...] = (
     Scenario(
         "missing_device_or_no_disk",
         {
-            "c64": strict("load_missing_savefile_product_smoke"),
-            "c128": strict("boot_title_load_missing_savefile_smoke"),
-            "plus4": strict("disk_setup_missing_save_plus4", "load_missing_savefile_product_plus4"),
+            "c64": strict("missing_device_or_no_disk"),
+            "c128": strict("missing_device_or_no_disk"),
+            "plus4": strict("missing_device_or_no_disk"),
         },
         ScenarioContract(
             media="selected save device is absent, has no usable save file, or cannot complete Disk Setup validation",
@@ -359,9 +359,9 @@ SCENARIOS: tuple[Scenario, ...] = (
     Scenario(
         "cancel_supported_prompts",
         {
-            "c64": strict("single_drive_fresh_save_no_init_product_smoke"),
-            "c128": strict("boot_title_single_drive_fresh_save_no_init_smoke"),
-            "plus4": strict("single_drive_fresh_save_no_init_plus4"),
+            "c64": strict("cancel_supported_prompts"),
+            "c128": strict("cancel_supported_prompts"),
+            "plus4": strict("cancel_supported_prompts"),
         },
         ScenarioContract(
             media="empty save disk selected during a one-drive save path",
@@ -376,9 +376,9 @@ SCENARIOS: tuple[Scenario, ...] = (
     Scenario(
         "alternate_drive10_11_save_load_smoke",
         {
-            "c64": strict("media_drive10_11_device_probe", note="quick alternate-device smoke: selected device images are written/read through c1541; product save/load on 10/11 remains separate debt"),
-            "c128": strict("media_drive10_11_device_probe", note="quick alternate-device smoke: selected device images are written/read through c1541; product save/load on 10/11 remains separate debt"),
-            "plus4": strict("media_drive10_11_device_probe", note="quick alternate-device smoke: selected device images are written/read through c1541; product save/load on 10/11 remains separate debt"),
+            "c64": strict("alternate_drive10_11_save_load_smoke"),
+            "c128": strict("alternate_drive10_11_save_load_smoke"),
+            "plus4": strict("alternate_drive10_11_save_load_smoke"),
         },
         ScenarioContract(
             media="fresh D64 fixtures representing alternate selected save devices 10 and 11",
@@ -393,9 +393,9 @@ SCENARIOS: tuple[Scenario, ...] = (
     Scenario(
         "alternate_drive_change_smoke",
         {
-            "c64": strict("change_save_drive_product_smoke"),
-            "c128": strict("boot_title_change_save_drive_smoke"),
-            "plus4": strict("change_save_drive_plus4"),
+            "c64": strict("alternate_drive_change_smoke"),
+            "c128": strict("alternate_drive_change_smoke"),
+            "plus4": strict("alternate_drive_change_smoke"),
         },
         ScenarioContract(
             media="drive 8 contains program media; selected save device is changed from the prior device to alternate device 10",
@@ -410,9 +410,9 @@ SCENARIOS: tuple[Scenario, ...] = (
     Scenario(
         "alternate_drive_prompt_no_repeat",
         {
-            "c64": strict("change_save_drive_product_smoke"),
-            "c128": strict("boot_title_change_save_drive_smoke"),
-            "plus4": strict("change_save_drive_plus4"),
+            "c64": strict("alternate_drive_prompt_no_repeat"),
+            "c128": strict("alternate_drive_prompt_no_repeat"),
+            "plus4": strict("alternate_drive_prompt_no_repeat"),
         },
         ScenarioContract(
             media="drive 8 keeps program media mounted while alternate save device 10 contains initialized save media",
@@ -427,9 +427,9 @@ SCENARIOS: tuple[Scenario, ...] = (
     Scenario(
         "corrupt_save_file",
         {
-            "c64": strict("single_drive_load_corrupt_product_smoke"),
-            "c128": strict("boot_title_single_drive_load_corrupt_smoke"),
-            "plus4": strict("single_drive_load_corrupt_plus4"),
+            "c64": strict("corrupt_save_file"),
+            "c128": strict("corrupt_save_file"),
+            "plus4": strict("corrupt_save_file"),
         },
         ScenarioContract(
             media="selected save device contains a corrupt THE.GAME with a valid MORIA8.ID marker",
@@ -444,9 +444,9 @@ SCENARIOS: tuple[Scenario, ...] = (
     Scenario(
         "single_drive_corrupt_save_recovery_requires_program_disk",
         {
-            "c64": strict("single_drive_load_corrupt_product_smoke"),
-            "c128": strict("boot_title_single_drive_load_corrupt_smoke"),
-            "plus4": strict("single_drive_load_corrupt_plus4"),
+            "c64": strict("single_drive_corrupt_save_recovery_requires_program_disk"),
+            "c128": strict("single_drive_corrupt_save_recovery_requires_program_disk"),
+            "plus4": strict("single_drive_corrupt_save_recovery_requires_program_disk"),
         },
         ScenarioContract(
             media="drive 8 starts with wrong-platform save disk; program disk is reattached only after program-media prompt",
@@ -461,9 +461,9 @@ SCENARIOS: tuple[Scenario, ...] = (
     Scenario(
         "write_protected_or_forced_write_error",
         {
-            "c64": strict("save_media_fail_product_smoke", note="deterministic forced save-media failure fixture; physical write-protect remains separate debt"),
-            "c128": strict("boot_title_save_media_fail_product_smoke", note="deterministic forced save-media failure fixture; physical write-protect remains separate debt"),
-            "plus4": strict("save_media_fail_plus4", note="deterministic forced save-media failure fixture; physical write-protect remains separate debt"),
+            "c64": strict("write_protected_or_forced_write_error", note="real read-only drive-9 attachment (-attach9ro) via shared runner"),
+            "c128": strict("write_protected_or_forced_write_error", note="real read-only drive-9 attachment (-attach9ro) via shared runner"),
+            "plus4": strict("write_protected_or_forced_write_error", note="real read-only drive-9 attachment (-attach9ro) via shared runner"),
         },
         ScenarioContract(
             media="selected save device contains a deterministic failure fixture that cannot be accepted for writing",
