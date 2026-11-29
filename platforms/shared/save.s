@@ -154,12 +154,6 @@ load_result:    .byte LOAD_RESULT_IOERR
 #if !SAVE_SLOT_INDEX_EXTERNAL
 save_slot_index: .byte $ff       // $ff until a slot is selected; then 0-3
 #endif
-#if PLUS4_TEST_SCRIPTED_LOAD_RESUME_PRODUCT || PLUS4_TEST_SCRIPTED_SAVE_WRITE_PRODUCT
-plus4_test_file_cksum_lo: .byte 0
-plus4_test_file_cksum_hi: .byte 0
-plus4_test_read_count_lo: .byte 0
-plus4_test_read_count_hi: .byte 0
-#endif
 #if HAL_STORAGE_STREAM_CHUNKED
 save_chunk_len: .byte 0
 save_chunk_idx: .byte 0
@@ -513,9 +507,6 @@ save_confirm_probe_len:
     bcc !save_confirm_done+
     ldx #HSTR_SAVE_OVERWRITE
     jsr huff_print_msg
-#if PLUS4_TEST_SCRIPTED_SAVE_WRITE_PRODUCT
-plus4_test_save_overwrite_prompt:
-#endif
 #if HAL_STORAGE_RETURN_DIRECT
     jsr input_prepare_followup_key
 #endif
@@ -631,12 +622,6 @@ save_game:
 !save_media_no_detail:
 #endif
 !save_media_after_print:
-#if C64_TEST_SCRIPTED_SAVE_MEDIA_FAIL_PRODUCT
-c64_test_after_save_media_fail:
-#endif
-#if PLUS4_TEST_SCRIPTED_SAVE_MEDIA_FAIL_PRODUCT
-plus4_test_after_save_media_fail:
-#endif
     jsr input_get_modal_dismiss_key
 save_return_fail:
 #if HAL_STORAGE_CPU_PORT_RESTORE_AFTER_IO
@@ -683,10 +668,6 @@ save_return_c64_with_carry:
     sta save_cksum_lo
     sta save_cksum_hi
     sta save_io_error
-#if PLUS4_TEST_SCRIPTED_LOAD_RESUME_PRODUCT || PLUS4_TEST_SCRIPTED_SAVE_WRITE_PRODUCT
-    sta plus4_test_read_count_lo
-    sta plus4_test_read_count_hi
-#endif
 #if HAL_STORAGE_APPEND_DISK_DETAIL
     jsr disk_error_clear
 #endif
@@ -924,9 +905,6 @@ load_game:
 #endif
     ldx #HSTR_SAVE_BAD_SAVE
 !load_media_fail:
-#if PLUS4_TEST_SCRIPTED_LOAD_WRONG_MEDIA_PRODUCT
-plus4_test_load_media_fail:
-#endif
     jsr huff_print_msg
 !load_media_after_print:
     clc
@@ -1046,9 +1024,6 @@ load_open_read_len:
     // --- Read and verify magic header ---
     // Read 8 bytes to temp area and compare
     :load_block(save_magic_buf, SAVE_MAGIC_SIZE)
-#if PLUS4_TEST_SCRIPTED_LOAD_RESUME_PRODUCT || PLUS4_TEST_SCRIPTED_SAVE_WRITE_PRODUCT
-plus4_test_after_load_magic:
-#endif
     // Check STATUS after reading magic: file-not-found on 1541 causes OPEN to
     // succeed but first CHRINs return immediate EOF/timeout (STATUS = $42).
     // Any non-zero STATUS this early means the file doesn't exist or the drive
@@ -1163,9 +1138,6 @@ plus4_test_after_load_magic:
 !load_checksum_lo:
     jsr SAVE_CHRIN        // Stored checksum lo (not accumulated)
     sta zp_temp0
-#if PLUS4_TEST_SCRIPTED_LOAD_RESUME_PRODUCT || PLUS4_TEST_SCRIPTED_SAVE_WRITE_PRODUCT
-    sta plus4_test_file_cksum_lo
-#endif
     jsr SAVE_READST
 #if HAL_STORAGE_MASK_CHRIN_WRITE_TIMEOUT_STATUS
     sta disk_error_readst
@@ -1176,9 +1148,6 @@ plus4_test_after_load_magic:
 !load_checksum_hi:
     jsr SAVE_CHRIN        // Stored checksum hi (not accumulated)
     sta zp_temp1
-#if PLUS4_TEST_SCRIPTED_LOAD_RESUME_PRODUCT || PLUS4_TEST_SCRIPTED_SAVE_WRITE_PRODUCT
-    sta plus4_test_file_cksum_hi
-#endif
     jsr SAVE_READST
 #if HAL_STORAGE_MASK_CHRIN_WRITE_TIMEOUT_STATUS
     sta disk_error_readst
@@ -1207,12 +1176,6 @@ plus4_test_after_load_magic:
 !load_cksum_bad:
     jmp !load_corrupt_nocl+
 !load_cksum_ok:
-#if PLUS4_TEST_SCRIPTED_LOAD_RESUME_PRODUCT || PLUS4_TEST_SCRIPTED_SAVE_WRITE_PRODUCT
-plus4_test_load_success:
-#endif
-#if C128_TEST_SCRIPTED_SINGLE_DRIVE_LOAD_CORRUPT_PRODUCT
-c128_test_load_corrupt_unexpected_success:
-#endif
     // Close file after successful read
     jsr load_close_file_restore
 
@@ -1241,12 +1204,6 @@ c128_test_load_corrupt_unexpected_success:
 
 !load_corrupt:
 !load_corrupt_nocl:
-#if PLUS4_TEST_SCRIPTED_LOAD_RESUME_PRODUCT || PLUS4_TEST_SCRIPTED_SAVE_WRITE_PRODUCT
-plus4_test_load_corrupt:
-#endif
-#if C128_TEST_SCRIPTED_SINGLE_DRIVE_LOAD_CORRUPT_PRODUCT
-c128_test_load_corrupt_detected:
-#endif
     lda #LOAD_RESULT_CORRUPT
     sta load_result
     // Close file (may still be open if corruption detected mid-read)
@@ -1261,9 +1218,6 @@ c128_test_load_corrupt_detected:
 #endif
 
 !load_unsupported:
-#if PLUS4_TEST_SCRIPTED_LOAD_RESUME_PRODUCT || PLUS4_TEST_SCRIPTED_SAVE_WRITE_PRODUCT
-plus4_test_load_unsupported:
-#endif
     lda #LOAD_RESULT_UNSUPPORTED
     sta load_result
     jsr load_close_file_restore
@@ -1293,9 +1247,6 @@ plus4_test_load_unsupported:
     bcs !load_fail_status+      // Drive/device failure -> friendly I/O error
 #endif
 !load_notfound_msg:
-#if PLUS4_TEST_SCRIPTED_LOAD_RESUME_PRODUCT || PLUS4_TEST_SCRIPTED_LOAD_MISSING_SAVE_PRODUCT || PLUS4_TEST_SCRIPTED_SAVE_WRITE_PRODUCT
-plus4_test_load_notfound:
-#endif
     lda #LOAD_RESULT_NOTFOUND
     sta load_result
 #if HAL_STORAGE_STREAM_STATUS_HELPERS
@@ -1313,9 +1264,6 @@ plus4_test_load_notfound:
 #endif
 
 !load_fail:
-#if PLUS4_TEST_SCRIPTED_LOAD_RESUME_PRODUCT || PLUS4_TEST_SCRIPTED_SAVE_WRITE_PRODUCT
-plus4_test_load_ioerr:
-#endif
 #if HAL_STORAGE_FRIENDLY_STATUS_MESSAGES && HAL_STORAGE_SAVE_CHECKS_DOS_STATUS
     jsr save_query_drive_status // A = HAL_STORAGE_STATUS_*
 !load_fail_status:
@@ -1823,12 +1771,6 @@ load_read_byte:
 #endif
     jsr SAVE_CHRIN        // Read next byte from open sequential file
     pha
-#if PLUS4_TEST_SCRIPTED_LOAD_RESUME_PRODUCT || PLUS4_TEST_SCRIPTED_SAVE_WRITE_PRODUCT
-    inc plus4_test_read_count_lo
-    bne !lrby_count_ok+
-    inc plus4_test_read_count_hi
-!lrby_count_ok:
-#endif
     jsr SAVE_READST
 #if HAL_STORAGE_STREAM_CHUNKED
     beq !lrby_status_ok+

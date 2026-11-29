@@ -921,45 +921,13 @@ restart_entry:
 title_enter_menu:
     lda #$ff
     sta save_slot_index
-#if PLUS4_TEST_SCRIPTED_SINGLE_DRIVE_FRESH_SAVE_PRODUCT
-    lda plus4_test_single_drive_fresh_save_armed
-    beq !plus4_test_single_drive_fresh_save_not_restart+
-plus4_test_single_drive_fresh_save_after_restart:
-    lda #0
-    sta plus4_test_single_drive_fresh_save_armed
-!plus4_test_single_drive_fresh_save_not_restart:
-#endif
 
     // Set default text color and render full title screen + menu in OVL_TITLE.
     lda #COL_LGREY
     sta zp_text_color
     jsr tramp_title_load_and_draw
 
-#if PLUS4_TEST_SCRIPTED_DISK_SETUP_SINGLE_DRIVE_RETURN_PRODUCT
-    lda plus4_test_disk_setup_single_drive_return_armed
-    beq !plus4_disk_setup_return_test_not_armed+
-    lda #0
-    sta plus4_test_disk_setup_single_drive_return_armed
-plus4_test_after_disk_setup_single_drive_return:
-    jmp plus4_test_after_disk_setup_single_drive_return
-!plus4_disk_setup_return_test_not_armed:
-#endif
-#if PLUS4_TEST_SCRIPTED_DISK_SETUP_SINGLE_DRIVE_RETURN_PRODUCT
-    lda #8
-    sta program_device
-    sta save_device
-    lda #1
-    sta disk_mode
-    lda #0
-    sta disk_setup_done
-plus4_test_disk_setup_single_drive_return_wait_for_harness:
-    jmp plus4_test_disk_setup_single_drive_return_wait_for_harness
-plus4_test_disk_setup_single_drive_return_before_disk_setup:
-#endif
 
-#if PLUS4_TEST_SCRIPTED_SINGLE_DRIVE_FRESH_SAVE_PRODUCT
-!plus4_test_single_drive_fresh_save_start:
-#endif
 
 #if PLUS4_TEST_SCRIPTED_OVERLAY_LOAD_PRODUCT
     jsr plus4_test_overlay_load_all
@@ -987,171 +955,6 @@ plus4_test_retirement_fail_sym:
     jmp plus4_test_retirement_fail_sym
 #endif
 
-#if PLUS4_TEST_SCRIPTED_LOAD_RESUME_PRODUCT || PLUS4_TEST_SCRIPTED_LOAD_MISSING_SAVE_PRODUCT || PLUS4_TEST_SCRIPTED_SAVE_WRITE_PRODUCT || PLUS4_TEST_SCRIPTED_LOAD_WRONG_MEDIA_PRODUCT
-    ldx #9
-    jsr hal_storage_probe_media
-    lda #9
-    sta save_device
-    lda #2
-    sta disk_mode
-    lda #1
-    sta disk_setup_done
-#endif
-#if PLUS4_TEST_SCRIPTED_SAVE_MEDIA_FAIL_PRODUCT
-    lda #8
-    sta program_device
-    lda #9
-    sta save_device
-    lda #2
-    sta disk_mode
-    lda #1
-    sta disk_setup_done
-plus4_test_save_media_fail_wait_for_harness:
-    jmp plus4_test_save_media_fail_wait_for_harness
-plus4_test_save_media_fail_before_save:
-    jsr save_game
-plus4_test_save_media_fail_unexpected_return:
-    brk
-#endif
-#if PLUS4_TEST_SCRIPTED_CHANGE_SAVE_DRIVE_PRODUCT
-    lda #8
-    sta program_device
-    lda #9
-    sta save_device
-    lda #2
-    sta disk_mode
-    lda #1
-    sta disk_setup_done
-    lda #OVL_STORAGE
-    jsr overlay_load
-    bcs plus4_test_change_save_drive_unexpected_return
-plus4_test_change_save_drive_wait_for_harness:
-    jmp plus4_test_change_save_drive_wait_for_harness
-plus4_test_change_save_drive_before_save:
-    lda #10
-    sta save_device
-    jsr save_game
-    bcc plus4_test_change_save_drive_unexpected_return
-plus4_test_change_save_drive_pass:
-    jmp plus4_test_change_save_drive_pass
-plus4_test_change_save_drive_unexpected_return:
-    brk
-#endif
-#if PLUS4_TEST_SCRIPTED_SINGLE_DRIVE_LOAD_RETURN_PRODUCT || PLUS4_TEST_SCRIPTED_LOAD_THEN_SAVE_NEW_EMPTY_PRODUCT
-    lda #8
-    sta program_device
-    sta save_device
-    lda #1
-    sta disk_mode
-    sta disk_setup_done
-    lda #OVL_STORAGE
-    jsr overlay_load
-    bcc !sd_lr_ok+
-    brk
-!sd_lr_ok:
-#if PLUS4_TEST_SCRIPTED_SINGLE_DRIVE_LOAD_RETURN_PRODUCT
-plus4_test_single_drive_load_return_wait_for_harness:
-    jmp plus4_test_single_drive_load_return_wait_for_harness
-plus4_test_single_drive_load_return_before_load:
-    jmp title_load_game
-#endif
-#if PLUS4_TEST_SCRIPTED_LOAD_THEN_SAVE_NEW_EMPTY_PRODUCT
-plus4_test_load_then_save_new_empty_wait_for_harness:
-    jmp plus4_test_load_then_save_new_empty_wait_for_harness
-plus4_test_load_then_save_new_empty_before_load:
-    jmp title_load_game
-plus4_test_load_then_save_new_empty_fail:
-    jmp plus4_test_load_then_save_new_empty_fail
-#endif
-#endif
-#if PLUS4_TEST_SCRIPTED_SINGLE_DRIVE_LOAD_CORRUPT_PRODUCT
-    lda #8
-    sta program_device
-    sta save_device
-    lda #1
-    sta disk_mode
-    lda #1
-    sta disk_setup_done
-    lda #OVL_STORAGE
-    jsr overlay_load
-    bcc !sd_lc_ok+
-    brk
-!sd_lc_ok:
-plus4_test_single_drive_load_corrupt_wait_for_harness:
-    jmp plus4_test_single_drive_load_corrupt_wait_for_harness
-plus4_test_single_drive_load_corrupt_before_load:
-    jmp title_load_game
-#endif
-#if PLUS4_TEST_SCRIPTED_SINGLE_DRIVE_LOAD_WRONG_MEDIA_PRODUCT
-    lda #8
-    sta program_device
-    sta save_device
-    lda #1
-    sta disk_mode
-    sta disk_setup_done
-    lda #OVL_STORAGE
-    jsr overlay_load
-    bcc !sd_lwm_ok+
-    brk
-!sd_lwm_ok:
-plus4_test_single_drive_load_wrong_media_wait_for_harness:
-    jmp plus4_test_single_drive_load_wrong_media_wait_for_harness
-plus4_test_single_drive_load_wrong_media_before_load:
-    jmp title_load_game
-#endif
-#if PLUS4_TEST_SCRIPTED_SINGLE_DRIVE_SAVE_WRONG_MEDIA_PRODUCT
-    lda #8
-    sta program_device
-    sta save_device
-    lda #1
-    sta disk_mode
-    sta disk_setup_done
-    lda #OVL_STORAGE
-    jsr overlay_load
-    bcc !sd_swm_ok+
-    brk
-!sd_swm_ok:
-plus4_test_single_drive_save_wrong_media_wait_for_harness:
-    jmp plus4_test_single_drive_save_wrong_media_wait_for_harness
-plus4_test_single_drive_save_wrong_media_before_save:
-    jsr disk_prompt_save
-    jsr save_game
-plus4_test_single_drive_save_wrong_media_unexpected_return:
-    brk
-#endif
-#if PLUS4_TEST_SCRIPTED_SINGLE_DRIVE_FRESH_SAVE_PRODUCT
-    lda #8
-    sta program_device
-    sta save_device
-    lda #1
-    sta disk_mode
-    lda #2
-    sta disk_setup_done
-    lda #OVL_STORAGE
-    jsr overlay_load
-    bcs plus4_test_single_drive_fresh_save_unexpected_return
-plus4_test_single_drive_fresh_save_wait_for_harness:
-    jmp plus4_test_single_drive_fresh_save_wait_for_harness
-plus4_test_single_drive_fresh_save_before_save:
-    jsr disk_prompt_save
-#if PLUS4_TEST_SCRIPTED_SINGLE_DRIVE_FRESH_SAVE_NO_INIT
-    bcs plus4_test_single_drive_fresh_save_unexpected_return
-    jsr save_game
-    bcs plus4_test_single_drive_fresh_save_unexpected_return
-plus4_test_single_drive_fresh_save_no_init_return:
-    jmp plus4_test_single_drive_fresh_save_no_init_return
-#else
-    bcs plus4_test_single_drive_fresh_save_unexpected_return
-    jsr save_game
-    bcc plus4_test_single_drive_fresh_save_unexpected_return
-    lda #1
-    sta plus4_test_single_drive_fresh_save_armed
-    jsr disk_prompt_game_required
-    jmp game_over_prompt
-#endif
-plus4_test_single_drive_fresh_save_unexpected_return:
-    brk
-#endif
 #if PLUS4_TEST_SCRIPTED_DEATH_RETURN_PRODUCT
     lda #8
     sta program_device
@@ -1245,10 +1048,6 @@ title_menu_loop:
     jsr tramp_disk_setup
     bcs plus4_title_redraw_cached
     jsr disk_prompt_game_required
-#if PLUS4_TEST_SCRIPTED_DISK_SETUP_SINGLE_DRIVE_RETURN_PRODUCT
-    lda #1
-    sta plus4_test_disk_setup_single_drive_return_armed
-#endif
     jmp plus4_title_redraw_cached
 
 plus4_title_redraw_cached:
@@ -1259,14 +1058,6 @@ plus4_title_redraw_cached:
     lda #COL_LGREY
     sta zp_text_color
     jsr tramp_title_render_data
-#if PLUS4_TEST_SCRIPTED_DISK_SETUP_SINGLE_DRIVE_RETURN_PRODUCT
-    lda plus4_test_disk_setup_single_drive_return_armed
-    beq !plus4_disk_setup_return_cached_not_armed+
-    lda #0
-    sta plus4_test_disk_setup_single_drive_return_armed
-    jmp plus4_test_after_disk_setup_single_drive_return
-!plus4_disk_setup_return_cached_not_armed:
-#endif
     jmp title_menu_loop
 
 plus4_title_art_cached: .byte 0
@@ -1276,12 +1067,6 @@ plus4_test_single_drive_save_return_ran: .byte 0
 plus4_test_single_drive_stage: .byte 0
 plus4_test_single_drive_save_return_fail:
     jmp plus4_test_single_drive_save_return_fail
-#endif
-#if PLUS4_TEST_SCRIPTED_SINGLE_DRIVE_FRESH_SAVE_PRODUCT
-plus4_test_single_drive_fresh_save_armed: .byte 0
-#endif
-#if PLUS4_TEST_SCRIPTED_DISK_SETUP_SINGLE_DRIVE_RETURN_PRODUCT
-plus4_test_disk_setup_single_drive_return_armed: .byte 0
 #endif
 
 #if PLUS4_TEST_SCRIPTED_OVERLAY_LOAD_PRODUCT
@@ -1359,21 +1144,6 @@ title_load_game:
     jsr load_game
     // Fail closed on the explicit load carry result before resuming gameplay.
     bcc !title_load_fail+
-#if PLUS4_TEST_SCRIPTED_LOAD_THEN_SAVE_NEW_EMPTY_PRODUCT
-plus4_test_load_then_save_new_empty_loaded:
-plus4_test_load_then_save_new_empty_before_save:
-    jsr disk_prompt_save
-    bcc !plus4_load_then_save_prompt_ok+
-    jmp plus4_test_load_then_save_new_empty_fail
-!plus4_load_then_save_prompt_ok:
-    jsr save_game
-    bcs !plus4_load_then_save_saved+
-    jmp plus4_test_load_then_save_new_empty_fail
-!plus4_load_then_save_saved:
-    jsr disk_prompt_game_required
-plus4_test_load_then_save_new_empty_done:
-    jmp plus4_test_load_then_save_new_empty_done
-#endif
 #if PLUS4
     jsr disk_prompt_game
 #endif

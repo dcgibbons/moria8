@@ -51,9 +51,6 @@ disk_prompt_device:.byte 8
 #if HAL_STORAGE_MEDIA_STATE_TRACKING
 .label disk_ui_action = disk_prompt_device
 #endif
-#if C64_TEST_SCRIPTED_SINGLE_DRIVE_SAVE_WRONG_MEDIA_PRODUCT || C64_TEST_SCRIPTED_SINGLE_DRIVE_LOAD_WRONG_MEDIA_PRODUCT || PLUS4_TEST_SCRIPTED_SINGLE_DRIVE_SAVE_WRONG_MEDIA_PRODUCT || PLUS4_TEST_SCRIPTED_SINGLE_DRIVE_LOAD_WRONG_MEDIA_PRODUCT || C128_TEST_SCRIPTED_SINGLE_DRIVE_SAVE_WRONG_MEDIA_PRODUCT || C128_TEST_SCRIPTED_SINGLE_DRIVE_LOAD_WRONG_MEDIA_PRODUCT
-disk_test_program_warning_seen: .byte 0
-#endif
 #if HAL_STORAGE_EXTENDED_DISK_DIAG
 disk_error_phase:  .byte 0
 disk_error_readst: .byte 0
@@ -412,12 +409,6 @@ disk_require_save_media:
     sec
     rts
 !drsm_marker:
-#if PLUS4_TEST_SCRIPTED_SAVE_MEDIA_FAIL_PRODUCT
-    lda #74
-    sta disk_status
-    sec
-    rts
-#endif
     jmp disk_marker_present
 
 // ============================================================

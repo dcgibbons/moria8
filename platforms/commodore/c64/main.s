@@ -312,37 +312,11 @@ c64u_turbo_prev: .byte 0
 .const C64U_TURBO_DISABLED = $ff
 .const C64U_TURBO_NORMAL  = $00
 .const C64U_TURBO_FAST    = $0f
-#if C64_TEST_SCRIPTED_SAVE_MEDIA_FAIL_PRODUCT
-c64_test_save_media_fail_armed: .byte 0
-#endif
-#if C64_TEST_SCRIPTED_SAVE_WRITE_PRODUCT || C64_TEST_SCRIPTED_SLOT2_SAVE_PRODUCT || C64_TEST_SCRIPTED_SINGLE_DRIVE_FRESH_SAVE_PRODUCT
+#if C64_TEST_SCRIPTED_SLOT2_SAVE_PRODUCT
 c64_test_restart_after_save_armed: .byte 0
-#endif
-#if C64_TEST_SCRIPTED_DISK_SETUP_SINGLE_DRIVE_RETURN_PRODUCT
-c64_test_disk_setup_single_drive_return_armed: .byte 0
 #endif
 #if C64_TEST_SCRIPTED_DISK_SETUP_THEN_LOAD_PRODUCT
 c64_test_disk_setup_then_load_started: .byte 0
-#endif
-#if C64_TEST_SCRIPTED_SINGLE_DRIVE_LOAD_RETURN_PRODUCT
-c64_test_single_drive_load_return_resume_low:
-    lda #$36                // Monitor attach/resume may expose BASIC ROM.
-    sta $01
-    jmp title_load_game
-c64_test_single_drive_load_return_loaded_low:
-    jmp c64_test_single_drive_load_return_loaded_low
-#endif
-#if C64_TEST_SCRIPTED_LOAD_THEN_SAVE_NEW_EMPTY_PRODUCT
-c64_test_load_then_save_new_empty_resume_low:
-    lda #$36                // Monitor attach/resume may expose BASIC ROM.
-    sta $01
-    jmp title_load_game
-#endif
-#if C64_TEST_SCRIPTED_SINGLE_DRIVE_FRESH_SAVE_PRODUCT
-c64_test_single_drive_fresh_save_resume_low:
-    lda #$36                // Monitor attach/resume may expose BASIC ROM.
-    sta $01
-    jmp c64_test_single_drive_fresh_save_before_save
 #endif
 
 c64_disk_call:
@@ -585,14 +559,6 @@ c64_safe_iec_end:
 c64_disk_marker_present:
     lda $01
     pha
-#if C64_TEST_SCRIPTED_SAVE_MEDIA_FAIL_PRODUCT
-    lda c64_test_save_media_fail_armed
-    beq !cdmp_test_normal+
-    lda #2
-    sta disk_status
-    jmp !cdmp_done+
-!cdmp_test_normal:
-#endif
     lda #$52
     sta c64_marker_name_mode_low
     // A CHKIN on a marker the drive refused (a fresh save disk) can wait
@@ -1188,7 +1154,7 @@ restart_entry:
 title_enter_menu:
     lda #$ff
     sta save_slot_index
-#if C64_TEST_SCRIPTED_SAVE_WRITE_PRODUCT || C64_TEST_SCRIPTED_SLOT2_SAVE_PRODUCT || C64_TEST_SCRIPTED_SINGLE_DRIVE_FRESH_SAVE_PRODUCT
+#if C64_TEST_SCRIPTED_SLOT2_SAVE_PRODUCT
     lda c64_test_restart_after_save_armed
     beq !restart_test_done+
 c64_test_after_save_restart_start:
@@ -1265,167 +1231,8 @@ c64_test_game_over_fail_sym:
     jmp c64_test_game_over_fail_sym
 #endif
 
-#if C64_TEST_SCRIPTED_DISK_SETUP_SINGLE_DRIVE_RETURN_PRODUCT
-    lda c64_test_disk_setup_single_drive_return_armed
-    beq !disk_setup_return_test_not_armed+
-    lda #0
-    sta c64_test_disk_setup_single_drive_return_armed
-c64_test_after_disk_setup_single_drive_return:
-    jmp c64_test_after_disk_setup_single_drive_return
-!disk_setup_return_test_not_armed:
-#endif
 
-#if C64_TEST_SCRIPTED_SINGLE_DRIVE_LOAD_RETURN_PRODUCT
-    lda #8
-    sta program_device
-    sta save_device
-    lda #1
-    sta disk_mode
-    lda #1
-    sta disk_setup_done
-    lda #OVL_STORAGE
-    jsr overlay_load
-c64_test_single_drive_load_return_wait_for_harness:
-    jmp c64_test_single_drive_load_return_wait_for_harness
-c64_test_single_drive_load_return_before_load:
-    jmp title_load_game
-#endif
-#if C64_TEST_SCRIPTED_LOAD_THEN_SAVE_NEW_EMPTY_PRODUCT
-    lda #8
-    sta program_device
-    sta save_device
-    lda #1
-    sta disk_mode
-    lda #1
-    sta disk_setup_done
-    lda #OVL_STORAGE
-    jsr overlay_load
-c64_test_load_then_save_new_empty_wait_for_harness:
-    jmp c64_test_load_then_save_new_empty_wait_for_harness
-c64_test_load_then_save_new_empty_before_load:
-    jmp title_load_game
-#endif
-#if C64_TEST_SCRIPTED_SINGLE_DRIVE_LOAD_WRONG_MEDIA_PRODUCT
-    lda #8
-    sta program_device
-    sta save_device
-    lda #1
-    sta disk_mode
-    sta disk_setup_done
-    lda #OVL_STORAGE
-    jsr overlay_load
-c64_test_single_drive_load_wrong_media_wait_for_harness:
-    jmp c64_test_single_drive_load_wrong_media_wait_for_harness
-c64_test_single_drive_load_wrong_media_before_load:
-    jmp title_load_game
-#endif
-#if C64_TEST_SCRIPTED_SINGLE_DRIVE_LOAD_CORRUPT_PRODUCT
-    lda #8
-    sta program_device
-    sta save_device
-    lda #1
-    sta disk_mode
-    sta disk_setup_done
-    lda #OVL_STORAGE
-    jsr overlay_load
-c64_test_single_drive_load_corrupt_wait_for_harness:
-    jmp c64_test_single_drive_load_corrupt_wait_for_harness
-c64_test_single_drive_load_corrupt_before_load:
-    jmp title_load_game
-#endif
-#if C64_TEST_SCRIPTED_SAVE_MEDIA_FAIL_PRODUCT
-    lda #8
-    sta program_device
-    lda #9
-    sta save_device
-    lda #2
-    sta disk_mode
-    lda #1
-    sta disk_setup_done
-    sta c64_test_save_media_fail_armed
-c64_test_save_media_fail_wait_for_harness:
-    jmp c64_test_save_media_fail_wait_for_harness
-c64_test_save_media_fail_before_save:
-    jsr save_game
-c64_test_save_media_fail_unexpected_return:
-    brk
-#endif
-#if C64_TEST_SCRIPTED_CHANGE_SAVE_DRIVE_PRODUCT
-    lda #8
-    sta program_device
-    lda #9
-    sta save_device
-    lda #2
-    sta disk_mode
-    lda #1
-    sta disk_setup_done
-    lda #OVL_STORAGE
-    jsr overlay_load
-    bcs c64_test_change_save_drive_unexpected_return
-c64_test_change_save_drive_wait_for_harness:
-    jmp c64_test_change_save_drive_wait_for_harness
-c64_test_change_save_drive_before_save:
-    lda #10
-    sta save_device
-    jsr save_game
-    bcc c64_test_change_save_drive_unexpected_return
-c64_test_change_save_drive_pass:
-    jmp c64_test_change_save_drive_pass
-c64_test_change_save_drive_unexpected_return:
-    brk
-#endif
-#if C64_TEST_SCRIPTED_SINGLE_DRIVE_SAVE_WRONG_MEDIA_PRODUCT
-    lda #8
-    sta program_device
-    sta save_device
-    lda #1
-    sta disk_mode
-    sta disk_setup_done
-    lda #OVL_STORAGE
-    jsr overlay_load
-c64_test_single_drive_save_wrong_media_wait_for_harness:
-    jmp c64_test_single_drive_save_wrong_media_wait_for_harness
-c64_test_single_drive_save_wrong_media_before_save:
-    jsr disk_prompt_save
-    jsr save_game
-c64_test_single_drive_save_wrong_media_unexpected_return:
-    brk
-#endif
-#if C64_TEST_SCRIPTED_SINGLE_DRIVE_FRESH_SAVE_PRODUCT
-    lda #8
-    sta program_device
-    sta save_device
-    lda #1
-    sta disk_mode
-    sta disk_setup_done
-    lda #0
-    sta save_slot_index
-    lda #OVL_STORAGE
-    jsr overlay_load
-    bcs c64_test_single_drive_fresh_save_unexpected_return
-c64_test_single_drive_fresh_save_wait_for_harness:
-    jmp c64_test_single_drive_fresh_save_wait_for_harness
-c64_test_single_drive_fresh_save_before_save:
-    jsr disk_prompt_save
-#if C64_TEST_SCRIPTED_SINGLE_DRIVE_FRESH_SAVE_NO_INIT
-    bcs c64_test_single_drive_fresh_save_unexpected_return
-    jsr save_game
-    bcs c64_test_single_drive_fresh_save_unexpected_return
-c64_test_single_drive_fresh_save_no_init_return:
-    jmp c64_test_single_drive_fresh_save_no_init_return
-#else
-    bcs c64_test_single_drive_fresh_save_unexpected_return
-    jsr save_game
-    bcc c64_test_single_drive_fresh_save_unexpected_return
-    lda #1
-    sta c64_test_restart_after_save_armed
-    jsr disk_prompt_game_required
-    jmp game_over_prompt
-#endif
-c64_test_single_drive_fresh_save_unexpected_return:
-    brk
-#endif
-#if C64_TEST_SCRIPTED_DISK_SETUP_SINGLE_DRIVE_RETURN_PRODUCT || C64_TEST_SCRIPTED_DISK_SETUP_THEN_LOAD_PRODUCT
+#if C64_TEST_SCRIPTED_DISK_SETUP_THEN_LOAD_PRODUCT
 #if C64_TEST_SCRIPTED_DISK_SETUP_THEN_LOAD_PRODUCT
     lda c64_test_disk_setup_then_load_started
     bne !disk_setup_then_load_continue+
@@ -1475,16 +1282,12 @@ title_menu_loop:
     jsr tramp_disk_setup
     bcs !title_menu_redraw+
     jsr disk_prompt_game_required
-#if C64_TEST_SCRIPTED_DISK_SETUP_SINGLE_DRIVE_RETURN_PRODUCT
-    lda #1
-    sta c64_test_disk_setup_single_drive_return_armed
-#endif
 #if C64_TEST_SCRIPTED_DISK_SETUP_PRODUCT
 c64_test_after_disk_setup_product:
 #endif
 !title_menu_redraw:
     jmp title_enter_menu
-#if C64_TEST_SCRIPTED_DISK_SETUP_SINGLE_DRIVE_RETURN_PRODUCT || C64_TEST_SCRIPTED_DISK_SETUP_THEN_LOAD_PRODUCT
+#if C64_TEST_SCRIPTED_DISK_SETUP_THEN_LOAD_PRODUCT
 c64_test_disk_setup_single_drive_return_unexpected_return:
     brk
 #endif
@@ -1514,42 +1317,12 @@ title_load_game:
     jsr load_game
     // Fail closed on the explicit load carry result before resuming gameplay.
     bcc !title_load_fail+
-#if C64_TEST_SCRIPTED_SINGLE_DRIVE_LOAD_RETURN_PRODUCT
-c64_test_single_drive_load_return_before_program_prompt:
-    jmp c64_test_single_drive_load_return_loaded_low
-#endif
-#if C64_TEST_SCRIPTED_LOAD_THEN_SAVE_NEW_EMPTY_PRODUCT
-c64_test_load_then_save_new_empty_loaded:
-c64_test_load_then_save_new_empty_before_save:
-    jsr disk_prompt_save
-    bcs c64_test_load_then_save_new_empty_fail
-    jsr save_game
-    bcc c64_test_load_then_save_new_empty_fail
-    jsr disk_prompt_game_required
-c64_test_load_then_save_new_empty_done:
-    jmp c64_test_load_then_save_new_empty_done
-c64_test_load_then_save_new_empty_fail:
-    brk
-#endif
     jsr disk_prompt_game        // Swap back for tier loading
     jsr disk_prompt_game_required // Verify program media before resume loads tiers
-#if C64_TEST_SCRIPTED_SINGLE_DRIVE_LOAD_RETURN_PRODUCT
-c64_test_single_drive_load_return_media_ready:
-#endif
     jmp load_resume_game
 !title_load_fail:
-#if C64_TEST_SCRIPTED_SINGLE_DRIVE_LOAD_RETURN_PRODUCT
-c64_test_single_drive_load_return_load_fail:
-    brk
-#endif
-#if C64_TEST_SCRIPTED_LOAD_THEN_SAVE_NEW_EMPTY_PRODUCT
-    jmp c64_test_load_then_save_new_empty_fail
-#endif
     jsr input_get_modal_dismiss_key
     jsr disk_prompt_game_required // Verify program media before returning to title
-#if C64_TEST_SCRIPTED_LOAD_MISSING_SAVE_PRODUCT
-c64_test_after_load_missing_save_return:
-#endif
     jmp title_enter_menu
 
 // ============================================================
@@ -2426,7 +2199,7 @@ c64_test_spell_fail_input_sym:
 c64_test_spell_pass_sym:
     brk
 #else
-#if C64_TEST_SCRIPTED_WIZARD_REVEAL_PRODUCT || C64_TEST_SCRIPTED_WIZARD_ITEM_PRODUCT || C64_TEST_SCRIPTED_SCROLL_TELEPORT_PRODUCT
+#if C64_TEST_SCRIPTED_WIZARD_REVEAL_PRODUCT || C64_TEST_SCRIPTED_WIZARD_ITEM_PRODUCT
 c64_test_wizard_reveal_fail_input_sym:
     brk
 #else
@@ -2463,20 +2236,16 @@ c64_test_disk_setup_fail_input_sym:
     brk
 #endif
 
-#if C64_TEST_SCRIPTED_SAVE_WRITE_PRODUCT || C64_TEST_SCRIPTED_SLOT2_SAVE_PRODUCT || C64_TEST_SCRIPTED_SAVE_MEDIA_FAIL_PRODUCT
+#if C64_TEST_SCRIPTED_SLOT2_SAVE_PRODUCT
 c64_test_save_write_fail_input_sym:
     brk
 #endif
 
-#if C64_TEST_SCRIPTED_LOAD_RESUME_PRODUCT || C64_TEST_SCRIPTED_SINGLE_DRIVE_LOAD_RETURN_PRODUCT || C64_TEST_SCRIPTED_SLOT2_LOAD_PRODUCT
+#if C64_TEST_SCRIPTED_SLOT2_LOAD_PRODUCT
 c64_test_load_resume_fail_input_sym:
     brk
 #endif
 
-#if C64_TEST_SCRIPTED_LOAD_MISSING_SAVE_PRODUCT
-c64_test_load_missing_save_fail_input_sym:
-    brk
-#endif
 
 // ============================================================
 // Startup overlay trampoline — load overlay, bank out KERNAL, call $E000+
@@ -3752,7 +3521,7 @@ game_restart_overlay:
 
     sta current_tier
     sta tier_loaded
-#if C64_TEST_SCRIPTED_SAVE_WRITE_PRODUCT || C64_TEST_SCRIPTED_SLOT2_SAVE_PRODUCT
+#if C64_TEST_SCRIPTED_SLOT2_SAVE_PRODUCT
     lda #1
     sta c64_test_restart_after_save_armed
 #endif

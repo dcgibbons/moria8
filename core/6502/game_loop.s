@@ -677,15 +677,6 @@ c64_test_seed_point:                // the runner writes the seed here (*_seed.m
     // Welcome message
     :MsgPrintStr(welcome_str)
 
-#if C64_TEST_SCRIPTED_SAVE_MEDIA_FAIL_PRODUCT
-    lda #2
-    sta disk_setup_done
-    sta disk_mode
-    lda #9
-    sta save_device
-    lda #1
-    sta c64_test_save_media_fail_armed
-#endif
 
 #if C128_TEST_SCRIPTED_INPUT
 c128_test_town_pass_sym:
@@ -763,9 +754,6 @@ disk_prompt_game_required_error_shown:
 // load_resume_game — Entry point after successful load
 // ============================================================
 load_resume_game:
-#if C64_TEST_SCRIPTED_SINGLE_DRIVE_LOAD_RETURN_PRODUCT
-c64_test_single_drive_load_return_resume_entry:
-#endif
     // Clear transient session state first while OVL_STORAGE is still resident
     // from load_game (0 extra disk loads on StorageOverlay ports).
 #if LOAD_RESUME_RESET_EXTERNAL
@@ -818,12 +806,8 @@ c64_test_single_drive_load_return_resume_entry:
     ldx #HSTR_SAVE_WELCOME
     jsr huff_print_msg
 
-#if C64_TEST_SCRIPTED_SAVE_MEDIA_FAIL_PRODUCT
-    lda #1
-    sta c64_test_save_media_fail_armed
-#endif
 
-#if C64_TEST_SCRIPTED_LOAD_RESUME_PRODUCT || C64_TEST_SCRIPTED_SINGLE_DRIVE_LOAD_RETURN_PRODUCT || C64_TEST_SCRIPTED_SLOT2_LOAD_PRODUCT
+#if C64_TEST_SCRIPTED_SLOT2_LOAD_PRODUCT
 c64_test_after_load_resume_game:
 #endif
 main_loop:
@@ -1059,15 +1043,7 @@ c128_town_move_diag_after_input_get_command:
     beq !save_return_view+
 !save_setup_ready:
 #if HAL_PLATFORM_GAME_LOOP_MODAL_PERSIST
-#if C128_TEST_SCRIPTED_SAVE_WRITE_PRODUCT
-    jsr save_product_seed_secondary
-#endif
     jsr c128_modal_save_game
-#if C128_TEST_SCRIPTED_SAVE_WRITE_PRODUCT
-    bcc !save_not_written+      // C = 1: the save was written
-    jsr c128_test_after_save_game   // the save-write smoke stops there
-!save_not_written:
-#endif
 #else
 #if !BYPASS_SLOT_PROMPT && !C64_UNIT_TEST
     jsr save_prepare_slot_prompt
@@ -1088,15 +1064,12 @@ c128_town_move_diag_after_input_get_command:
     jmp c64_test_save_write_fail_input_sym
 !slot2_save_selected:
 #endif
-#if C64_TEST_SCRIPTED_SAVE_WRITE_PRODUCT || C64_TEST_SCRIPTED_SLOT2_SAVE_PRODUCT || PLUS4_TEST_SCRIPTED_SAVE_WRITE_PRODUCT
+#if C64_TEST_SCRIPTED_SLOT2_SAVE_PRODUCT
     jsr save_product_seed_secondary
 #endif
     jsr save_game
-#if C64_TEST_SCRIPTED_SAVE_WRITE_PRODUCT || C64_TEST_SCRIPTED_SLOT2_SAVE_PRODUCT || C64_TEST_SCRIPTED_SAVE_MEDIA_FAIL_PRODUCT
+#if C64_TEST_SCRIPTED_SLOT2_SAVE_PRODUCT
 c64_test_after_save_game:
-#endif
-#if PLUS4_TEST_SCRIPTED_SAVE_WRITE_PRODUCT
-plus4_test_after_save_game:
 #endif
 #endif
     lda #0
@@ -2009,7 +1982,7 @@ cmd_exchange:
     jsr tramp_item_exchange
     jmp command_result_main_or_status_only
 
-#if C64_TEST_SCRIPTED_SAVE_WRITE_PRODUCT || C64_TEST_SCRIPTED_SLOT2_SAVE_PRODUCT || PLUS4_TEST_SCRIPTED_SAVE_WRITE_PRODUCT || C128_TEST_SCRIPTED_SAVE_WRITE_PRODUCT
+#if C64_TEST_SCRIPTED_SLOT2_SAVE_PRODUCT
 // Save round-trip fixture (test builds only): the game is saved with a
 // Dagger (+3,+4) (Defender) as the secondary weapon; slot 31 stays empty.
 // tests/check_save_secondary.py finds it in the written file.
@@ -2028,7 +2001,7 @@ save_product_seed_secondary:
     rts
 spss_fields: .byte ITEM_SLOT_DAGGER, 1, 0, 3, 4, 0, IF_IDENTIFIED, ITEM_PAGE_DAGGER | EGO_DEFENDER
 #endif
-#if C64_TEST_SCRIPTED_SLOT2_LOAD_PRODUCT || PLUS4_TEST_SCRIPTED_LOAD_RESUME_PRODUCT
+#if C64_TEST_SCRIPTED_SLOT2_LOAD_PRODUCT
 // Inventory cells the load smokes read after a resume (no bytes).
 .label save_product_secondary_id    = inv_item_id + EQUIP_SECONDARY
 .label save_product_secondary_hit   = inv_to_hit + EQUIP_SECONDARY

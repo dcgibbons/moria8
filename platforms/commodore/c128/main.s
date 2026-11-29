@@ -1832,10 +1832,6 @@ restart_entry:
     inx
     cpx #5
     bne !rt_boot_loop-
-#if C128_TEST_SCRIPTED_SINGLE_DRIVE_FRESH_SAVE_PRODUCT || C128_TEST_SCRIPTED_DISK_SETUP_SINGLE_DRIVE_RETURN_PRODUCT
-    jsr screen_clear_for_font_restore
-    jsr c128_restore_vdc_rom_font
-#endif
     // Load core residents AFTER any JDLCHR ($FF62) font restore so VDC cell
     // bytes 8..15 ($2008-$3D2C) retain preloaded ITEM.CAT data, and BEFORE
     // c128_preload_resident_play (relied on by test_cartridge.py).
@@ -1849,85 +1845,6 @@ restart_entry:
 #if !C128_CARTRIDGE
     jsr c128_preload_ext_extras
 #endif
-#if C128_TEST_SCRIPTED_SINGLE_DRIVE_FRESH_SAVE_PRODUCT || C128_TEST_SCRIPTED_DISK_SETUP_SINGLE_DRIVE_RETURN_PRODUCT
-    jsr hal_screen_clear
-#endif
-#if C128_TEST_SCRIPTED_SINGLE_DRIVE_FRESH_SAVE_PRODUCT
-    lda c128_test_single_drive_fresh_save_armed
-    beq !c128_test_single_drive_fresh_save_start+
-c128_test_single_drive_fresh_save_after_restart:
-    lda #0
-    sta c128_test_single_drive_fresh_save_armed
-    jmp c128_test_single_drive_fresh_save_after_restart
-!c128_test_single_drive_fresh_save_start:
-    lda #8
-    sta program_device
-    sta save_device
-    lda #1
-    sta disk_mode
-    sta disk_setup_done
-    lda #C128_MEDIA_PROGRAM
-    sta c128_media_state
-    lda #10
-    sta c128_runtime_load_stage
-    jsr c128_load_resident_persist_prg
-    bcc !c128_test_single_drive_fresh_save_persist_loaded+
-    jmp runtime_load_failed
-!c128_test_single_drive_fresh_save_persist_loaded:
-    lda #2                  // C128_MODAL_PERSIST; const is declared later.
-    sta c128_modal_slot_state
-c128_test_single_drive_fresh_save_wait_for_harness:
-    jmp c128_test_single_drive_fresh_save_wait_for_harness
-c128_test_single_drive_fresh_save_before_save:
-    lda #C128_MEDIA_PROGRAM
-    sta c128_media_state
-    jsr c128_modal_save_game
-#if C128_TEST_SCRIPTED_SINGLE_DRIVE_FRESH_SAVE_NO_INIT
-    bcs c128_test_single_drive_fresh_save_unexpected_return
-c128_test_single_drive_fresh_save_no_init_return:
-    jmp c128_test_single_drive_fresh_save_no_init_return
-#else
-    bcc c128_test_single_drive_fresh_save_unexpected_return
-    lda #1
-    sta c128_test_single_drive_fresh_save_armed
-    jmp game_over_prompt
-#endif
-c128_test_single_drive_fresh_save_unexpected_return:
-    jmp c128_test_single_drive_fresh_save_unexpected_return
-#endif
-#if C128_TEST_SCRIPTED_CHANGE_SAVE_DRIVE_PRODUCT && !C128_TEST_SCRIPTED_SAVE_WRITE_PRODUCT
-    lda #8
-    sta program_device
-    lda #9
-    sta save_device
-    lda #2
-    sta disk_mode
-    lda #1
-    sta disk_setup_done
-    lda #C128_MEDIA_PROGRAM
-    sta c128_media_state
-    lda #10
-    sta c128_runtime_load_stage
-    jsr c128_load_resident_persist_prg
-    bcc !c128_change_save_drive_persist_loaded+
-    jmp runtime_load_failed
-!c128_change_save_drive_persist_loaded:
-    lda #2                  // C128_MODAL_PERSIST; const is declared later.
-    sta c128_modal_slot_state
-c128_test_change_save_drive_wait_for_harness:
-    jmp c128_test_change_save_drive_wait_for_harness
-c128_test_change_save_drive_before_save:
-    lda #10
-    sta save_device
-    lda #C128_MEDIA_SAVE
-    sta c128_media_state
-    jsr c128_modal_save_game
-    bcc c128_test_change_save_drive_unexpected_return
-c128_test_change_save_drive_pass:
-    jmp c128_test_change_save_drive_pass
-c128_test_change_save_drive_unexpected_return:
-    jmp c128_test_change_save_drive_unexpected_return
-#endif
     lda #C128_MEDIA_PROGRAM
     sta c128_media_state
     jsr tier_init
@@ -1938,14 +1855,6 @@ c128_test_change_save_drive_unexpected_return:
     jsr c128_restore_runtime_vectors
     cli
 title_enter_menu:
-#if C128_TEST_SCRIPTED_SINGLE_DRIVE_FRESH_SAVE_PRODUCT
-    // The restart after the save returns here; the startup preload check
-    // does not cover this path.
-    lda c128_test_single_drive_fresh_save_armed
-    beq !fresh_save_not_armed+
-    jmp c128_test_single_drive_fresh_save_after_restart
-!fresh_save_not_armed:
-#endif
     lda #$ff
     sta c128_active_save_slot
 #if C128_REAL_BOOT_DIAG
@@ -1985,182 +1894,11 @@ title_menu_draw:
     jsr title_draw_save_disk_indicator
 
 title_menu_ready:
-#if C128_TEST_SCRIPTED_DISK_SETUP_SINGLE_DRIVE_RETURN_PRODUCT
-    lda c128_test_disk_setup_single_drive_return_armed
-    beq !c128_disk_setup_return_test_not_armed+
-    lda #0
-    sta c128_test_disk_setup_single_drive_return_armed
-c128_test_after_disk_setup_single_drive_return:
-    jmp c128_test_after_disk_setup_single_drive_return
-!c128_disk_setup_return_test_not_armed:
-#endif
-#if C128_TEST_SCRIPTED_DISK_SETUP_SINGLE_DRIVE_RETURN_PRODUCT
-    lda #8
-    sta program_device
-    sta save_device
-    lda #1
-    sta disk_mode
-    lda #0
-    sta disk_setup_done
-    lda #C128_MEDIA_PROGRAM
-    sta c128_media_state
-    // The state names the payload the slot holds: load PERSIST (boot left
-    // PLAY there) while the Program Disk is still in the drive.
-    lda #10
-    sta c128_runtime_load_stage
-    jsr c128_load_resident_persist_prg
-    bcc *+5
-    jmp runtime_load_failed
-    lda #2                  // C128_MODAL_PERSIST; const is declared later.
-    sta c128_modal_slot_state
-c128_test_disk_setup_single_drive_return_wait_for_harness:
-    jmp c128_test_disk_setup_single_drive_return_wait_for_harness
-c128_test_disk_setup_single_drive_return_before_disk_setup:
-#endif
 #if C128_TEST_VIC40_BLANKED_BOOT
     jsr c128_vic40_boot_probe
 #endif
 #if C128_TEST_OVERLAY_TRANSITION_DIAG
     jmp c128_overlay_transition_pass_sym
-#endif
-#if C128_TEST_SCRIPTED_SINGLE_DRIVE_SAVE_WRONG_MEDIA_PRODUCT
-    lda #8
-    sta program_device
-    sta save_device
-    lda #1
-    sta disk_mode
-    sta disk_setup_done
-    lda #C128_MEDIA_PROGRAM
-    sta c128_media_state
-    // The state names the payload the slot holds: load PERSIST (boot left
-    // PLAY there) while the Program Disk is still in the drive.
-    lda #10
-    sta c128_runtime_load_stage
-    jsr c128_load_resident_persist_prg
-    bcc *+5
-    jmp runtime_load_failed
-    lda #2                  // C128_MODAL_PERSIST; const is declared later.
-    sta c128_modal_slot_state
-c128_test_single_drive_save_wrong_media_wait_for_harness:
-c128_test_single_drive_save_wrong_media_before_save:
-    jsr c128_modal_save_game
-c128_test_single_drive_save_wrong_media_unexpected_return:
-    jmp c128_test_single_drive_save_wrong_media_unexpected_return
-c128_test_single_drive_save_wrong_media_script_exhausted:
-    jmp c128_test_single_drive_save_wrong_media_script_exhausted
-#endif
-#if C128_TEST_SCRIPTED_SINGLE_DRIVE_LOAD_WRONG_MEDIA_PRODUCT
-    lda #8
-    sta program_device
-    sta save_device
-    lda #1
-    sta disk_mode
-    sta disk_setup_done
-    lda #C128_MEDIA_PROGRAM
-    sta c128_media_state
-    // The state names the payload the slot holds: load PERSIST (boot left
-    // PLAY there) while the Program Disk is still in the drive.
-    lda #10
-    sta c128_runtime_load_stage
-    jsr c128_load_resident_persist_prg
-    bcc *+5
-    jmp runtime_load_failed
-    lda #2                  // C128_MODAL_PERSIST; const is declared later.
-    sta c128_modal_slot_state
-c128_test_single_drive_load_wrong_media_wait_for_harness:
-c128_test_single_drive_load_wrong_media_before_load:
-    jmp title_load_game
-c128_test_single_drive_load_wrong_media_unexpected_return:
-    jmp c128_test_single_drive_load_wrong_media_unexpected_return
-c128_test_single_drive_load_wrong_media_script_exhausted:
-    jmp c128_test_single_drive_load_wrong_media_script_exhausted
-#endif
-#if C128_TEST_SCRIPTED_SINGLE_DRIVE_LOAD_CORRUPT_PRODUCT
-    lda #8
-    sta program_device
-    sta save_device
-    lda #1
-    sta disk_mode
-    sta disk_setup_done
-    lda #C128_MEDIA_PROGRAM
-    sta c128_media_state
-    // The state names the payload the slot holds: load PERSIST (boot left
-    // PLAY there) while the Program Disk is still in the drive.
-    lda #10
-    sta c128_runtime_load_stage
-    jsr c128_load_resident_persist_prg
-    bcc *+5
-    jmp runtime_load_failed
-    lda #2                  // C128_MODAL_PERSIST; const is declared later.
-    sta c128_modal_slot_state
-c128_test_single_drive_load_corrupt_wait_for_harness:
-    jmp c128_test_single_drive_load_corrupt_wait_for_harness
-c128_test_single_drive_load_corrupt_before_load:
-    jmp title_load_game
-c128_test_single_drive_load_corrupt_unexpected_gameplay:
-    jmp c128_test_single_drive_load_corrupt_unexpected_gameplay
-#endif
-#if C128_TEST_SCRIPTED_SINGLE_DRIVE_LOAD_RETURN_PRODUCT
-    lda #8
-    sta program_device
-    sta save_device
-    lda #1
-    sta disk_mode
-    sta disk_setup_done
-    lda #C128_MEDIA_PROGRAM
-    sta c128_media_state
-c128_test_single_drive_load_return_wait_for_harness:
-    jmp c128_test_single_drive_load_return_wait_for_harness
-c128_test_single_drive_load_return_before_load:
-    jmp title_load_game
-c128_test_single_drive_load_return_load_fail:
-    jmp c128_test_single_drive_load_return_load_fail
-#endif
-#if C128_TEST_SCRIPTED_LOAD_THEN_SAVE_NEW_EMPTY_PRODUCT
-c128_test_load_then_save_new_empty_save:
-    ldx #$ff
-    txs
-    lda #8
-    sta program_device
-    sta save_device
-    lda #1
-    sta disk_mode
-    sta disk_setup_done
-    lda #1
-    sta c128_test_load_then_save_new_empty_stage
-    jsr c128_modal_require_persist
-    jmp c128_test_load_then_save_new_empty_save_media_ready
-c128_test_load_then_save_new_empty_fail:
-    jmp c128_test_load_then_save_new_empty_fail
-
-c128_test_load_then_save_new_empty_write_proof:
-    jsr disk_kernal_enter
-    lda #hal_storage_save_write_name_len
-    ldx #<hal_storage_save_write_name
-    ldy #>hal_storage_save_write_name
-    jsr $ffbd
-    lda #2
-    ldx save_device
-    ldy #2
-    jsr $ffba
-    jsr $ffc0
-    bcs !proof_fail+
-    ldx #2
-    jsr $ffc9
-    bcs !proof_close_fail+
-    lda #$4d
-    jsr $ffd2
-!proof_close_fail:
-    jsr $ffcc
-    lda #2
-    jsr $ffc3
-    jsr disk_kernal_exit
-    sec
-    rts
-!proof_fail:
-    jsr disk_kernal_exit
-    clc
-    rts
 #endif
     cli
 title_menu_loop:                // Exported for the scripted product harness
@@ -2182,10 +1920,6 @@ title_menu_loop:                // Exported for the scripted product harness
     bne !title_menu_loop-
     jsr c128_modal_require_persist
     jsr tramp_disk_setup
-#if C128_TEST_SCRIPTED_DISK_SETUP_SINGLE_DRIVE_RETURN_PRODUCT
-    lda #1
-    sta c128_test_disk_setup_single_drive_return_armed
-#endif
     jmp c128_title_require_program_media
 
 title_load_game:
@@ -2200,28 +1934,11 @@ title_load_game:
 !title_setup_ready:
     lda #$ff
     sta save_slot_index
-#if C128_TEST_SCRIPTED_SINGLE_DRIVE_LOAD_RETURN_PRODUCT
-c128_test_single_drive_load_return_before_save_media:
-#endif
     jsr c128_modal_load_game
     bcc !title_load_fail+
-#if C128_TEST_SCRIPTED_SINGLE_DRIVE_LOAD_RETURN_PRODUCT
-c128_test_single_drive_load_return_loaded:
-#endif
-#if C128_TEST_SCRIPTED_LOAD_THEN_SAVE_NEW_EMPTY_PRODUCT
-    // Snapshot load_result while PERSIST still owns the modal slot; the
-    // require_play below evicts it, so the harness cannot read it directly.
-    lda load_result
-    sta c128_test_load_then_save_new_empty_load_result
-#endif
     jsr c128_modal_require_play
     jmp load_resume_game
 !title_load_fail:
-#if C128_TEST_SCRIPTED_LOAD_THEN_SAVE_NEW_EMPTY_PRODUCT
-    jmp c128_test_load_then_save_new_empty_fail
-#elif C128_TEST_SCRIPTED_SINGLE_DRIVE_LOAD_RETURN_PRODUCT
-    jmp c128_test_single_drive_load_return_load_fail
-#endif
     jsr c128_restore_runtime_vectors
     jsr input_get_modal_dismiss_key
     jmp c128_title_require_program_media
@@ -2258,9 +1975,6 @@ c128_title_require_program_media:
     jsr c128_program_media_error_prompt
     jmp c128_title_require_program_media
 !title_program_ready:
-#if C128_TEST_SCRIPTED_SINGLE_DRIVE_LOAD_CORRUPT_PRODUCT
-c128_test_single_drive_load_corrupt_program_ready:
-#endif
     jmp title_enter_menu
 
 runtime_load_failed:
@@ -2765,30 +2479,12 @@ c128_require_program_media:
 #endif
 
 c128_program_media_error_prompt:
-#if C128_TEST_SCRIPTED_SAVE_WRITE_PRODUCT
-    lda c128_test_after_save_media_check_active
-    beq !not_after_save_check+
-    jmp c128_test_unexpected_post_save_program_prompt
-!not_after_save_check:
-#endif
     lda #C128_MEDIA_UNKNOWN
     sta c128_media_state
 c128_program_media_error_shown:
     jsr c128_restore_runtime_guards
     jmp disk_prompt_game_force
 
-#if C128_TEST_SCRIPTED_SAVE_WRITE_PRODUCT
-c128_test_unexpected_post_save_program_prompt:
-    lda program_device
-    sta c128_test_post_save_prompt_diag
-    lda save_device
-    sta c128_test_post_save_prompt_diag + 1
-    lda disk_mode
-    sta c128_test_post_save_prompt_diag + 2
-    lda c128_media_state
-    sta c128_test_post_save_prompt_diag + 3
-    jmp c128_test_unexpected_post_save_program_prompt
-#endif
 
 c128_require_save_media:
     lda disk_mode
@@ -2860,11 +2556,6 @@ c128_modal_save_game:
     bcc !save_done+
     lda save_slot_index
     sta c128_active_save_slot
-#if C128_TEST_SCRIPTED_SAVE_WRITE_PRODUCT
-c128_test_after_save_before_play_media:
-    lda #1
-    sta c128_test_after_save_media_check_active
-#endif
     jsr c128_modal_require_play
     sec
 !save_done:
@@ -3024,27 +2715,6 @@ c128_runtime_load_readst: .byte 0
 c128_modal_slot_state: .byte C128_MODAL_UNKNOWN
 c128_media_state: .byte C128_MEDIA_UNKNOWN
 c128_active_save_slot: .byte $ff
-#if C128_TEST_SCRIPTED_SAVE_WRITE_PRODUCT
-c128_test_after_save_media_check_active: .byte 0
-c128_test_post_save_prompt_diag: .fill 4, 0
-// The save-write smoke stops here once the save returns. In the game code
-// (the PLAY payload, $C3xx) VICE's "until" also stopped where the
-// screen-editor ROM runs the same address at boot: a pass with no save.
-// Below $4000 no ROM code runs.
-c128_test_after_save_game:
-    rts
-.assert "save-write smoke stop is below every ROM", c128_test_after_save_game < $4000, true
-#endif
-#if C128_TEST_SCRIPTED_LOAD_THEN_SAVE_NEW_EMPTY_PRODUCT
-c128_test_load_then_save_new_empty_stage: .byte 0
-c128_test_load_then_save_new_empty_load_result: .byte 0
-#endif
-#if C128_TEST_SCRIPTED_SINGLE_DRIVE_FRESH_SAVE_PRODUCT
-c128_test_single_drive_fresh_save_armed: .byte 0
-#endif
-#if C128_TEST_SCRIPTED_DISK_SETUP_SINGLE_DRIVE_RETURN_PRODUCT
-c128_test_disk_setup_single_drive_return_armed: .byte 0
-#endif
 kernal_hw_irq_vec_lo: .byte 0
 kernal_hw_irq_vec_hi: .byte 0
 kernal_hw_nmi_vec_lo: .byte 0
@@ -4283,31 +3953,6 @@ c128_test_title_art_assert:
 
 !pass:
     jmp c128_test_title_art_pass_sym
-#endif
-#if C128_TEST_SCRIPTED_LOAD_THEN_SAVE_NEW_EMPTY_PRODUCT
-c128_test_load_then_save_new_empty_save_media_ready:
-    jsr disk_marker_init
-    bcs !fail+
-    jsr disk_init_drive
-    bcs !fail+
-    lda #C128_MEDIA_SAVE
-    sta c128_media_state
-    jsr save_game
-    bcc !fail+
-    jsr c128_test_load_then_save_new_empty_write_proof
-    bcs !ok+
-!fail:
-    jmp c128_test_load_then_save_new_empty_fail
-!ok:
-    lda #2
-    sta c128_test_load_then_save_new_empty_stage
-c128_test_load_then_save_new_empty_after_save_wait:
-    jmp c128_test_load_then_save_new_empty_after_save_wait
-c128_test_load_then_save_new_empty_restore_program:
-    lda #3
-    sta c128_test_load_then_save_new_empty_stage
-c128_test_load_then_save_new_empty_done:
-    jmp c128_test_load_then_save_new_empty_done
 #endif
 c128_resident_persist_end:
 .assert "C128 title_load_and_draw and load_resume_reset stay in 128.persist", title_load_and_draw >= c128_resident_persist_start && title_load_and_draw < c128_resident_persist_end && load_resume_reset >= c128_resident_persist_start && load_resume_reset < c128_resident_persist_end, true
