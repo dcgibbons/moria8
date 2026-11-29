@@ -1772,6 +1772,151 @@ plus4_load_written_save_check() {
     return 0
 }
 
+plus4_v2_fixture_upgrade_check() {
+    local name="$1" out_dir="$2"
+    local v2_fixture="$REPO_ROOT/tests/fixtures/save_v2/plus4_v2.bin"
+    local v2_out
+    v2_out="$(make_product_out "${name}_v2")"
+    local prod_d64="$v2_out/moria8-plus4.d64"
+    local prod_vs="$v2_out/plus4/main.vs"
+    local build_log="$out_dir/${name}_v2.log"
+    local boot_d64="$out_dir/${name}_v2_boot.d64"
+    local v2_save_template="$out_dir/${name}_v2_save.template.d64"
+    local v2_save_d64="$out_dir/${name}_v2_save.d64"
+    local marker_blob="$out_dir/${name}_v2_moria8.id"
+    local mon_file="$out_dir/${name}_v2_mon"
+    local mon_log="$out_dir/${name}_v2_mon.log"
+    local v3_save="$out_dir/${name}_v2_upgraded_the_game.seq"
+
+    if [ ! -f "$v2_fixture" ]; then
+        echo "FAIL: $name (missing V2 fixture $v2_fixture)"
+        return 1
+    fi
+    if ! make -s -C "$REPO_ROOT/platforms/commodore" KICKASS="$KICKASS" OUT="$v2_out" diskplus4 >"$build_log" 2>&1; then
+        echo "FAIL: $name (diskplus4 isolated build)"
+        tail -20 "$build_log"
+        return 1
+    fi
+    cp "$prod_d64" "$boot_d64" || return 1
+    printf 'M8SAVE' > "$marker_blob"
+    rm -f "$v2_save_template" "$v2_save_d64" "$v3_save" "$mon_log"
+    if ! "$C1541" -format "moria8 v2,s8" d64 "$v2_save_template" \
+            -attach "$v2_save_template" \
+            -write "$marker_blob" "moria8.id,seq" \
+            -write "$v2_fixture" "the.game,seq" >"$build_log" 2>&1; then
+        echo "FAIL: $name (V2 save disk fixture)"
+        tail -15 "$build_log"
+        return 1
+    fi
+
+    plus4_vs_hex4() {
+        local sym="$1" raw
+        raw=$(awk -v s=".$sym" '$3 == s { split($2,a,":"); print a[2]; exit }' "$prod_vs")
+        [ -n "${raw:-}" ] || return 1
+        printf '%04X' "$((16#$raw))"
+    }
+    local igk_entry igk_rts main_loop title_loop pl_start pl_end inv_start inv_end mt_start mt_end
+    igk_entry=$(plus4_vs_hex4 "input_get_key") || { echo "FAIL: $name (missing input_get_key in $prod_vs)"; return 1; }
+    igk_rts=$(plus4_vs_hex4 "igk_rts") || { echo "FAIL: $name (missing igk_rts in $prod_vs)"; return 1; }
+    main_loop=$(plus4_vs_hex4 "main_loop") || { echo "FAIL: $name (missing main_loop in $prod_vs)"; return 1; }
+    title_loop=$(plus4_vs_hex4 "title_menu_loop") || { echo "FAIL: $name (missing title_menu_loop in $prod_vs)"; return 1; }
+    pl_start=$(plus4_vs_hex4 "player_data") || { echo "FAIL: $name (missing player_data in $prod_vs)"; return 1; }
+    inv_start=$(plus4_vs_hex4 "inv_item_id") || { echo "FAIL: $name (missing inv_item_id in $prod_vs)"; return 1; }
+    mt_start=$(plus4_vs_hex4 "monster_table") || { echo "FAIL: $name (missing monster_table in $prod_vs)"; return 1; }
+    pl_end=$(printf '%04X' "$((16#$pl_start + 113))")
+    inv_end=$(printf '%04X' "$((16#$inv_start + 271))")
+    mt_end=$(printf '%04X' "$((16#$mt_start + 383))")
+
+    {
+        echo "break \$${igk_entry}"
+        echo "g"
+        echo "r a=\$4c"
+        echo "r pc=\$${igk_rts}"
+        echo "g"
+        echo "r a=\$33"
+        echo "r pc=\$${igk_rts}"
+        echo "g"
+        echo "r a=\$20"
+        echo "r pc=\$${igk_rts}"
+        echo "g"
+        echo "r a=\$31"
+        echo "r pc=\$${igk_rts}"
+        echo "del"
+        echo "break \$${main_loop}"
+        echo "g"
+        echo "m \$${pl_start} \$${pl_end}"
+        echo "m \$${inv_start} \$${inv_end}"
+        echo "m \$${mt_start} \$${mt_end}"
+        echo "del"
+        echo "break \$${igk_entry}"
+        echo "g"
+        echo "r a=\$d3"
+        echo "r pc=\$${igk_rts}"
+        echo "g"
+        echo "r a=\$31"
+        echo "r pc=\$${igk_rts}"
+        echo "g"
+        echo "r a=\$59"
+        echo "r pc=\$${igk_rts}"
+        echo "g"
+        echo "r a=\$20"
+        echo "r pc=\$${igk_rts}"
+        echo "del"
+        echo "break \$${title_loop}"
+        echo "g"
+        echo "quit"
+    } > "$mon_file"
+
+    local v2_attempt=0 v2_rc=0 v2_timed_out=0
+    while :; do
+        cp -f "$v2_save_template" "$v2_save_d64" || return 1
+        : > "$mon_log"
+        v2_rc=0
+        timeout --kill-after=5 "$TEST_UNIT_TIMEOUT" \
+            "$VICE" -config "$(python3 -B "$REPO_ROOT/tools/vice_config.py" "$VICE")" \
+            -default +saveres +autostart-delay-random -console -nativemonitor -warp +sound -sounddev dummy \
+            -drive8truedrive -drive8type 1541 -attach8rw -8 "$boot_d64" \
+            -busdevice9 -drive9truedrive -drive9type 1541 -attach9rw -9 "$v2_save_d64" \
+            +busdevice10 -drive10type 0 \
+            -autostart "$boot_d64" \
+            -moncommands "$mon_file" -monlogname "$mon_log" -monlog \
+            -limitcycles 900000000 +remotemonitor +binarymonitor >/dev/null 2>&1 || v2_rc=$?
+        if [ "$v2_rc" -eq 124 ] || [ "$v2_rc" -eq 137 ]; then
+            if [ "$v2_attempt" -lt "$TEST_UNIT_TIMEOUT_RETRIES" ]; then
+                v2_attempt=$((v2_attempt + 1))
+                continue
+            fi
+            v2_timed_out=1
+        fi
+        break
+    done
+
+    local title_lc
+    title_lc=$(echo "$title_loop" | tr '[:upper:]' '[:lower:]')
+    if [ "$v2_timed_out" -ne 0 ]; then
+        echo "FAIL: $name (V2 fixture load/re-save timed out)"
+        return 1
+    fi
+    if ! grep -qiE "Stop on  exec ${title_lc}" "$mon_log"; then
+        echo "FAIL: $name (V2 fixture load/re-save did not return to title_menu_loop)"
+        tail -15 "$mon_log"
+        return 1
+    fi
+    if ! python3 -B "$REPO_ROOT/tools/check_save_schema.py" \
+            --verify-vice-dump plus4 "$mon_log" "$pl_start" "$inv_start" "$mt_start" >>"$build_log" 2>&1; then
+        echo "FAIL: $name (V2 fixture loaded RAM invariants mismatch)"
+        tail -10 "$build_log"
+        return 1
+    fi
+    if ! "$C1541" -attach "$v2_save_d64" -read "the.game,s" "$v3_save" >>"$build_log" 2>&1 \
+            || ! python3 -B "$REPO_ROOT/tools/check_save_schema.py" --verify-v3 plus4 "$v3_save" >>"$build_log" 2>&1; then
+        echo "FAIL: $name (V2->V3 upgraded save validation failed)"
+        tail -10 "$build_log"
+        return 1
+    fi
+    return 0
+}
+
 run_save_write_product_smoke() {
     local name="save_write_product_plus4"
     local out_dir="$PLUS4_TEST_OUT"
@@ -1879,6 +2024,8 @@ run_save_write_product_smoke() {
                 tail -3 "$build_log"
                 FAIL=$((FAIL + 1))
             elif ! plus4_load_written_save_check "$name" "$save_d64"; then
+                FAIL=$((FAIL + 1))
+            elif ! plus4_v2_fixture_upgrade_check "$name" "$out_dir"; then
                 FAIL=$((FAIL + 1))
             else
                 PASS=$((PASS + 1))

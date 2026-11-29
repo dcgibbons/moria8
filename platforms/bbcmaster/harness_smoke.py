@@ -21,6 +21,7 @@ Suite:
 from __future__ import annotations
 
 import argparse
+import json
 import os
 import re
 import shutil
@@ -33,8 +34,9 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "tools"))
 import build_catalog  # noqa: E402
 import catalog_lore  # noqa: E402  (the generated monster catalog's data)
+import check_save_schema  # noqa: E402
 import item_ids  # noqa: E402
-from make_ssd import build_blank_ssd  # noqa: E402
+from make_ssd import DfsFileSpec, build_blank_ssd, build_ssd_image  # noqa: E402
 
 
 LUA_ITEM_CONSTS = item_ids.lua_item_consts(
@@ -2258,6 +2260,101 @@ end
     return header + body + "\nco = coroutine.create(run)\ncoroutine.resume(co)\n"
 
 
+def _run_mame_lua(
+    mame_bin: str,
+    rompath: str,
+    machine: str,
+    flop1: Path,
+    flop2: Path,
+    lua_path: Path,
+    label: str,
+) -> tuple[bool, int]:
+    """Run headless BBC Master MAME with lua_path and report (ok, pass_count)."""
+    cmd = [
+        mame_bin,
+        machine,
+        "-rompath",
+        rompath,
+        "-cfg_directory",
+        str(MAME_OUTPUT_DIRS["cfg"]),
+        "-nvram_directory",
+        str(MAME_OUTPUT_DIRS["nvram"]),
+        "-input_directory",
+        str(MAME_OUTPUT_DIRS["input"]),
+        "-state_directory",
+        str(MAME_OUTPUT_DIRS["state"]),
+        "-snapshot_directory",
+        str(MAME_OUTPUT_DIRS["snapshot"]),
+        "-diff_directory",
+        str(MAME_OUTPUT_DIRS["diff"]),
+        "-comment_directory",
+        str(MAME_OUTPUT_DIRS["comment"]),
+        "-share_directory",
+        str(MAME_OUTPUT_DIRS["share"]),
+        "-flop1",
+        str(flop1),
+        "-flop2",
+        str(flop2),
+        "-autoboot_script",
+        str(lua_path),
+        "-video",
+        "none",
+        "-sound",
+        "none",
+        "-nothrottle",
+        "-seconds_to_run",
+        str(EMULATED_SECONDS_LIMIT),
+    ]
+
+    env = os.environ.copy()
+    env["SDL_VIDEODRIVER"] = "dummy"
+    env["SDL_AUDIODRIVER"] = "dummy"
+
+    proc = subprocess.Popen(
+        cmd,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+        env=env,
+    )
+    try:
+        stdout, stderr = proc.communicate(timeout=HOST_TIMEOUT_SECONDS)
+    except subprocess.TimeoutExpired:
+        proc.kill()
+        stdout, stderr = proc.communicate()
+        for line in ((stdout or "") + (stderr or "")).splitlines()[-20:]:
+            print(f"[{machine}:{label}] DIAG timeout: {line}", file=sys.stderr)
+        print(f"[{machine}:{label}] FAIL: host timeout ({HOST_TIMEOUT_SECONDS}s)", file=sys.stderr)
+        return False, 0
+
+    out = (stdout or "") + (stderr or "")
+    passes = 0
+    fails = 0
+    completed = False
+    for line in out.splitlines():
+        if line.startswith("DIAG "):
+            print(f"[{machine}:{label}] {line}", file=sys.stderr)
+        elif line.startswith("ASSERT PASS "):
+            passes += 1
+        elif line.startswith("ASSERT FAIL "):
+            fails += 1
+            print(f"[{machine}:{label}] {line}", file=sys.stderr)
+        elif line.strip() == "SCENARIO_DONE":
+            completed = True
+
+    if fails > 0 or passes == 0 or not completed:
+        if passes == 0 and out.strip():
+            print(out.strip(), file=sys.stderr)
+        if not completed and fails == 0:
+            print(
+                f"[{machine}:{label}] FAIL: scenario did not reach SCENARIO_DONE (emulated time limit {EMULATED_SECONDS_LIMIT}s)",
+                file=sys.stderr,
+            )
+        print(f"[{machine}:{label}] FAIL (passes={passes}, fails={fails})", file=sys.stderr)
+        return False, passes
+    return True, passes
+
+
 def run_scenario(
     scenario: str,
     rompath: str,
@@ -2292,99 +2389,134 @@ def run_scenario(
         lua_code = lua_code.replace("FAST_BOOT_TABLE", table)
         lua_path.write_text(lua_code, encoding="utf-8")
 
-        cmd = [
-            mame_bin,
-            machine,
-            "-rompath",
-            rompath,
-            "-cfg_directory",
-            str(MAME_OUTPUT_DIRS["cfg"]),
-            "-nvram_directory",
-            str(MAME_OUTPUT_DIRS["nvram"]),
-            "-input_directory",
-            str(MAME_OUTPUT_DIRS["input"]),
-            "-state_directory",
-            str(MAME_OUTPUT_DIRS["state"]),
-            "-snapshot_directory",
-            str(MAME_OUTPUT_DIRS["snapshot"]),
-            "-diff_directory",
-            str(MAME_OUTPUT_DIRS["diff"]),
-            "-comment_directory",
-            str(MAME_OUTPUT_DIRS["comment"]),
-            "-share_directory",
-            str(MAME_OUTPUT_DIRS["share"]),
-            "-flop1",
-            str(tmp_ssd),
-            "-flop2",
-            str(tmp_save_ssd),
-            "-autoboot_script",
-            str(lua_path),
-            "-video",
-            "none",
-            "-sound",
-            "none",
-            "-nothrottle",
-            "-seconds_to_run",
-            str(EMULATED_SECONDS_LIMIT),
-        ]
-
-        env = os.environ.copy()
-        env["SDL_VIDEODRIVER"] = "dummy"
-        env["SDL_AUDIODRIVER"] = "dummy"
-
-        proc = subprocess.Popen(
-            cmd,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
-            text=True,
-            env=env,
-        )
-        try:
-            stdout, stderr = proc.communicate(timeout=HOST_TIMEOUT_SECONDS)
-        except subprocess.TimeoutExpired:
-            proc.kill()
-            stdout, stderr = proc.communicate()
-            for line in ((stdout or "") + (stderr or "")).splitlines()[-20:]:
-                print(f"[{machine}:{scenario}] DIAG timeout: {line}", file=sys.stderr)
-            print(
-                f"[{machine}:{scenario}] FAIL: host timeout ({HOST_TIMEOUT_SECONDS}s)",
-                file=sys.stderr,
-            )
-            return False
-
-        out = (stdout or "") + (stderr or "")
-        passes = 0
-        fails = 0
-        completed = False
-        for line in out.splitlines():
-            if line.startswith("DIAG "):
-                print(f"[{machine}:{scenario}] {line}", file=sys.stderr)
-            elif line.startswith("ASSERT PASS "):
-                passes += 1
-            elif line.startswith("ASSERT FAIL "):
-                fails += 1
-                print(f"[{machine}:{scenario}] {line}", file=sys.stderr)
-            elif line.strip() == "SCENARIO_DONE":
-                completed = True
-
-        if fails > 0 or passes == 0 or not completed:
-            for line in out.splitlines():
-                if line.startswith("DIAG "):
-                    print(f"[{machine}:{scenario}] {line}", file=sys.stderr)
-            if passes == 0 and out.strip():
-                print(out.strip(), file=sys.stderr)
-            if not completed and fails == 0:
-                print(
-                    f"[{machine}:{scenario}] FAIL: scenario did not reach SCENARIO_DONE (emulated time limit {EMULATED_SECONDS_LIMIT}s)",
-                    file=sys.stderr,
-                )
-            print(
-                f"[{machine}:{scenario}] FAIL (passes={passes}, fails={fails})",
-                file=sys.stderr,
-            )
+        ok, passes = _run_mame_lua(mame_bin, rompath, machine, tmp_ssd, tmp_save_ssd, lua_path, scenario)
+        if not ok:
             return False
 
         print(f"[{machine}:{scenario}] PASS ({passes} assertions)")
+        if scenario == "save_load":
+            return _run_bbcmaster_v2_fixture_upgrade(rompath, disk_path, sym_path, mame_bin, machine, real_boot)
+        return True
+
+
+def _run_bbcmaster_v2_fixture_upgrade(
+    rompath: str,
+    disk_path: Path,
+    sym_path: Path,
+    mame_bin: str,
+    machine: str,
+    real_boot: bool,
+) -> bool:
+    _, v2_bytes = check_save_schema.read_v2_fixture("bbcmaster", ROOT)
+    _, inv_check_lua = check_save_schema.v2_fixture_lua_check_block(
+        "bbcmaster", inv_fn="inv_field", label="v2_fixture_invariants", repo_root=ROOT
+    )
+
+    syms = parse_symbols(sym_path)
+    base_lua = build_lua_script("save_load", syms)
+    base_lua = base_lua[: base_lua.index("\nfunction run()")]
+    fast = not real_boot
+
+    lua_code = base_lua + f"""
+function run()
+    local save_drive = nil
+    for _, image in pairs(manager.machine.images) do
+        if image.filename == "LEGAL_SAVE_IMAGE" then save_drive = image end
+    end
+    local function wait_fdc_idle()
+        for _ = 1, 600 do
+            if (prog:read_u8(0xFE28) & 0x80) == 0 then break end
+            emu.wait(1/60)
+        end
+        wait_frames(8)
+    end
+    assert_line("v2_fixture_title", wait_title())
+    send_key(0x4C) -- 'L'
+    assert_line("v2_fixture_disk_setup", wait_screen("DISK SETUP", 80))
+    send_key(0x32)
+    wait_screen("Save drive (0-3):", 60)
+    send_key(0x31)
+    wait_screen("Save:    :1", 60)
+    send_key(0x33)
+    assert_line("v2_fixture_slots", wait_screen("Select Slot 1-4", 80))
+    prog:write_u8(MONSTER_TABLE_ADDR + 384 + 2, 0x77)
+    send_key(0x31)
+    for _ = 1, 300 do
+        wait_frames(15)
+        if prog:read_u8(PLAYER_X_ADDR) > 0 and screen_has("Welcome back") then break end
+    end
+    assert_line("v2_fixture_loaded", prog:read_u8(PLAYER_X_ADDR) > 0 and in_town())
+{inv_check_lua}
+
+    local tail_ok = true
+    for i = 0, 191 do
+        if prog:read_u8(MONSTER_TABLE_ADDR + 384 + i) ~= 0xFF then tail_ok = false break end
+    end
+    assert_line("v2_fixture_monster_tail_padded", tail_ok)
+
+    send_key(0xD3) -- SHIFT+S
+    assert_line("v2_fixture_resave_slots", wait_screen("Select Slot 1-4", 80))
+    send_key(0x31)
+    local overwrite_sent = false
+    for _ = 1, 300 do
+        wait_frames(15)
+        if not overwrite_sent and screen_has("Overwrite?") then
+            overwrite_sent = true
+            send_key(0x59)
+        end
+        if screen_has("-more-") or screen_has("saved") then send_key(0x20) end
+        if screen_has("N)ew") and screen_has("L)oad") then break end
+    end
+    assert_line("v2_fixture_resaved_title", screen_has("N)ew") and screen_has("L)oad"))
+    wait_fdc_idle()
+    if save_drive ~= nil then save_drive:unload() end
+    print("SCENARIO_DONE")
+    manager.machine:exit()
+end
+co = coroutine.create(run)
+coroutine.resume(co)
+"""
+
+    with tempfile.TemporaryDirectory() as tmpdir:
+        tmp_ssd = Path(tmpdir) / "work.ssd"
+        shutil.copy2(disk_path, tmp_ssd)
+        tmp_save_ssd = Path(tmpdir) / "save.ssd"
+        tmp_save_ssd.write_bytes(
+            build_ssd_image(
+                [
+                    DfsFileSpec("MORIAID", "$", False, 0xFFFF0E00, 0xFFFF0E00, b"M8SAVE"),
+                    DfsFileSpec("SAVE0", "$", False, 0xFFFF0E00, 0xFFFF0E00, v2_bytes),
+                ],
+                title="M8SAVE",
+                boot_opt=0,
+            )
+        )
+        lua_code = lua_code.replace("LEGAL_GAME_IMAGE", str(tmp_ssd)).replace("LEGAL_SAVE_IMAGE", str(tmp_save_ssd))
+        table = "nil"
+        if fast:
+            rows = []
+            for i, (bank, addr, data) in enumerate(fast_boot_entries(disk_path, sym_path.parent / "boot.sym")):
+                payload = Path(tmpdir) / f"boot{i}.bin"
+                payload.write_bytes(data)
+                rows.append(f'{{bank = 0x{bank:02X}, addr = 0x{addr:04X}, path = "{payload}"}}')
+            table = "{" + ", ".join(rows) + "}"
+        lua_code = lua_code.replace("FAST_BOOT_TABLE", table)
+        lua_path = Path(tmpdir) / "v2_fixture.lua"
+        lua_path.write_text(lua_code, encoding="utf-8")
+
+        ok, passes = _run_mame_lua(mame_bin, rompath, machine, tmp_ssd, tmp_save_ssd, lua_path, "save_load_v2_fixture")
+        if not ok:
+            return False
+
+        upgraded_bytes = read_dfs_file(tmp_save_ssd.read_bytes(), "SAVE0")
+        v3_path = Path(tmpdir) / "upgraded_v3.bin"
+        v3_path.write_bytes(upgraded_bytes)
+        schema = json.loads((ROOT / "data" / "save_schema.json").read_text(encoding="utf-8"))
+        v3_errs = check_save_schema.verify_upgraded_v3_save("bbcmaster", v3_path, schema, ROOT)
+        if v3_errs:
+            print(f"[{machine}:save_load_v2_fixture] FAIL V3 upgrade: {v3_errs}", file=sys.stderr)
+            return False
+        print(f"[{machine}:save_load_v2_fixture] PASS ({passes} assertions + V3 upgrade verified)")
         return True
 
 

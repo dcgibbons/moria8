@@ -28,6 +28,7 @@ import check_memory_contract  # noqa: E402
 ROOT = HERE.parents[1]
 if str(ROOT / "tools") not in sys.path:
     sys.path.insert(0, str(ROOT / "tools"))
+import check_save_schema  # noqa: E402
 from item_ids import (  # noqa: E402
     ITEM_HOLY_BOOK_OF_PRAYERS_BEGINNERS_HANDBOOK,
     ITEM_HOLY_BOOK_OF_PRAYERS_CHANTS_AND_BLESSINGS,
@@ -1912,6 +1913,44 @@ def scenario_save_load(tb: X16Bench) -> None:
         len(upgraded_bytes) == 17356 and upgraded_bytes[:8] == SAVE_HEADER,
         f"len={len(upgraded_bytes)} hdr={upgraded_bytes[:8]!r}",
     )
+
+    # Archived genuine V2 fixture from 1eaafb8c: stage THE.GAME, load,
+    # verify manifest invariants + monster slots 32..47 $FF padding, re-save as V3.
+    schema = json.loads((ROOT / "data" / "save_schema.json").read_text(encoding="utf-8"))
+    v2_exp, v2_fixture = check_save_schema.read_v2_fixture("cx16", ROOT)
+    assert len(v2_fixture) == v2_exp["byte_length"] == 17164
+    save_path.write_bytes(v2_fixture)
+
+    tb.write_u8(tb.syms["monster_table"] + 384 + 2, 0x77)
+    tb.press("L")
+    tb.assert_line(
+        "v2_fixture_slots",
+        tb.screen_has("Save Slots:") and tb.screen_has("test"),
+        "archived V2 fixture name missing from Save Slots",
+    )
+    tb.press("1")
+    tb.assert_line(
+        "v2_fixture_loaded",
+        tb.screen_has("Welcome back to Moria8!") and tb.in_town(),
+        "archived V2 fixture failed to load",
+    )
+    pd_addr = tb.syms["player_data"]
+    inv_addr = tb.syms["inv_item_id"]
+    pl_fix = bytes(tb.read_u8(pd_addr + i) for i in range(check_save_schema.PL_STRUCT_SIZE))
+    inv_fix = bytes(tb.read_u8(inv_addr + i) for i in range(8 * TOTAL_INV_SLOTS))
+    ram_errs = check_save_schema.check_loaded_ram_slices("cx16", pl_fix, inv_fix, ROOT)
+    tb.assert_line("v2_fixture_invariants", not ram_errs, f"errs={ram_errs}")
+    fix_tail = [tb.read_u8(tb.syms["monster_table"] + 384 + i) for i in range(192)]
+    tb.assert_line(
+        "v2_fixture_monster_tail_padded",
+        fix_tail == [0xFF] * 192,
+        f"archived V2 fixture slots 32..47 not padded $FF: slot32={fix_tail[:12]}",
+    )
+    tb.shift("S")
+    tb.press("1")
+    tb.assert_line("v2_fixture_upgraded_title", _finish_save_to_title(tb), "re-save after archived V2 load failed")
+    v3_errs = check_save_schema.verify_upgraded_v3_save("cx16", save_path, schema, ROOT)
+    tb.assert_line("v2_fixture_upgraded_to_v3", not v3_errs, f"errs={v3_errs}")
 
     tb.dump("after_load")
     tb.log("SCENARIO DONE")

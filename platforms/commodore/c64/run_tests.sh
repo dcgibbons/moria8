@@ -226,7 +226,7 @@ c64_variant_spec_for_fn() {
 c64_suite_needs_disk64() {
     local fn="$1"
     case "$fn" in
-        run_hot_residency_product_smoke|run_item_cat_level_entry_product_smoke)
+        run_hot_residency_product_smoke|run_item_cat_level_entry_product_smoke|run_save_write_product_smoke)
             return 0
             ;;
         run_item_cat_level_entry_jiffydos1541_product_smoke)
@@ -2707,6 +2707,143 @@ print(f"0x{I.ITEM_SLOT_DAGGER:02x} 0x{EGO_DEFENDER | I.ITEM_PAGE_DAGGER:02x}")
 }
 
 
+# c64_v2_fixture_upgrade_check <name> <suite_dir>: stage the archived C64 V2 ($22)
+# save fixture from tests/fixtures/save_v2/c64_v2.bin on Drive 9, boot the current
+# moria8-c64.d64 product build, load it, verify loaded RAM invariants against
+# manifest.json, re-save, and verify the resulting V3 M8SV/$23 save file.
+c64_v2_fixture_upgrade_check() {
+    local name="$1" suite_dir="$2"
+    local v2_fixture="$REPO_ROOT/tests/fixtures/save_v2/c64_v2.bin"
+    local prod_d64="$REPO_ROOT/build/moria8-c64.d64"
+    local prod_vs="$C64_BUILD_OUT/main.vs"
+    local build_log="$suite_dir/${name}_v2.log"
+    local boot_d64="$suite_dir/${name}_v2_boot.d64"
+    local v2_save_d64="$suite_dir/${name}_v2_save.d64"
+    local marker_blob="$suite_dir/${name}_v2_moria8.id"
+    local mon_file="$suite_dir/${name}_v2_mon"
+    local tty_log="$suite_dir/${name}_v2_tty.log"
+    local v3_save="$suite_dir/${name}_v2_upgraded_the_game.seq"
+
+    if [ ! -f "$v2_fixture" ]; then
+        echo "FAIL (missing V2 fixture $v2_fixture)"
+        return 1
+    fi
+    if [ ! -f "$prod_d64" ] || [ ! -f "$prod_vs" ]; then
+        echo "FAIL (missing prebuilt disk64 artifacts)"
+        return 1
+    fi
+    cp "$prod_d64" "$boot_d64" || return 1
+    printf 'M8SAVE' > "$marker_blob"
+    rm -f "$v2_save_d64" "$v3_save"
+    if ! "$C1541" -format "moria8 v2,m8" d64 "$v2_save_d64" \
+            -attach "$v2_save_d64" \
+            -write "$marker_blob" "moria8.id,s" \
+            -write "$v2_fixture" "the.game,s" >"$build_log" 2>&1; then
+        echo "FAIL (V2 save disk build error)"
+        tail -15 "$build_log" | sed 's/^/    /'
+        return 1
+    fi
+
+    c64_vs_hex4() {
+        local sym="$1" raw
+        raw=$(awk -v s=".$sym" '$3 == s { split($2,a,":"); print a[2]; exit }' "$prod_vs")
+        [ -n "${raw:-}" ] || return 1
+        printf '%04X' "$((16#$raw))"
+    }
+    local igk_entry igk_rts main_loop title_loop pl_start pl_end inv_start inv_end mt_start mt_end
+    igk_entry=$(c64_vs_hex4 "input_get_key") || { echo "FAIL (missing input_get_key in $prod_vs)"; return 1; }
+    igk_rts=$(c64_vs_hex4 "igk_rts") || { echo "FAIL (missing igk_rts in $prod_vs)"; return 1; }
+    main_loop=$(c64_vs_hex4 "main_loop") || { echo "FAIL (missing main_loop in $prod_vs)"; return 1; }
+    title_loop=$(c64_vs_hex4 "title_menu_loop") || { echo "FAIL (missing title_menu_loop in $prod_vs)"; return 1; }
+    pl_start=$(c64_vs_hex4 "player_data") || { echo "FAIL (missing player_data in $prod_vs)"; return 1; }
+    inv_start=$(c64_vs_hex4 "inv_item_id") || { echo "FAIL (missing inv_item_id in $prod_vs)"; return 1; }
+    mt_start=$(c64_vs_hex4 "monster_table") || { echo "FAIL (missing monster_table in $prod_vs)"; return 1; }
+    pl_end=$(printf '%04X' "$((16#$pl_start + 113))")
+    inv_end=$(printf '%04X' "$((16#$inv_start + 271))")
+    mt_end=$(printf '%04X' "$((16#$mt_start + 383))")
+
+    local title_lc
+    title_lc=$(echo "$title_loop" | tr '[:upper:]' '[:lower:]')
+
+    {
+        echo "break \$${igk_entry}"
+        echo "g"
+        echo "r a=\$4c"
+        echo "r pc=\$${igk_rts}"
+        echo "g"
+        echo "r a=\$33"
+        echo "r pc=\$${igk_rts}"
+        echo "g"
+        echo "r a=\$20"
+        echo "r pc=\$${igk_rts}"
+        echo "g"
+        echo "r a=\$31"
+        echo "r pc=\$${igk_rts}"
+        echo "del"
+        c64_break_cmd "${main_loop}"
+        echo "g"
+        echo "m \$${pl_start} \$${pl_end}"
+        echo "m \$${inv_start} \$${inv_end}"
+        echo "m \$${mt_start} \$${mt_end}"
+        echo "del"
+        echo "break \$${igk_entry}"
+        echo "g"
+        echo "r a=\$d3"
+        echo "r pc=\$${igk_rts}"
+        echo "g"
+        echo "r a=\$31"
+        echo "r pc=\$${igk_rts}"
+        echo "g"
+        echo "r a=\$59"
+        echo "r pc=\$${igk_rts}"
+        echo "g"
+        echo "r a=\$20"
+        echo "r pc=\$${igk_rts}"
+        echo "del"
+        c64_break_cmd "${title_loop}"
+        echo "g"
+        echo "quit"
+    } > "$mon_file"
+
+    rm -f "$suite_dir/${name}_v2_exit.png"
+    local v2_rc=0
+    script -q "$tty_log" \
+        timeout --kill-after=5 "$TEST_UNIT_TIMEOUT" \
+        "$VICE" -warp -config "$VICE_CONFIG" -default +saveres +autostart-delay-random -console -nativemonitor -autostartprgmode 1 \
+        -drive9type 1541 -8 "$boot_d64" -attach9rw -9 "$v2_save_d64" -autostart "$boot_d64" \
+        -moncommands "$mon_file" \
+        -limitcycles 900000000 +sound -sounddev dummy \
+        +remotemonitor +binarymonitor -exitscreenshot "$suite_dir/${name}_v2_exit.png" > /dev/null 2>&1 || v2_rc=$?
+
+    if [ "$v2_rc" -eq 124 ] || [ "$v2_rc" -eq 137 ]; then
+        echo "FAIL (V2 fixture load/re-save timed out)"
+        echo "    Log: $tty_log"
+        c64_exit_screen_note "$suite_dir/${name}_v2_exit.png"
+        return 1
+    fi
+
+    if ! grep -qiE "Stop on  exec ${title_lc}" "$tty_log"; then
+        echo "FAIL (V2 fixture load/re-save did not return to title_menu_loop)"
+        echo "    Log: $tty_log"
+        c64_exit_screen_note "$suite_dir/${name}_v2_exit.png"
+        return 1
+    fi
+    if ! python3 -B "$REPO_ROOT/tools/check_save_schema.py" \
+            --verify-vice-dump c64 "$tty_log" "$pl_start" "$inv_start" "$mt_start" >>"$build_log" 2>&1; then
+        echo "FAIL (V2 fixture loaded RAM invariants mismatch)"
+        tail -10 "$build_log" | sed 's/^/    /'
+        return 1
+    fi
+    if ! "$C1541" -attach "$v2_save_d64" -read "the.game,s" "$v3_save" >>"$build_log" 2>&1 \
+            || ! python3 -B "$REPO_ROOT/tools/check_save_schema.py" --verify-v3 c64 "$v3_save" >>"$build_log" 2>&1; then
+        echo "FAIL (V2->V3 upgraded save validation failed)"
+        tail -10 "$build_log" | sed 's/^/    /'
+        return 1
+    fi
+    return 0
+}
+
+
 run_save_write_product_smoke_impl() {
     local name="$1"
     local test_define="$2"
@@ -2814,6 +2951,11 @@ run_save_write_product_smoke_impl() {
                 return
             fi
             if [ "$test_define" = "C64_TEST_SCRIPTED_SLOT2_SAVE_PRODUCT" ] && ! c64_load_written_save_check "$name" "$save_d64" "$SUITE_DIR"; then
+                FAIL=$((FAIL + 1))
+                TOTAL=$((TOTAL + 1))
+                return
+            fi
+            if [ "$test_define" = "C64_TEST_SCRIPTED_SAVE_WRITE_PRODUCT" ] && ! c64_v2_fixture_upgrade_check "$name" "$SUITE_DIR"; then
                 FAIL=$((FAIL + 1))
                 TOTAL=$((TOTAL + 1))
                 return
@@ -4059,7 +4201,7 @@ run_test "monster_ai" "tests/test_monster_ai.s" "0400 0447" 72 500000000
 run_test "monster_ai2" "tests/test_monster_ai2.s" "0400 0417" 24 500000000
 run_test "combat" "tests/test_combat.s" "0400 042d" 46 500000000
 run_test "msg_long" "tests/test_msg_long.s" "0400 0400" 1 20000000
-run_test "monster_attack" "tests/test_monster_attack.s" "0400 0436" 55 500000000
+run_test "monster_attack" "tests/test_monster_attack.s" "0400 043d" 62 500000000
 run_test "monster_attack2" "tests/test_monster_attack2.s" "0400 0421" 34 500000000
 run_test "monster_tier3" "tests/test_monster_tier3.s" "0400 0403" 4 20000000
 run_test "effects" "tests/test_effects.s" "0400 042d" 46 1000000000

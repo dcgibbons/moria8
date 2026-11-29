@@ -32,6 +32,7 @@ CPM_SRC_DIR = Path(__file__).resolve().parent
 ROOT = CPM_SRC_DIR.parents[2]
 if str(ROOT / "tools") not in sys.path:
     sys.path.insert(0, str(ROOT / "tools"))
+import check_save_schema  # noqa: E402
 import item_ids  # noqa: E402
 import version_info  # noqa: E402
 DEFAULT_BUILD_DIR = ROOT / "build" / "cpm"
@@ -2579,6 +2580,32 @@ def scenario_save_v2_roundtrip_and_checksum(
             assert struct.unpack_from("<H", upgraded_raw, SAVE_STREAM_BYTES - 2)[0] == (
                 sum(upgraded_raw[: SAVE_STREAM_BYTES - 2]) & 0xFFFF
             )
+
+            # 4. Archived genuine V2 fixture from 1eaafb8c: stage SAVE0.SAV, cold-load,
+            # verify manifest invariants + monster slots 32..47 $FF padding, re-save as V3.
+            v2_exp, v2_fixture = check_save_schema.read_v2_fixture("cpm", ROOT)
+            assert len(v2_fixture) == v2_exp["byte_length"] == 17164
+            fixture_padded = bytearray(v2_fixture)
+            fixture_padded.extend(b"\x00" * (135 * SAVE_RECORD_BYTES - len(fixture_padded)))
+            (workdir / "SAVE0.SAV").write_bytes(bytes(fixture_padded))
+
+            _write_mem(cli2, syms["monster_table"] + 384 + 2, [0x77])
+            cli2.send_keys("L1")
+            cli2.run_idle()
+            assert "Welcome back to Moria8!" in "\n".join(cli2.screen_lines()[0])
+            pl_fix = cli2.read_mem(syms["player_data"], 114)
+            inv_fix = cli2.read_mem(syms["inv_item_id"], 8 * 34)
+            ram_errs = check_save_schema.check_loaded_ram_slices("cpm", pl_fix, inv_fix, ROOT)
+            assert not ram_errs, f"V2 fixture RAM invariants failed: {ram_errs}"
+            assert cli2.read_mem(syms["monster_table"] + 384, 192) == b"\xff" * 192, (
+                "archived V2 fixture load did not pad monster slots 32..47 with 0xFF"
+            )
+            cli2.send_keys("S1y")
+            cli2.run_idle()
+            assert cli2.read_z80_state()["current_overlay"] == OVL_TITLE
+            schema = json.loads((ROOT / "data" / "save_schema.json").read_text(encoding="utf-8"))
+            v3_errs = check_save_schema.verify_upgraded_v3_save("cpm", workdir / "SAVE0.SAV", schema, ROOT)
+            assert not v3_errs, f"archived V2 -> V3 upgrade failed: {v3_errs}"
             cli2.send_keys("Q")
             assert cli2.run_until_exit()["exit_code"] == 0
             assert cli2.read_stack_canary() == STACK_CANARY_BYTES

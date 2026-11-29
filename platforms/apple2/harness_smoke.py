@@ -20,6 +20,7 @@ Scenarios:
 from __future__ import annotations
 
 import argparse
+import json
 import os
 import subprocess
 import sys
@@ -32,6 +33,7 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "tools"))
 import build_catalog  # noqa: E402
 import catalog_lore  # noqa: E402  (the generated monster catalog's data)
+import check_save_schema  # noqa: E402
 import item_ids  # noqa: E402
 
 
@@ -2704,6 +2706,126 @@ def save_load_lua() -> str:
     return _chargen_body("A") + LUA_SAVE_LOAD_BODY
 
 
+def _apple2_v2_fixture_upgrade_lua() -> tuple[str, dict]:
+    exp, _ = check_save_schema.read_v2_fixture("apple2", ROOT)
+    _, inv_check_lua = check_save_schema.v2_fixture_lua_check_block(
+        "apple2", inv_fn="inv_field", label="v2_fixture_invariants", include_diag=True, repo_root=ROOT
+    )
+    body = f"""
+local PLAYER_DATA_ADDR = {hex(_sym_addr("player_data"))}
+local MONSTER_TABLE_ADDR = {hex(_sym_addr("monster_table"))}
+
+for i = 1, 300 do
+    emu.wait(0.1)
+    if prog:read_u8(0x550 + MENU_PAREN_OFF) == 0xA9 then break end
+end
+prog:write_u8(MONSTER_TABLE_ADDR + 384 + 2, 0x77)
+press("L")
+local DISK_MODE = 0x0a05
+local slots_ok = false
+for i = 1, 90 do
+    emu.wait(0.5)
+    if screen_has("R) Rescan") then
+        press_slow("2")
+    elseif screen_has("Save Slots:") then
+        slots_ok = true
+        break
+    elseif screen_has("Pick save drive") and prog:read_u8(DISK_MODE) == 0 then
+        if screen_has("/SAVE1") then press_slow("3") else press_slow("2") end
+    end
+end
+assert_line("v2_fixture_load_slots", slots_ok, "V2 fixture load did not show Save Slots")
+press("1")
+local loaded = false
+for i = 1, 40 do
+    emu.wait(0.5)
+    if screen_has("Welcome back to Moria8!") and in_town() then loaded = true break end
+end
+assert_line("v2_fixture_loaded", loaded, "archived V2 fixture did not resume")
+{inv_check_lua}
+
+local tail_ok = true
+for i = 0, 191 do
+    if prog:read_u8(MONSTER_TABLE_ADDR + 384 + i) ~= 0xFF then tail_ok = false break end
+end
+assert_line("v2_fixture_monster_tail_padded", tail_ok, "slots 32..47 not padded $FF")
+
+local flop2 = nil
+for tag, img in pairs(manager.machine.images) do
+    if string.find(tag, "diskiing:1:525") then flop2 = img end
+end
+shift("S")
+local sp_ok = false
+for i = 1, 40 do
+    emu.wait(0.5)
+    if screen_has("Select Slot 1-4") then sp_ok = true break end
+end
+assert_line("v2_fixture_resave_slots", sp_ok, "re-save slot prompt missing")
+press("1")
+local title_ok = false
+local overwrite_sent = false
+for i = 1, 90 do
+    emu.wait(0.5)
+    if not overwrite_sent and screen_has("Overwrite?") then
+        overwrite_sent = true
+        press("Y")
+    end
+    if screen_has("-more-") then press(" ") end
+    if prog:read_u8(0x550 + MENU_PAREN_OFF) == 0xA9 then title_ok = true break end
+end
+assert_line("v2_fixture_resaved_title", title_ok, "re-save did not return to title")
+if flop2 ~= nil then flop2:unload() end
+print("SCENARIO DONE")
+manager.machine:exit()
+"""
+    lua = (LUA_HELPERS + _inv_helpers() + body).replace(
+        "MENU_PAREN_OFF", str(MENU_PAREN_OFF)
+    )
+    return lua, exp
+
+
+def _run_apple2_v2_fixture_upgrade(args: argparse.Namespace) -> str:
+    lua_v2, exp = _apple2_v2_fixture_upgrade_lua()
+    SAVE_IMAGE.unlink(missing_ok=True)
+    mk = subprocess.run([str(AC_BIN), "-pro140", str(SAVE_IMAGE), "SAVE1"], capture_output=True, text=True)
+    if mk.returncode != 0:
+        raise RuntimeError(f"could not create SAVE1 for V2 fixture: {mk.stderr}")
+    put_id = subprocess.run(
+        [str(AC_BIN), "-p", str(SAVE_IMAGE), "MORIA8.ID", "bin", "0x0000"],
+        input=b"M8SAVE",
+        capture_output=True,
+    )
+    if put_id.returncode != 0:
+        raise RuntimeError(f"could not write MORIA8.ID: {put_id.stderr!r}")
+    v2_bytes = (ROOT / "tests" / "fixtures" / "save_v2" / exp["file"]).read_bytes()
+    put_sav = subprocess.run(
+        [str(AC_BIN), "-p", str(SAVE_IMAGE), "THE.GAME", "bin", "0x0000"],
+        input=v2_bytes,
+        capture_output=True,
+    )
+    if put_sav.returncode != 0:
+        raise RuntimeError(f"could not write THE.GAME V2 fixture: {put_sav.stderr!r}")
+
+    out = _run_mame(args, lua_v2, True)
+    get_res = subprocess.run([str(AC_BIN), "-g", str(SAVE_IMAGE), "THE.GAME"], capture_output=True)
+    if get_res.returncode != 0:
+        out += f"\nASSERT v2_fixture_upgraded_to_v3 FAIL ac -g failed\n"
+    else:
+        with tempfile.NamedTemporaryFile(delete=False) as tf:
+            tf.write(get_res.stdout)
+            tf_path = Path(tf.name)
+        try:
+            schema = json.loads((ROOT / "data" / "save_schema.json").read_text(encoding="utf-8"))
+            errs = check_save_schema.verify_upgraded_v3_save("apple2", tf_path, schema, ROOT)
+            if errs:
+                out += f"\nASSERT v2_fixture_upgraded_to_v3 FAIL {'; '.join(errs)}\n"
+            else:
+                out += "\nASSERT v2_fixture_upgraded_to_v3 PASS\n"
+        finally:
+            tf_path.unlink(missing_ok=True)
+    return out
+
+
 def save_negative_lua() -> str:
     return (_chargen_body("A") + LUA_SAVE_NEGATIVE_BODY).replace(
         "MONSTER_TABLE_ADDR", hex(_sym_addr("monster_table"))
@@ -3212,6 +3334,8 @@ def _run_mame(args, lua, flop2):
         stdout, stderr = proc.communicate()
         evidence = "\n".join(((stdout or "") + (stderr or "")).splitlines()[-15:])
         raise TimeoutError("Apple IIe runtime exceeded the 30-second host deadline.\n" + evidence) from None
+    finally:
+        Path(lua_path).unlink(missing_ok=True)
     return (stdout or "") + (stderr or "")
 
 
@@ -3286,10 +3410,12 @@ def main() -> int:
         # Session A: save to SAVE1. Session B: cold boot, load it back.
         lua_a = _chargen_body("A") + _inv_helpers() + LUA_REBOOT_SAVE_BODY
         lua_b = LUA_HELPERS + _inv_helpers() + LUA_REBOOT_LOAD_BODY
-        out = _run_mame(args, lua_a, True)
-        out += _run_mame(args, lua_b, True)
+        out_runs = [_run_mame(args, lua_a, True), _run_mame(args, lua_b, True)]
+    elif args.scenario == "save_load":
+        out_runs = [_run_mame(args, lua, True), _run_apple2_v2_fixture_upgrade(args)]
     else:
-        out = _run_mame(args, lua, args.scenario in FLOP2_SCENARIOS)
+        out_runs = [_run_mame(args, lua, args.scenario in FLOP2_SCENARIOS)]
+    out = "".join(out_runs)
 
     if args.scenario != "boot_title":
         failures = 0
@@ -3321,14 +3447,15 @@ def main() -> int:
                 failures += 1
             print(f"ASSERT host_marker {'PASS' if ok else 'FAIL'}")
         print(f"RESULT {asserts} asserts {failures} failures")
-        # A scenario that never prints its completion marker stalled mid-flow;
-        # assert counts alone cannot prove completion.
-        if "SCENARIO DONE" not in out:
-            print("HARNESS scenario did not print SCENARIO DONE (stalled)")
-            tail = [l for l in out.splitlines() if l.strip()][-15:]
-            for l in tail:
-                print(f"HARNESS-OUT {l}")
-            return 1
+        # Every sub-run must print SCENARIO DONE; checking each run prevents an
+        # earlier sub-run from masking a stall in a subsequent sub-run.
+        for run_idx, run_out in enumerate(out_runs):
+            if "SCENARIO DONE" not in run_out:
+                print(f"HARNESS sub-run {run_idx} did not print SCENARIO DONE (stalled)")
+                tail = [l for l in run_out.splitlines() if l.strip()][-15:]
+                for l in tail:
+                    print(f"HARNESS-OUT {l}")
+                return 1
         if asserts == 0:
             # A scenario that produces no asserts did not run its script at
             # all (Lua load/runtime error, boot failure). Never pass silently:

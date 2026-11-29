@@ -4624,33 +4624,21 @@ run_boot_title_save_write_product_smoke() {
         return
     fi
 
-    # Legacy Save V2 ("MORIA01\x22", 17,164 B, 32 monsters) loads cleanly via
-    # c128_load_stream_chunk, pads slots 32..47 with $FF, and upgrades to V3 on re-save.
-    local v2_save_d64 v2_seq upgraded_seq upgraded_size v2_mon v2_log
-    local strict_addr fast_addr modal_load_addr main_loop_addr modal_play_addr mon_table_addr
+    # Archived genuine Save V2 ("MORIA01\x22", 17,164 B, 32 monsters) from 1eaafb8c
+    # loads cleanly via c128_load_stream_chunk, preserves invariants, pads slots
+    # 32..47 with $FF, and upgrades to V3 on re-save.
+    local v2_save_d64 v2_seq upgraded_seq v2_mon v2_log
+    local strict_addr fast_addr modal_load_addr main_loop_addr modal_play_addr mon_table_addr player_data_addr inv_item_addr
     v2_save_d64="$(cd ../../../build/test/c128 && pwd)/moria128_savewrite_product_save_v2.d64"
-    v2_seq="$(test128_tmp_file "test128_${name}_v2_the_game.seq")"
+    v2_seq="$REPO_ROOT/tests/fixtures/save_v2/c128_v2.bin"
     upgraded_seq="$(test128_tmp_file "test128_${name}_upgraded_the_game.seq")"
     v2_mon="$(test128_tmp_file "test128_${name}_v2.mon")"
     v2_log="$(test128_tmp_file "test128_${name}_v2.log")"
     cp -f "$abs_save_d64" "$v2_save_d64"
-    rm -f "$v2_seq" "$upgraded_seq"
+    rm -f "$upgraded_seq"
     : > "$v2_log"
-    if ! python3 - "$save_seq" "$v2_seq" >>"$check_log" 2>&1 <<'PY'
-import sys
-from pathlib import Path
-
-v3 = Path(sys.argv[1]).read_bytes()
-mon_off = 2019
-assert len(v3) == 17356, f"unexpected C128 V3 save length {len(v3)}"
-v2_body = b"MORIA01\x22" + v3[8 : mon_off + 384] + v3[mon_off + 576 : -2]
-assert len(v2_body) + 2 == 17164
-ck = sum(v2_body) & 0xFFFF
-Path(sys.argv[2]).write_bytes(v2_body + ck.to_bytes(2, "little"))
-PY
-    then
-        echo "FAIL (could not synthesize V2 save fixture)"
-        tail -10 "$check_log" | sed 's/^/    /'
+    if [ ! -f "$v2_seq" ]; then
+        echo "FAIL (missing archived V2 fixture $v2_seq)"
         FAIL=$((FAIL + 1))
         TOTAL=$((TOTAL + 1))
         return
@@ -4670,20 +4658,27 @@ PY
     main_loop_addr=$(awk '/\.main_loop$/ { split($2,a,":"); print toupper(a[2]); exit }' "$boot_main_vs")
     modal_play_addr=$(awk '/\.c128_modal_require_play$/ { split($2,a,":"); print toupper(a[2]); exit }' "$boot_main_vs")
     mon_table_addr=$(awk '/\.monster_table$/ { split($2,a,":"); print toupper(a[2]); exit }' "$boot_main_vs")
-    if [ -z "$strict_addr" ] || [ -z "$fast_addr" ] || [ -z "$modal_load_addr" ] || [ -z "$main_loop_addr" ] || [ -z "$modal_play_addr" ] || [ -z "$mon_table_addr" ]; then
+    player_data_addr=$(awk '/\.player_data$/ { split($2,a,":"); print toupper(a[2]); exit }' "$boot_main_vs")
+    inv_item_addr=$(awk '/\.inv_item_id$/ { split($2,a,":"); print toupper(a[2]); exit }' "$boot_main_vs")
+    if [ -z "$strict_addr" ] || [ -z "$fast_addr" ] || [ -z "$modal_load_addr" ] || [ -z "$main_loop_addr" ] || [ -z "$modal_play_addr" ] || [ -z "$mon_table_addr" ] || [ -z "$player_data_addr" ] || [ -z "$inv_item_addr" ]; then
         echo "FAIL (missing V2 upgrade probe symbols in $boot_main_vs)"
         FAIL=$((FAIL + 1))
         TOTAL=$((TOTAL + 1))
         return
     fi
-    if ! python3 - "$v2_mon" "$strict_addr" "$fast_addr" "$modal_load_addr" "$main_loop_addr" "$modal_play_addr" "$mon_table_addr" <<'PY'
+    if ! python3 - "$v2_mon" "$strict_addr" "$fast_addr" "$modal_load_addr" "$main_loop_addr" "$modal_play_addr" "$mon_table_addr" "$player_data_addr" "$inv_item_addr" <<'PY'
 import sys
 from pathlib import Path
 
-mon_path, strict_s, fast_s, modal_load_s, main_loop_s, modal_play_s, mon_tbl_s = sys.argv[1:8]
+mon_path, strict_s, fast_s, modal_load_s, main_loop_s, modal_play_s, mon_tbl_s, pd_s, inv_s = sys.argv[1:10]
 exit_pc = f"{int(strict_s, 16) + 2:04X}"
-tail_start = int(mon_tbl_s, 16) + 384
-tail_end = tail_start + 191
+mon_start = int(mon_tbl_s, 16)
+mon_end = mon_start + 575
+tail_start = mon_start + 384
+pd_start = int(pd_s, 16)
+pd_end = pd_start + 113
+inv_start = int(inv_s, 16)
+inv_end = inv_start + 271
 
 lines = []
 def feed(keys):
@@ -4700,7 +4695,9 @@ lines.append(f"until ${modal_load_s}")
 lines.append(f"> ${tail_start + 2:04x} 77")
 feed((0x31,))             # '1' -> Save Slot 1
 lines.append(f"until ${main_loop_s}")
-lines.append(f"m ${tail_start:04x} ${tail_end:04x}")
+lines.append(f"m ${mon_start:04x} ${mon_end:04x}")
+lines.append(f"m ${pd_start:04x} ${pd_end:04x}")
+lines.append(f"m ${inv_start:04x} ${inv_end:04x}")
 feed((0xD3, 0x31, 0x59, 0x20))  # Shift+S -> Slot '1' -> Overwrite 'Y' -> dismiss -more-
 lines.append(f"until ${modal_play_s}")
 lines.append("quit")
@@ -4712,14 +4709,14 @@ PY
         TOTAL=$((TOTAL + 1))
         return
     fi
-    "$VICE" -config "$VICE_CONFIG" -default +saveres -VDC16KB +autostart-delay-random \
+    local v2_vice_rc=0
+    timeout --kill-after=5 "$TEST_UNIT_TIMEOUT" "$VICE" -config "$VICE_CONFIG" -default +saveres -VDC16KB +autostart-delay-random \
         -exitscreenshot "$(c128_exit_png)" -console -nativemonitor -warp -80col \
         -autostart "$(cd ../../../build/test/c128 && pwd)/moria128.d71" \
         -drive9type 1541 -attach9rw -9 "$v2_save_d64" \
         -moncommands "$v2_mon" -monlogname "$v2_log" -monlog \
         -limitcycles 420000000 +sound -sounddev dummy \
-        +remotemonitor +binarymonitor >/dev/null 2>&1
-    local v2_vice_rc=$?
+        +remotemonitor +binarymonitor >/dev/null 2>&1 || v2_vice_rc=$?
     if ! boot_log_has_stop_at "$v2_log" "$modal_load_addr" \
             || ! boot_log_has_stop_at "$v2_log" "$main_loop_addr" \
             || ! boot_log_has_stop_at "$v2_log" "$modal_play_addr"; then
@@ -4734,46 +4731,18 @@ PY
         TOTAL=$((TOTAL + 1))
         return
     fi
-    if ! python3 - "$v2_log" "$mon_table_addr" >>"$check_log" 2>&1 <<'PY'
-import re
-import sys
-from pathlib import Path
-
-log_text = Path(sys.argv[1]).read_text(errors="replace")
-tail_start = int(sys.argv[2], 16) + 384
-mem = {}
-for line in log_text.splitlines():
-    m = re.match(r"^>C:([0-9A-Fa-f]{4})\s+(.+)$", line.strip())
-    if not m:
-        continue
-    addr = int(m.group(1), 16)
-    for tok in m.group(2).split()[:16]:
-        if len(tok) == 2 and all(c in "0123456789abcdefABCDEF" for c in tok):
-            mem[addr] = int(tok, 16)
-            addr += 1
-        else:
-            break
-tail = [mem[tail_start + i] for i in range(192) if (tail_start + i) in mem]
-assert tail == [0xFF] * 192, f"slots 32..47 not $FF (len={len(tail)}, head={tail[:12]})"
-PY
-    then
-        echo "FAIL (monster slots 32..47 were not padded with $FF on V2 load)"
+    if ! python3 -B "$REPO_ROOT/tools/check_save_schema.py" \
+            --verify-vice-dump c128 "$v2_log" "$player_data_addr" "$inv_item_addr" "$mon_table_addr" >>"$check_log" 2>&1; then
+        echo "FAIL (archived V2 fixture invariants or monster slots 32..47 failed)"
         tail -10 "$check_log" | sed 's/^/    /'
         FAIL=$((FAIL + 1))
         TOTAL=$((TOTAL + 1))
         return
     fi
     if ! "$c1541_bin" -attach "$v2_save_d64" -read "the.game,s" "$upgraded_seq" >>"$check_log" 2>&1 \
-            || ! python3 -B tests/check_save_secondary128.py "$upgraded_seq" 0x23 >>"$check_log" 2>&1; then
-        echo "FAIL (V2 save did not upgrade to V3 with secondary weapon intact)"
+            || ! python3 -B "$REPO_ROOT/tools/check_save_schema.py" --verify-v3 c128 "$upgraded_seq" >>"$check_log" 2>&1; then
+        echo "FAIL (archived V2 save did not upgrade cleanly to V3)"
         tail -10 "$check_log" | sed 's/^/    /'
-        FAIL=$((FAIL + 1))
-        TOTAL=$((TOTAL + 1))
-        return
-    fi
-    upgraded_size=$(wc -c < "$upgraded_seq")
-    if [ "$upgraded_size" -ne 17356 ]; then
-        echo "FAIL (upgraded V3 save size=$upgraded_size, expected 17356)"
         FAIL=$((FAIL + 1))
         TOTAL=$((TOTAL + 1))
         return

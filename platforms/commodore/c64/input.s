@@ -382,6 +382,7 @@ c64_test_script_exhausted_wait:
 #endif
     plp                     // Restore original I flag (SEI if was SEI)
     lda igk_key
+igk_rts:
     rts
 #endif
 #endif

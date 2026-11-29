@@ -1,0 +1,422 @@
+{
+  "source_commit": "1eaafb8c",
+  "save_version": 34,
+  "ports": {
+    "c64": {
+      "file": "c64_v2.bin",
+      "sha256": "bf9e255ebe66a9c369e4bd45eae54dfd57c0fa164d7890093972ac8aa14aadee",
+      "byte_length": 7858,
+      "magic": "MORIA01",
+      "save_version": 34,
+      "large_map": false,
+      "dlvl": 0,
+      "gold": 247,
+      "hp": 21,
+      "mhp": 21,
+      "stats": [
+        63,
+        11,
+        9,
+        11,
+        17,
+        7
+      ],
+      "inv_items": [
+        [
+          0,
+          41,
+          5
+        ],
+        [
+          2,
+          195,
+          4
+        ],
+        [
+          22,
+          265,
+          1
+        ],
+        [
+          23,
+          213,
+          1
+        ],
+        [
+          28,
+          195,
+          1
+        ],
+        [
+          32,
+          211,
+          1
+        ]
+      ]
+    },
+    "c128": {
+      "file": "c128_v2.bin",
+      "sha256": "dfc689cc3f69f4069d3eac8113cf1c5e2599283cc075bfa6a89db5b9ca835552",
+      "byte_length": 17164,
+      "magic": "MORIA01",
+      "save_version": 34,
+      "large_map": true,
+      "dlvl": 0,
+      "gold": 247,
+      "hp": 21,
+      "mhp": 21,
+      "stats": [
+        63,
+        11,
+        9,
+        11,
+        17,
+        7
+      ],
+      "inv_items": [
+        [
+          0,
+          41,
+          5
+        ],
+        [
+          2,
+          195,
+          4
+        ],
+        [
+          22,
+          265,
+          1
+        ],
+        [
+          23,
+          213,
+          1
+        ],
+        [
+          28,
+          195,
+          1
+        ],
+        [
+          32,
+          211,
+          1
+        ]
+      ]
+    },
+    "plus4": {
+      "file": "plus4_v2.bin",
+      "sha256": "0fc11d8495ced446187dd4d8906d68b44b22450c314dcb847df29339e417d40a",
+      "byte_length": 7858,
+      "magic": "MORIA+4",
+      "save_version": 34,
+      "large_map": false,
+      "dlvl": 0,
+      "gold": 247,
+      "hp": 21,
+      "mhp": 21,
+      "stats": [
+        63,
+        11,
+        9,
+        11,
+        17,
+        7
+      ],
+      "inv_items": [
+        [
+          0,
+          41,
+          5
+        ],
+        [
+          2,
+          195,
+          4
+        ],
+        [
+          22,
+          265,
+          1
+        ],
+        [
+          23,
+          213,
+          1
+        ],
+        [
+          28,
+          195,
+          1
+        ],
+        [
+          32,
+          211,
+          1
+        ]
+      ]
+    },
+    "apple2": {
+      "file": "apple2_v2.bin",
+      "sha256": "dc33ea6c7f59c2d3e84a15cf8f9a28527233a604b7f91297d068b0a32edfe8da",
+      "byte_length": 17164,
+      "magic": "MORIA01",
+      "save_version": 34,
+      "large_map": true,
+      "dlvl": 0,
+      "gold": 330,
+      "hp": 19,
+      "mhp": 19,
+      "stats": [
+        15,
+        12,
+        11,
+        17,
+        18,
+        11
+      ],
+      "inv_items": [
+        [
+          0,
+          41,
+          5
+        ],
+        [
+          2,
+          195,
+          4
+        ],
+        [
+          22,
+          265,
+          1
+        ],
+        [
+          23,
+          213,
+          1
+        ],
+        [
+          28,
+          195,
+          1
+        ],
+        [
+          32,
+          211,
+          1
+        ]
+      ]
+    },
+    "cx16": {
+      "file": "cx16_v2.bin",
+      "sha256": "2afb294c27aedada24608b1348db5a8e308f70726ea068072947cbfa2085a212",
+      "byte_length": 17164,
+      "magic": "MORIA01",
+      "save_version": 34,
+      "large_map": true,
+      "dlvl": 0,
+      "gold": 549,
+      "hp": 19,
+      "mhp": 19,
+      "stats": [
+        45,
+        10,
+        8,
+        13,
+        17,
+        12
+      ],
+      "inv_items": [
+        [
+          0,
+          41,
+          5
+        ],
+        [
+          2,
+          195,
+          4
+        ],
+        [
+          22,
+          265,
+          1
+        ],
+        [
+          23,
+          213,
+          1
+        ],
+        [
+          28,
+          195,
+          1
+        ],
+        [
+          32,
+          211,
+          1
+        ]
+      ]
+    },
+    "atari8": {
+      "file": "atari8_v2.bin",
+      "sha256": "07271cb61ce62c440d5fb5361486b5cadced7697b860acb06bc84452be97e4e7",
+      "byte_length": 7858,
+      "magic": "MORIA01",
+      "save_version": 34,
+      "large_map": false,
+      "dlvl": 0,
+      "gold": 387,
+      "hp": 19,
+      "mhp": 19,
+      "stats": [
+        56,
+        8,
+        9,
+        17,
+        18,
+        10
+      ],
+      "inv_items": [
+        [
+          0,
+          41,
+          5
+        ],
+        [
+          2,
+          195,
+          4
+        ],
+        [
+          22,
+          265,
+          1
+        ],
+        [
+          23,
+          213,
+          1
+        ],
+        [
+          28,
+          195,
+          1
+        ],
+        [
+          32,
+          211,
+          1
+        ]
+      ]
+    },
+    "bbcmaster": {
+      "file": "bbcmaster_v2.bin",
+      "sha256": "c2a79564b66b81657034a93bbb7796849f3dc38a1c57ec0dbb2aa2048a2fb4c7",
+      "byte_length": 17164,
+      "magic": "MORIA01",
+      "save_version": 34,
+      "large_map": true,
+      "dlvl": 0,
+      "gold": 431,
+      "hp": 19,
+      "mhp": 19,
+      "stats": [
+        16,
+        11,
+        11,
+        16,
+        15,
+        8
+      ],
+      "inv_items": [
+        [
+          0,
+          41,
+          5
+        ],
+        [
+          2,
+          195,
+          4
+        ],
+        [
+          22,
+          265,
+          1
+        ],
+        [
+          23,
+          213,
+          1
+        ],
+        [
+          28,
+          195,
+          1
+        ],
+        [
+          32,
+          211,
+          1
+        ]
+      ]
+    },
+    "cpm": {
+      "file": "cpm_v2.bin",
+      "sha256": "55d46e774b6ee09fbfd2d576c9def794f00aafeb9cb4520c72000f9c1170cadd",
+      "byte_length": 17164,
+      "magic": "MORIA01",
+      "save_version": 34,
+      "large_map": true,
+      "dlvl": 0,
+      "gold": 450,
+      "hp": 19,
+      "mhp": 19,
+      "stats": [
+        17,
+        12,
+        10,
+        15,
+        16,
+        13
+      ],
+      "inv_items": [
+        [
+          0,
+          41,
+          5
+        ],
+        [
+          2,
+          195,
+          4
+        ],
+        [
+          22,
+          265,
+          1
+        ],
+        [
+          23,
+          213,
+          1
+        ],
+        [
+          28,
+          195,
+          1
+        ],
+        [
+          32,
+          211,
+          1
+        ]
+      ]
+    }
+  }
+}

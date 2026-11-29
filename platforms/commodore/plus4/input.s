@@ -170,6 +170,7 @@ input_get_key_poll:
     jsr input_wait_release
     plp
     lda igk_key
+igk_rts:
     rts
 
 igk_key: .byte 0

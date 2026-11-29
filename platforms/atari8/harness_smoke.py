@@ -16,6 +16,7 @@ Suite:
 from __future__ import annotations
 
 import argparse
+import json
 import os
 import re
 import shutil
@@ -28,8 +29,9 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "tools"))
 import catalog_disk  # noqa: E402
 import catalog_lore  # noqa: E402  (the generated monster catalog's data)
+import check_save_schema  # noqa: E402
 import item_ids  # noqa: E402
-from make_atr import build_blank_atr  # noqa: E402
+from make_atr import AtrBuilder, build_blank_atr  # noqa: E402
 
 
 LUA_ITEM_CONSTS = item_ids.lua_item_consts(
@@ -1622,6 +1624,92 @@ end
     return header + body + "\nco = coroutine.create(run)\ncoroutine.resume(co)\n"
 
 
+def _run_mame_lua(
+    mame_bin: str,
+    rompath: str,
+    machine: str,
+    flop1: Path,
+    flop2: Path,
+    lua_path: Path,
+    label: str,
+) -> tuple[bool, int]:
+    """Run headless MAME with lua_path and report (ok, pass_count) across ASSERT lines."""
+    cmd = [
+        mame_bin,
+        machine,
+        "-rompath",
+        rompath,
+        "-cfg_directory",
+        str(MAME_OUTPUT_DIRS["cfg"]),
+        "-nvram_directory",
+        str(MAME_OUTPUT_DIRS["nvram"]),
+        "-input_directory",
+        str(MAME_OUTPUT_DIRS["input"]),
+        "-state_directory",
+        str(MAME_OUTPUT_DIRS["state"]),
+        "-snapshot_directory",
+        str(MAME_OUTPUT_DIRS["snapshot"]),
+        "-diff_directory",
+        str(MAME_OUTPUT_DIRS["diff"]),
+        "-comment_directory",
+        str(MAME_OUTPUT_DIRS["comment"]),
+        "-share_directory",
+        str(MAME_OUTPUT_DIRS["share"]),
+        "-flop1",
+        str(flop1),
+        "-flop2",
+        str(flop2),
+        "-autoboot_script",
+        str(lua_path),
+        "-video",
+        "none",
+        "-sound",
+        "none",
+        "-nothrottle",
+        "-seconds_to_run",
+        str(EMULATED_SECONDS_LIMIT),
+    ]
+
+    env = os.environ.copy()
+    env["SDL_VIDEODRIVER"] = "dummy"
+    env["SDL_AUDIODRIVER"] = "dummy"
+
+    proc = subprocess.Popen(
+        cmd,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+        env=env,
+    )
+    try:
+        stdout, stderr = proc.communicate(timeout=HOST_TIMEOUT_SECONDS)
+    except subprocess.TimeoutExpired:
+        proc.kill()
+        proc.communicate()
+        print(f"[{machine}:{label}] FAIL: host timeout ({HOST_TIMEOUT_SECONDS}s)", file=sys.stderr)
+        return False, 0
+
+    out = (stdout or "") + (stderr or "")
+    passes = 0
+    fails = 0
+    for line in out.splitlines():
+        if line.startswith("ASSERT PASS "):
+            passes += 1
+        elif line.startswith("ASSERT FAIL "):
+            fails += 1
+            print(f"[{machine}:{label}] {line}", file=sys.stderr)
+
+    if fails > 0 or passes == 0:
+        for line in out.splitlines():
+            if line.startswith("DIAG "):
+                print(f"[{machine}:{label}] {line}", file=sys.stderr)
+        if passes == 0 and out.strip():
+            print(out.strip(), file=sys.stderr)
+        print(f"[{machine}:{label}] FAIL (passes={passes}, fails={fails})", file=sys.stderr)
+        return False, passes
+    return True, passes
+
+
 def run_scenario(
     scenario: str,
     rompath: str,
@@ -1645,87 +1733,151 @@ def run_scenario(
         lua_code = lua_code.replace("LEGAL_GAME_IMAGE", str(tmp_atr)).replace("LEGAL_SAVE_IMAGE", str(tmp_save_atr))
         lua_path.write_text(lua_code, encoding="utf-8")
 
-        cmd = [
-            mame_bin,
-            machine,
-            "-rompath",
-            rompath,
-            "-cfg_directory",
-            str(MAME_OUTPUT_DIRS["cfg"]),
-            "-nvram_directory",
-            str(MAME_OUTPUT_DIRS["nvram"]),
-            "-input_directory",
-            str(MAME_OUTPUT_DIRS["input"]),
-            "-state_directory",
-            str(MAME_OUTPUT_DIRS["state"]),
-            "-snapshot_directory",
-            str(MAME_OUTPUT_DIRS["snapshot"]),
-            "-diff_directory",
-            str(MAME_OUTPUT_DIRS["diff"]),
-            "-comment_directory",
-            str(MAME_OUTPUT_DIRS["comment"]),
-            "-share_directory",
-            str(MAME_OUTPUT_DIRS["share"]),
-            "-flop1",
-            str(tmp_atr),
-            "-flop2",
-            str(tmp_save_atr),
-            "-autoboot_script",
-            str(lua_path),
-            "-video",
-            "none",
-            "-sound",
-            "none",
-            "-nothrottle",
-            "-seconds_to_run",
-            str(EMULATED_SECONDS_LIMIT),
-        ]
-
-        env = os.environ.copy()
-        env["SDL_VIDEODRIVER"] = "dummy"
-        env["SDL_AUDIODRIVER"] = "dummy"
-
-        proc = subprocess.Popen(
-            cmd,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
-            text=True,
-            env=env,
-        )
-        try:
-            stdout, stderr = proc.communicate(timeout=HOST_TIMEOUT_SECONDS)
-        except subprocess.TimeoutExpired:
-            proc.kill()
-            proc.communicate()
-            print(
-                f"[{machine}:{scenario}] FAIL: host timeout ({HOST_TIMEOUT_SECONDS}s)",
-                file=sys.stderr,
-            )
-            return False
-
-        out = (stdout or "") + (stderr or "")
-        passes = 0
-        fails = 0
-        for line in out.splitlines():
-            if line.startswith("ASSERT PASS "):
-                passes += 1
-            elif line.startswith("ASSERT FAIL "):
-                fails += 1
-                print(f"[{machine}:{scenario}] {line}", file=sys.stderr)
-
-        if fails > 0 or passes == 0:
-            for line in out.splitlines():
-                if line.startswith("DIAG "):
-                    print(f"[{machine}:{scenario}] {line}", file=sys.stderr)
-            if passes == 0 and out.strip():
-                print(out.strip(), file=sys.stderr)
-            print(
-                f"[{machine}:{scenario}] FAIL (passes={passes}, fails={fails})",
-                file=sys.stderr,
-            )
+        ok, passes = _run_mame_lua(mame_bin, rompath, machine, tmp_atr, tmp_save_atr, lua_path, scenario)
+        if not ok:
             return False
 
         print(f"[{machine}:{scenario}] PASS ({passes} assertions)")
+        if scenario == "save_load":
+            return _run_atari8_v2_fixture_upgrade(mame_bin, rompath, disk_path, syms, machine)
+        return True
+
+
+def _extract_atr_save0(atr: bytes) -> bytes:
+    start_sec = None
+    for idx in range(64):
+        dir_sec = 361 + (idx // 8)
+        ent_off = 16 + (dir_sec - 1) * 128 + (idx % 8) * 16
+        flags = atr[ent_off]
+        if flags == 0:
+            break
+        if (flags & 0x80) == 0 and atr[ent_off + 5 : ent_off + 16] == b"SAVE0   SAV":
+            start_sec = atr[ent_off + 3] | (atr[ent_off + 4] << 8)
+            break
+    assert start_sec is not None, "SAVE0   SAV not found in save ATR"
+    out = bytearray()
+    sec = start_sec
+    seen: set[int] = set()
+    while sec != 0:
+        assert sec not in seen, f"sector cycle at {sec}"
+        seen.add(sec)
+        sec_off = 16 + (sec - 1) * 128
+        cnt = atr[sec_off + 0x7D]
+        nxt = ((atr[sec_off + 0x7E] & 3) << 8) | atr[sec_off + 0x7F]
+        out.extend(atr[sec_off : sec_off + cnt])
+        sec = nxt
+    return bytes(out)
+
+
+def _run_atari8_v2_fixture_upgrade(
+    mame_bin: str,
+    rompath: str,
+    disk_path: Path,
+    syms: dict[str, int],
+    machine: str,
+) -> bool:
+    _, v2_bytes = check_save_schema.read_v2_fixture("atari8", ROOT)
+    _, inv_check_lua = check_save_schema.v2_fixture_lua_check_block(
+        "atari8", inv_fn="inv_field", label="v2_fixture_invariants", repo_root=ROOT
+    )
+
+    base_lua = build_lua_script("boot_title", syms, machine)
+    base_lua = base_lua[: base_lua.index("\nfunction run()")]
+    lua_code = base_lua + f"""
+local dirty_sectors = {{}}
+_G.harness_sio_writeback_tap = prog:install_read_tap(0x0303, 0x0303, "harness_sio_writeback",
+    function(offset, data, mask)
+        local pc = cpu.state["PC"].value
+        if pc < EXIT_SIO_ADDR or pc >= EXIT_SIO_ADDR + 0x50 then return end
+        if data ~= 0x01 then return end
+        local dcomnd = prog:read_u8(0x0302)
+        if dcomnd ~= 0x50 and dcomnd ~= 0x57 then return end
+        if prog:read_u8(0x0300) ~= 0x31 or prog:read_u8(0x0301) ~= 2 then return end
+        local sec = prog:read_u8(0x030A) + prog:read_u8(0x030B) * 256
+        if sec >= 1 and sec <= 1040 then
+            local bytes = {{}}
+            for i = 0, 127 do
+                bytes[i + 1] = string.char(prog:read_u8(SIO_SECTOR_BUF_ADDR + i))
+            end
+            dirty_sectors[sec] = table.concat(bytes)
+        end
+    end)
+
+local function flush_save_atr()
+    local count = 0
+    local f = assert(io.open("LEGAL_SAVE_IMAGE", "r+b"))
+    for sec, payload in pairs(dirty_sectors) do
+        f:seek("set", 16 + (sec - 1) * 128)
+        f:write(payload)
+        count = count + 1
+    end
+    f:flush()
+    f:close()
+    return count
+end
+
+function run()
+    assert_line("v2_fixture_title", wait_title())
+    send_key(0x4C) -- 'L'
+    assert_line("v2_fixture_disk_setup", wait_screen("DISK SETUP", 80))
+    send_key(0x33) -- 3) Done (default Save: D2:, already has MORIA8.ID)
+    assert_line("v2_fixture_slots", wait_screen("Select Slot 1-4", 80))
+    send_key(0x31) -- Slot 1
+    for _ = 1, 300 do
+        wait_frames(15)
+        if prog:read_u8(PLAYER_X_ADDR) > 0 and screen_has("Welcome back") then break end
+    end
+    assert_line("v2_fixture_loaded", prog:read_u8(PLAYER_X_ADDR) > 0 and in_town())
+{inv_check_lua}
+
+    send_key(0xD3) -- SHIFT+S
+    assert_line("v2_fixture_resave_slots", wait_screen("Select Slot 1-4", 80))
+    send_key(0x31)
+    local overwrite_sent = false
+    for _ = 1, 300 do
+        wait_frames(15)
+        if not overwrite_sent and screen_has("Overwrite?") then
+            overwrite_sent = true
+            send_key(0x59)
+        end
+        if screen_has("-more-") or screen_has("saved") then send_key(0x20) end
+        if screen_has("N)ew") and screen_has("L)oad") then break end
+    end
+    assert_line("v2_fixture_resaved_title", screen_has("N)ew") and screen_has("L)oad"))
+    assert_line("v2_fixture_flushed", flush_save_atr() >= 55)
+    manager.machine:exit()
+end
+co = coroutine.create(run)
+coroutine.resume(co)
+"""
+
+    with tempfile.TemporaryDirectory() as tmpdir:
+        tmp_atr = Path(tmpdir) / "work.atr"
+        shutil.copy2(disk_path, tmp_atr)
+        tmp_save_atr = Path(tmpdir) / "save.atr"
+        builder = AtrBuilder()
+        builder.add_file("MORIA8.ID", b"M8SAVE")
+        builder.add_preallocated_empty_slot("HISCORE.DAT", 2)
+        builder.add_file("SAVE0.SAV", v2_bytes, contiguous=True)
+        for slot in range(1, 4):
+            builder.add_preallocated_empty_slot(f"SAVE{slot}.SAV", 68)
+        tmp_save_atr.write_bytes(builder.to_bytes())
+
+        lua_path = Path(tmpdir) / "v2_fixture.lua"
+        lua_path.write_text(lua_code.replace("LEGAL_SAVE_IMAGE", str(tmp_save_atr)), encoding="utf-8")
+        ok, passes = _run_mame_lua(mame_bin, rompath, machine, tmp_atr, tmp_save_atr, lua_path, "save_load_v2_fixture")
+        if not ok:
+            return False
+
+        upgraded_bytes = _extract_atr_save0(tmp_save_atr.read_bytes())
+        v3_path = Path(tmpdir) / "upgraded_v3.bin"
+        v3_path.write_bytes(upgraded_bytes)
+        schema = json.loads((ROOT / "data" / "save_schema.json").read_text(encoding="utf-8"))
+        v3_errs = check_save_schema.verify_upgraded_v3_save("atari8", v3_path, schema, ROOT)
+        if v3_errs:
+            print(f"[{machine}:save_load_v2_fixture] FAIL V3 upgrade: {v3_errs}", file=sys.stderr)
+            return False
+        print(f"[{machine}:save_load_v2_fixture] PASS ({passes} assertions + V3 upgrade verified)")
         return True
 
 
