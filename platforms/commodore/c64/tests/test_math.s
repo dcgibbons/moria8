@@ -27,6 +27,22 @@
     .eval test_idx = test_idx + 1
 }
 
+// Independent Euclidean-division oracle, including both sides of byte/word
+// boundaries and the Balrog queue's 1180/180 and heavy-weapon 590/150 cases.
+division_vectors:
+.for (var divisor = 1; divisor <= 255; divisor++) {
+    .var dividends = List().add(0, 1, divisor - 1, divisor, divisor + 1,
+                               127, 128, 255, 256, 257, 590, 1180, 32767, 32768, 65535)
+    .for (var i = 0; i < dividends.size(); i++) {
+        .var n = dividends.get(i)
+        .var q = floor(n / divisor)
+        .word n, q
+        .byte divisor, n - q * divisor
+    }
+}
+division_vectors_end:
+division_remainder: .byte 0
+
 test_start:
     // Initialize result area to $ff (untested)
     ldx #31
@@ -443,6 +459,70 @@ test_start:
     sta $040f
     sta $02
 !t16_done:
+
+    // Test 17: all 255 nonzero byte divisors, 15 dividends each (3,825
+    // cases). Assert quotient, remainder, Y preservation and the remainder's
+    // zero flag (turn.s branches on it immediately after division).
+    lda #<division_vectors
+    sta zp_ptr0
+    lda #>division_vectors
+    sta zp_ptr0_hi
+!t17_next:
+    ldy #0
+    lda (zp_ptr0),y
+    sta zp_math_a
+    iny
+    lda (zp_ptr0),y
+    sta zp_math_b
+    ldy #4
+    lda (zp_ptr0),y
+    tax
+    ldy #$a5
+    jsr math_div_16x8
+    sta division_remainder
+    beq !t17_zero+
+    lda division_remainder
+    beq !t17_fail+
+    bne !t17_flags_ok+
+!t17_zero:
+    lda division_remainder
+    bne !t17_fail+
+!t17_flags_ok:
+    cpy #$a5
+    bne !t17_fail+
+    ldy #2
+    lda (zp_ptr0),y
+    cmp zp_math_a
+    bne !t17_fail+
+    iny
+    lda (zp_ptr0),y
+    cmp zp_math_b
+    bne !t17_fail+
+    ldy #5
+    lda (zp_ptr0),y
+    cmp division_remainder
+    bne !t17_fail+
+    clc
+    lda zp_ptr0
+    adc #6
+    sta zp_ptr0
+    bcc !t17_check+
+    inc zp_ptr0_hi
+!t17_check:
+    lda zp_ptr0_hi
+    cmp #>division_vectors_end
+    bne !t17_next-
+    lda zp_ptr0
+    cmp #<division_vectors_end
+    bne !t17_next-
+    lda #$01
+    sta $0410
+    jmp !t17_done+
+!t17_fail:
+    lda #$00
+    sta $0410
+    sta $02
+!t17_done:
 
     // Done — break into monitor
     brk

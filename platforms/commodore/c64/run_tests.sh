@@ -4009,7 +4009,7 @@ c64_run_worker_job() {
 register_all_suites() {
 # Runtime tests
 # Args: name, source, result memory range, expected pass count
-run_test "math"   "tests/test_math.s"   "0400 040f" 16
+run_test "math"   "tests/test_math.s"   "0400 0410" 17
 run_test "rng"    "tests/test_rng.s"    "0400 0409" 10
 run_test "memory" "tests/test_memory.s" "0400 0406" 7
 run_test "config" "tests/test_config.s" "0400 0400" 1
@@ -4022,7 +4022,7 @@ run_test "dungeon" "tests/test_dungeon.s" "0400 0447" 72 500000000
 run_test "monster" "tests/test_monster.s" "0400 0417" 24 500000000
 run_test "monster_ai" "tests/test_monster_ai.s" "0400 0447" 72 500000000
 run_test "monster_ai2" "tests/test_monster_ai2.s" "0400 0417" 24 500000000
-run_test "combat" "tests/test_combat.s" "0400 0429" 42 500000000
+run_test "combat" "tests/test_combat.s" "0400 042d" 46 500000000
 run_test "msg_long" "tests/test_msg_long.s" "0400 0400" 1 20000000
 run_test "monster_attack" "tests/test_monster_attack.s" "0400 0436" 55 500000000
 run_test "monster_attack2" "tests/test_monster_attack2.s" "0400 0421" 34 500000000
