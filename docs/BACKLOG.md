@@ -76,32 +76,6 @@ Acceptance target:
   `EQUIP_SECONDARY`, swaps via `SHIFT+X` without spending pack slots, and keeps
   frozen suites green.
 
-### Sweep platform-specific inlines in core/ behind HAL macros
-
-`core/` currently contains a few direct platform-coupled blocks instead of HAL
-macros: `jsr mmu_safe_map_write_ptr1` (and `jsr mmu_safe_map_read_ptr1`) under
-`#if MSG_HISTORY_IN_AUX` in `core/ui_messages.s` and `#if
-HAL_PLATFORM_AUX_PERSISTENT_DATA` in `core/recall.s`, plus
-`jsr mmu_common_copy_map_row` / `jsr mmu_common_store_map_row` and `SCREEN_RAM,y`
-row scratch under `#if HAL_LAYOUT_DUNGEON_GEN_ROW_BATCHED_MAP` in
-`core/dungeon_gen.s` and `core/place_secrets_cold.s`. All are assert-guarded,
-but they call platform helpers directly from `core/`
-(`docs/CROSS_PLATFORM_STRATEGY.md`).
-
-Required work:
-
-- Introduce HAL read/write macros (e.g. `:HalAuxWritePtr1()`) defaulting to
-  `sta (zp_ptr1),y` and overridden by Aux/Bank-1 ports to their thunks; same
-  pattern for row-copy/scan macros covering the C128 bank-copy path.
-- Sweep all four `core/` modules (`core/ui_messages.s`, `core/recall.s`,
-  `core/dungeon_gen.s`, and `core/place_secrets_cold.s`); no behavior change, so
-  existing gates (`make -j7 -O test`) suffice.
-
-Acceptance target:
-
-- No direct platform helper/address calls remain in the touched core modules;
-  all seven platform builds and test gates stay green.
-
 ### Optional: exact Umoria per-blow melee messages
 
 Moria8 now calculates melee blow counts from the Umoria-style STR/DEX/weapon
@@ -163,28 +137,6 @@ Acceptance target:
 
 - Numeric prefixes work for supported repeatable commands without changing
   single-key command behavior or prompt input semantics.
-
-### Armour reduction above AC 200
-
-`mon_atk_ac_reduce` (`core/monster_attack.s` ~281-304) computes damage −
-AC × damage / 200 but keeps only the low byte of the quotient, so with AC
-over 200 the reduction can come out wrong (found 2026-11-01). Normal play may
-never reach AC 200; check how high Moria8's AC can go, then either clamp AC to
-200 there (VMS reduces at most all of the damage) or keep the full quotient,
-with a test at the boundary. Moria8 truncates like Umoria; VMS rounds to
-nearest (maintainer, 2026-11-01: leave the rounding as it is).
-
-### Make 0d0 monster attacks explicit
-
-Follow-up from the no-HP attack fix (2026-11-01):
-
-- `mon_atk_hit` (`core/monster_attack.s`) passes the attack's dice count to
-  `math_dice`, documented for 1-255 dice. A 0d0 attack (fear wails, thieves,
-  and since 2026-11-01 the Banshee, Ghost and Liches' drain touches) deals no
-  damage only because 0 loops 256 times, each `rng_range(0)` returning 0, and
-  only the low byte of the `$0100` sum is used. Add an explicit `cpy #0` skip
-  so that no longer rests on the wrap (a few bytes on every port;
-  `test_monster_attack` t29-t30 cover the behavior today).
 
 ### Raise `MAX_MONSTERS` on the large-map ports, up to VMS's limit
 
@@ -309,31 +261,6 @@ Acceptance target:
 - Royal-retirement presentation and wizard-mode score suppression for a
   `GAME_FLAG_WINNER` character have automated Commodore coverage alongside the
   existing kill, save-block, and high-score tests.
-
-### Split Home/store screen ownership
-
-Phase 2 enabled `HOME_OVERLAY_SEPARATE` (`ovl.home`) across all seven shipping
-ports: `home_draw_screen` (`core/ui_home.s`) and `store_draw_screen`
-(`core/ui_store.s`) now share body macros (`core/ui_home_text.s`
-`:StoreDrawSlotListBody`, `:StorePutGoldValueBody`) and draw their own titles
-and footers independently in product builds.
-
-Remaining cleanup:
-
-- Retire the legacy `#if !HOME_OVERLAY_SEPARATE` fallback (`core/ui_home.s`,
-  `core/ui_store.s`, `core/ui_home_text.s`) where `home_enter` still calls
-  `store_draw_screen` and overwrites `STORE_MENU_ROW`.
-- Drop the 3-space overwrite padding on `hm_menu_str`
-  (`core/ui_home_text.s:178-180`) once nothing writes it over the Store menu.
-- Switch `test_home_view` (`platforms/commodore/c64/tests/test_ui_views.s`) onto
-  the `HOME_OVERLAY_SEPARATE` `home_draw_screen` path and assert that Home
-  cannot inherit stale Store footer text or color residue.
-
-Acceptance target:
-
-- Store and Home draw their shared body without either view writing the other's
-  footer in product or unit-test builds, and `!HOME_OVERLAY_SEPARATE` is
-  retired.
 
 ### Optional: drop the SHIFT+Q quit confirmation to recover memory
 
@@ -615,31 +542,6 @@ Required work:
 Acceptance target:
 
 - The block reads are in a released `x16emu`.
-
-### Archive legacy-version save fixtures for migration testing
-
-Save-version validation is covered by unit tests (`test_save.s`), and
-pre-release Save Format V2 (`$21`) currently accepts only `SAVE_VERSION`
-(`save_version_supported`), but once shipping releases introduce
-backward-compatible save upgrades, no test loads a genuine binary save produced
-by a historical release. A stream-alignment slip between versions would only
-surface as garbled inventory/state when a player upgrades with an old save.
-
-Required work:
-
-- Capture real save files from shipping releases of each platform at each
-  supported legacy version and commit them as test fixtures.
-- Add a per-platform harness step that loads each legacy fixture, migrates,
-  saves, and verifies key invariants (player stats, inventory ids/quantities,
-  dlvl, gold) against recorded expectations.
-- Wire the fixtures into the existing save tests rather than a parallel
-  runner.
-
-Acceptance target:
-
-- Every supported save-version upgrade path has at least one archived
-  binary fixture that loads cleanly on the current build across all supported
-  platforms.
 
 ### Collapse disk matrix execution into one shared runner
 
