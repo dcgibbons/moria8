@@ -726,10 +726,14 @@ function run()
     send_key(0x59) -- 'Y'
     assert_line("subA_slot_prompt", wait_screen("Select Slot 1-4", 120))
     send_key(0x31) -- Slot 1
+    local overwrite_sent = false
     for _ = 1, 300 do
         wait_frames(15)
-        if screen_has("Overwrite?") then send_key(0x59) end
-        if screen_has("-more-") or screen_has("saved") then send_key(0x20) end
+        if not overwrite_sent and screen_has("Overwrite?") then
+            overwrite_sent = true
+            send_key(0x59)
+        end
+        if screen_has("-more-") then send_key(0x20) end
         if screen_has("N)ew") and screen_has("L)oad") then break end
     end
     assert_line("subA_title_after_disk_save", screen_has("N)ew") and screen_has("L)oad"))
@@ -879,7 +883,7 @@ function run()
     for _ = 1, 300 do
         wait_frames(15)
         check_no_insert()
-        if screen_has("-more-") or screen_has("saved") then send_key(0x20) end
+        if screen_has("-more-") then send_key(0x20) end
         if screen_has("N)ew") and screen_has("L)oad") then break end
     end
     assert_line("subB_title_after_cart_save", screen_has("N)ew") and screen_has("L)oad"))
