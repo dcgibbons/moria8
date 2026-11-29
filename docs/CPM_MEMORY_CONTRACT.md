@@ -27,7 +27,7 @@ serial or console terminal** and a **minimum 52 KB Transient Program Area
 | **RNG Entropy** | `LD A, R` refresh register + 32-bit `BDOS 6` idle-poll counter | Seeded/mixed on boot and every blocking `input_get_key` poll |
 | **Audio Alerts** | ASCII `BEL` (`0x07`) via `BDOS 6` output | Toggleable bell alert on errors, damage, or warnings |
 | **Packed Assets** | Single random-access `MORIA8.DAT` (`BDOS 33` `F_READRAND`, `'M8CP'` TOC) | 2-record (`256` B) header; 19 overlays, catalogs, Huffman stream, title art, legal docs |
-| **Save System** | Save Format V2 (`SAVE_VERSION = 0x22`), 4 slots `SAVE0.SAV`..`SAVE3.SAV` + `HISCORE.DAT` | `17,164` B stream (`135` CP/M records max) across selectable drives `A:`–`P:` |
+| **Save System** | Save Format V3 (`SAVE_VERSION = 0x23`, `"M8SV"`, `platform_id = 0x08`, `layout_id = 0x02`, `max_monsters = 48`) + read-only legacy V2 (`0x22`, `"MORIA01"`, `32` monsters) auto-upgrade, 4 slots `SAVE0.SAV`..`SAVE3.SAV` + `HISCORE.DAT` | `17,356` B V3 (`136` recs) / `17,164` B V2 (`135` recs) across selectable drives `A:`–`P:` |
 
 ### Startup TPA Verification & Clean Warm-Boot Exit (`0x0006–0x0007`)
 
@@ -70,7 +70,7 @@ zero dynamic heap allocation and zero bank switching in the CP/M 2.2 baseline.
 | `0x0000–0x00FF` | `256` B | **CP/M Page Zero** | `0x0000` warm boot (`JP BIOS+3`), `0x0003` IOBYTE, `0x0004` current disk/user, `0x0005–0x0007` BDOS vector (`>= 0xD100`), `0x005C–0x007F` default FCB, `0x0080–0x00FF` CLI tail / initial DMA (saved/parsed at startup, then DMA moves to `0xD080`). |
 | `0x0100–0x55FF` | `21,760` B | **`MORIA8.COM` Resident Code & RO Data** | Loaded by CP/M CCP from `0x0100` (measured M5 build: **`21,727` B**, `0x0100–0x55DF`, **`33` B headroom**). Hosts boot/TPA guard, BDOS HAL, ADM-3A/ANSI diff renderer, CSI input, RNG, `MORIA8.DAT` loader, Huffman & `ITEM.CAT` decoders + `item_desc` core, hot walk/turn/LOS/combat/monster AI engine, `player_drain_stat_a` (`de_statp`) + `player_restore_stat_a`, measured built RO tables (`2,400` B incl. `253` B `ALIGN 256` page-tail), and 6-byte inline-descriptor `tramp_*` dispatchers (§2.2). **Guard:** `ASSERT resident_end <= OVL_WINDOW_BASE` (`<= 0x5600`). |
 | `0x5600–0x69FF` | `5,120` B | **`OVL_WINDOW_BASE` (Shared Overlay Slot)** | `40 × 128` B CP/M records (`OVL_WINDOW_SIZE = 0x1400`). Uninitialized in `MORIA8.COM` (never padded into `.COM`). All `19` overlays link with `ORG 0x5600` (`626`–`4,949` B built; largest `ovl_ui.ovl` = `4,949` B) and stream directly on demand from `MORIA8.DAT` via `BDOS 33`, resolving Finding 1 (`+1,024` B over 4 KB 6502 overlays, §2.2). **Guard:** `ASSERT ovl_start == 0x5600 && ovl_end <= 0x6A00`. |
-| `0x6A00–0x8BFF` | `8,704` B | **Resident BSS & Game State** | Zeroed at boot after TPA check (`BSS_BASE = 0x6A00`, `BSS_LIMIT = 0x8C00`). Starts with the fixed 64-byte ABI block `z80_state` at `0x6A00–0x6A3F`, followed by `8,332` B static game state and caches (**`8,396` B** total measured M5 BSS allocated, `0x6A00–0x8ACC`, **`308` B slack**, §2.1). **Guard:** `ASSERT bss_end <= STACK_BOTTOM` (`<= 0x8C00`). |
+| `0x6A00–0x8BFF` | `8,704` B | **Resident BSS & Game State** | Zeroed at boot after TPA check (`BSS_BASE = 0x6A00`, `BSS_LIMIT = 0x8C00`). Starts with the fixed 64-byte ABI block `z80_state` at `0x6A00–0x6A3F`, followed by `8,524` B static game state and caches (**`8,588` B** total measured M5 BSS allocated, `0x6A00–0x8B8C`, **`116` B slack**, §2.1). **Guard:** `ASSERT bss_end <= STACK_BOTTOM` (`<= 0x8C00`). |
 | `0x8C00–0x8DFF` | `512` B | **Application & BDOS Stack** | `STACK_BOTTOM = 0x8C00`, `STACK_TOP = 0x8E00`. Bottom 4 bytes (`0x8C00–0x8C03`) hold `stack_canary` (`'M','8','S','K'` / `0x4D, 0x38, 0x53, 0x4B`), leaving `508` B (`254` words) for game call frames + BDOS/BIOS calls. |
 | `0x8E00–0x957F` | `1,920` B | **`cpm_char_shadow` (`80 × 24` ASCII)** | `CPM_CHAR_SHADOW_BASE = 0x8E00 .. 0x957F`. Stores 7-bit ASCII screen cells (`row * 80 + col`). **Dual-use:** temporarily reused as `OVL_GEN` scan scratch during dungeon generation (§2.3). |
 | `0x9580–0x9CFF` | `1,920` B | **`cpm_color_shadow` (`80 × 24` Attr/Dirty)** | `CPM_COLOR_SHADOW_BASE = 0x9580 .. 0x9CFF`. Bits `0–3`: logical Moria8/C64 palette index `0–15`; bit `4`: reserved (`0`); bit `5`: bold (`0x20`); bit `6`: reverse (`0x40`); bit `7`: dirty (`0x80`). |
@@ -94,15 +94,15 @@ zero dynamic heap allocation and zero bank switching in the CP/M 2.2 baseline.
 | `id_known_bits` + flavour shuffles | `221` | `47` B `id_known_bits` (`376` bits for `361` items) + `174` B `potion_shuffle..staff_shuffle` (`0x6F9E–0x707A`) |
 | Store Inventory (`8 × 16 = 128` slots) | `1,024` | `8 × 128` B contiguous SoA (`0x707B–0x747A`: `si_item_id..si_meta_hi`) |
 | Dungeon Metadata (Stairs, Rooms, Traps, Doors) | `232` | `stairs` (`7` B at `0x747B`), `room_count + 6×21` (`127` B at `0x7482`), `trap_count + 3×16` (`49` B at `0x7501`), `door_state_count + 3×16` (`49` B at `0x76B2`) |
-| `monster_table` (`32 × 12` B) | `384` | Active monster instances on level (`0x7532–0x76B1`) |
-| Creature SoA (`cr_*`, `40 × 29` B) | `1,160` | `32` dungeon + `8` town creature species fields (`0x76E3–0x7B6A`; `230` B shared with `OVL_DEATH` `hiscore_table` when death/high-score overlay runs) |
-| `cat_slot_id` (`32 × 2` B) | `64` | 16-bit catalog species IDs for active dungeon slots (`0x7B6B–0x7BAA`) |
-| `tier_name_pool` (`32 × 26` B) + `town_name_pool` (`8 × 26` B) | `1,040` | Active level species ASCII names (`832` B at `0x7BAB`) + resident town species names (`208` B at `0x7EEB`) |
-| Floor Items (`42` slots) + Glyphs (`4`) | `432` | `0x7FBB–0x816A`: `420` B floor items (`fi_item_id..fi_meta_hi`) + `12` B glyphs |
-| Monster Recall (`279 × 4` B) | `1,116` | Interleaved `[kills, deaths, attacks, spells]` for all `279` VMS species (`0x816B–0x85C6`) |
-| `msg_history` (`8 × 80` B) + message/staged tail | `669` | Full `8`-line × `80`-char message history ring buffer (`640` B) + `29` B `fi_add_*`/message cursors (`0x85C7–0x8863`) |
-| Core Decode / Combat / Turn / UI Buffers | `616` | `item_name_decode_buf..chest_loot_flags` (`0x8864–0x8ACB`): line/temp formatting, `icat_*` decode, `player_pflags`, status cache, turn/LOS/combat/AI/`me_any_hit`/`me_hit_verb`/spell/chest scalars |
-| **Total M5 BSS Allocated** | **`8,396` B** | **`0x6A00–0x8ACC`**; leaves **`308` B free slack** below `STACK_BOTTOM` (`0x8C00`) |
+| `monster_table` (`48 × 12` B) | `576` | Active monster instances on level |
+| Creature SoA (`cr_*`, `40 × 29` B) | `1,160` | `32` dungeon + `8` town creature species fields (`230` B shared with `OVL_DEATH` `hiscore_table` when death/high-score overlay runs) |
+| `cat_slot_id` (`32 × 2` B) | `64` | 16-bit catalog species IDs for active dungeon slots |
+| `tier_name_pool` (`32 × 26` B) + `town_name_pool` (`8 × 26` B) | `1,040` | Active level species ASCII names (`832` B) + resident town species names (`208` B) |
+| Floor Items (`42` slots) + Glyphs (`4`) | `432` | `420` B floor items (`fi_item_id..fi_meta_hi`) + `12` B glyphs |
+| Monster Recall (`279 × 4` B) | `1,116` | Interleaved `[kills, deaths, attacks, spells]` for all `279` VMS species |
+| `msg_history` (`8 × 80` B) + message/staged tail | `669` | Full `8`-line × `80`-char message history ring buffer (`640` B) + `29` B `fi_add_*`/message cursors |
+| Core Decode / Combat / Turn / UI Buffers | `616` | `item_name_decode_buf..chest_loot_flags`: line/temp formatting, `icat_*` decode, `player_pflags`, status cache, turn/LOS/combat/AI/`me_any_hit`/`me_hit_verb`/spell/chest scalars |
+| **Total M5 BSS Allocated** | **`8,588` B** | **`0x6A00–0x8B8C`**; leaves **`116` B free slack** below `STACK_BOTTOM` (`0x8C00`) |
 
 ### 2.2 Resident Ownership, Built RO Tables, & `5,120` B Overlay Sizing (`0x0100–0x55DF`, `21,727` B Measured M5)
 
@@ -211,7 +211,7 @@ chasing shifting symbol addresses across builds.
 | `+0x1B` | `0x6A1B` | `1` B | `abi_player_mp` | Current mana |
 | `+0x1C` | `0x6A1C` | `1` B | `abi_player_mmp` | Max mana |
 | `+0x1D` | `0x6A1D` | `1` B | `abi_hunger_state` | Hunger state (`0..3`) |
-| `+0x1E` | `0x6A1E` | `1` B | `abi_mon_count` | Active monsters on level (`0..32`) |
+| `+0x1E` | `0x6A1E` | `1` B | `abi_mon_count` | Active monsters on level (`0..48`) |
 | `+0x1F` | `0x6A1F` | `1` B | `abi_item_count` | Floor items on level (`0..42`) |
 | `+0x20` | `0x6A20` | `1` B | `abi_view_x` | Viewport top-left map X |
 | `+0x21` | `0x6A21` | `1` B | `abi_view_y` | Viewport top-left map Y |
@@ -352,7 +352,7 @@ available if any overlay later needs further splitting below `5,120` B:
 | `9` | `OVL_MODAL` | `8` (`DAT_ID_OVL_MODAL`) | `ovl_modal.ovl` | `4,819` B | `0x68D3` | `301` B | Modal helpers (`re_equip`, `pflags`, `run_init`, melee, XP, level pop) |
 | `10` | `OVL_CHEST` | `9` (`DAT_ID_OVL_CHEST`) | `ovl_chest.ovl` | `2,670` B | `0x606E` | `2,450` B | Chest disarm, unlock, loot generation |
 | `11` | `OVL_HOME` | `10` (`DAT_ID_OVL_HOME`) | `ovl_home.ovl` | `1,060` B | `0x5A24` | `4,060` B | Player Home storage (`STORE_HOME`) |
-| `12` | `OVL_STORAGE` | `11` (`DAT_ID_OVL_STORAGE`) | `ovl_storage.ovl` | `3,200` B | `0x6280` | `1,920` B | Save/load menus & Disk Setup (`A:`–`P:`) |
+| `12` | `OVL_STORAGE` | `11` (`DAT_ID_OVL_STORAGE`) | `ovl_storage.ovl` | `3,236` B | `0x62A4` | `1,884` B | Save V3 / V2-compat load menus & Disk Setup (`A:`–`P:`) |
 | `13` | `OVL_TITLE` | `12` (`DAT_ID_OVL_TITLE`) | `ovl_title.ovl` | `626` B | `0x5872` | `4,494` B | Title menu & artwork streaming |
 | `14` | `OVL_LEGAL` | `13` (`DAT_ID_OVL_LEGAL`) | `ovl_legal.ovl` | `1,774` B | `0x5CEE` | `3,346` B | License & source-offer viewer (Title `A` / Help `L` / `v`) |
 | `15` | `OVL_ITEMS_EFF` | `20` (`DAT_ID_OVL_ITEMS_EFF`) | `ovl_items_eff.ovl` | `4,805` B | `0x68C5` | `315` B | Scroll/wand/staff effects, level spawn, identify, teleport & summon |
@@ -473,8 +473,8 @@ contiguous record-aligned file opened once on `fcb_dat` (pinned to
     all 19 overlay slots (`0..13`, `20..24`) satisfy `byte_len <= 5,120`
     (`rec_count <= 40`).
   * RO asset slots `14..19` are mandatory across all milestones (`m0..all`).
-  * **Measured M5 `MORIA8.DAT` Container (`build/cpm/MORIA8.DAT`):** **`100,736` B**
-  (`787 × 128` B CP/M records: `2` header records + `785` payload records across
+  * **Measured M5 `MORIA8.DAT` Container (`build/cpm/MORIA8.DAT`):** **`100,864` B**
+  (`788 × 128` B CP/M records: `2` header records + `786` payload records across
   `25/25` active slots; `16/41` TOC slots free). Data asset slots `14..19`:
   `14` `MONSTER.CAT` (`17,920` B / `140` recs), `15` `ITEM.CAT` (`7,478` B / `59` recs),
   `16` `HUFF_STREAM` (`3,211` B / `26` recs), `17` `TITLE.ART` (`621` B / `5` recs),
@@ -484,12 +484,12 @@ contiguous record-aligned file opened once on `fcb_dat` (pinned to
 
 `make diskcpm` (`make -C platforms/z80/cpm disk`) runs `tools/make_cpm_disk.py`
 and produces four verified release media images from `build/cpm/MORIA8.COM`
-(`21,727` B), `build/cpm/MORIA8.DAT` (`100,736` B), `data/LICENSE`,
+(`21,727` B), `build/cpm/MORIA8.DAT` (`100,864` B), `data/LICENSE`,
 `data/SOURCE-OFFER`, and `version.json['cpm']`:
 
 | Deliverable | Format / Target | Measured M5 Size | Contents & Free Space | Round-Trip Verification |
 | --- | --- | ---: | --- | --- |
-| `build/moria8-cpm.zip` | RunCPM / generic CP/M 2.2 bundle | **`81,731` B** (`124,930` B raw) | `5` files: `MORIA8.COM` (`21,727` B), `MORIA8.DAT` (`100,736` B), CRLF `LICENSE` (`359` B), CRLF `SOURCE-OFFER` (`521` B), CRLF `README.TXT` (`1,587` B) | CRC (`testzip`) + byte-for-byte extraction check |
+| `build/moria8-cpm.zip` | RunCPM / generic CP/M 2.2 bundle | **`81,750` B** (`125,058` B raw) | `5` files: `MORIA8.COM` (`21,727` B), `MORIA8.DAT` (`100,864` B), CRLF `LICENSE` (`359` B), CRLF `SOURCE-OFFER` (`521` B), CRLF `README.TXT` (`1,587` B) | CRC (`testzip`) + byte-for-byte extraction check |
 | `build/moria8-cpm-kaypro2.dsk` | Kaypro II SS/DD CP/M 2.2 (`kpii`: 40 tracks × 10×512 B, zero Track 0, 1 KB blocks, 64 dir entries) | **`204,800` B** | `4` files (`11/64` dir entries): `MORIA8.COM`, `MORIA8.DAT`, CRLF+`0x1A` `LICENSE.TXT`, `SRCOFFR.TXT`; `125/195` blocks used, **`70` blocks (`71,680` B) free** | Pure-Python independent `kpii` reader checks extents, zeroed Track 0, directory blocks 0–1 (`0xE5`), no duplicate blocks, `>= 60` free blocks |
 | `build/moria8-cpm-kaypro4.dsk` | Kaypro 4 DS/DD CP/M 2.2 (`kpiv`: 80 tracks × 10×512 B, zero Track 0, 2 KB blocks, 64 dir entries) | **`409,600` B** | `4` files (`7/64` dir entries): `MORIA8.COM`, `MORIA8.DAT`, CRLF+`0x1A` `LICENSE.TXT`, `SRCOFFR.TXT`; `65/197` blocks used, **`132` blocks (`270,336` B) free** | Pure-Python independent `kpiv` reader checks extents, zeroed Track 0, directory block 1 (`0xE5`), no duplicate blocks, `>= 120` free blocks |
 | `build/moria8-cpm-c128.d71` | Commodore 128 CP/M Plus 1571 DS/DD | **`349,696` B** | `4` files (`7` dir entries): `MORIA8.COM`, `MORIA8.DAT`, CRLF+`0x1A` `LICENSE.TXT`, `SRCOFFR.TXT`; `65/170` 2 KB blocks used, **`105` blocks (`210 KB`) free** | Formatted with `cformat -2`, populated with pinned `mist64/ctools` (`tools/ensure_ctools.sh` sha256 `317f84c4...`), and verified via `ctools g` byte extraction |
@@ -504,5 +504,5 @@ and produces four verified release media images from `build/cpm/MORIA8.COM`
 | **Built Memory Contract Gate** | `make testcpm-memory-contract` (`make -C platforms/z80/cpm test-memory-contract`) | Verifies `MORIA8.COM`, `main.sym`, all `19` built `ovl_*.ovl` + `ovl_*.sym`, `MORIA8.DAT` 25-slot TOC parity, and Z80 `INCLUDE` / cross-overlay rules for `CPM_MILESTONE ?= m5` |
 | **Shipping Packaging Gate** | `make diskcpm` (`make -C platforms/z80/cpm disk`) | Builds `MORIA8.COM` + `MORIA8.DAT`, ensures `ctools`/`cformat`, packages `.zip` / `kaypro2.dsk` / `kaypro4.dsk` / `c128.d71`, and verifies all four round-trips |
 | **Headless Runner & 27-Scenario Suite** | `make testcpm` (`make testcpm-runtime`, `make testcpm-smoke`) | Runs `testcpm-memory-contract`, `make -C tools/cpm_runner test` (`sjasmplus` + `RunCPM` + `cpm_runner` dual parity, strict BDOS `IX`/`IY` clobber + stack probe, `0xD100` TPA guard, ADM-3A screen parser), and all `27` scenarios in `platforms/z80/cpm/harness_smoke.py` |
-| **Catalog & Memory Budget Reports** | `python3 -B tools/check_item_catalog_ports.py --port cpm`<br>`python3 -B tools/report_memory_budgets.py --port cpm` | Verifies all `361/361` `'ITM2'` items in `MORIA8.DAT` (`ITEM.CAT`) + built resident tables and reports TPA/overlay/media headroom (`MORIA8.COM` `33` B free, tight-budget `< 64` B watchlist; `Resident BSS` `308` B free; `ovl_ui.ovl` `171` B free; `ovl_home.ovl` `4,060` B free) |
+| **Catalog & Memory Budget Reports** | `python3 -B tools/check_item_catalog_ports.py --port cpm`<br>`python3 -B tools/report_memory_budgets.py --port cpm` | Verifies all `361/361` `'ITM2'` items in `MORIA8.DAT` (`ITEM.CAT`) + built resident tables and reports TPA/overlay/media headroom (`MORIA8.COM` `33` B free, tight-budget `< 64` B watchlist; `Resident BSS` `116` B free; `ovl_ui.ovl` `171` B free; `ovl_home.ovl` `4,060` B free) |
 | **Root Full Regression & Playtest** | `make test` (`test-stage-cpm`), `make playtest-check`, `make playtest-gate TARGETS=cpm` | Includes CP/M contract + runtime (`testcpm`) alongside the 7 6502 ports in `make test`, ABI/unit parity in `playtest-check`, and live Z80 bot runs over `cpm_runner --control` in `playtest-gate TARGETS=cpm` |

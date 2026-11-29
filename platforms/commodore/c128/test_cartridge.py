@@ -635,7 +635,7 @@ def run_cartridge_boot_and_assets(args: argparse.Namespace) -> int:
         exp.until(exp.sym["legal_menu_wait"])
         exp.key("3")
         exp.until(exp.sym["legal_sysinfo_wait"])
-        for text in ("Moria 8 - System Info", "Save V2 ($22)", "Cartridge", "Drives:"):
+        for text in ("Moria 8 - System Info", "Save V3 ($23)", "Cartridge", "Drives:"):
             exp.vdc_has(text)
         exp.key(" ")
         exp.until(exp.sym["legal_menu_wait"])
@@ -850,17 +850,17 @@ def run_persistence_and_interchange(args: argparse.Namespace) -> int:
     finally:
         exp2.close()
 
-    # Verify negative save rejection on MD128 cartridge: wrong-version ($21) and corrupt checksum
+    # Verify negative save rejection on MD128 cartridge: wrong-version ($22) and corrupt checksum
     def set_old_version(blob: bytearray) -> None:
-        assert blob[7] == 0x22, f"Unexpected save version {blob[7]:#x}"
-        blob[7] = 0x21
+        assert blob[:8] == b"M8SV\x02\x02\x30\x23", f"Unexpected save header {blob[:8]!r}"
+        blob[7] = 0x22
 
     def corrupt_payload(blob: bytearray) -> None:
         assert len(blob) > 100
         blob[100] ^= 0x55
 
     for neg_name, mutator, want_result in (
-        ("wrong-v21", set_old_version, 4),
+        ("wrong-v22", set_old_version, 4),
         ("corrupt-checksum", corrupt_payload, 2),
     ):
         neg_disk = args.output.resolve() / f"{neg_name}.d71"

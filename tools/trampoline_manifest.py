@@ -531,7 +531,7 @@ ATARI8_ENTRIES: Tuple[TrampolineEntry, ...] = (
     _gen("atari8", "tramp_store_restock_all", "ay_dispatch", overlay="OVL_TITLE", target="store_restock_all", dispatcher="a8_disp_ttl"),
     _gen("atari8", "tramp_init_starting_kit", "ay_dispatch", overlay="OVL_ITEMS", target="init_starting_kit", dispatcher="a8_disp_itm"),
     # Generated: ay_dispatch -> a8_ovl_swap_restore (6)
-    _gen("atari8", "tramp_item_refresh_fixed_known", "ay_dispatch", overlay="OVL_STORAGE", target="item_refresh_fixed_known", dispatcher="a8_swap_sto"),
+    _gen("atari8", "tramp_item_refresh_fixed_known", "ay_dispatch", overlay="OVL_DEATH", target="item_refresh_fixed_known", dispatcher="a8_swap_dth"),
     _gen("atari8", "tramp_eff_earthquake", "ay_dispatch", overlay="OVL_DEATH", target="eff_earthquake", dispatcher="a8_swap_dth"),
     _gen("atari8", "tramp_re_equip", "ay_dispatch", overlay="OVL_CHEST", target="re_equip", dispatcher="a8_swap_chs"),
     _gen("atari8", "tramp_eff_destroy_area", "ay_dispatch", overlay="OVL_MODAL_MISC", target="da_devastate", dispatcher="a8_swap_mdl"),

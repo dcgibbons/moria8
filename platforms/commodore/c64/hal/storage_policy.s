@@ -29,10 +29,10 @@
 #define HAL_STORAGE_DISK_SETUP_MARKER_WRITE_STATUS_REQUIRED
 .const hal_storage_disk_setup_done_value = 2
 .const hal_storage_disk_setup_commit_sets_ui_ok = 0
-// $22 (Save Format V2): canonical 361-item VMS catalog, 34 inventory slots
-// (with Cloak), 174 flavours, 55 egos, 128 store items with meta_hi, and
-// 279-species persistent monster recall. Only SAVE_VERSION ($22) is accepted.
-.const hal_storage_save_version = $22
+// $23 (Save Format V3): normalized 8-byte "M8SV" header + schema validation.
+.const hal_storage_save_version = $23
+.const hal_storage_platform_id = 1
+.const hal_storage_layout_id = 1
 
 #define HAL_STORAGE_SAVE_MEDIA_STATUS_LEGACY
 #define HAL_STORAGE_SWAP_PROMPT_LEGACY_SETUP_SKIP

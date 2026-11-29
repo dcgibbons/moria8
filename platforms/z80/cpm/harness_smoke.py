@@ -74,9 +74,13 @@ OVL_ITEM_MGT = 19
 
 MAP_BASE_ADDR = 0x9D00
 MAP_SIZE_BYTES = 13068
-SAVE_VERSION_BYTE = 0x22
-SAVE_STREAM_BYTES = 17164
-SAVE_SLOT_RECORDS = 135
+SAVE_PLATFORM_ID = 0x08
+SAVE_LAYOUT_ID = 0x02
+MAX_MONSTERS_COUNT = 48
+SAVE_VERSION_BYTE = 0x23
+SAVE_HEADER_BYTES = bytes([0x4D, 0x38, 0x53, 0x56, SAVE_PLATFORM_ID, SAVE_LAYOUT_ID, MAX_MONSTERS_COUNT, SAVE_VERSION_BYTE])
+SAVE_STREAM_BYTES = 17356
+SAVE_SLOT_RECORDS = 136
 SAVE_RECORD_BYTES = 128
 
 SGR_RE = re.compile(r"\x1b\[([0-9;]*)m")
@@ -716,6 +720,7 @@ def scenario_legal_viewer_nested_trampoline(
             cli.run_idle()
             info_blob = "\n".join(cli.screen_lines()[0])
             assert "TPA $D100" in info_blob, f"missing TPA $D100 in SysInfo ({sys_key}):\n{info_blob}"
+            assert "Save V3 ($23)" in info_blob, f"missing Save V3 ($23) in SysInfo ({sys_key}):\n{info_blob}"
             assert "Program A:" in info_blob and "(ADM-3A)" in info_blob, (
                 f"missing drive/terminal mode in SysInfo ({sys_key}):\n{info_blob}"
             )
@@ -2250,18 +2255,18 @@ def scenario_save_v2_roundtrip_and_checksum(
             assert save_path.is_file(), "SAVE0.SAV was not created"
             valid_raw = save_path.read_bytes()
             assert len(valid_raw) == SAVE_SLOT_RECORDS * SAVE_RECORD_BYTES, (
-                f"expected {SAVE_SLOT_RECORDS * SAVE_RECORD_BYTES} B (135 CP/M recs), got {len(valid_raw)}"
+                f"expected {SAVE_SLOT_RECORDS * SAVE_RECORD_BYTES} B (136 CP/M recs), got {len(valid_raw)}"
             )
             payload = valid_raw[:SAVE_STREAM_BYTES]
             assert len(payload) == SAVE_STREAM_BYTES
             assert valid_raw[SAVE_STREAM_BYTES:] == b"\x00" * (
                 SAVE_SLOT_RECORDS * SAVE_RECORD_BYTES - SAVE_STREAM_BYTES
             ), "expected clean zero-padding in final CP/M record"
-            assert payload[:7] == b"MORIA01" and payload[7] == SAVE_VERSION_BYTE
+            assert payload[:8] == SAVE_HEADER_BYTES, f"bad Save V3 header: {payload[:8]!r}"
             expected_cksum = sum(payload[: SAVE_STREAM_BYTES - 2]) & 0xFFFF
             stored_cksum = struct.unpack_from("<H", payload, SAVE_STREAM_BYTES - 2)[0]
             assert stored_cksum == expected_cksum, (
-                f"Save V2 checksum mismatch: stored={stored_cksum:#06x} != calc={expected_cksum:#06x}"
+                f"Save V3 checksum mismatch: stored={stored_cksum:#06x} != calc={expected_cksum:#06x}"
             )
 
             # Reload slot 1 from Title to test atomic failure guard inside gameplay
@@ -2380,25 +2385,68 @@ def scenario_save_v2_roundtrip_and_checksum(
             cli1.run_idle()
             assert cli1.read_z80_state()["current_overlay"] == OVL_TITLE
 
-            # Craft valid-checksum save with door_state_count=17 (> MAX_DOOR_STATES=16): Pass-1 must reject before touching RAM
-            bad_doors = bytearray(valid_raw)
-            bad_doors[2403] = 17
-            new_ck = sum(bad_doors[: SAVE_STREAM_BYTES - 2]) & 0xFFFF
-            struct.pack_into("<H", bad_doors, SAVE_STREAM_BYTES - 2, new_ck)
-            save_path.write_bytes(bytes(bad_doors))
-            _write_mem(cli1, syms["door_state_count"], [3])
-            cli1.send_keys("L1")
-            cli1.run_idle()
-            err_doors, _ = cli1.screen_lines()
-            assert "Save file corrupt!" in "\n".join(err_doors), (
-                f"expected Pass-1 door_state_count overflow rejection:\n" + "\n".join(err_doors)
-            )
-            assert cli1.read_mem(syms["door_state_count"], 1)[0] == 3, (
-                "Pass-1 rejection leaked into live door_state_count RAM"
-            )
-            cli1.send_keys(" ")
-            cli1.run_idle()
-            assert cli1.read_z80_state()["current_overlay"] == OVL_TITLE
+            # Negative save tests: wrong-platform, wrong-layout, wrong-max_monsters,
+            # bad-version 0x22/0x24, bad-magic MORIA01, truncated, and malformed-but-checksummed counts.
+            def _recompute_ck(buf: bytearray) -> bytes:
+                new_ck = sum(buf[: SAVE_STREAM_BYTES - 2]) & 0xFFFF
+                struct.pack_into("<H", buf, SAVE_STREAM_BYTES - 2, new_ck)
+                return bytes(buf)
+
+            def _assert_rejected(mutated: bytes, expected_msg: str, label: str) -> None:
+                save_path.write_bytes(mutated)
+                cli1.send_keys("L1")
+                cli1.run_idle()
+                err_txt = "\n".join(cli1.screen_lines()[0])
+                assert expected_msg in err_txt, (
+                    f"{label}: expected {expected_msg!r}:\n{err_txt}"
+                )
+                cli1.send_keys(" ")
+                cli1.run_idle()
+                assert cli1.read_z80_state()["current_overlay"] == OVL_TITLE
+
+            # Wrong platform_id (0x01 != 0x08), layout_id (0x01 != 0x02), max_monsters (32 != 48), versions 0x22 / 0x24
+            for byte_idx, bad_val, label in (
+                (4, 0x01, "wrong_platform"),
+                (5, 0x01, "wrong_layout"),
+                (6, 32, "wrong_max_monsters"),
+                (7, 0x22, "bad_version_0x22"),
+                (7, 0x24, "bad_version_0x24"),
+            ):
+                bad_hdr = bytearray(valid_raw)
+                bad_hdr[byte_idx] = bad_val
+                _assert_rejected(_recompute_ck(bad_hdr), "Unsupported save.", label)
+
+            # Bad magic ("BADMAG!\x23") with valid checksum -> Save file corrupt!
+            bad_magic = bytearray(valid_raw)
+            bad_magic[:8] = b"BADMAG!\x23"
+            _assert_rejected(_recompute_ck(bad_magic), "Save file corrupt!", "bad_magic_BADMAG")
+
+            # Legacy MORIA01 with wrong version 0x21 -> Unsupported save.
+            bad_v21 = bytearray(valid_raw)
+            bad_v21[:8] = b"MORIA01\x21"
+            _assert_rejected(_recompute_ck(bad_v21), "Unsupported save.", "legacy_v21_MORIA01")
+
+            # Truncated mid-payload (valid V3 header, 2 CP/M records = 256 B) -> Save file corrupt!
+            _assert_rejected(valid_raw[:256], "Save file corrupt!", "truncated_mid_payload")
+
+            # Craft valid-checksum saves with out-of-range counts (room_count=22, trap_count=17, door_state_count=17):
+            # Pass-1 must reject before touching RAM.
+            for count_sym, count_off, bad_cnt, sentinel in (
+                ("room_count", 1843, 22, 5),
+                ("trap_count", 1970, 17, 4),
+                ("door_state_count", 2595, 17, 3),
+            ):
+                bad_cnt_buf = bytearray(valid_raw)
+                bad_cnt_buf[count_off] = bad_cnt
+                _write_mem(cli1, syms[count_sym], [sentinel])
+                _assert_rejected(
+                    _recompute_ck(bad_cnt_buf),
+                    "Save file corrupt!",
+                    f"pass1_{count_sym}_overflow",
+                )
+                assert cli1.read_mem(syms[count_sym], 1)[0] == sentinel, (
+                    f"Pass-1 rejection leaked into live {count_sym} RAM"
+                )
             cli1.send_keys("Q")
             assert cli1.run_until_exit()["exit_code"] == 0
             assert cli1.read_stack_canary() == STACK_CANARY_BYTES
@@ -2492,7 +2540,48 @@ def scenario_save_v2_roundtrip_and_checksum(
                 f"Removing cursed -2 STR ring left non-zero residual: {cli2.read_mem(syms['player_stat_res'], 1)[0]}"
             )
 
-            _quit_game_and_title(cli2)
+            cli2.send_keys("QY")
+            cli2.run_idle()
+            assert cli2.read_z80_state()["current_overlay"] == OVL_TITLE
+
+            # 3. Convert SAVE0.SAV to legacy Save V2 ("MORIA01\x22", 17,164 B = 135 recs, 32 monsters),
+            # verify slot list peek + load + $FF padding of slots 32..47 + automatic V3 upgrade on save.
+            mon_off = 8 + 114 + 160 + 32 + 1 + 4 + (8 * 34) + 47 + 174 + (8 * 128) + 7 + 127 + 49
+            assert mon_off == 2019
+            v2_body = b"MORIA01\x22" + valid_raw[8 : mon_off + 384] + valid_raw[mon_off + 576 : SAVE_STREAM_BYTES - 2]
+            v2_stream_len = 17164
+            assert len(v2_body) + 2 == v2_stream_len
+            v2_ck = sum(v2_body) & 0xFFFF
+            v2_padded = bytearray(v2_body + struct.pack("<H", v2_ck))
+            v2_recs = (v2_stream_len + SAVE_RECORD_BYTES - 1) // SAVE_RECORD_BYTES
+            assert v2_recs == 135
+            v2_padded.extend(b"\x00" * (v2_recs * SAVE_RECORD_BYTES - len(v2_padded)))
+            (workdir / "SAVE0.SAV").write_bytes(bytes(v2_padded))
+
+            _write_mem(cli2, syms["monster_table"] + 384 + 2, [0x77])
+            cli2.send_keys("L")
+            cli2.run_idle()
+            v2_slot_lines, _ = cli2.screen_lines()
+            assert "Saver" in "\n".join(v2_slot_lines), f"legacy V2 peek missing Saver:\n" + "\n".join(v2_slot_lines)
+            cli2.send_keys("1")
+            cli2.run_idle()
+            assert "Welcome back to Moria8!" in "\n".join(cli2.screen_lines()[0])
+            assert cli2.read_mem(syms["inv_item_id"], 272) == pre_inv
+            assert cli2.read_mem(syms["monster_table"] + 384, 192) == b"\xff" * 192, (
+                "legacy V2 load did not pad monster slots 32..47 with 0xFF"
+            )
+            cli2.send_keys("S1y")
+            cli2.run_idle()
+            assert cli2.read_z80_state()["current_overlay"] == OVL_TITLE
+            upgraded_raw = (workdir / "SAVE0.SAV").read_bytes()
+            assert len(upgraded_raw) == SAVE_SLOT_RECORDS * SAVE_RECORD_BYTES
+            assert upgraded_raw[:8] == SAVE_HEADER_BYTES
+            assert struct.unpack_from("<H", upgraded_raw, SAVE_STREAM_BYTES - 2)[0] == (
+                sum(upgraded_raw[: SAVE_STREAM_BYTES - 2]) & 0xFFFF
+            )
+            cli2.send_keys("Q")
+            assert cli2.run_until_exit()["exit_code"] == 0
+            assert cli2.read_stack_canary() == STACK_CANARY_BYTES
         finally:
             cli2.force_cleanup()
 
@@ -2996,7 +3085,7 @@ def _clear_all_monsters(cli: ControlClient, syms: dict[str, int]) -> None:
         grid[i] &= ~0x01
     cli.write_mem(MAP_BASE_ADDR, bytes(grid))
     empty_row = bytes([0, 0, 0xFF] + [0] * 9)
-    cli.write_mem(syms["monster_table"], empty_row * 32)
+    cli.write_mem(syms["monster_table"], empty_row * MAX_MONSTERS_COUNT)
     _write_mem(cli, syms["zp_mon_count"], [0])
     _write_mem(cli, syms["abi_mon_count"], [0])
 
@@ -3771,7 +3860,7 @@ def scenario_turn_regen_poison_repeat(
         assert cli.read_mem(syms["zp_regen_frac"], 1)[0] == 0xD8
 
         # 1b. TRN-016: retired zp_eff_regen ignored/preserved; PFLAG2_REGEN x1.5 HP/MP +3 food & 0-clamp
-        _write_mem(cli, syms["zp_mon_count"], [26])
+        _write_mem(cli, syms["zp_mon_count"], [42])
         _write_mem(cli, pl + 33, [200, 0, 44, 1])   # HP=200, MHP=300
         _write_mem(cli, pl + 51, [0x88, 0x13, 0])   # FOOD=5000, FULL
         _write_mem(cli, pl + 60, [1])               # PL_SPELL_TYPE = SPELL_MAGE
@@ -3905,7 +3994,7 @@ def scenario_turn_regen_poison_repeat(
 
         # 5. TRN-006 CJS Auto-Run in Town (West from (31,18) along open row y=18) + rendered '@' check!
         _clear_all_monsters(cli, syms)
-        _write_mem(cli, syms["zp_mon_count"], [26])  # >= MAX_MONSTERS - CAT_GEN_RESERVE: prevent 1-in-160 MON-039 wanderer interrupting deterministic auto-run
+        _write_mem(cli, syms["zp_mon_count"], [42])  # >= MAX_MONSTERS - CAT_GEN_RESERVE: prevent 1-in-160 MON-039 wanderer interrupting deterministic auto-run
         _write_mem(cli, syms["abi_rng_seed"], [0x11, 0x22, 0x33, 0x44])
         st_r0 = cli.read_z80_state()
         t_r0 = st_r0["turn"]
@@ -3923,7 +4012,7 @@ def scenario_turn_regen_poison_repeat(
 
         # 5b. TRN-006 Round 2 regressions: cardinal 45-deg side stop, diagonal NE flank break, & blind run
         _clear_all_monsters(cli, syms)
-        _write_mem(cli, syms["zp_mon_count"], [26])  # >= MAX_MONSTERS - CAT_GEN_RESERVE: prevent 1-in-160 MON-039 wanderer interrupting deterministic auto-run
+        _write_mem(cli, syms["zp_mon_count"], [42])  # >= MAX_MONSTERS - CAT_GEN_RESERVE: prevent 1-in-160 MON-039 wanderer interrupting deterministic auto-run
         _write_mem(cli, syms["abi_rng_seed"], [0x11, 0x22, 0x33, 0x44])
         # (a) Cardinal corridor at y=18 flanked by walls at y=17,19 with North side opening at (7,17): must stop at (6,18)
         for rx in range(2, 12):
@@ -3963,7 +4052,7 @@ def scenario_turn_regen_poison_repeat(
             f"diagonal NE open run must stop at exact (5,18) on -2 NW flank break: {cli.read_z80_state()}"
         )
         _clear_all_monsters(cli, syms)
-        _write_mem(cli, syms["zp_mon_count"], [26])  # >= MAX_MONSTERS - CAT_GEN_RESERVE: prevent 1-in-160 MON-039 wanderer interrupting NE auto-run
+        _write_mem(cli, syms["zp_mon_count"], [42])  # >= MAX_MONSTERS - CAT_GEN_RESERVE: prevent 1-in-160 MON-039 wanderer interrupting NE auto-run
         # Adding (4,17) wall extends NE run cleanly to (6,17) where NW=(5,16)/N=(6,16) open
         _set_map_tile(cli, 4, 17, 0x10 | 0x08 | 0x04)
         _write_mem(cli, syms["abi_player_x"], [4, 19])
@@ -3975,7 +4064,7 @@ def scenario_turn_regen_poison_repeat(
         )
         # Restore player at (20, 18) on clean floor for TRN-002 & 'X' swap checks
         _clear_all_monsters(cli, syms)
-        _write_mem(cli, syms["zp_mon_count"], [26])  # >= MAX_MONSTERS - CAT_GEN_RESERVE: prevent 1-in-160 MON-039 wanderer interrupting search mode
+        _write_mem(cli, syms["zp_mon_count"], [42])  # >= MAX_MONSTERS - CAT_GEN_RESERVE: prevent 1-in-160 MON-039 wanderer interrupting search mode
         _write_mem(cli, syms["abi_rng_seed"], [0x11, 0x22, 0x33, 0x44])
         _write_mem(cli, syms["abi_player_x"], [20, 18])
         _write_mem(cli, pl + 49, [20, 18])
@@ -4630,9 +4719,9 @@ def _set_inv_item(
 
 
 def _read_monster_slots(cli: ControlClient, syms: dict[str, int]) -> list[tuple[int, int, int, int, int, int]]:
-    raw = cli.read_mem(syms["monster_table"], 32 * 12)
+    raw = cli.read_mem(syms["monster_table"], MAX_MONSTERS_COUNT * 12)
     out = []
-    for i in range(32):
+    for i in range(MAX_MONSTERS_COUNT):
         off = i * 12
         mx, my, mtype, hp_lo, hp_hi, mflags = raw[off], raw[off + 1], raw[off + 2], raw[off + 3], raw[off + 4], raw[off + 5]
         out.append((i, mx, my, mtype, hp_lo | (hp_hi << 8), mflags))
@@ -4739,6 +4828,62 @@ def scenario_monster_catalog_spawn_and_visibility(
             "floor_item_add overflowed into recall_data"
         )
         _write_mem(cli, syms["recall_data"], [0, 0, 0, 0])
+
+        # Regression: 48-monster / 32-species-slot parity + dlvl >= 50 win boss priority
+        _clear_all_monsters(cli, syms)
+        cli.write_mem(syms["fi_item_id"], bytes([0xFF] * 42))
+        _write_mem(cli, syms["zp_item_count"], [0])
+        _write_mem(cli, syms["abi_item_count"], [0])
+        _write_mem(cli, syms["door_state_count"], [0])
+        # Populate 48 active monsters across all 32 species slots (0..31); place slot 47 East of player
+        _set_map_tile(cli, dpx + 1, dpy, 0x0C | 0x01)
+        for slot_i in range(48):
+            sp_i = slot_i % 32
+            if slot_i == 47:
+                mx_i, my_i = dpx + 1, dpy
+                fl_i = 0x08
+            else:
+                mx_i, my_i = 1 + (slot_i % 40), 1 + (slot_i // 40)
+                fl_i = 0x00
+            _write_mem(
+                cli,
+                syms["monster_table"] + slot_i * 12,
+                [mx_i, my_i, sp_i, 10, 0, fl_i, 0, 0, 0, 0, 0, 0],
+            )
+            if slot_i < 32:
+                _write_mem(cli, syms["cat_slot_id_lo"] + slot_i, [8 + slot_i])
+                _write_mem(cli, syms["cat_slot_id_hi"] + slot_i, [0])
+                _write_mem(cli, syms["cr_speed"] + slot_i, [1])
+                _write_mem(cli, syms["cr_spell_chance"] + slot_i, [0])
+                _write_mem(cli, syms["cr_aaf"] + slot_i, [1])
+        _write_mem(cli, syms["cr_cdefense"] + (47 % 32), [0])
+        _write_mem(cli, syms["zp_mon_count"], [48])
+        _write_mem(cli, syms["abi_mon_count"], [48])
+        cli.send_keys("xl")
+        cli.run_idle()
+        assert "You see a " in cli.screen_lines()[0][0] and "You see a ." not in cli.screen_lines()[0][0], (
+            f"Look failed on monster_table slot 47: {cli.screen_lines()[0][0]!r}"
+        )
+        cli.send_keys("5")
+        cli.run_idle()
+        assert (cli.read_mem(syms["monster_table"] + 47 * 12 + 5, 1)[0] & 0x08) != 0, (
+            "monster_update_visibility_all missed slot 47"
+        )
+        assert cli.read_mem(syms["door_state_count"], 1)[0] == 0, (
+            "48-monster table ops overflowed into door_state_count"
+        )
+
+        # Descend to DL50 (!WINNER): win creature (277 Iggy or 278 Balrog) must claim cat_slot_id[0]
+        _clear_all_monsters(cli, syms)
+        _write_mem(cli, syms["abi_game_flags"], [0])
+        _write_mem(cli, syms["zp_game_flags"], [0])
+        _write_mem(cli, syms["abi_player_dlvl"], [49])
+        _write_mem(cli, syms["player_data"] + 20, [49])
+        _set_map_tile(cli, dpx + 1, dpy, 0x9C)
+        _walk_steps(cli, "l>")
+        assert cli.read_z80_state()["player_dlvl"] == 50
+        win_cat0 = cli.read_mem(syms["cat_slot_id_lo"], 1)[0] | (cli.read_mem(syms["cat_slot_id_hi"], 1)[0] << 8)
+        assert win_cat0 in (277, 278), f"DL50 win creature missing from cat_slot_id[0]: {win_cat0}"
         _quit_game_and_title(cli)
 
 

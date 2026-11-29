@@ -126,6 +126,8 @@ test-prebuild: tools-ready-apple2 tools-ready-cpm
 	$(MAKE) -C platforms/bbcmaster disk
 	$(MAKE) -C platforms/z80/cpm test-memory-contract
 	$(MAKE) -C platforms/z80/cpm disk
+	python3 -B tools/check_save_schema.py --selftest
+	python3 -B tools/check_save_schema.py
 	python3 -B tools/check_item_catalog_ports.py --selftest
 	python3 -B tools/check_item_catalog_ports.py
 	$(MAKE) playtest-check-only

@@ -157,8 +157,12 @@ random_floor_in_room:
 #import "../../../../core/6502/ego_items.s"
 #import "../../../../core/6502/special_rooms_stubs.s"
 #import "../../../../core/6502/player_items.s"
-.segment Default
+// ego_items.s ends with :EgoArmourDataRestoreSegment() -> Default.
+// Re-enter TestStoreOverlay for spell_data.s (link-only; no save test casts
+// or queries spell tables) to keep Test Body below T45_STREAM_BUF.
+.segment TestStoreOverlay
 #import "../../../../core/6502/spell_data.s"
+.segment Default
 .segmentdef TestUnusedPlay [start=$d000, min=$d000, max=$fff9]
 .segment TestUnusedPlay
 #import "../../../../core/6502/projectile.s"
@@ -201,7 +205,9 @@ random_floor_in_room:
 .const hal_storage_marker_sec_read = 2
 .const hal_storage_marker_sec_write = 2
 .const hal_storage_program_file_num = 7
-.const hal_storage_save_version = $22
+.const hal_storage_save_version = $23
+.const hal_storage_platform_id = 1
+.const hal_storage_layout_id = 1
 .const KERNAL_ERR_DEVICE_NOT_PRESENT = 5
 .const KERNAL_SETNAM = test_save_setnam
 .const KERNAL_SETLFS = test_save_setlfs
@@ -1435,59 +1441,39 @@ t7_set_slot31:
     sta tc_results + 10
 
     // ============================================================
-    // Test 12: Only SAVE_VERSION ($22) is accepted; legacy V1 ($17),
-    // intermediate ($0f, $18, $19, $20, $21), and future ($23) versions
-    // are rejected, and load_game on a $17 save returns
-    // LOAD_RESULT_UNSUPPORTED without reading or mutating game RAM.
+    // Test 12: Accept SAVE_VERSION ($23) + matching M8SV header OR legacy
+    // V2 ("MORIA01"/$22). M8SV metadata mismatches and legacy MORIA01+$21
+    // return LOAD_RESULT_UNSUPPORTED; bad magic returns LOAD_RESULT_CORRUPT
+    // without mutating RAM.
     // ============================================================
     lda #SAVE_VERSION
+    jsr save_version_supported
+    bcc !t12_fail_far+
+    lda #SAVE_VERSION_V2
     jsr save_version_supported
     bcs !t12_cur_ok+
     jmp !t12_fail+
 !t12_cur_ok:
-    lda #$17                    // Legacy C64 Save V1
+    lda #$17
     jsr save_version_supported
     bcs !t12_fail_far+
-    lda #$18
+    lda #(SAVE_VERSION_V2 - 1)
     jsr save_version_supported
     bcs !t12_fail_far+
-    lda #$19
-    jsr save_version_supported
-    bcs !t12_fail_far+
-    lda #$20
-    jsr save_version_supported
-    bcs !t12_fail_far+
-    lda #(SAVE_VERSION - 1)     // $21 (370-item pre-VMS-renumber V2)
-    jsr save_version_supported
-    bcs !t12_fail_far+
-    lda #(SAVE_VERSION + 1)     // $23 (future)
+    lda #(SAVE_VERSION + 1)
     jsr save_version_supported
     bcs !t12_fail_far+
     lda #$0f
     jsr save_version_supported
-    bcc !t12_stream_test+
+    bcc !t12_stream_tests+
 !t12_fail_far:
     jmp !t12_fail+
 
-!t12_stream_test:
-    ldx #0
-!t12_copy_hdr:
-    lda save_magic,x
-    sta SAVE_STREAM_BUF,x
-    inx
-    cpx #SAVE_MAGIC_SIZE - 1
-    bcc !t12_copy_hdr-
-    lda #$17
-    sta SAVE_STREAM_BUF + SAVE_MAGIC_SIZE - 1
-    lda #$aa
-    sta SAVE_STREAM_BUF + SAVE_MAGIC_SIZE
-    sta SAVE_STREAM_BUF + SAVE_MAGIC_SIZE + 1
-
+!t12_load_bad_hdr:
     lda #$77
     sta player_data + PL_LEVEL
     jsr item_init_inventory
     jsr test_clear_store_items
-
     jsr ts_reset_io_state
     sta test_save_last_msg
     sta test_save_readst_value
@@ -1506,28 +1492,125 @@ t7_set_slot31:
     lda #0
     sta test_save_marker_present
     plp
-    bcs !t12_fail+
-    lda load_result
-    cmp #LOAD_RESULT_UNSUPPORTED
-    bne !t12_fail+
-    lda test_save_last_msg
-    cmp #HSTR_SAVE_UNSUPPORTED
-    bne !t12_fail+
+    bcs !t12_hdr_err+
     lda zp_ptr2
     cmp #<(SAVE_STREAM_BUF + SAVE_MAGIC_SIZE)
-    bne !t12_fail+
+    bne !t12_hdr_err+
     lda zp_ptr2_hi
     cmp #>(SAVE_STREAM_BUF + SAVE_MAGIC_SIZE)
-    bne !t12_fail+
+    bne !t12_hdr_err+
     lda player_data + PL_LEVEL
     cmp #$77
-    bne !t12_fail+
+    bne !t12_hdr_err+
     lda inv_item_id
     cmp #FI_EMPTY
-    bne !t12_fail+
+    bne !t12_hdr_err+
     lda si_item_id
     cmp #FI_EMPTY
-    bne !t12_fail+
+    bne !t12_hdr_err+
+    clc
+    rts
+!t12_hdr_err:
+    sec
+    rts
+
+!t12_copy_valid_hdr:
+    ldx #0
+!t12_cp:
+    lda save_magic,x
+    sta SAVE_STREAM_BUF,x
+    inx
+    cpx #SAVE_MAGIC_SIZE
+    bcc !t12_cp-
+    lda #$aa
+    sta SAVE_STREAM_BUF + SAVE_MAGIC_SIZE
+    sta SAVE_STREAM_BUF + SAVE_MAGIC_SIZE + 1
+    rts
+
+!t12_stream_tests:
+    // 12a: Old version $22 -> LOAD_RESULT_UNSUPPORTED
+    jsr !t12_copy_valid_hdr-
+    lda #$22
+    sta SAVE_STREAM_BUF + 7
+    jsr !t12_load_bad_hdr-
+    bcs !t12_fail_mid+
+    lda load_result
+    cmp #LOAD_RESULT_UNSUPPORTED
+    bne !t12_fail_mid+
+    lda test_save_last_msg
+    cmp #HSTR_SAVE_UNSUPPORTED
+    bne !t12_fail_mid+
+
+    // 12b: Wrong platform_id (C128=2) -> LOAD_RESULT_UNSUPPORTED
+    jsr !t12_copy_valid_hdr-
+    lda #2
+    sta SAVE_STREAM_BUF + 4
+    jsr !t12_load_bad_hdr-
+    bcs !t12_fail_mid+
+    lda load_result
+    cmp #LOAD_RESULT_UNSUPPORTED
+    bne !t12_fail_mid+
+
+    // 12c: Wrong layout_id (2) -> LOAD_RESULT_UNSUPPORTED
+    jsr !t12_copy_valid_hdr-
+    lda #2
+    sta SAVE_STREAM_BUF + 5
+    jsr !t12_load_bad_hdr-
+    bcs !t12_fail_mid+
+    lda load_result
+    cmp #LOAD_RESULT_UNSUPPORTED
+    bne !t12_fail_mid+
+    beq !t12_d_start+
+!t12_fail_mid:
+    jmp !t12_fail+
+!t12_d_start:
+
+    // 12d: Wrong max_monsters (48) -> LOAD_RESULT_UNSUPPORTED
+    jsr !t12_copy_valid_hdr-
+    lda #48
+    sta SAVE_STREAM_BUF + 6
+    jsr !t12_load_bad_hdr-
+    bcs !t12_fail_jmp+
+    lda load_result
+    cmp #LOAD_RESULT_UNSUPPORTED
+    bne !t12_fail_jmp+
+
+    // 12e: Bad magic "MOSV..." -> LOAD_RESULT_CORRUPT
+    jsr !t12_copy_valid_hdr-
+    lda #$4f                    // 'O' in "MOSV..."
+    sta SAVE_STREAM_BUF + 1
+    jsr !t12_load_bad_hdr-
+    bcs !t12_fail_jmp+
+    lda load_result
+    cmp #LOAD_RESULT_CORRUPT
+    bne !t12_fail_jmp+
+    lda test_save_last_msg
+    cmp #HSTR_SAVE_CORRUPT
+    bne !t12_fail_jmp+
+
+    // 12f: Legacy "MORIA01" + wrong version $21 -> LOAD_RESULT_UNSUPPORTED
+    ldx #SAVE_MAGIC_SIZE - 1
+!t12_cp_v2_bad:
+    lda save_magic_v2,x
+    sta SAVE_STREAM_BUF,x
+    dex
+    bpl !t12_cp_v2_bad-
+    lda #$21
+    sta SAVE_STREAM_BUF + 7
+    lda #$aa
+    sta SAVE_STREAM_BUF + SAVE_MAGIC_SIZE
+    sta SAVE_STREAM_BUF + SAVE_MAGIC_SIZE + 1
+    jsr !t12_load_bad_hdr-
+    bcs !t12_fail_jmp+
+    lda load_result
+    cmp #LOAD_RESULT_UNSUPPORTED
+    bne !t12_fail_jmp+
+    lda test_save_last_msg
+    cmp #HSTR_SAVE_UNSUPPORTED
+    beq !t12_pass+
+!t12_fail_jmp:
+    jmp !t12_fail+
+!t12_pass:
     lda #$01
     bne !t12_store+
 !t12_fail:
@@ -2974,13 +3057,33 @@ t29_fail_code:
     sta tc_results + 32
 
     // ============================================================
-    // Test 34: count 255 is rejected before runtime table access.
+    // Test 34: count 255, room_count > MAX_ROOMS, and trap_count > MAX_TRAPS
+    // are rejected before runtime table access.
     // ============================================================
+    lda #0
+    sta room_count
+    sta trap_count
     lda #$ff
     jsr test_load_door_count
     lda save_io_error
     beq !t34_fail+
     lda door_state_count
+    bne !t34_fail+
+    lda #MAX_ROOMS + 1
+    sta room_count
+    lda #0
+    jsr test_load_door_count
+    lda save_io_error
+    beq !t34_fail+
+    lda room_count
+    bne !t34_fail+
+    lda #MAX_TRAPS + 1
+    sta trap_count
+    lda #0
+    jsr test_load_door_count
+    lda save_io_error
+    beq !t34_fail+
+    lda trap_count
     bne !t34_fail+
     lda #$01
     bne !t34_store+
@@ -3894,18 +3997,190 @@ t29_fail_code:
     lda #>T45_STREAM_BUF
     sta zp_ptr2_hi
     jsr load_game
-    bcs !t45_fail+
+    bcs !t45_fail_jmp-
     lda load_result
     cmp #LOAD_RESULT_CORRUPT
-    bne !t45_fail+
+    bne !t45_fail_jmp-
     lda save_io_error
-    beq !t45_fail+
+    beq !t45_fail_jmp-
     lda zp_ptr2
     cmp test_save_eof_lo
-    bne !t45_fail+
+    bne !t45_fail_jmp-
     lda zp_ptr2_hi
     cmp test_save_eof_hi
+    bne !t45_fail_jmp-
+
+    // 45d: Malformed-but-checksummed full stream (room_count = MAX_ROOMS + 1
+    // saved with valid checksum) -> LOAD_RESULT_CORRUPT and room_count cleared.
+    jsr ts_reset_io_state
+    sta test_save_readst_value
+    sta test_save_t45_ck_active
+    lda #$ff
+    sta test_save_eof_hi
+    lda #MAX_ROOMS + 1
+    sta room_count
+    lda #<T45_STREAM_BUF
+    sta zp_ptr2
+    lda #>T45_STREAM_BUF
+    sta zp_ptr2_hi
+    jsr save_game
+    bcc !t45_fail_mid+
+    lda #0
+    sta room_count
+    jsr ts_reset_io_state
+    sta test_save_readst_value
+    lda #<T45_STREAM_BUF
+    sta zp_ptr2
+    lda #>T45_STREAM_BUF
+    sta zp_ptr2_hi
+    jsr load_game
+    bcs !t45_fail_mid+
+    lda load_result
+    cmp #LOAD_RESULT_CORRUPT
+    bne !t45_fail_mid+
+    lda save_io_error
+    beq !t45_fail_mid+
+    lda room_count
+    beq !t45e_start+
+!t45_fail_mid:
+    jmp !t45_fail+
+!t45e_start:
+
+    // 45e: Legacy Save V2 ("MORIA01\x22") round-trips cleanly and upgrades
+    // to V3 ("M8SV"/$23) on subsequent save.
+    lda #$00
+    ldx #0
+!t45e_clr_map:
+    sta MAP_BASE,x
+    sta MAP_BASE + $100,x
+    sta MAP_BASE + $200,x
+    sta MAP_BASE + $300,x
+    sta MAP_BASE + $400,x
+    sta MAP_BASE + $500,x
+    sta MAP_BASE + $600,x
+    sta MAP_BASE + $700,x
+    sta MAP_BASE + $800,x
+    sta MAP_BASE + $900,x
+    sta MAP_BASE + $a00,x
+    sta MAP_BASE + $b00,x
+    sta MAP_BASE + $c00,x
+    sta MAP_BASE + $d00,x
+    sta MAP_BASE + $e00,x
+    inx
+    bne !t45e_clr_map-
+
+    jsr ts_reset_io_state
+    sta test_save_readst_value
+    sta test_save_t45_ck_active
+    lda #$ff
+    sta test_save_eof_hi
+    lda #$27
+    sta zp_player_lvl
+    sta player_data + PL_LEVEL
+    lda #<T45_STREAM_BUF
+    sta zp_ptr2
+    lda #>T45_STREAM_BUF
+    sta zp_ptr2_hi
+    jsr save_game
+    bcs !t45e_saved+
+    jmp !t45_fail+
+!t45e_saved:
+    lda zp_ptr2
+    sta test_save_end_lo
+    lda zp_ptr2_hi
+    sta test_save_end_hi
+
+    lda zp_ptr2
+    sec
+    sbc #1
+    sta test_save_t45_ck1_lo
+    sta zp_ptr0
+    lda zp_ptr2_hi
+    sbc #0
+    sta test_save_t45_ck1_hi
+    sta zp_ptr0_hi
+    ldy #0
+    lda (zp_ptr0),y
+    sta test_save_t45_ck_hi
+    lda zp_ptr2
+    sec
+    sbc #2
+    sta test_save_t45_ck0_lo
+    sta zp_ptr0
+    lda zp_ptr2_hi
+    sbc #0
+    sta test_save_t45_ck0_hi
+    sta zp_ptr0_hi
+    lda (zp_ptr0),y
+    sta test_save_t45_ck_lo
+
+    // Rewrite header in T45_STREAM_BUF to "MORIA01\x22" and update checksum delta
+    ldx #0
+!t45e_hdr:
+    lda T45_STREAM_BUF,x
+    sta zp_temp0
+    lda save_magic_v2,x
+    sta T45_STREAM_BUF,x
+    lda test_save_t45_ck_lo
+    sec
+    sbc zp_temp0
+    sta test_save_t45_ck_lo
+    bcs !+
+    dec test_save_t45_ck_hi
+!:  lda save_magic_v2,x
+    clc
+    adc test_save_t45_ck_lo
+    sta test_save_t45_ck_lo
+    bcc !+
+    inc test_save_t45_ck_hi
+!:  inx
+    cpx #SAVE_MAGIC_SIZE
+    bcc !t45e_hdr-
+
+    jsr ts_reset_io_state
+    sta test_save_readst_value
+    sta zp_player_lvl
+    sta player_data + PL_LEVEL
+    lda #1
+    sta test_save_t45_ck_active
+    lda test_save_end_lo
+    sta test_save_eof_lo
+    lda test_save_end_hi
+    sta test_save_eof_hi
+    lda #<T45_STREAM_BUF
+    sta zp_ptr2
+    lda #>T45_STREAM_BUF
+    sta zp_ptr2_hi
+    jsr load_game
+    lda #0
+    sta test_save_t45_ck_active
+    bcc !t45_fail+
+    lda load_result
+    cmp #LOAD_RESULT_OK
     bne !t45_fail+
+    lda player_data + PL_LEVEL
+    cmp #$27
+    bne !t45_fail+
+
+    // Saving again upgrades the stream back to Save V3 ("M8SV"/$23)
+    jsr ts_reset_io_state
+    sta test_save_readst_value
+    lda #$ff
+    sta test_save_eof_hi
+    lda #<T45_STREAM_BUF
+    sta zp_ptr2
+    lda #>T45_STREAM_BUF
+    sta zp_ptr2_hi
+    jsr save_game
+    bcc !t45_fail+
+    ldx #SAVE_MAGIC_SIZE - 1
+!t45e_chk_v3:
+    lda T45_STREAM_BUF,x
+    cmp save_magic,x
+    bne !t45_fail+
+    dex
+    bpl !t45e_chk_v3-
+
     lda #$01
     .byte $2c
 !t45_fail:

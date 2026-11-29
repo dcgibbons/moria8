@@ -776,23 +776,23 @@ function run()
     local last_sec, last_cnt = chain[#chain][1], chain[#chain][2]
     local last_off = 16 + (last_sec - 1) * 128 + last_cnt - 1
     local orig_tail = atr:byte(last_off + 1)
-    assert_line("neg_save0_v22_located",
-        start_sec ~= nil and #chain >= 55 and atr:sub(sec0_off + 1, sec0_off + 8) == "MORIA01\\x22")
+    assert_line("neg_save0_v23_located",
+        start_sec ~= nil and #chain >= 55 and atr:sub(sec0_off + 1, sec0_off + 8) == "M8SV\\x06\\x01\\x20\\x23")
 
-    -- 1. Wrong version ($21 -> Unsupported save.)
-    patch_atr({{sec0_off + 7, string.char(0x21)}})
-    assert_line("neg_mount_v21", save_drive:load("LEGAL_SAVE_IMAGE") == nil)
+    -- 1. Wrong version ($22 -> Unsupported save.)
+    patch_atr({{sec0_off + 7, string.char(0x22)}})
+    assert_line("neg_mount_v22", save_drive:load("LEGAL_SAVE_IMAGE") == nil)
     send_key(0x4C)
-    assert_line("neg_v21_slots", wait_screen("Select Slot 1-4", 80))
+    assert_line("neg_v22_slots", wait_screen("Select Slot 1-4", 80))
     send_key(0x31)
-    assert_line("neg_v21_rejected", wait_screen("Unsupported save.", 100) and not in_town())
+    assert_line("neg_v22_rejected", wait_screen("Unsupported save.", 100) and not in_town())
     send_key(0x20)
-    assert_line("neg_v21_title_recovery", wait_title())
+    assert_line("neg_v22_title_recovery", wait_title())
 
     -- 2. Corrupt checksum at exact full byte count (-> Save file corrupt!)
     save_drive:unload()
     patch_atr({
-        {sec0_off + 7, string.char(0x22)},
+        {sec0_off + 7, string.char(0x23)},
         {last_off, string.char(orig_tail ~ 0xFF)},
     })
     assert_line("neg_mount_cksum", save_drive:load("LEGAL_SAVE_IMAGE") == nil)
@@ -817,9 +817,61 @@ function run()
     send_key(0x20)
     assert_line("neg_trunc_title_recovery", wait_title())
 
-    -- 4. Restore valid Save V2 metadata and prove clean subsequent load
+    -- 4. Legacy Save V2 ("MORIA01\x22") loads via Save Slots and upgrades to M8SV $23 on re-save
     save_drive:unload()
-    patch_atr({{sec0_off + 0x7D, string.char(orig_sec0_cnt, orig_sec0_7e, orig_sec0_7f)}})
+    local ck_hi_off = last_off
+    local ck_lo_off = (last_cnt >= 2) and (last_off - 1)
+        or (16 + (chain[#chain - 1][1] - 1) * 128 + chain[#chain - 1][2] - 1)
+    local v3_hdr = "M8SV\\x06\\x01\\x20\\x23"
+    local v2_hdr = "MORIA01\\x22"
+    local hdr_delta = 0
+    for i = 1, 8 do hdr_delta = hdr_delta + v2_hdr:byte(i) - v3_hdr:byte(i) end
+    local v2_ck = (atr:byte(ck_lo_off + 1) + atr:byte(ck_hi_off + 1) * 256 + hdr_delta) & 0xFFFF
+    patch_atr({
+        {sec0_off, v2_hdr},
+        {sec0_off + 0x7D, string.char(orig_sec0_cnt, orig_sec0_7e, orig_sec0_7f)},
+        {ck_lo_off, string.char(v2_ck & 0xFF)},
+        {ck_hi_off, string.char((v2_ck >> 8) & 0xFF)},
+    })
+    assert_line("neg_mount_v2", save_drive:load("LEGAL_SAVE_IMAGE") == nil)
+    send_key(0x4C)
+    assert_line("neg_v2_slots", wait_screen("Select Slot 1-4", 80) and wait_screen("test", 60))
+    send_key(0x31)
+    for _ = 1, 300 do
+        wait_frames(15)
+        if prog:read_u8(PLAYER_X_ADDR) > 0 and screen_has("Welcome back") then break end
+    end
+    assert_line("neg_v2_loaded", prog:read_u8(PLAYER_X_ADDR) > 0 and in_town())
+
+    dirty_sectors = {}
+    send_key(0xD3) -- SHIFT+S -> upgrade V2 in RAM back to V3 on disk
+    assert_line("neg_v2_save_slots", wait_screen("Select Slot 1-4", 80))
+    send_key(0x31)
+    for _ = 1, 300 do
+        wait_frames(15)
+        if screen_has("Overwrite?") then send_key(0x59) end
+        if screen_has("-more-") or screen_has("saved") then send_key(0x20) end
+        if screen_has("N)ew") and screen_has("L)oad") then break end
+    end
+    assert_line("neg_v2_upgraded_title", screen_has("N)ew") and screen_has("L)oad"))
+    assert_line("neg_v2_upgraded_flushed", flush_save_atr() >= 55)
+    save_drive:unload()
+    local atr_up = read_atr()
+    local up_sec = nil
+    for idx = 0, 63 do
+        local dir_sec = 361 + (idx // 8)
+        local ent_off = 16 + (dir_sec - 1) * 128 + (idx % 8) * 16
+        local flags = atr_up:byte(ent_off + 1)
+        if flags == 0 then break end
+        if (flags & 0x80) == 0 and atr_up:sub(ent_off + 6, ent_off + 16) == "SAVE0   SAV" then
+            up_sec = atr_up:byte(ent_off + 4) + atr_up:byte(ent_off + 5) * 256
+            break
+        end
+    end
+    local up_off = up_sec and (16 + (up_sec - 1) * 128) or 0
+    assert_line("neg_v2_upgraded_to_v3", up_sec ~= nil and atr_up:sub(up_off + 1, up_off + 8) == v3_hdr)
+
+    -- Reload upgraded V3 save cleanly into town for Step 5 save-write checks
     assert_line("neg_mount_valid", save_drive:load("LEGAL_SAVE_IMAGE") == nil)
     send_key(0x4C)
     assert_line("neg_valid_slots", wait_screen("Select Slot 1-4", 80))

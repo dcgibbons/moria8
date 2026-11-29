@@ -948,20 +948,20 @@ end
 function run()
     local flop1 = nil
     for _, image in pairs(manager.machine.images) do
-        if image.filename == "V21_ATR" then flop1 = image end
+        if image.filename == "V22_ATR" then flop1 = image end
     end
     assert_line("cart_neg_flop1_found", flop1 ~= nil)
     assert_line("cart_neg_title", wait_title())
 
-    -- 1. Wrong version ($21 -> Unsupported save.) via D1: Disk Setup -> Slot 1
+    -- 1. Wrong version ($22 -> Unsupported save.) via D1: Disk Setup -> Slot 1
     send_key(0x4C) -- 'L'
     assert_line("cart_neg_disk_setup", wait_screen("DISK SETUP", 80))
     send_key(0x31) -- '1) Use D1: for saves'
-    assert_line("cart_neg_v21_slots", wait_screen("Select Slot 1-4", 120))
+    assert_line("cart_neg_v22_slots", wait_screen("Select Slot 1-4", 120))
     send_key(0x31) -- Slot 1
-    assert_line("cart_neg_v21_rejected", wait_screen("Unsupported save.", 100) and not in_town())
+    assert_line("cart_neg_v22_rejected", wait_screen("Unsupported save.", 100) and not in_town())
     send_key(0x20)
-    assert_line("cart_neg_v21_title_recovery", wait_title())
+    assert_line("cart_neg_v22_title_recovery", wait_title())
 
     -- 2. Truncated Save V2 (64 B -> Save file corrupt!)
     assert_line("cart_neg_mount_trunc", flop1:load("TRUNC_ATR") == nil)
@@ -1001,7 +1001,7 @@ end
 
 
 def mutate_atr_save(src_atr: Path, dst_atr: Path, mode: str) -> None:
-    """Copy a DOS 2.5 save ATR and corrupt SAVE0.SAV ('v21', 'trunc', or 'cksum')."""
+    """Copy a DOS 2.5 save ATR and corrupt SAVE0.SAV ('v22', 'trunc', or 'cksum')."""
     data = bytearray(src_atr.read_bytes())
     atr_hdr = 16
     sec_sz = 128
@@ -1034,11 +1034,11 @@ def mutate_atr_save(src_atr: Path, dst_atr: Path, mode: str) -> None:
         sec = next_sec
 
     sec0_off = atr_hdr + (start_sec - 1) * sec_sz
-    if data[sec0_off : sec0_off + 8] != b"MORIA01\x22":
-        raise AssertionError(f"Expected MORIA01\\x22 header in {src_atr}, got {data[sec0_off : sec0_off + 8]!r}")
+    if data[sec0_off : sec0_off + 8] != b"M8SV\x06\x01\x20\x23":
+        raise AssertionError(f"Expected M8SV v3 header in {src_atr}, got {data[sec0_off : sec0_off + 8]!r}")
 
-    if mode == "v21":
-        data[sec0_off + 7] = 0x21
+    if mode == "v22":
+        data[sec0_off + 7] = 0x22
     elif mode == "trunc":
         data[sec0_off + 0x7D] = 64
         data[sec0_off + 0x7E] &= 0xFC
@@ -1284,15 +1284,15 @@ def run_scenario(
             ):
                 return False
 
-            tmp_v21 = tmp_dir / "save_v21.atr"
+            tmp_v22 = tmp_dir / "save_v22.atr"
             tmp_trunc = tmp_dir / "save_trunc.atr"
             tmp_cksum = tmp_dir / "save_cksum.atr"
-            mutate_atr_save(tmp_save, tmp_v21, "v21")
+            mutate_atr_save(tmp_save, tmp_v22, "v22")
             mutate_atr_save(tmp_save, tmp_trunc, "trunc")
             mutate_atr_save(tmp_save, tmp_cksum, "cksum")
             lua_neg = (
                 build_lua_script("interchange_cart_negative", cart_syms)
-                .replace("V21_ATR", str(tmp_v21))
+                .replace("V22_ATR", str(tmp_v22))
                 .replace("TRUNC_ATR", str(tmp_trunc))
                 .replace("CKSUM_ATR", str(tmp_cksum))
                 .replace("VALID_ATR", str(tmp_save))
@@ -1304,7 +1304,7 @@ def run_scenario(
                 mame_bin,
                 lua_neg,
                 car_path=car_path,
-                flop1_path=tmp_v21,
+                flop1_path=tmp_v22,
             ):
                 return False
             return True
@@ -1367,14 +1367,14 @@ def selftest() -> int:
         from make_atr import AtrBuilder
         builder = AtrBuilder()
         builder.add_file("MORIA8.ID", b"M8SAVE")
-        payload_v22 = b"MORIA01\x22" + (b"\x5a" * 300)
-        builder.add_file("SAVE0.SAV", payload_v22)
+        payload_v23 = b"M8SV\x06\x01\x20\x23" + (b"\x5a" * 300)
+        builder.add_file("SAVE0.SAV", payload_v23)
         synth = tmp / "synth.atr"
         synth.write_bytes(builder.to_bytes())
-        v21_atr = tmp / "v21.atr"
+        v22_atr = tmp / "v22.atr"
         trunc_atr = tmp / "trunc.atr"
         cksum_atr = tmp / "cksum.atr"
-        mutate_atr_save(synth, v21_atr, "v21")
+        mutate_atr_save(synth, v22_atr, "v22")
         mutate_atr_save(synth, trunc_atr, "trunc")
         mutate_atr_save(synth, cksum_atr, "cksum")
         # Locate start sector of SAVE0   SAV
@@ -1387,7 +1387,7 @@ def selftest() -> int:
                 break
         assert s_sec is not None
         s0 = 16 + (s_sec - 1) * 128
-        assert v21_atr.read_bytes()[s0 + 7] == 0x21
+        assert v22_atr.read_bytes()[s0 + 7] == 0x22
         assert trunc_atr.read_bytes()[s0 + 0x7D] == 64
         assert (trunc_atr.read_bytes()[s0 + 0x7E] & 3) == 0 and trunc_atr.read_bytes()[s0 + 0x7F] == 0
         # Walk chain to verify tail checksum byte flipped

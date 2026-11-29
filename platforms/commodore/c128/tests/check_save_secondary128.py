@@ -27,8 +27,9 @@ def main() -> int:
         return 2
     data = Path(sys.argv[1]).read_bytes()
     version = int(sys.argv[2], 0)
-    if len(data) < 8 or data[7] != version:
-        print(f"FAIL: save version byte {data[7] if len(data) > 7 else None!r}, expected {version:#04x}")
+    expected_hdr = b"M8SV" + bytes([2, 2, 48, version])
+    if len(data) < 8 or data[:8] != expected_hdr:
+        print(f"FAIL: save header {data[:8]!r}, expected {expected_hdr!r}")
         return 1
     hits = [
         i for i in range(1, len(data) - 7 * SLOTS)

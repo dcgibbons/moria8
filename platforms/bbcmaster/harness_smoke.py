@@ -820,7 +820,7 @@ end
     -- 2. Locked $.SAVE0 ($80 dir bit) -> OSFIND $C0 raises DFS BRK ("Locked").
     wait_fdc_idle()
     save_drive:unload()
-    write_ssd(make_ssd_image({{0xA4, "SAVE0", 64, 3, "MORIA01" .. string.char(0x22)}, {0x24, "MORIAID", 6, 2}}))
+    write_ssd(make_ssd_image({{0xA4, "SAVE0", 64, 3, "M8SV\x07\x02\x30\x23"}, {0x24, "MORIAID", 6, 2}}))
     assert_line("neg_mount_wr_locked", save_drive:load("LEGAL_SAVE_IMAGE") == nil)
     send_key(0xD3)
     assert_line("neg_wr_locked_slots", wait_screen("Select Slot 1-4", 80))
@@ -857,7 +857,7 @@ end
     local _, found_idx, save_len, start_sec = locate_save0()
     local ssd_after = read_ssd()
     local hdr_off = start_sec * 256
-    assert_line("neg_save0_v22_located", found_idx ~= nil and ssd_after:byte(hdr_off + 7 + 1) == 0x22 and save_len > 1000)
+    assert_line("neg_save0_v23_located", found_idx ~= nil and ssd_after:sub(hdr_off + 1, hdr_off + 8) == "M8SV\x07\x02\x30\x23" and save_len > 1000)
     manager.machine:exit()
 end
 """
@@ -881,23 +881,23 @@ end
     local orig_tail = ssd:byte(hdr_off + save_len)
     local sec1_off = 0x108 + (found_idx or 0) * 8
     local orig_l4, orig_l5, orig_l6 = ssd:byte(sec1_off + 4 + 1, sec1_off + 6 + 1)
-    assert_line("neg_save0_v22_located", found_idx ~= nil and orig_ver == 0x22 and save_len > 1000)
+    assert_line("neg_save0_v23_located", found_idx ~= nil and ssd:sub(hdr_off + 1, hdr_off + 8) == "M8SV\x07\x02\x30\x23" and save_len > 1000)
 
-    -- 2. Wrong Save version ($21 -> Unsupported save.)
-    patch_ssd({{hdr_off + 7, string.char(0x21)}})
-    assert_line("neg_mount_v21", save_drive:load("LEGAL_SAVE_IMAGE") == nil)
+    -- 2. Wrong Save version ($22 -> Unsupported save.)
+    patch_ssd({{hdr_off + 7, string.char(0x22)}})
+    assert_line("neg_mount_v22", save_drive:load("LEGAL_SAVE_IMAGE") == nil)
     send_key(0x4C)
-    assert_line("neg_v21_slots", wait_screen("Select Slot 1-4", 80))
+    assert_line("neg_v22_slots", wait_screen("Select Slot 1-4", 80))
     send_key(0x31)
-    assert_line("neg_v21_rejected", wait_screen("Unsupported save.", 100) and not in_town())
+    assert_line("neg_v22_rejected", wait_screen("Unsupported save.", 100) and not in_town())
     send_key(0x20)
-    assert_line("neg_v21_title_recovery", wait_screen("N)ew", 80) and screen_has("L)oad"))
+    assert_line("neg_v22_title_recovery", wait_screen("N)ew", 80) and screen_has("L)oad"))
 
     -- 3. Corrupt checksum at exact full file size (Save file corrupt!)
     wait_fdc_idle()
     save_drive:unload()
     patch_ssd({
-        {hdr_off + 7, string.char(0x22)},
+        {hdr_off + 7, string.char(0x23)},
         {hdr_off + save_len - 1, string.char(orig_tail ~ 0xFF)},
     })
     assert_line("neg_mount_cksum", save_drive:load("LEGAL_SAVE_IMAGE") == nil)
@@ -923,19 +923,61 @@ end
     send_key(0x20)
     assert_line("neg_trunc_title_recovery", wait_screen("N)ew", 80) and screen_has("L)oad"))
 
-    -- 5. Restore valid Save V2 metadata and prove clean subsequent load succeeds
+    -- 5. Legacy Save V2 ("MORIA01\x22", 17,164 B, 32 monsters) loads via Save Slots,
+    --    pads monster slots 32..47 with $FF, and upgrades to M8SV $23 (17,356 B) on re-save.
     wait_fdc_idle()
     save_drive:unload()
-    patch_ssd({{sec1_off + 4, string.char(orig_l4, orig_l5, orig_l6)}})
-    assert_line("neg_mount_valid", save_drive:load("LEGAL_SAVE_IMAGE") == nil)
+    local v3 = ssd:sub(hdr_off + 1, hdr_off + save_len)
+    assert_line("neg_v2_src_len", #v3 == 17356)
+    local v2_body = "MORIA01\\x22" .. v3:sub(9, 2019 + 384) .. v3:sub(2019 + 576 + 1, 17354)
+    assert_line("neg_v2_body_len", #v2_body + 2 == 17164)
+    local v2_ck = 0
+    for ci = 1, #v2_body do
+        v2_ck = (v2_ck + v2_body:byte(ci)) & 0xFFFF
+    end
+    local v2_stream = v2_body .. string.char(v2_ck & 0xFF, (v2_ck >> 8) & 0xFF)
+    patch_ssd({
+        {hdr_off, v2_stream},
+        {sec1_off + 4, string.char(0x0C, 0x43, orig_l6 & 0xCF)},
+    })
+    assert_line("neg_mount_v2", save_drive:load("LEGAL_SAVE_IMAGE") == nil)
+    prog:write_u8(MONSTER_TABLE_ADDR + 384 + 2, 0x77)
     send_key(0x4C)
-    assert_line("neg_valid_slots", wait_screen("Select Slot 1-4", 80))
+    assert_line("neg_v2_slots", wait_screen("Select Slot 1-4", 80) and wait_screen("test", 60))
     send_key(0x31)
     for _ = 1, 300 do
         wait_frames(15)
         if prog:read_u8(PLAYER_X_ADDR) > 0 and screen_has("Welcome back") then break end
     end
-    assert_line("neg_valid_reload_ok", prog:read_u8(PLAYER_X_ADDR) > 0 and in_town())
+    assert_line("neg_v2_loaded", prog:read_u8(PLAYER_X_ADDR) > 0 and in_town())
+    local v2_tail_ok = true
+    for mi = 0, 191 do
+        if prog:read_u8(MONSTER_TABLE_ADDR + 384 + mi) ~= 0xFF then
+            v2_tail_ok = false
+            break
+        end
+    end
+    assert_line("neg_v2_monster_tail_padded", v2_tail_ok)
+    send_key(0xD3) -- SHIFT+S -> upgrade V2 back to V3
+    assert_line("neg_v2_save_slots", wait_screen("Select Slot 1-4", 80))
+    send_key(0x31)
+    local sent_y = false
+    for _ = 1, 300 do
+        wait_frames(15)
+        if screen_has("N)ew") and screen_has("L)oad") then break end
+        if not sent_y and screen_has("Overwrite?") then
+            sent_y = true
+            send_key(0x59)
+        elseif screen_has("-more-") then
+            send_key(0x20)
+        end
+    end
+    assert_line("neg_v2_upgraded_title", screen_has("N)ew") and screen_has("L)oad"))
+    wait_fdc_idle()
+    save_drive:unload()
+    local ssd_up, up_idx, up_len, up_sec = locate_save0()
+    local up_hdr = up_sec and ssd_up:sub(up_sec * 256 + 1, up_sec * 256 + 8) or ""
+    assert_line("neg_v2_upgraded_to_v3", up_idx ~= nil and up_len == 17356 and up_hdr == "M8SV\x07\x02\x30\x23")
     manager.machine:exit()
 end
 """

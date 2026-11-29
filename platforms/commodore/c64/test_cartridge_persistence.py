@@ -171,15 +171,15 @@ def mutate_save_disk(args, src_disk, name, mutator):
 
 def test_negative_saves(args, valid_disk):
     def set_old_version(blob):
-        assert blob[7] == 0x22, f"Unexpected save version {blob[7]:#x}"
-        blob[7] = 0x21
+        assert blob[:8] == b"M8SV\x01\x01\x20\x23", f"Unexpected save header {blob[:8]!r}"
+        blob[7] = 0x22
 
     def corrupt_payload(blob):
         assert len(blob) > 100
         blob[100] ^= 0x55
 
     cases = (
-        ("wrong-v21", set_old_version, 4),
+        ("wrong-v22", set_old_version, 4),
         ("corrupt-checksum", corrupt_payload, 2),
     )
     checks = 0

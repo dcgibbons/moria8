@@ -1874,7 +1874,7 @@ run_save_write_product_smoke() {
             local save_seq="$out_dir/$name.the_game.seq"
             rm -f "$save_seq"
             if ! "$C1541" -attach "$save_d64" -read "the.game,s" "$save_seq" >>"$build_log" 2>&1 \
-                    || ! python3 -B tests/check_save_secondary_plus4.py "$save_seq" 0x22 >>"$build_log" 2>&1; then
+                    || ! python3 -B tests/check_save_secondary_plus4.py "$save_seq" 0x23 >>"$build_log" 2>&1; then
                 echo "FAIL: $name (secondary weapon not in the written save)"
                 tail -3 "$build_log"
                 FAIL=$((FAIL + 1))

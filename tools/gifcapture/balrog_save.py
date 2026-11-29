@@ -29,13 +29,33 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 BALROG_ROOT = REPO_ROOT / "var" / "moria8" / "balrog"
 ITEM_SPEC_PATH = REPO_ROOT / "platforms" / "shared" / "item_catalog" / "item_catalog_spec.json"
 
-SAVE_VERSION = 0x22
-MAGIC_STD = b"MORIA01" + bytes([SAVE_VERSION])
-MAGIC_PLUS4 = b"MORIA+4" + bytes([SAVE_VERSION])
+SAVE_VERSION = 0x23
+PLATFORM_IDS = {
+    "c64": 1,
+    "c128": 2,
+    "plus4": 3,
+    "apple2": 4,
+    "cx16": 5,
+    "atari8": 6,
+    "bbcmaster": 7,
+    "cpm": 8,
+}
+
+
+def header_for(platform: str) -> bytes:
+    pid = PLATFORM_IDS[platform]
+    lid = 1 if platform in ("c64", "plus4", "atari8") else 2
+    max_mon = 32 if lid == 1 else 48
+    return b"M8SV" + bytes((pid, lid, max_mon, SAVE_VERSION))
+
+
+MAGIC_STD = header_for("c64")
+MAGIC_PLUS4 = header_for("plus4")
+VALID_HEADERS = {header_for(p) for p in PLATFORM_IDS}
 MARKER_MAGIC = b"M8SAVE"
 
 SIZE_80X48 = 7858
-SIZE_198X66 = 17164
+SIZE_198X66 = 17356
 
 # Common V2 stream layout prefix (offsets 0..1836 identical across all ports)
 OFF_MAGIC = 0
@@ -90,7 +110,8 @@ LEN_STAIRS = 7
 LEN_ROOMS_80X48 = 1 + 6 * 8       # 49
 LEN_ROOMS_198X66 = 1 + 6 * 21     # 127
 LEN_TRAPS = 1 + 3 * 16            # 49
-LEN_MONSTERS = 32 * 12            # 384
+LEN_MONSTERS_80X48 = 32 * 12      # 384
+LEN_MONSTERS_198X66 = 48 * 12     # 576
 LEN_DOORS = 1 + 3 * 16            # 49
 LEN_CAT_SLOTS = 64
 LEN_FLOOR_ITEMS = 11 * 42         # 462
@@ -108,12 +129,12 @@ OFF_STAIRS_198X66 = 1836
 OFF_ROOMS_198X66 = 1843
 OFF_TRAPS_198X66 = 1970
 OFF_MONSTERS_198X66 = 2019
-OFF_DOORS_198X66 = 2403
-OFF_CAT_SLOTS_198X66 = 2452
-OFF_FLOOR_ITEMS_198X66 = 2516
-OFF_RECALL_198X66 = 2978
-OFF_MAP_198X66 = 4094
-OFF_CKSUM_198X66 = 17162
+OFF_DOORS_198X66 = 2595
+OFF_CAT_SLOTS_198X66 = 2644
+OFF_FLOOR_ITEMS_198X66 = 2708
+OFF_RECALL_198X66 = 3170
+OFF_MAP_198X66 = 4286
+OFF_CKSUM_198X66 = 17354
 
 # Town layout constants (core/6502/dungeon_data.s & core/6502/dungeon_gen.s)
 TOWN_MAP_COLS = 66
@@ -276,8 +297,8 @@ def verify_save(data: bytes, *, expected_magic: bytes | None = None) -> dict:
     magic = data[:LEN_MAGIC]
     if expected_magic is not None and magic != expected_magic:
         raise ValueError(f"magic mismatch: got {magic!r}, expected {expected_magic!r}")
-    if magic not in (MAGIC_STD, MAGIC_PLUS4):
-        raise ValueError(f"invalid V2 magic {magic!r}")
+    if magic not in VALID_HEADERS:
+        raise ValueError(f"invalid V3 magic {magic!r}")
     stored_cksum = int.from_bytes(data[-2:], "little")
     calc_cksum = compute_checksum(data[:-2])
     if stored_cksum != calc_cksum:
@@ -389,7 +410,7 @@ def build_clean_town_198x66(*, magic: bytes = MAGIC_STD) -> bytes:
     out.extend(bytes([0xFF] * 128))
     out.extend(bytes(7 * 128))
     out.extend(bytes(LEN_STAIRS + LEN_ROOMS_198X66 + LEN_TRAPS))
-    out.extend(bytes([0xFF] * LEN_MONSTERS))  # monster_table empty
+    out.extend(bytes([0xFF] * LEN_MONSTERS_198X66))  # monster_table empty
     out.extend(bytes(LEN_DOORS))
     out.extend(bytes(32))                    # cat_slot_id_lo
     out.extend(bytes([0xFF] * 32))           # cat_slot_id_hi: empty
@@ -484,7 +505,7 @@ def convert_save_for_platform(
         balrog_bytes = extract_balrog_save(source)
     if platform in PLATFORMS_80X48:
         return to_80x48_save(balrog_bytes, platform)
-    return to_198x66_save(balrog_bytes, native_template=native_template, magic=MAGIC_STD)
+    return to_198x66_save(balrog_bytes, native_template=native_template, magic=header_for(platform))
 
 
 def package_cbm_save_disk(

@@ -23,11 +23,11 @@
 .const hal_storage_disk_setup_marker_write_status_required = 0
 .const hal_storage_disk_setup_done_value = 1
 .const hal_storage_disk_setup_commit_sets_ui_ok = 0
-// $22 (Save Format V2): canonical 361-item VMS catalog, 34 inventory slots
-// (with Cloak), 174 flavours, 55 egos, 128 store items with meta_hi, and
-// 279-species persistent monster recall. Only SAVE_VERSION ($22) is accepted.
-.const hal_storage_save_version = $22
-.assert "Atari Save Format V2 version is $22", hal_storage_save_version == $22, true
+// $23 (Save Format V3): normalized 8-byte "M8SV" header + schema validation.
+.const hal_storage_save_version = $23
+.const hal_storage_platform_id = 6
+.const hal_storage_layout_id = 1
+.assert "Atari Save Format V3 version is $23", hal_storage_save_version == $23, true
 
 #define HAL_STORAGE_MARKER_PRESENT_DIRECT
 #define HAL_STORAGE_SAVE_CONFIRM_OVERWRITE_PROBE

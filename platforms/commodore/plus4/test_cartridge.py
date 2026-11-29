@@ -640,7 +640,7 @@ def run_gameplay(args: argparse.Namespace) -> int:
         exp.key_at_input("3")
         exp.until(exp.sym["legal_sysinfo_wait"])
         sys_scr = exp.memory(0x0C00, 1000)
-        for text in ("Moria 8 - System Info", "Save V2 ($22)", "Cartridge", "Drives:"):
+        for text in ("Moria 8 - System Info", "Save V3 ($23)", "Cartridge", "Drives:"):
             assert sc(text) in sys_scr, f"Missing System Info text: {text}"
         exp.key_at_input(" ")
         exp.until(exp.sym["legal_menu_wait"])

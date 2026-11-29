@@ -1516,63 +1516,65 @@ end
 emu.wait(0.5)
 flop2:unload()
 local po = read_po()
-local entry_off, stype, key_ptr, eof = nil, 0, 0, 0
-local blk_num = 2
-local seen = {}
-while blk_num ~= 0 and not seen[blk_num] do
-    seen[blk_num] = true
-    local blk_off = blk_num * 512
-    local next_blk = po:byte(blk_off + 2 + 1) + po:byte(blk_off + 3 + 1) * 256
-    local start_slot = (blk_num == 2) and 1 or 0
-    for slot = start_slot, 12 do
-        local off = blk_off + 4 + slot * 39
-        local tl = po:byte(off + 1)
-        local st = tl >> 4
-        local nl = tl & 0x0F
-        if st ~= 0 and nl > 0 then
-            local name = po:sub(off + 1 + 1, off + nl + 1)
-            if name == "THE.GAME" then
-                entry_off = off
-                stype = st
-                key_ptr = po:byte(off + 0x11 + 1) + po:byte(off + 0x12 + 1) * 256
-                eof = po:byte(off + 0x15 + 1) + po:byte(off + 0x16 + 1) * 256 + po:byte(off + 0x17 + 1) * 65536
-                break
+local function find_the_game(po_bytes)
+    local blk_num = 2
+    local seen = {}
+    while blk_num ~= 0 and not seen[blk_num] do
+        seen[blk_num] = true
+        local blk_off = blk_num * 512
+        local next_blk = po_bytes:byte(blk_off + 2 + 1) + po_bytes:byte(blk_off + 3 + 1) * 256
+        local start_slot = (blk_num == 2) and 1 or 0
+        for slot = start_slot, 12 do
+            local off = blk_off + 4 + slot * 39
+            local tl = po_bytes:byte(off + 1)
+            local st = tl >> 4
+            local nl = tl & 0x0F
+            if st ~= 0 and nl > 0 then
+                local name = po_bytes:sub(off + 1 + 1, off + nl + 1)
+                if name == "THE.GAME" then
+                    local kp = po_bytes:byte(off + 0x11 + 1) + po_bytes:byte(off + 0x12 + 1) * 256
+                    local feof = po_bytes:byte(off + 0x15 + 1) + po_bytes:byte(off + 0x16 + 1) * 256 + po_bytes:byte(off + 0x17 + 1) * 65536
+                    return off, st, kp, feof
+                end
             end
         end
+        blk_num = next_blk
     end
-    if entry_off then break end
-    blk_num = next_blk
+    return nil, 0, 0, 0
 end
+local entry_off, stype, key_ptr, eof = find_the_game(po)
 
 local idx_off = key_ptr * 512
 local blk0 = (stype == 2) and (po:byte(idx_off + 1) + po:byte(idx_off + 256 + 1) * 256) or key_ptr
 local last_i = math.floor((eof - 1) / 512)
 local last_blk = (stype == 2) and (po:byte(idx_off + last_i + 1) + po:byte(idx_off + 256 + last_i + 1) * 256) or key_ptr
-local ver_off = blk0 * 512 + 7
+local hdr_off = blk0 * 512
+local ver_off = hdr_off + 7
 local tail_off = last_blk * 512 + ((eof - 1) % 512)
+local orig_hdr = po:sub(hdr_off + 1, hdr_off + 8)
 local orig_ver = po:byte(ver_off + 1)
 local orig_tail = po:byte(tail_off + 1)
 local orig_eof0, orig_eof1, orig_eof2 = po:byte(entry_off + 0x15 + 1, entry_off + 0x17 + 1)
-assert_line("neg_located_save_v22", entry_off ~= nil and stype == 2 and orig_ver == 0x22 and eof > 1000,
+assert_line("neg_located_save_v23", entry_off ~= nil and stype == 2 and orig_hdr == "M8SV\x04\x02\x30\x23" and eof > 1000,
             string.format("entry=%s stype=%d ver=%02X eof=%d", tostring(entry_off), stype, orig_ver, eof))
 
--- 1. Wrong Save version ($21 -> Unsupported save.)
-patch_po({{ver_off, string.char(0x21)}})
+-- 1. Wrong Save version ($22 -> Unsupported save.)
+patch_po({{ver_off, string.char(0x22)}})
 flop2:load("SAVE_IMAGE")
 emu.wait(0.5)
 press("L")
-assert_line("neg_v21_slots", wait_screen("Save Slots:", 15), "load did not show Save Slots")
+assert_line("neg_v22_slots", wait_screen("Save Slots:", 15), "load did not show Save Slots")
 press("1")
-assert_line("neg_v21_rejected", wait_screen("Unsupported save.", 20) and not in_town(),
-            "wrong version $21 was not rejected cleanly: " .. rowtext(0))
+assert_line("neg_v22_rejected", wait_screen("Unsupported save.", 20) and not in_town(),
+            "wrong version $22 was not rejected cleanly: " .. rowtext(0))
 press(" ")
-assert_line("neg_v21_title_recovery", wait_title_menu(), "did not return to title after $21 reject")
+assert_line("neg_v22_title_recovery", wait_title_menu(), "did not return to title after $22 reject")
 
 -- 2. Corrupt checksum at exact full file size (Save file corrupt!)
 emu.wait(0.3)
 flop2:unload()
 patch_po({
-    {ver_off, string.char(0x22)},
+    {ver_off, string.char(0x23)},
     {tail_off, string.char(orig_tail ~ 0xFF)},
 })
 flop2:load("SAVE_IMAGE")
@@ -1602,10 +1604,78 @@ assert_line("neg_trunc_rejected", wait_screen("Save file corrupt!", 20) and not 
 press(" ")
 assert_line("neg_trunc_title_recovery", wait_title_menu(), "did not return to title after truncated reject")
 
--- 4. Restore original ProDOS EOF and verify valid load recovers cleanly
+-- 3b. Legacy Save V2 ("MORIA01\x22", 17,164 B, 32 monsters) loads via Save
+--     Slots, pads monster slots 32..47 with $FF, and upgrades to V3 on re-save.
+local MONSTER_TABLE_BASE = MONSTER_TABLE_ADDR
 emu.wait(0.3)
 flop2:unload()
-patch_po({{entry_off + 0x15, string.char(orig_eof0, orig_eof1, orig_eof2)}})
+local chunks = {}
+for bi = 0, 33 do
+    local b = po:byte(idx_off + bi + 1) + po:byte(idx_off + 256 + bi + 1) * 256
+    chunks[#chunks + 1] = po:sub(b * 512 + 1, (b + 1) * 512)
+end
+local v3_bytes = table.concat(chunks):sub(1, eof)
+assert_line("neg_v2_source_size", #v3_bytes == 17356, "unexpected V3 size " .. tostring(#v3_bytes))
+local v2_body = "MORIA01\x22" .. v3_bytes:sub(9, 2019 + 384) .. v3_bytes:sub(2019 + 576 + 1, 17354)
+assert_line("neg_v2_built_size", #v2_body + 2 == 17164, "unexpected V2 body " .. tostring(#v2_body))
+local v2_ck = 0
+for ci = 1, #v2_body do
+    v2_ck = (v2_ck + v2_body:byte(ci)) & 0xFFFF
+end
+local v2_stream = v2_body .. string.char(v2_ck & 0xFF, (v2_ck >> 8) & 0xFF)
+local v2_patches = {{entry_off + 0x15, string.char(0x0C, 0x43, 0x00)}}
+for bi = 0, 33 do
+    local s0 = bi * 512 + 1
+    if s0 <= #v2_stream then
+        local b = po:byte(idx_off + bi + 1) + po:byte(idx_off + 256 + bi + 1) * 256
+        v2_patches[#v2_patches + 1] = {b * 512, v2_stream:sub(s0, math.min(s0 + 511, #v2_stream))}
+    end
+end
+patch_po(v2_patches)
+flop2:load("SAVE_IMAGE")
+emu.wait(0.5)
+prog:write_u8(MONSTER_TABLE_BASE + 384 + 2, 0x77)
+press("L")
+assert_line("neg_v2_slots", wait_screen("Save Slots:", 15) and wait_screen("test", 15),
+            "legacy MORIA01 $22 name missing from Save Slots")
+press("1")
+assert_line("neg_v2_loaded", wait_screen("Welcome back to Moria8!", 30) and in_town(),
+            "legacy V2 save failed to load")
+local v2_tail_ok = true
+for mi = 0, 191 do
+    if prog:read_u8(MONSTER_TABLE_BASE + 384 + mi) ~= 0xFF then
+        v2_tail_ok = false
+        break
+    end
+end
+assert_line("neg_v2_monster_tail_padded", v2_tail_ok, "slots 32..47 not padded $FF on V2 load")
+local function shift_s()
+    local s_k = keymap["Left Shift"]
+    local k_s = findkey("S")
+    s_k:set_value(1) emu.wait(0.02) k_s:set_value(1) emu.wait(0.03) k_s:set_value(0) emu.wait(0.02) s_k:set_value(0)
+end
+shift_s()
+assert_line("neg_v2_save_slots", wait_screen("Select Slot 1-4", 20), "save slot prompt missing after V2 load")
+press("1")
+local v2_title_ok = false
+for i = 1, 90 do
+    emu.wait(0.5)
+    if screen_has("Overwrite?") then press("Y") end
+    if screen_has("-more-") then press(" ") end
+    if prog:read_u8(0x550 + MENU_PAREN_OFF) == 0xA9 then v2_title_ok = true break end
+end
+assert_line("neg_v2_upgraded_title", v2_title_ok, "re-save after V2 load did not return to title")
+emu.wait(0.5)
+flop2:unload()
+local po_up = read_po()
+local up_off, up_st, up_kp, up_eof = find_the_game(po_up)
+local up_idx = up_kp * 512
+local up_blk0 = (up_st == 2) and (po_up:byte(up_idx + 1) + po_up:byte(up_idx + 256 + 1) * 256) or up_kp
+local up_hdr = po_up:sub(up_blk0 * 512 + 1, up_blk0 * 512 + 8)
+assert_line("neg_v2_upgraded_to_v3", up_off ~= nil and up_eof == 17356 and up_hdr == "M8SV\x04\x02\x30\x23",
+            string.format("eof=%d hdr=%s", up_eof, tostring(up_hdr)))
+
+-- 4. Mount upgraded V3 save and verify clean subsequent reload into town
 flop2:load("SAVE_IMAGE")
 emu.wait(0.5)
 press("L")
@@ -1640,11 +1710,6 @@ for i = 1, 512 do bm_zero[i] = 0 end
 patch_po({{6 * 512, pack_bm(bm_zero)}})
 flop2:load("SAVE_IMAGE")
 emu.wait(0.5)
-local function shift_s()
-    local s_k = keymap["Left Shift"]
-    local k_s = findkey("S")
-    s_k:set_value(1) emu.wait(0.02) k_s:set_value(1) emu.wait(0.03) k_s:set_value(0) emu.wait(0.02) s_k:set_value(0)
-end
 shift_s()
 assert_line("neg_wr_open_slots", wait_screen("Select Slot 1-4", 20), "slot prompt missing (0-free)")
 press("2")
@@ -2640,7 +2705,9 @@ def save_load_lua() -> str:
 
 
 def save_negative_lua() -> str:
-    return _chargen_body("A") + LUA_SAVE_NEGATIVE_BODY
+    return (_chargen_body("A") + LUA_SAVE_NEGATIVE_BODY).replace(
+        "MONSTER_TABLE_ADDR", hex(_sym_addr("monster_table"))
+    )
 
 
 def mage_list_lua() -> str:

@@ -160,7 +160,7 @@ TERM_ADM3A              EQU 0
 TERM_ANSI               EQU 1
 
 ; ============================================================
-; Overlay IDs, Save Format V2, & MORIA8.DAT Constants
+; Overlay IDs, Save Format V3, & MORIA8.DAT Constants
 ; ============================================================
 OVL_NONE            EQU 0
 OVL_START           EQU 1       ; DAT slot 0
@@ -185,10 +185,15 @@ OVL_ITEM_MGT        EQU 19      ; DAT slot 24 (split gameplay overlay)
 OVL_COUNT           EQU 19
 OVL_STACK_MAX       EQU 8
 
-SAVE_VERSION        EQU 0x22    ; Save Format V2 (shared across all ports)
+SAVE_PLATFORM_ID    EQU 0x08    ; CP/M 2.2 Z80
+SAVE_LAYOUT_ID      EQU 0x02    ; Large 198x66 dungeon map
+SAVE_VERSION        EQU 0x23    ; Save Format V3 (shared across all ports)
+SAVE_VERSION_V2     EQU 0x22    ; Legacy Save Format V2 (read-compatible)
+SAVE_V2_MAX_MONSTERS EQU 32     ; Monster slot count in legacy V2 saves
 SAVE_SLOT_COUNT     EQU 4
-SAVE_STREAM_BYTES   EQU 17164   ; Exact V2 stream size for 198x66 map
-SAVE_SLOT_RECORDS   EQU 135     ; (17164 + 127) / 128
+SAVE_STREAM_BYTES   EQU 17356   ; Exact V3 stream size for 198x66 map (17164 + 192)
+SAVE_STREAM_BYTES_V2 EQU 17164  ; Legacy V2 stream size for 198x66 map
+SAVE_SLOT_RECORDS   EQU 136     ; (17356 + 127) / 128
 
 ; Guard shared TOC constants individually so memory.inc and dat_toc.inc
 ; assemble cleanly in either include order.

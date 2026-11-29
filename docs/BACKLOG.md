@@ -616,30 +616,6 @@ Acceptance target:
 
 - The block reads are in a released `x16emu`.
 
-### Normalize cross-platform save schema and versioning
-
-Save Format V2 (`$21` across all seven `hal/storage_policy.s` files) unified the
-numeric save-version sequence and retired pre-V2 migration branches, but six of
-the seven ports (`80x48` C64 and Atari 8-bit alongside `198x66` C128, Apple IIe,
-CX16, and BBC Master) still share the identical `"MORIA01"` magic prefix with no
-explicit platform/map-layout identifier in the header (only Plus/4 uses
-`"MORIA+4"`).
-
-Required work:
-
-- Add an explicit platform/map-layout identifier in the save header so a save
-  written for a different map geometry (`80x48` vs `198x66`) is rejected by
-  header rather than failing only at EOF/checksum.
-- Centralize format milestones in one shared manifest once post-release
-  migrations return.
-- Add cross-platform schema fixtures and negative tests for wrong-platform,
-  unknown-version, truncated, and malformed-but-checksummed saves.
-
-Acceptance target:
-
-- Every new save carries an unambiguous global schema version and platform/layout
-  identity, and one manifest documents and tests the format and negative cases.
-
 ### Archive legacy-version save fixtures for migration testing
 
 Save-version validation is covered by unit tests (`test_save.s`), and

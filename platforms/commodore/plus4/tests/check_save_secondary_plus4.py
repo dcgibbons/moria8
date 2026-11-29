@@ -20,13 +20,14 @@ def main() -> int:
         print(f"Usage: {sys.argv[0]} <save.seq> [version]", file=sys.stderr)
         return 2
     path = Path(sys.argv[1])
-    version = int(sys.argv[2], 0) if len(sys.argv) == 3 else 0x22
+    version = int(sys.argv[2], 0) if len(sys.argv) == 3 else 0x23
     data = path.read_bytes()
     if len(data) < INV_OFFSET + 8 * SLOTS:
         print(f"FAIL: save too short ({len(data)} bytes)", file=sys.stderr)
         return 1
-    if data[:7] != b"MORIA+4" or data[7] != version:
-        print(f"FAIL: bad header {data[:8]!r}, expected MORIA+4 version {version:#x}", file=sys.stderr)
+    expected_hdr = b"M8SV" + bytes([3, 1, 32, version])
+    if data[:8] != expected_hdr:
+        print(f"FAIL: bad header {data[:8]!r}, expected {expected_hdr!r}", file=sys.stderr)
         return 1
     inv = data[INV_OFFSET : INV_OFFSET + 8 * SLOTS]
     cloak = [inv[i * SLOTS + 32] for i in range(8)]

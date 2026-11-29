@@ -8,7 +8,9 @@ import sys
 # 34 inventory slots, 47-byte known-item bitset, 174-byte flavour shuffles,
 # 8 store arrays, door-state + species tables, 11 floor-item arrays, and 279
 # creature rows of recall (1,116 B, hal/storage_policy.s, platforms/shared/save.s).
-SAVE_VERSION = 0x22
+SAVE_VERSION = 0x23
+PLATFORM_ID = 3
+LAYOUT_ID = 1
 ID_KNOWN_BYTES = 47
 MAX_DOOR_STATES = 16
 CATALOG_SLOTS = 32
@@ -56,7 +58,7 @@ def main() -> int:
     player[PL_MAX_DLVL] = 1
 
     payload = bytearray()
-    payload.extend(b"MORIA+4" + bytes([SAVE_VERSION]))
+    payload.extend(b"M8SV" + bytes([PLATFORM_ID, LAYOUT_ID, MAX_MONSTERS, SAVE_VERSION]))
     payload.extend(player)
     payload.extend(block(160))  # player_background
     payload.extend(block(32))   # zp $40-$5f

@@ -204,8 +204,8 @@ def mutate_save_disk(
 
 def test_negative_saves(args: argparse.Namespace, valid_disk: Path) -> int:
     def set_old_version(blob: bytearray) -> None:
-        assert blob[7] == 0x22, f"Unexpected save version {blob[7]:#x}"
-        blob[7] = 0x21
+        assert blob[:8] == b"M8SV\x03\x01\x20\x23", f"Unexpected save header {blob[:8]!r}"
+        blob[7] = 0x22
 
     def corrupt_payload(blob: bytearray) -> None:
         assert len(blob) > 100
@@ -213,7 +213,7 @@ def test_negative_saves(args: argparse.Namespace, valid_disk: Path) -> int:
 
     checks = 0
     for name, mutator, want_result in (
-        ("wrong-v21", set_old_version, 4),
+        ("wrong-v22", set_old_version, 4),
         ("corrupt-checksum", corrupt_payload, 2),
     ):
         bad_disk = mutate_save_disk(args, valid_disk, name, mutator)
@@ -235,6 +235,37 @@ def test_negative_saves(args: argparse.Namespace, valid_disk: Path) -> int:
         finally:
             exp.close()
     return checks
+
+
+def test_legacy_v2_upgrade(args: argparse.Namespace, valid_disk: Path, expected: dict[str, bytes]) -> int:
+    def convert_to_v2_plus4(blob: bytearray) -> None:
+        assert blob[:8] == b"M8SV\x03\x01\x20\x23", f"Unexpected save header {blob[:8]!r}"
+        blob[:8] = b"MORIA+4\x22"
+        ck = sum(blob[:-2]) & 0xFFFF
+        blob[-2:] = ck.to_bytes(2, "little")
+
+    v2_disk = mutate_save_disk(args, valid_disk, "legacy-v2", convert_to_v2_plus4)
+    exp = Experiment(args, name="cart-legacy-v2-upgrade", disk=v2_disk)
+    try:
+        exp.until(exp.sym["title_menu_loop"])
+        setup(exp)
+        load(exp, expected)
+        save(exp, overwrite=True)
+    finally:
+        exp.close()
+
+    seq_tmp = args.output.resolve() / "legacy-v2.upgraded.the.game"
+    seq_tmp.unlink(missing_ok=True)
+    subprocess.run(
+        [args.c1541, "-attach", str(v2_disk), "-read", "the.game,s", str(seq_tmp)],
+        check=True,
+        capture_output=True,
+        timeout=10,
+    )
+    upgraded = seq_tmp.read_bytes()
+    seq_tmp.unlink(missing_ok=True)
+    assert upgraded[:8] == b"M8SV\x03\x01\x20\x23", f"V2 save not upgraded to V3: {upgraded[:8]!r}"
+    return 1
 
 
 def test_interchange(args: argparse.Namespace) -> int:
@@ -274,7 +305,9 @@ def test_interchange(args: argparse.Namespace) -> int:
         exp.check("disk edition loads cartridge save with player, inventory and map intact")
     finally:
         exp.close()
-    return 5 + test_negative_saves(args, disk)
+    v2_checks = test_legacy_v2_upgrade(args, disk, expected)
+    print("PASS cartridge loads legacy MORIA+4 $22 save via Save Slots and upgrades to M8SV $23", flush=True)
+    return 5 + test_negative_saves(args, disk) + v2_checks
 
 
 def test_drive9_cartridge(args: argparse.Namespace) -> int:

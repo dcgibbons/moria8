@@ -590,7 +590,9 @@ run_initialize:
     .segment StorageOverlay
 }
 .segment StorageOverlay
+#define ITEM_REFRESH_SAVE_TRAMPOLINE
 #import "../shared/save.s"
+#undef ITEM_REFRESH_SAVE_TRAMPOLINE
 .segment Default
 #import "hal/storage_policy.s"
 #define WIZARD_PROMPT_HELPERS_EXTERNAL
@@ -1392,6 +1394,7 @@ tramp_game_over_run:
     #import "../../core/6502/player_magic_earthquake.s"
     #import "../../core/6502/load_resume_reset_cold.s"
     #import "../../core/6502/item_exchange.s"
+    #import "../../core/6502/item_refresh_known_cold.s"
 ovl_death_end:
 .assert "Game-over tail runs in OVL.DTH", tramp_game_over_run >= $e000 && tramp_game_over_run < ovl_death_end, true
 .print "Death overlay: " + (ovl_death_end - $e000) + " bytes at $E000-$" + toHexString(ovl_death_end)
@@ -1568,7 +1571,6 @@ ovl_home_end:
 .segment StorageOverlay
     #import "../commodore/common/save_slot_menu.s"
     #import "disk_setup_atari.s"
-    #import "../../core/6502/item_refresh_known_cold.s"
 ovl_storage_end:
 .assert "Storage overlay hosts save/load, slot menu, and disk setup", save_game_impl >= $e000 && save_game_impl < ovl_storage_end && load_game_impl >= $e000 && load_game_impl < ovl_storage_end && save_select_slot_prompt_impl >= $e000 && save_select_slot_prompt_impl < ovl_storage_end && disk_setup_menu >= $e000 && disk_setup_menu < ovl_storage_end, true
 .print "Storage overlay: " + (ovl_storage_end - $e000) + " bytes at $E000-$" + toHexString(ovl_storage_end)
