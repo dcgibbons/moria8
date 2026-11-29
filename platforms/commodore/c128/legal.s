@@ -11,6 +11,7 @@ tramp_ui_legal_display:
 #if !C128_CARTRIDGE
     beq !prompt_disk+
     lda c128_bank2_flags
+    ora c128_vdc_cache_flags
     and #C128_BANK2_LEGALUI_BIT
     bne !load+
 !prompt_disk:
@@ -25,11 +26,21 @@ tramp_ui_legal_display:
 #if !C128_CARTRIDGE
     lda c128_bank2_flags
     and #C128_BANK2_LEGALUI_BIT
-    beq !disk_load+
+    beq !vdc_check+
     lda #>$e000
     ldx #>BANK2_LEGALUI_BASE
     ldy #BANK2_LEGALUI_PAGES
     jsr c128_copy_from_bank2
+    bcc !enter+
+!vdc_check:
+    lda c128_vdc_cache_flags
+    and #C128_BANK2_LEGALUI_BIT
+    beq !disk_load+
+    lda #>$e000
+    ldx #>VDC_64K_LEGALUI_BASE
+    ldy #BANK2_LEGALUI_PAGES
+    jsr c128_bank2_setup_ptrs
+    jsr c128_copy_from_vdc
     bcc !enter+
 !disk_load:
 #endif

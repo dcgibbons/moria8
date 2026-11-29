@@ -74,12 +74,22 @@ tsi_digit:
 #else
     // Start column: compact 40-column centering.
 #if HAL_PLATFORM_TITLE_SYSINFO_80COL
+#if HAL_PLATFORM_TITLE_SYSINFO_VDC_PROBE
+    ldx #((SCREEN_COLS - 25) / 2)   // "C128  KERNAL R1  16KB VDC"
+#if HAL_PLATFORM_TITLE_SYSINFO_256K_PROBE
+    lda hal_platform_256k_present
+    beq !+
+    ldx #((SCREEN_COLS - 32) / 2)   // "C128  KERNAL R1  256KB  16KB VDC"
+!:
+#endif
+#else
     ldx #((SCREEN_COLS - 15) / 2)   // "C128  KERNAL R1"
 #if HAL_PLATFORM_TITLE_SYSINFO_256K_PROBE
     lda hal_platform_256k_present
     beq !+
     ldx #((SCREEN_COLS - 22) / 2)   // "C128  KERNAL R1  256KB"
 !:
+#endif
 #endif
 #else
     ldx #16
@@ -141,11 +151,23 @@ tsi_digit:
 
 #if HAL_PLATFORM_TITLE_SYSINFO_256K_PROBE
     lda hal_platform_256k_present
-    beq !chk_reu+
+    beq !chk_vdc+
     lda #<tsi_256k_str
     ldy #>tsi_256k_str
     jsr tsi_print
-!chk_reu:
+!chk_vdc:
+#endif
+#if HAL_PLATFORM_TITLE_SYSINFO_VDC_PROBE
+    lda hal_platform_vdc_64k_present
+    bne !vdc64+
+    lda #<hal_title_sysinfo_vdc16_str
+    ldy #>hal_title_sysinfo_vdc16_str
+    bne !vdc_put+
+!vdc64:
+    lda #<hal_title_sysinfo_vdc64_str
+    ldy #>hal_title_sysinfo_vdc64_str
+!vdc_put:
+    jsr tsi_print
 #endif
 
     // REU info if present

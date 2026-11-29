@@ -433,10 +433,11 @@ c128_preload_all_overlays:
     stx ol_target
 
 #if HAL_PLATFORM_OVERLAY_CACHE_EXTENDED_256K
-    // 256KB C128 caches all 12 overlays when Bank 2 PLAY is healthy (IDs 1 &
-    // 10-12 in Bank 2, 2-9 in Bank 1). If Bank 2 PLAY verification failed,
-    // skip Bank 2 overlays cleanly and keep all Bank 1 hot overlays cached.
+    // 256KB / 64KB VDC C128 caches all 12 overlays when extended PLAY cache is
+    // healthy (IDs 1 & 9-12 in Bank 2 or 64KB VDC, 2-8 in Bank 1). If extended
+    // verification failed, skip extended overlays cleanly and keep Bank 1 cached.
     lda c128_bank2_flags
+    ora c128_vdc_cache_flags
     and #C128_BANK2_PLAY_BIT
     bne !cpao_keep+
 #endif
@@ -518,7 +519,9 @@ cpao_next:
     ldx ol_target
     inx
     cpx #(OVL_COUNT + 1)
-    bne !cpao_loop-
+    beq !cpao_done+
+    jmp !cpao_loop-
+!cpao_done:
 
     lda #1
     sta c128_cache_overlays_ready
@@ -674,6 +677,53 @@ c128_verify_xbank:
     sec
     rts
 
+#if HAL_PLATFORM_OVERLAY_CACHE_EXTENDED_256K
+// Returns C=1 when active overlay slot maps to 64 KB VDC (zp_ptr1_hi shifted +$50), else C=0.
+c128_setup_overlay_cache_ptrs:
+    jsr c128_setup_overlay_xbank_ptrs
+    lda c128_xbank_cr
+    cmp #MMU_RAM_BANK2
+    bne !csoc_xbank+
+    lda c128_bank2_flags
+    and #C128_BANK2_PLAY_BIT
+    bne !csoc_xbank+
+    lda zp_ptr1_hi
+    clc
+    adc #VDC_64K_BANK2_OFFSET_HI
+    sta zp_ptr1_hi
+    sec
+    rts
+!csoc_xbank:
+    clc
+    rts
+
+c128_stage_overlay_to_cache:
+    jsr c128_select_overlay_cache_slot
+    jsr c128_setup_overlay_cache_ptrs
+    bcs !csotc_vdc+
+    jsr c128_copy_to_xbank
+    jsr c128_setup_overlay_xbank_ptrs
+    jmp c128_verify_xbank
+!csotc_vdc:
+    jsr c128_copy_to_vdc
+    jsr c128_setup_overlay_cache_ptrs
+    jmp c128_verify_vdc
+
+c128_fetch_overlay_from_cache:
+    ldx ol_target
+    jsr c128_select_overlay_cache_slot
+    jsr c128_setup_overlay_cache_ptrs
+    bcs !cfofc_vdc+
+    jmp c128_copy_from_xbank
+!cfofc_vdc:
+    lda c128_vdc_cache_flags
+    and #C128_BANK2_PLAY_BIT
+    bne !cfofc_vdc_ok+
+    sec
+    rts
+!cfofc_vdc_ok:
+    jmp c128_copy_from_vdc
+#else
 c128_stage_overlay_to_cache:
     jsr c128_select_overlay_cache_slot
     jsr c128_setup_overlay_xbank_ptrs
@@ -687,4 +737,5 @@ c128_fetch_overlay_from_cache:
     jsr c128_select_overlay_cache_slot
     jsr c128_setup_overlay_xbank_ptrs
     jmp c128_copy_from_xbank
+#endif
 #endif

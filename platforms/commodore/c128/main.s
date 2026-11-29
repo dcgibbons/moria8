@@ -773,19 +773,24 @@ safe_setbnk:
     jmp c128_wrapper_finish
 
 c128_restore_vdc_rom_font:
+    php
+    sei
     pha
     txa
     pha
     tya
     pha
+    jsr c128_vdc_ensure_ram_mode
     :EnterKernal()
     jsr $ff62                   // C128 JDLCHR: reload standard VDC charset
     :ExitKernal()
+    jsr c128_vdc_ensure_ram_mode
     pla
     tay
     pla
     tax
     pla
+    plp
     rts
 
 // Exit trampoline — MUST live below $A000
@@ -1567,16 +1572,6 @@ tsi_krev_cached: .byte 0
 .const TITLE_CLEAR_LAST_ROW_C128 = SCREEN_ROWS - 3
 .const TITLE_CLEAR_AFTER_LAST_ROW_C128 = TITLE_CLEAR_LAST_ROW_C128 + 1
 
-title_clear_full_screen:
-    ldx #0
-!tcf_loop:
-    txa
-    jsr screen_clear_row
-    inx
-    cpx #SCREEN_ROWS
-    bcc !tcf_loop-
-    rts
-
 title_clear_below_menu:
     ldx #TITLE_CLEAR_FIRST_ROW_C128
 !tcb_loop:
@@ -1609,15 +1604,18 @@ c128_prepare_startup_loading_screen:
     jsr screen_clear_for_font_restore
     jsr c128_restore_vdc_rom_font
     jsr hal_screen_clear
-    // Total = 12 startup/catalog files + 7 Bank 1 overlays on 128KB (19 total);
-    // 256KB disk adds OVL_STARTUP, MODAL_MISC, CHEST, HOME, STORAGE, 128.PERSIST,
-    // and LEGALUI cached into Bank 2 (26 total). Keep initial count static before
-    // preload mutates overlay state.
+    // Total = 12 startup/catalog files + 7 Bank 1 overlays on 128KB/16KB (19 total);
+    // 256KB Bank 2 or 64KB VDC disk adds OVL_STARTUP, MODAL_MISC, CHEST, HOME,
+    // STORAGE, 128.PERSIST, and LEGALUI cached (26 total). Keep initial count
+    // static before preload mutates overlay state.
 #if HAL_PLATFORM_MONSTER_CATALOG
 #if !C128_CARTRIDGE
     lda #19
     ldx c128_ram_256k
+    bne !total_26+
+    ldx vdc_64k_present
     beq !total_ready+
+!total_26:
     lda #26
 #else
     lda #19
@@ -1720,6 +1718,11 @@ entry_main:
     lda #$20
     ldx #10
     jsr vdc_write_reg
+
+    // Probe 64 KB vs 16 KB VDC RAM BEFORE JDLCHR ($FF62), screen/attribute
+    // setup, charset copies, and ITEM.CAT preload (Reg 28 bit 4 alters
+    // row/column mux across $0000-$3FFF as well).
+    jsr vdc_detect_64k
 
     // Initialize VDC display/attribute base explicitly (don't rely on KERNAL defaults).
     // Reg 12/13 = display start address ($0000), Reg 20/21 = attribute start ($0800).
@@ -1844,7 +1847,7 @@ restart_entry:
     jmp runtime_load_failed
 !resident_play_loaded:
 #if !C128_CARTRIDGE
-    jsr c128_preload_bank2_extras
+    jsr c128_preload_ext_extras
 #endif
 #if C128_TEST_SCRIPTED_SINGLE_DRIVE_FRESH_SAVE_PRODUCT || C128_TEST_SCRIPTED_DISK_SETUP_SINGLE_DRIVE_RETURN_PRODUCT
     jsr hal_screen_clear
@@ -2224,10 +2227,11 @@ c128_test_single_drive_load_return_loaded:
     jmp c128_title_require_program_media
 
 #if !C128_CARTRIDGE
-// Returns Z=1 (beq) iff PLAY, PERSIST, and all 12 overlays are cached in Banks 1+2.
+// Returns Z=1 (beq) iff PLAY, PERSIST, and all 12 overlays are cached in Bank 1 + (Bank 2 or 64 KB VDC).
 // Clobbers: A.
 c128_all_runtime_cached:
     lda c128_bank2_flags
+    ora c128_vdc_cache_flags
     and #(C128_BANK2_PLAY_BIT | C128_BANK2_PERSIST_BIT)
     cmp #(C128_BANK2_PLAY_BIT | C128_BANK2_PERSIST_BIT)
     bne !arc_no+
@@ -2532,6 +2536,7 @@ c128_load_core_residents:
     jmp runtime_load_failed
 !resident_huffman_vector_loaded:
 #endif
+    jsr c128_populate_huff_tree_mirror
 #if HAL_PLATFORM_MONSTER_CATALOG
     jsr c128_load_catalog_prg
     bcc !catalog_loaded+
@@ -2591,6 +2596,133 @@ c128_preload_resident_play:
     rts
 
 #if !C128_CARTRIDGE
+// Copy zp_temp1 (>=1) pages from Bank 0 (zp_ptr0) -> VDC (zp_ptr1_hi:00).
+// Preserves caller IRQ state. Clobbers A, X, Y, zp_ptr0_hi, zp_temp1.
+c128_copy_to_vdc:
+    php
+    sei
+    jsr c128_vdc_setup_stream
+    ldy #0
+!ctv_loop:
+    lda (zp_ptr0),y
+    jsr vdc_wait
+    sta VDC_DATA_REG
+    iny
+    bne !ctv_loop-
+    inc zp_ptr0_hi
+    dec zp_temp1
+    bne !ctv_loop-
+    plp
+    clc
+    rts
+
+// Copy zp_temp1 (>=1) pages from VDC (zp_ptr1_hi:00) -> Bank 0 (zp_ptr0).
+// Preserves caller IRQ state. Clobbers A, X, Y, zp_ptr0_hi, zp_temp1.
+c128_copy_from_vdc:
+    php
+    sei
+    jsr c128_vdc_setup_stream
+    ldy #0
+!cfv_loop:
+    jsr vdc_wait
+    lda VDC_DATA_REG
+    sta (zp_ptr0),y
+    iny
+    bne !cfv_loop-
+    inc zp_ptr0_hi
+    dec zp_temp1
+    bne !cfv_loop-
+    plp
+    clc
+    rts
+
+// Verify zp_temp1 (>=1) pages between Bank 0 (zp_ptr0) and VDC (zp_ptr1_hi:00).
+// Output: C=0 match, C=1 mismatch. Preserves caller IRQ state.
+c128_verify_vdc:
+    php
+    sei
+    jsr c128_vdc_setup_stream
+    ldy #0
+!cvv_loop:
+    jsr vdc_wait
+    lda VDC_DATA_REG
+    cmp (zp_ptr0),y
+    bne !cvv_fail+
+    iny
+    bne !cvv_loop-
+    inc zp_ptr0_hi
+    dec zp_temp1
+    bne !cvv_loop-
+    plp
+    clc
+    rts
+!cvv_fail:
+    plp
+    sec
+    rts
+
+c128_vdc_restore_and_verify_play:
+    jsr c128_vdc_setup_play
+    jsr c128_copy_from_vdc
+    jmp c128_verify_play_sig
+
+c128_ext_load_persist_and_restore_play:
+    lda #12
+    sta c128_runtime_load_stage
+    jsr c128_load_resident_persist_prg
+    bcc !ep_stage_pl+
+    dec c128_load_progress_total // Skip LEGALUI when 128.PERSIST load fails
+    bcs !ep_restore_play+
+!ep_stage_pl:
+    jsr c128_ext_stage_persist_and_legal
+!ep_restore_play:
+    lda c128_bank2_flags
+    and #C128_BANK2_PLAY_BIT
+    beq !ep_vdc_play+
+    jsr c128_b2_restore_and_verify_play
+    bcc !ep_done+
+    bcs !ep_fail+
+!ep_vdc_play:
+    jsr c128_vdc_restore_and_verify_play
+    bcc !ep_done+
+!ep_fail:
+    jmp runtime_load_failed
+!ep_done:
+    rts
+
+c128_preload_ext_extras:
+    lda c128_ram_256k
+    beq !pe_try_vdc+
+    jsr c128_b2_setup_play
+    jsr c128_copy_to_xbank
+    jsr c128_b2_setup_play
+    jsr c128_verify_xbank
+    bcs !pe_try_vdc+
+    lda #C128_BANK2_PLAY_BIT
+    sta c128_bank2_flags
+    bne c128_ext_load_persist_and_restore_play
+!pe_try_vdc:
+    lda vdc_64k_present
+    beq !pe_fail_dec+
+    jsr c128_vdc_setup_play
+    jsr c128_copy_to_vdc
+    jsr c128_vdc_setup_play
+    jsr c128_verify_vdc
+    bcs !pe_fail_dec+
+    lda #C128_BANK2_PLAY_BIT
+    sta c128_vdc_cache_flags
+    bne c128_ext_load_persist_and_restore_play
+!pe_fail_dec:
+    lda c128_ram_256k
+    ora vdc_64k_present
+    beq !pe_done+
+    lda c128_load_progress_total
+    sec
+    sbc #7                      // Skip 128.PERSIST, LEGALUI, and 5 extended overlays
+    sta c128_load_progress_total
+!pe_done:
+    rts
+
 c128_b2_setup_play:
     lda #>$af00
     ldx #>BANK2_PLAY_BASE
@@ -2609,23 +2741,6 @@ c128_bank2_setup_ptrs:
 c128_copy_from_bank2:
     jsr c128_bank2_setup_ptrs
     jmp c128_copy_from_xbank
-
-c128_b2_load_persist_and_restore_play:
-    lda #12
-    sta c128_runtime_load_stage
-    jsr c128_load_resident_persist_prg
-    bcc !pb2_stage_pl+
-    dec c128_load_progress_total // Skip LEGALUI when 128.PERSIST load fails
-    bcs !pb2_restore_play+
-!pb2_stage_pl:
-    jsr c128_bank2_stage_persist_and_legal
-
-!pb2_restore_play:
-    jsr c128_b2_restore_and_verify_play
-    bcc !pb2_done+
-    jmp runtime_load_failed
-!pb2_done:
-    rts
 #endif
 
 c128_require_program_media:
@@ -2699,12 +2814,22 @@ c128_modal_require_persist:
 #if !C128_CARTRIDGE
     lda c128_bank2_flags
     and #C128_BANK2_PERSIST_BIT
-    beq !persist_disk+
+    beq !persist_vdc+
     lda #>$af00
     ldx #>BANK2_PERSIST_BASE
     ldy #BANK2_PERSIST_PAGES
     jsr c128_copy_from_bank2
     bcc !persist_loaded+        // c128_copy_from_bank2 unconditionally returns C=0 after boot verify
+!persist_vdc:
+    lda c128_vdc_cache_flags
+    and #C128_BANK2_PERSIST_BIT
+    beq !persist_disk+
+    lda #>$af00
+    ldx #>VDC_64K_PERSIST_BASE
+    ldy #BANK2_PERSIST_PAGES
+    jsr c128_bank2_setup_ptrs
+    jsr c128_copy_from_vdc
+    bcc !persist_loaded+
 !persist_disk:
 #endif
     jsr c128_require_program_media
@@ -2780,12 +2905,23 @@ c128_modal_require_play:
 #if !C128_CARTRIDGE
     lda c128_bank2_flags
     and #C128_BANK2_PLAY_BIT
-    beq !play_disk+
+    beq !play_vdc+
     jsr c128_b2_restore_and_verify_play
     bcc !play_loaded+
     lda c128_bank2_flags
     and #($ff ^ C128_BANK2_PLAY_BIT)
     sta c128_bank2_flags
+    lda #C128_MODAL_UNKNOWN
+    sta c128_modal_slot_state
+!play_vdc:
+    lda c128_vdc_cache_flags
+    and #C128_BANK2_PLAY_BIT
+    beq !play_disk+
+    jsr c128_vdc_restore_and_verify_play
+    bcc !play_loaded+
+    lda c128_vdc_cache_flags
+    and #($ff ^ C128_BANK2_PLAY_BIT)
+    sta c128_vdc_cache_flags
     lda #C128_MODAL_UNKNOWN
     sta c128_modal_slot_state
 !play_disk:
@@ -3244,7 +3380,11 @@ c128_stack_guard_substage:  .byte 0
 #import "../../../core/6502/dungeon_tunnel_guard.s"
 #define PLAYER_STAT_HELPERS_EXTERNAL
 #define PLAYER_GAIN_STAT_HELPERS_EXTERNAL
+#define PLAYER_CHARGEN_EXTERNAL
+#define UI_CHAR_BG_EXTERNAL
 #import "../../../core/6502/player.s"
+#undef UI_CHAR_BG_EXTERNAL
+#undef PLAYER_CHARGEN_EXTERNAL
 #undef PLAYER_GAIN_STAT_HELPERS_EXTERNAL
 #undef PLAYER_STAT_HELPERS_EXTERNAL
 #import "../../../core/6502/ui_messages.s"
@@ -3260,9 +3400,40 @@ msg_history_end:
 }
 #import "../../../core/6502/ui_status.s"
 #undef STATUS_TEXT_SEGMENT_CUSTOM
+#define HELP_TITLE_EXTERNAL
 #import "../../../core/6502/generation_busy.s"
 #import "../../../core/6502/stat_display.s"
+// P10: Resident 112 B Bank 0 mirror of the Huffman corpus decode tree
+// (huff_tree_left + huff_tree_right, 56 nodes each), populated right after
+// 128.huff + 128.hvec load so corpus decoding skips Bank 1 MMU switches while
+// 128.cnm monster catalog names continue reading catn_tree_* from Bank 1 $A000.
+#define HAL_PLATFORM_HUFFMAN_TREE_MIRROR
+.const C128_HUFF_TREE_NODE_COUNT = 56
+.const C128_HUFF_TREE_MIRROR_SIZE = C128_HUFF_TREE_NODE_COUNT * 2
+hal_huff_tree_mirror_ready: .byte 0
+c128_huff_tree_mirror:
+    .fill C128_HUFF_TREE_MIRROR_SIZE, 0
+c128_huff_tree_mirror_end:
+.label hal_huff_tree_left_mirror  = c128_huff_tree_mirror
+.label hal_huff_tree_right_mirror = c128_huff_tree_mirror + C128_HUFF_TREE_NODE_COUNT
+
+c128_populate_huff_tree_mirror:
+    lda #<huff_tree_left
+    sta zp_ptr0
+    lda #>huff_tree_left
+    sta zp_ptr0_hi
+    ldy #C128_HUFF_TREE_MIRROR_SIZE - 1
+!cphtm_loop:
+    jsr mmu_safe_huff_read_ptr0
+    sta c128_huff_tree_mirror,y
+    dey
+    bpl !cphtm_loop-
+    lda #1
+    sta hal_huff_tree_mirror_ready
+    rts
+
 #import "../../../core/6502/huffman.s"
+#undef HAL_PLATFORM_HUFFMAN_TREE_MIRROR
 // The decoder briefly disables top common RAM to expose the physical Bank 1
 // corpus. Keep NMI valid during that window via the bottom-common handler.
 c128_bank1_huffman_corpus_end:
@@ -3988,43 +4159,66 @@ c128_b2_src_hi: .byte 0
 c128_b2_dst_hi: .byte 0
 c128_b2_pages:  .byte 0
 
-c128_stage_to_bank2:
+c128_stage_to_ext:
     sta c128_b2_src_hi
     stx c128_b2_dst_hi
     sty c128_b2_pages
     jsr c128_bank2_setup_ptrs
+    lda c128_bank2_flags
+    and #C128_BANK2_PLAY_BIT
+    beq !ste_vdc+
     jsr c128_copy_to_xbank
+    jsr !ste_reseed+
+    jmp c128_verify_xbank
+!ste_vdc:
+    lda zp_ptr1_hi
+    clc
+    adc #VDC_64K_BANK2_OFFSET_HI
+    sta zp_ptr1_hi
+    jsr c128_copy_to_vdc
+    jsr !ste_reseed+
+    lda zp_ptr1_hi
+    clc
+    adc #VDC_64K_BANK2_OFFSET_HI
+    sta zp_ptr1_hi
+    jmp c128_verify_vdc
+!ste_reseed:
     lda c128_b2_src_hi
     ldx c128_b2_dst_hi
     ldy c128_b2_pages
-    jsr c128_bank2_setup_ptrs
-    jmp c128_verify_xbank
+    jmp c128_bank2_setup_ptrs
 
-c128_bank2_stage_persist_and_legal:
+c128_ext_stage_persist_and_legal:
     lda #>$af00
     ldx #>BANK2_PERSIST_BASE
     ldy #BANK2_PERSIST_PAGES
-    jsr c128_stage_to_bank2
-    bcs !bsp_legal+
-    lda c128_bank2_flags
-    ora #C128_BANK2_PERSIST_BIT
-    sta c128_bank2_flags
-!bsp_legal:
+    jsr c128_stage_to_ext
+    bcs !esp_legal+
+    lda #C128_BANK2_PERSIST_BIT
+    jsr !esp_mark+
+!esp_legal:
     jsr c128_show_load_progress
     lda #7
     ldx #<legal_ui_filename
     ldy #>legal_ui_filename
     jsr asset_load_retry
-    bcs !bsp_done+
+    bcs !esp_done+
     lda #>$e000
     ldx #>BANK2_LEGALUI_BASE
     ldy #BANK2_LEGALUI_PAGES
-    jsr c128_stage_to_bank2
-    bcs !bsp_done+
-    lda c128_bank2_flags
-    ora #C128_BANK2_LEGALUI_BIT
+    jsr c128_stage_to_ext
+    bcs !esp_done+
+    lda #C128_BANK2_LEGALUI_BIT
+!esp_mark:
+    ldx c128_bank2_flags
+    beq !esp_mark_vdc+
+    ora c128_bank2_flags
     sta c128_bank2_flags
-!bsp_done:
+    rts
+!esp_mark_vdc:
+    ora c128_vdc_cache_flags
+    sta c128_vdc_cache_flags
+!esp_done:
     rts
 #endif
 #import "../../../core/6502/load_resume_reset_cold.s"
@@ -4164,9 +4358,7 @@ c128_resident_persist_end:
 .label run_initialize = run_initialize_impl
 #import "../../../core/6502/player_run.s"
 #undef PLAYER_RUN_INITIALIZE_EXTERNAL
-#define HELP_TITLE_EXTERNAL
 #import "../../../core/6502/ui_help_clear.s"
-#undef HELP_TITLE_EXTERNAL
 #import "../../../core/6502/player_gain_stat_helpers.s"
 #if C128_REAL_BOOT_DIAG || C128_TEST_SCRIPTED_INPUT || C128_TEST_SCRIPTED_SPELL || C128_TEST_SCRIPTED_SPELL_CANCEL || C128_TEST_SCRIPTED_BOOK_OVERLAY || C128_TEST_SCRIPTED_SPELL_LIST_OVERLAY || C128_TEST_SCRIPTED_PRAYER || C128_TEST_SCRIPTED_EXCHANGE_PRODUCT || C128_TEST_SCRIPTED_CHEST_OPEN_PRODUCT
 // Scripted/diag test variants exclude wizard mode: those scenarios never enter
@@ -4483,25 +4675,29 @@ combat_add_damage_bonus:
     #import "../../../core/6502/special_rooms_find.s"
 
 #if !C128_CARTRIDGE
-c128_preload_bank2_extras:
-    lda c128_ram_256k
-    beq !pb2_skip+
-    jsr c128_b2_setup_play
-    jsr c128_copy_to_xbank
-    jsr c128_b2_setup_play
-    jsr c128_verify_xbank
-    bcc !pb2_ok+
-    lda c128_load_progress_total
-    sec
-    sbc #7                      // Skip 128.PERSIST, LEGALUI, and 5 Bank 2 overlays
-    sta c128_load_progress_total
-!pb2_skip:
-    rts
-!pb2_ok:
-    lda #C128_BANK2_PLAY_BIT
-    sta c128_bank2_flags
-    jmp c128_b2_load_persist_and_restore_play
+c128_vdc_setup_stream:
+    lda zp_ptr1_hi
+    ldy #0
+    jsr vdc_set_update_addr
+    ldx #31
+    jmp vdc_select_reg
+
+c128_vdc_setup_play:
+    lda #>$af00
+    ldx #>VDC_64K_PLAY_BASE
+    ldy #BANK2_PLAY_PAGES
+    jmp c128_bank2_setup_ptrs
 #endif
+
+title_clear_full_screen:
+    ldx #0
+!tcf_loop:
+    txa
+    jsr screen_clear_row
+    inx
+    cpx #SCREEN_ROWS
+    bcc !tcf_loop-
+    rts
 
 runtime_common_data_end:
 }
@@ -4797,43 +4993,13 @@ cmb_winner_str:
 levelup_magic_pending: .byte 0  // 1 = main_loop owes a mana/spell recalc (level-up)
 .assert "levelup_magic_pending stays in the resident image, out of the $AF00 modal slot", levelup_magic_pending >= $1c01 && levelup_magic_pending < program_end, true
 
-// Detect Doors/Stairs moved from C128ResidentPlay to Bank 0 Default (< $AF00)
-// to relieve the $AF00 play payload while staying Bank 0 resident below I/O.
-eff_fd_row: .byte 0
-
+// Detect Doors/Stairs trampoline stays in Default (< $AF00); body lives in
+// HelpOverlay (cached in Bank 1) so Default keeps >50 B headroom across all
+// build variants while preserving zero-floppy execution.
 eff_find_doors:
-    lda #1
-    sta eff_fd_row
-!efd_row_loop:
-    lda eff_fd_row
-    cmp #MAP_ROWS - 1
-    bcs !efd_done+
-    ldx eff_fd_row
-    lda map_row_lo,x
-    sta zp_ptr0
-    lda map_row_hi,x
-    sta zp_ptr0_hi
-    ldy #1
-!efd_col_loop:
-    :MapRead_ptr0_y()
-    and #TILE_TYPE_MASK
-    cmp #TILE_SECRET
-    bne !efd_col_next+
-    :MapRead_ptr0_y()
-    and #TILE_FLAG_MASK
-    ora #TILE_DOOR_CLOSED
-    ora #FLAG_VISITED
-    :MapWrite_ptr0_y()
-!efd_col_next:
-    iny
-    cpy #MAP_COLS - 1
-    bcc !efd_col_loop-
-    inc eff_fd_row
-    jmp !efd_row_loop-
-!efd_done:
-    lda #1
-    sta vis_room_revealed
-    rts
+    ldx #<eff_find_doors_ovl
+    ldy #>eff_find_doors_ovl
+    jmp c128_call_help_preserve_ovl
 
 // ============================================================
 // Safety: ensure runtime code doesn't overlap runtime data areas
@@ -4912,6 +5078,10 @@ program_end:
 .assert "Overlay state block starts in resident Bank0 RAM", overlay_state_block_start >= c128_cache_state_start && overlay_state_block_start < $e000, true
 .assert "Overlay state block ends before overlay window", overlay_state_block_end < $e000, true
 .assert "Overlay state block stays inside cache-state ownership", overlay_state_block_end <= c128_cache_state_end, true
+.assert "P10 Huffman tree mirror is 112 contiguous bytes", (c128_huff_tree_mirror_end - c128_huff_tree_mirror) == 112 && hal_huff_tree_left_mirror == c128_huff_tree_mirror && hal_huff_tree_right_mirror == c128_huff_tree_mirror + 56, true
+.assert "P10 Huffman tree mirror fits in Bank 0 Default below $AF00", c128_huff_tree_mirror >= $1c01 && c128_huff_tree_mirror_end <= program_end && program_end <= $AF00, true
+.assert "Bank 1 Huffman corpus tree left/right are contiguous 112 bytes", huff_tree_right == huff_tree_left + C128_HUFF_TREE_NODE_COUNT && huff_str_index == huff_tree_right + C128_HUFF_TREE_NODE_COUNT, true
+.assert "Bank 1 catalog names tree address differs from corpus tree", (catn_tree_left >> 8) != (huff_tree_left >> 8), true
 #endif
 .macro C128AuditBelowIo(name, symbol) {
     .assert "AUDIT-IO-C128 " + name + " stays below the I/O hole", symbol < $D000, true
@@ -5009,6 +5179,8 @@ program_end:
 .segment TownOverlay
     #import "../../../core/6502/store.s"
     #import "../../../core/6502/ui_store.s"
+hal_title_sysinfo_vdc16_str: .text "  16KB VDC" ; .byte 0
+hal_title_sysinfo_vdc64_str: .text "  64KB VDC" ; .byte 0
     #import "../../../core/6502/title_sysinfo_banked.s"
     #import "../../../core/6502/player_magic_cast_cold.s"
 ovl_town_end:
@@ -5021,6 +5193,7 @@ ovl_town_end:
 .segment StartupOverlay
     #import "../../../core/6502/background_data.s"
     #import "../../../core/6502/player_create.s"
+    #import "../../../core/6502/player_chargen_cold.s"
     #import "../../../core/6502/starting_kit_cold.s"
 ovl_start_end:
 .print "Startup overlay: " + (ovl_start_end - $e000) + " bytes at $E000-$" + toHexString(ovl_start_end)
@@ -5137,6 +5310,40 @@ c128_ui_scratch_end:
     #import "../../../core/6502/door_open_close_cold.s"
     #import "../../../core/6502/item_drop_cold.s"
     #import "../../../core/6502/item_spawn_cold.s"
+eff_fd_row: .byte 0
+eff_find_doors_ovl:
+    lda #1
+    sta eff_fd_row
+!efd_row_loop:
+    lda eff_fd_row
+    cmp #MAP_ROWS - 1
+    bcs !efd_done+
+    ldx eff_fd_row
+    lda map_row_lo,x
+    sta zp_ptr0
+    lda map_row_hi,x
+    sta zp_ptr0_hi
+    ldy #1
+!efd_col_loop:
+    :MapRead_ptr0_y()
+    and #TILE_TYPE_MASK
+    cmp #TILE_SECRET
+    bne !efd_col_next+
+    :MapRead_ptr0_y()
+    and #TILE_FLAG_MASK
+    ora #TILE_DOOR_CLOSED
+    ora #FLAG_VISITED
+    :MapWrite_ptr0_y()
+!efd_col_next:
+    iny
+    cpy #MAP_COLS - 1
+    bcc !efd_col_loop-
+    inc eff_fd_row
+    jmp !efd_row_loop-
+!efd_done:
+    lda #1
+    sta vis_room_revealed
+    rts
 ovl_help_end:
 .print "Help overlay: " + (ovl_help_end - $e000) + " bytes at $E000-$" + toHexString(ovl_help_end)
 .assert "Help overlay fits in $E000-$EFFF", ovl_help_end <= $f000, true
@@ -5147,6 +5354,7 @@ ovl_help_end:
 // ============================================================
 .segment UiOverlay
     #import "../../../core/6502/ui_character.s"
+    #import "../../../core/6502/player_bg_draw_cold.s"
     #import "../../../core/6502/ui_recall.s"
     #import "../../../core/6502/spell_names.s"
     #import "../../../core/6502/player_magic_select_overlay.s"

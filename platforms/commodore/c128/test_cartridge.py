@@ -73,6 +73,7 @@ def build_vice_command(
     drive9: Path | None = None,
     autostart: Path | None = None,
     fullbanks: bool = False,
+    vdc64k: bool = False,
 ) -> list[str]:
     media: list[str] = []
     if fullbanks:
@@ -98,7 +99,7 @@ def build_vice_command(
         vice_config(vice),
         "-default",
         "+saveres",
-        "-VDC16KB",   # a stock C128's VDC; VICE defaults to 64 KB (maintainer, 2026-11-16)
+        "-VDC64KB" if vdc64k else "-VDC16KB",   # a stock C128's VDC; VICE defaults to 64 KB (maintainer, 2026-11-16)
         "+autostart-delay-random",
         "-console",
         "-nativemonitor",
@@ -128,6 +129,7 @@ class Experiment:
         drive9: Path | None = None,
         disk_build: bool = False,
         fullbanks: bool = False,
+        vdc64k: bool = False,
     ) -> None:
         self.args = args
         self.disk_build = disk_build
@@ -192,6 +194,7 @@ class Experiment:
             drive9=drive9,
             autostart=autostart_path,
             fullbanks=fullbanks,
+            vdc64k=vdc64k,
         )
         self.event(
             "launch",
@@ -940,6 +943,9 @@ def run_selftest() -> None:
     assert cmd_crt.index("-VDC16KB") > cmd_crt.index("-default")   # -default would reset it
     cmd_full = build_vice_command("x128", 6510, crt=Path("build/moria8-c128.crt"), fullbanks=True)
     assert "-c128fullbanks" in cmd_full and cmd_full.index("-c128fullbanks") > cmd_full.index("-default")
+    cmd_vdc64 = build_vice_command("x128", 6510, crt=Path("build/moria8-c128.crt"), vdc64k=True)
+    assert "-VDC64KB" in cmd_vdc64 and "-VDC16KB" not in cmd_vdc64
+    assert cmd_vdc64.index("-VDC64KB") > cmd_vdc64.index("-default")
     cmd_bin = build_vice_command(
         "x128", 6510, ntsc=True, raw_bin=Path("build/c128-cart/moria8-c128.bin"), drive8=Path("save.d71")
     )

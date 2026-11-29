@@ -130,6 +130,101 @@ vdc_write_data:
     jsr vdc_write_reg
     rts
 
+vdc_64k_present: .byte 0
+.label hal_platform_vdc_64k_present = vdc_64k_present
+
+// vdc_detect_64k — Early-boot probe for 64 KB VDC RAM ($0000-$FFFF) vs 16 KB ($0000-$3FFF).
+// Must run in entry_main strictly BEFORE JDLCHR ($FF62), charset copies,
+// screen/attribute init, and ITEM.CAT preload because Reg 28 ($1C) bit 4
+// alters 4416 (16K) vs 4164/4464 (64K) DRAM row/column mux across $0000-$3FFF.
+// On 16 KB 4416 hardware/emulation with Reg 28 bit 4 = 1, CAS A8 ($0100) and
+// A15 ($8000) are unconnected while A14 ($4000) still reaches MA6, so $1100 vs
+// $5100 alone would pass on a 16 KB VDC! Probing $1000/$1100/$5000/$9000
+// with 4 distinct bit-flipped patterns catches A8, A14, and A15 aliasing,
+// restoring Reg 28 bit 4 = 0 immediately on 16 KB and keeping bit 4 = 1 on 64 KB.
+// Preserves: caller IRQ state. Clobbers: A, X, Y, zp_temp0, zp_temp1.
+vdc_probe_hi:
+    .byte $10, $11, $50, $90
+vdc_probe_xor:
+    .byte $00, $ff, $55, $aa
+
+vdc_detect_64k:
+    php
+    sei
+    lda #0
+    sta vdc_64k_present
+
+    ldx #28
+    jsr vdc_read_reg
+    ora #$10                    // Select 64 KB DRAM addressing (Reg 28 bit 4 = 1)
+    ldx #28
+    jsr vdc_write_reg
+
+    lda #$a5
+    sta zp_temp0
+!vdc_probe_pass:
+    ldx #3
+!vdc_probe_w:
+    stx zp_temp1
+    lda vdc_probe_hi,x
+    ldy #$00
+    jsr vdc_set_update_addr
+    ldx zp_temp1
+    lda zp_temp0
+    eor vdc_probe_xor,x
+    jsr vdc_write_data
+    ldx zp_temp1
+    dex
+    bpl !vdc_probe_w-
+
+    ldx #3
+!vdc_probe_r:
+    stx zp_temp1
+    lda vdc_probe_hi,x
+    ldy #$00
+    jsr vdc_set_update_addr
+    ldx #31
+    jsr vdc_read_reg
+    ldx zp_temp1
+    eor zp_temp0
+    cmp vdc_probe_xor,x
+    bne !vdc_is_16k+
+    dex
+    bpl !vdc_probe_r-
+
+    lda zp_temp0
+    eor #$ff
+    sta zp_temp0
+    cmp #$a5
+    bne !vdc_probe_pass-
+
+    lda #1
+    sta vdc_64k_present
+    plp
+    rts
+
+!vdc_is_16k:
+    ldx #28
+    jsr vdc_read_reg
+    and #$ef                    // Restore 16 KB 4416 DRAM mux (Reg 28 bit 4 = 0)
+    ldx #28
+    jsr vdc_write_reg
+    plp
+    rts
+
+// c128_vdc_ensure_ram_mode — Reassert Reg 28 bit 4 = 1 when 64 KB VDC is present.
+// Caller must hold SEI or wrap in PHP/SEI/PLP. Clobbers: A, X.
+c128_vdc_ensure_ram_mode:
+    lda vdc_64k_present
+    beq !done+
+    ldx #28
+    jsr vdc_read_reg
+    ora #$10
+    ldx #28
+    jsr vdc_write_reg
+!done:
+    rts
+
 .label hal_screen_init = screen_noop
 .label hal_screen_clear = screen_clear
 .label hal_screen_clear_row = screen_clear_row

@@ -45,10 +45,19 @@ icv_save_x:  .byte 0
 icv_save_y:  .byte 0
 
 // vdc_item_cat_map_addr — Map 16-bit ITEM.CAT offset (item_cat_off_lo/hi,
-// 0..ITMCAT_TOTAL_SIZE-1) to physical 16 KB VDC RAM address (A = hi, Y = lo).
+// 0..ITMCAT_TOTAL_SIZE-1) to physical VDC RAM address (A = hi, Y = lo).
+// On 64 KB VDC (vdc_64k_present != 0): linear at VDC_64K_ITEM_CAT_BASE ($4000+).
+// On 16 KB VDC (vdc_64k_present == 0): C128M-015 split ($1100-$1FFF + cell tail).
 // Clobbers: A, Y. Preserves: X, ZP.
 vdc_item_cat_map_addr:
     ldy item_cat_off_lo
+    lda vdc_64k_present
+    beq !icv_16k+
+    lda item_cat_off_hi
+    clc
+    adc #>VDC_64K_ITEM_CAT_BASE
+    rts
+!icv_16k:
     lda item_cat_off_hi
     cmp #>VDC_ITEM_CAT_LO_SIZE
     bcs !icv_hi_span+
@@ -138,6 +147,14 @@ c128_load_item_cat_vdc:
     sta item_cat_off_hi
     ldy #0
 !icv_copy_loop:
+    // On 64 KB VDC, ITEM.CAT is contiguous at $4000+: reseed pointer only at off == 0.
+    lda vdc_64k_present
+    beq !icv_16k_reseed+
+    lda item_cat_off_hi
+    ora item_cat_off_lo
+    beq !icv_reseed+
+    bne !icv_stream_byte+
+!icv_16k_reseed:
     // Reseed VDC update pointer + Reg 31 at $1100 start (off == 0) and at each
     // 8-byte cell boundary in $2000-$3FFF (off_hi >= $0F && (off_lo & 7) == 0).
     lda item_cat_off_hi
