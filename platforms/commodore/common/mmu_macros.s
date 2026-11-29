@@ -77,3 +77,5 @@
 .macro SaveByteWrite_ptr0_y() {
     sta (zp_ptr0),y
 }
+
+#import "../../shared/mmu_core_macros.s"

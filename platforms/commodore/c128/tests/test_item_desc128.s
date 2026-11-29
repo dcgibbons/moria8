@@ -4,7 +4,6 @@
 
 #import "../../../../core/6502/zeropage.s"
 #import "../../../../core/6502/color.s"
-#import "mmu_macros.s"
 
 .pc = $0801 "BASIC Stub"
 :BasicUpstart2(test_start)
@@ -20,6 +19,7 @@ test_start:
 .pc = $2100 "Test Code"
 
 #import "../screen_vdc.s"
+#import "mmu_macros.s"
 
 .const VDC_ITEM_CAT_LO_BASE     = $1100
 .const VDC_ITEM_CAT_LO_SIZE     = $0f00

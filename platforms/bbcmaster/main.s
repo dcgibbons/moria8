@@ -138,6 +138,7 @@ tsi_krev_cached: .byte 0
 #define SAVE_SLOT_INDEX_EXTERNAL
 #import "reu_stub.s"
 #import "memory_bank.s"
+#define MSG_HISTORY_IN_AUX
 #import "mmu_macros.s"
 #import "screen.s"
 #import "config.s"
@@ -177,8 +178,7 @@ low_helpers_end:
 #undef PLAYER_STAT_HELPERS_EXTERNAL
 
 // The message-history ring buffer lives in BeebAuxData (Bank 6); writes go
-// through mmu_safe_map_write_ptr1.
-#define MSG_HISTORY_IN_AUX
+// through mmu_safe_map_write_ptr1 (`MSG_HISTORY_IN_AUX` defined before `mmu_macros.s`).
 .macro MsgHistorySegment() {
     .segment BeebAuxData
 }
