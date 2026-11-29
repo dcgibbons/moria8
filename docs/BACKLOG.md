@@ -120,33 +120,6 @@ Acceptance target:
 - No direct platform helper/address calls remain in the touched core modules;
   all seven platform builds and test gates stay green.
 
-### Implement Plus/4 TED sound effects
-
-The Plus/4 has TED sound hardware, but Moria8's Plus/4 backend currently
-silences every sound request. `platforms/commodore/plus4/sound.s` initializes
-and clears TED sound registers, and `sound_play` immediately clears them again
-instead of using the existing frequency/control tables.
-
-Required work:
-
-- Implement `sound_play` for TED using the existing `SFX_*` IDs shared by C64,
-  C128, and Plus/4.
-- Implement `hal_sound_update` so effects stop cleanly and cannot leave stuck
-  tones.
-- Preserve TED display state: sound writes must not corrupt bitmap/character
-  mode bits that `plus4_display_resync` protects.
-- Tune TED approximations for bump, hit, miss, pickup, death, level-up, spell,
-  spell-fail, hunger warning, and fainting.
-- Add Plus/4 coverage proving sound init/play/update touch the expected TED
-  registers and return to silence.
-- Document any intentional TED approximation versus SID behavior if the audible
-  effect set cannot match C64/C128 closely.
-
-Acceptance target:
-
-- Plus/4 gameplay produces audible, bounded sound effects for the existing
-  shared `SFX_*` events without stuck tones or display-mode regressions.
-
 ### Optional: exact Umoria per-blow melee messages
 
 Moria8 now calculates melee blow counts from the Umoria-style STR/DEX/weapon

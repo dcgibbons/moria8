@@ -361,6 +361,9 @@ plus4_kernal_readst:
     rts
 
 plus4_kernal_load:
+    pha
+    jsr sound_silence           // Avoid holding a TED tone across slow IEC loads
+    pla
     jsr plus4_kernal_call
     .word $ffd5
     rts
@@ -471,6 +474,7 @@ plus4_storage_marker_present:
 #import "screen.s"
 #import "../../../core/6502/color.s"
 #import "config.s"
+#define PLUS4_PRODUCT_SOUND_UPDATE_FROM_INPUT
 #import "input.s"
 #import "../../../core/6502/rng.s"
 #import "../../../core/6502/math.s"
@@ -1831,18 +1835,7 @@ plus4_chest_ovl_restore_ret_a:
     jmp entry_main
 
 
-// Init-only strings — kept in main RAM (small, referenced by title_screen.s)
-// ============================================================
-title_str:
-    .text "MORIA8 PLUS/4" ; .byte 0
-
-// title_show_sysinfo — Trampoline to call banked version at $F000
-// Reads KERNAL_REV while KERNAL is still banked in, then banks out.
-title_show_sysinfo:
-    rts
-tsi_krev_cached: .byte 0
-
-
+// Cold title/resync labels
 plus4_platform_main_loop_begin:
 plus4_platform_vector_reassert:
 plus4_platform_runtime_resync:
@@ -1905,12 +1898,10 @@ load_game:
 #import "look_trampoline.s"
 
 tramp_ui_recall:
-    lda #OVL_DEATH
-    jsr overlay_load_no_kernal
-    bcs !done+
-    jsr ui_recall_display
-!done:
-    jmp tramp_sr_epilogue
+    lda #<ui_recall_display
+    ldy #>ui_recall_display
+    ldx #OVL_DEATH
+    jmp plus4_ovl_sr_dispatch
 
 // Chest routing (docs/CHEST_DESIGN.md). tramp_chest_open (generated) is called
 // from the resident cmd_open pre-dispatch and owns the epilogue. chest_dispatch
@@ -1938,14 +1929,10 @@ tramp_ui_identify:
     jmp tramp_sr_epilogue
 
 tramp_disk_setup:
-    lda #OVL_STORAGE
-    jsr overlay_load_no_kernal
-    bcs !tds_done+
-    jsr disk_setup_run
-    jmp tramp_sr_epilogue
-
-!tds_done:
-    rts
+    lda #<disk_setup_run
+    ldy #>disk_setup_run
+    ldx #OVL_STORAGE
+    jmp plus4_ovl_sr_dispatch
 
 tramp_disk_prepare_selected:
     lda #OVL_STORAGE
@@ -1965,18 +1952,16 @@ tramp_store_enter:
     lda zp_store_idx
     cmp #STORE_HOME
     beq !tse_home+
-    lda #OVL_TOWN
-    jsr overlay_load_no_kernal
-    bcs !tse_done+
-    jsr store_enter
-    jmp tramp_sr_epilogue
+    lda #<store_enter
+    ldy #>store_enter
+    ldx #OVL_TOWN
+    bne !tse_go+
 !tse_home:
-    lda #OVL_HOME
-    jsr overlay_load_no_kernal
-    bcs !tse_done+
-    jsr home_enter
-!tse_done:
-    jmp tramp_sr_epilogue
+    lda #<home_enter
+    ldy #>home_enter
+    ldx #OVL_HOME
+!tse_go:
+    jmp plus4_ovl_sr_dispatch
 
 title_overlay_preamble:
     lda #OVL_TITLE
@@ -2159,45 +2144,10 @@ c64_test_spell_pass_sym:
 // Startup overlay trampoline — load overlay, bank out KERNAL, call $E000+
 // ============================================================
 tramp_player_create:
-    lda #OVL_STARTUP
-    jsr overlay_load
-    sei
-    jsr plus4_bank_ram
-    jsr player_create
-    jmp tramp_sr_epilogue
-
-// ============================================================
-// Death overlay trampoline — orchestrates the full game-over sequence
-// ============================================================
-// Interleaves overlay calls ($E000, $01=$34) with KERNAL I/O ($01=$36).
-// Pre-resolves creature name before overlay overwrites tier data.
-tramp_game_over_disk_setup:
-    jsr tramp_game_over_prepare // Disk Setup loads OVL_STORAGE into $E000.
-    jsr tramp_game_over_stash
-    jsr tramp_disk_setup
-    bcs !done+
-    jsr tramp_game_over_restore_stash
-    clc
-!done:
-    rts
-
-tramp_winner_royal:
-    jsr disk_prompt_game
-    lda #hal_storage_modal_misc_name_len
-    ldx #<hal_storage_modal_misc_name
-    ldy #>hal_storage_modal_misc_name
-    jsr asset_load_required     // asks for the program disk until it loads
-    lda #0
-    sta current_overlay
-    sei
-    jsr plus4_bank_ram
-    jsr winner_apply_retirement_bonus_overlay
-    jsr royal_screen
-#if PLUS4_TEST_SCRIPTED_RETIREMENT_PRODUCT
-    jmp plus4_test_retirement_pass_sym
-#endif
-    jsr plus4_bank_ram
-    rts
+    lda #<player_create
+    ldy #>player_create
+    ldx #OVL_STARTUP
+    jmp plus4_ovl_sr_dispatch
 
 // Generated resident trampolines (tools/gen_trampolines.py -> build/trampolines/)
 #import "../../../build/trampolines/plus4_trampolines.inc"
@@ -2522,6 +2472,34 @@ save_append_disk_detail_plus4:
     jsr screen_put_char
     lda disk_error_phase
     jmp screen_put_hex
+
+tramp_game_over_disk_setup:
+    jsr tramp_game_over_prepare // Disk Setup loads OVL_STORAGE into $E000.
+    jsr tramp_game_over_stash
+    jsr tramp_disk_setup
+    bcs !done+
+    jsr tramp_game_over_restore_stash
+    clc
+!done:
+    rts
+
+tramp_winner_royal:
+    jsr disk_prompt_game
+    lda #hal_storage_modal_misc_name_len
+    ldx #<hal_storage_modal_misc_name
+    ldy #>hal_storage_modal_misc_name
+    jsr asset_load_required     // asks for the program disk until it loads
+    lda #0
+    sta current_overlay
+    sei
+    jsr plus4_bank_ram
+    jsr winner_apply_retirement_bonus_overlay
+    jsr royal_screen
+#if PLUS4_TEST_SCRIPTED_RETIREMENT_PRODUCT
+    jmp plus4_test_retirement_pass_sym
+#endif
+    jsr plus4_bank_ram
+    rts
 
 banked_code_end:
 
@@ -2913,6 +2891,11 @@ ovl_storage_end:
 // ============================================================
 .segment TitleOverlay
     #import "../common/title_screen.s"
+title_str:
+    .text "MORIA8 PLUS/4" ; .byte 0
+title_show_sysinfo:
+    rts
+tsi_krev_cached: .byte 0
 plus4_title_load_menu_ovl:
     jsr title_clear_full_screen
     jsr title_load_and_draw

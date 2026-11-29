@@ -154,6 +154,7 @@ plus4_test_key_script:
 input_get_key_poll:
 !poll:
     inc zp_entropy
+    jsr input_sound_update
     sta PLUS4_ROM_ENABLE
     jsr KERNAL_SCNKEY
     jsr KERNAL_GETIN
@@ -187,6 +188,7 @@ input_wait_release:
     sta PLUS4_RAM_ENABLE
     bne !drain-
 !wait_up:
+    jsr input_sound_update
     jsr plus4_any_key_held  // C= and CTRL count here (hal_input.s)
     bne !wait_up-
     jsr plus4_input_settle
@@ -195,6 +197,13 @@ input_wait_release:
     jsr plus4_display_resync
     plp
     rts
+
+input_sound_update:
+#if PLUS4_PRODUCT_SOUND_UPDATE_FROM_INPUT
+    jmp hal_sound_update
+#else
+    rts
+#endif
 
 // plus4_any_key_held — as below, but C= and CTRL count (release waits).
 // Not SHIFT: SHIFT LOCK latches its contact, and the waits have no bound.

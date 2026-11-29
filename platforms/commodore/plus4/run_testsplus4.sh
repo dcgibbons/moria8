@@ -72,9 +72,36 @@ c1541_catalog() {
 }
 
 TEST_FILTER="${TEST_FILTER:-}"
+TEST_UNIT_TIMEOUT="${TEST_UNIT_TIMEOUT:-30}"
+TEST_UNIT_TIMEOUT_RETRIES="${TEST_UNIT_TIMEOUT_RETRIES:-1}"
 PASS=0
 FAIL=0
 TOTAL=0
+
+plus4_run_with_unit_timeout() {
+    local log_file="$1"
+    shift
+
+    UNIT_TIMED_OUT=0
+    UNIT_RETRIED=0
+    local attempt=0
+    local rc=0
+    while :; do
+        [ -n "$log_file" ] && : > "$log_file"
+        rc=0
+        timeout --kill-after=5 "$TEST_UNIT_TIMEOUT" "$@" || rc=$?
+        if [ "$rc" -eq 124 ] || [ "$rc" -eq 137 ]; then
+            if [ "$attempt" -lt "$TEST_UNIT_TIMEOUT_RETRIES" ]; then
+                attempt=$((attempt + 1))
+                UNIT_RETRIED=1
+                continue
+            fi
+            UNIT_TIMED_OUT=1
+            return "$rc"
+        fi
+        return "$rc"
+    done
+}
 
 suite_selected() {
     local name
@@ -185,6 +212,7 @@ make_product_out() {
 run_test() {
     local name="$1"
     local source="$2"
+    shift 2
 
     if ! suite_selected "$name"; then
         return
@@ -204,7 +232,7 @@ run_test() {
         return
     }
 
-    if python3 -u ./harnessplus4.py --name "$name" --prg "$prg" --vs "$vs" --vice "$VICE" --timeout 5 --connect-timeout 12; then
+    if python3 -u ./harnessplus4.py --name "$name" --prg "$prg" --vs "$vs" --vice "$VICE" --timeout 5 --connect-timeout 12 "$@"; then
         PASS=$((PASS + 1))
     else
         FAIL=$((FAIL + 1))
@@ -3486,6 +3514,7 @@ run_test "item_catalog_plus4" "tests/test_item_catalog_plus4.s"
 run_test "dungeon_soakplus4" "tests/test_dungeon_soakplus4.s"
 run_test "look_trampolineplus4" "tests/test_look_trampolineplus4.s"
 run_test "storage_errorsplus4" "tests/test_storage_errorsplus4.s"
+run_test "soundplus4" "tests/test_soundplus4.s" "--vice-arg=-sound"
 run_plus4_command_status_byte1_timeout_smoke() {
     local name="plus4_command_status_byte1_timeout_smoke"
     if ! suite_selected "$name"; then
