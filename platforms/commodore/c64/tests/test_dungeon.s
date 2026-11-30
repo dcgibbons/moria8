@@ -2129,8 +2129,7 @@ test_start:
 !t22_done:
 
     // ==========================================
-    // Test 23: Dark room has no FLAG_LIT after darken_rooms
-    // Set up rooms, set one as dark, call darken_rooms.
+    // Test 23: darken_rooms clears dark rooms and lights lit room openings
     // ==========================================
     jsr fill_map_rock
 
@@ -2170,12 +2169,23 @@ test_start:
     sta room_lit + 1            // Lit room
     jsr draw_dungeon_room
 
-    // Before darken_rooms, dark room floor at (10,10) should have FLAG_LIT
+    // Simulate a dark-room opening with FLAG_LIT and a lit-room doorless
+    // opening (29,10) written unlit by corridor carving next to corridor (28,10).
     ldx #10
     lda map_row_lo,x
     sta zp_ptr0
     lda map_row_hi,x
     sta zp_ptr0_hi
+    ldy #9
+    lda #TILE_DOOR_OPEN | FLAG_LIT
+    sta (zp_ptr0),y
+    ldy #28
+    lda #TILE_FLOOR
+    sta (zp_ptr0),y
+    iny                         // Y = 29: lit room left wall opening
+    sta (zp_ptr0),y
+
+    // Before darken_rooms, dark room floor at (10,10) should have FLAG_LIT
     ldy #10
     lda (zp_ptr0),y
     and #FLAG_LIT
@@ -2184,7 +2194,7 @@ test_start:
     // Call darken_rooms
     jsr darken_rooms
 
-    // Dark room floor at (10,10) should NOT have FLAG_LIT
+    // Dark room floor at (10,10) and opening at (9,10) should NOT have FLAG_LIT
     ldx #10
     lda map_row_lo,x
     sta zp_ptr0
@@ -2194,6 +2204,10 @@ test_start:
     lda (zp_ptr0),y
     and #FLAG_LIT
     bne !t23_fail+              // Should be dark now
+    ldy #9
+    lda (zp_ptr0),y
+    and #FLAG_LIT
+    bne !t23_fail+              // Dark room opening should be dark now
 
     // Dark room wall at (9,9) should also NOT have FLAG_LIT
     ldx #9
@@ -2206,7 +2220,8 @@ test_start:
     and #FLAG_LIT
     bne !t23_fail+              // Wall should be dark too
 
-    // Lit room floor at (30,10) should STILL have FLAG_LIT
+    // Lit room floor at (30,10) and doorless opening at (29,10) should have FLAG_LIT;
+    // adjacent corridor at (28,10) outside the room must stay unlit.
     ldx #10
     lda map_row_lo,x
     sta zp_ptr0
@@ -2215,7 +2230,15 @@ test_start:
     ldy #30
     lda (zp_ptr0),y
     and #FLAG_LIT
-    beq !t23_fail+              // Lit room should be unchanged
+    beq !t23_fail+              // Lit room interior remains lit
+    ldy #29
+    lda (zp_ptr0),y
+    cmp #TILE_FLOOR | FLAG_LIT
+    bne !t23_fail+              // Lit room doorless opening must gain FLAG_LIT
+    ldy #28
+    lda (zp_ptr0),y
+    and #FLAG_LIT
+    bne !t23_fail+              // Corridor tile outside lit room must stay dark
 
     lda #$01
     sta tc_results+22

@@ -2855,7 +2855,7 @@ dg_pss_roll_store:
     RET
 
 ; ===========================================================================
-; Stage 11: dg_darken_rooms — Clear FLAG_LIT inside dark rooms (room_lit == 0)
+; Stage 11: dg_darken_rooms — Finalize per-room FLAG_LIT (clear dark, light open arches)
 ; ===========================================================================
 dg_darken_rooms:
     LD   A, (room_count)
@@ -2866,8 +2866,7 @@ dg_darken_rooms:
     LD   A, C
     LD   HL, room_lit
     CALL dg_idx_read
-    OR   A
-    JR   NZ, .next_room
+    LD   (dg_dr_lit), A
 
     LD   A, C
     LD   HL, room_y
@@ -2901,18 +2900,25 @@ dg_darken_rooms:
     POP  DE
     PUSH BC
     LD   B, E
-.col_loop:
-    LD   A, (HL)
-    AND  (~FLAG_LIT) & 0xFF
-    LD   (HL), A
+    ASSERT FLAG_LIT == 0x08
+    LD   A, (dg_dr_lit)
+    OR   A
+    JR   NZ, .col_lit_loop
+.col_dark_loop:
+    RES  3, (HL)
     INC  HL
-    DJNZ .col_loop
+    DJNZ .col_dark_loop
+    JR   .col_done
+.col_lit_loop:
+    SET  3, (HL)
+    INC  HL
+    DJNZ .col_lit_loop
+.col_done:
     POP  BC
     INC  B
     DEC  D
     JR   NZ, .row_loop
 
-.next_room:
     INC  C
     LD   A, (room_count)
     CP   C
@@ -3092,6 +3098,7 @@ dg_jct_count:           DB 0
 dg_door_scan_count:     DB 0
 dg_door_orig_count:     DB 0
 dg_dr_x0:               DB 0
+dg_dr_lit:              DB 0
 ovl_gen_str_busy:       DB "GENERATING...", 0
 
 ovl_end:

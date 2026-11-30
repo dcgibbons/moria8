@@ -3300,21 +3300,6 @@ c128_resident_play_body:
 
 #import "look_trampoline.s"
 
-// C128 keeps infravision helpers in the resident world payload so VDC rendering
-// can call them without increasing the byte-tight 128.play segment.
-player_get_infra_range:
-    ldx zp_player_race
-    lda #RACE_PROP_SIZE
-    jsr math_multiply
-    ldx zp_math_a
-    lda race_properties + 1,x
-    ldx zp_eff_infra
-    beq !pgir_done+
-    clc
-    adc #1
-!pgir_done:
-    rts
-
 #import "../../../core/6502/spell_data.s"
 #define SPELL_EFFECTS_INCLUDE_IDENTIFY
 #define FULL_DETECT_EVIL_EFFECT
@@ -4142,8 +4127,27 @@ recall_prompt_str:
 #define EFF_FEAR_TIMER_EXTERNAL
 #import "../../../core/6502/turn.s"
 #undef EFF_FEAR_TIMER_EXTERNAL
+c128_resident_play_end:
+
+.segment Default
+
+// Cache partial-state validation helpers stay in Default so C128ResidentPlay
+// keeps test headroom < $D000 across C128_CACHE_TEST_SKIP_* variants.
 #if C128_CACHE_TEST_SKIP_TIER || C128_CACHE_TEST_SKIP_OVERLAY
-c128_test_expected_tier_bits:
+#if C128_CACHE_TEST_SKIP_TIER
+c128_test_validate_tier_partial_state:
+    lda #1
+    bne c128_test_validate_partial_state      // always
+#endif
+c128_test_validate_overlay_partial_state:
+#if HAL_PLATFORM_MONSTER_CATALOG
+    lda #0
+#else
+    lda #1
+#endif
+c128_test_validate_partial_state:
+    cmp c128_cache_tiers_ready
+    bne !ctv_fail+
 #if HAL_PLATFORM_MONSTER_CATALOG
     lda #0                          // The catalog has no tiers
 #else
@@ -4155,9 +4159,11 @@ c128_test_expected_tier_bits:
     eor c128_tier_ready_mask_minus1,x
 !ctet_done:
 #endif
-    rts
-
-c128_test_expected_overlay_bits:
+    cmp c128_cache_tier_bits
+    bne !ctv_fail+
+    lda c128_cache_overlays_ready
+    cmp #1
+    bne !ctv_fail+
 #if HAL_PLATFORM_MONSTER_CATALOG
     lda #%11111110                  // STARTUP (bit 0) is not cached
 #else
@@ -4169,9 +4175,8 @@ c128_test_expected_overlay_bits:
     eor ovl_ready_mask,x
 !cteo_done:
 #endif
-    rts
-
-c128_test_expected_overlay_bits_hi:
+    cmp c128_cache_overlay_bits
+    bne !ctv_fail+
     .if (C128_OVERLAY_MODAL_CACHE_PAGES > 0) {
         lda #%00000001
     } else {
@@ -4183,32 +4188,6 @@ c128_test_expected_overlay_bits_hi:
     eor ovl_ready_mask_hi,x
 !cteo_hi_done:
 #endif
-    rts
-
-// The tier and overlay partial-state checks differ only in the tiers-ready
-// flag expected: one body, entered with it in A.
-c128_test_validate_tier_partial_state:
-    lda #1
-    bne c128_test_validate_partial_state      // always
-c128_test_validate_overlay_partial_state:
-#if HAL_PLATFORM_MONSTER_CATALOG
-    lda #0
-#else
-    lda #1
-#endif
-c128_test_validate_partial_state:
-    cmp c128_cache_tiers_ready
-    bne !ctv_fail+
-    jsr c128_test_expected_tier_bits
-    cmp c128_cache_tier_bits
-    bne !ctv_fail+
-    lda c128_cache_overlays_ready
-    cmp #1
-    bne !ctv_fail+
-    jsr c128_test_expected_overlay_bits
-    cmp c128_cache_overlay_bits
-    bne !ctv_fail+
-    jsr c128_test_expected_overlay_bits_hi
     cmp c128_cache_overlay_bits_hi
     bne !ctv_fail+
     clc
@@ -4217,9 +4196,6 @@ c128_test_validate_partial_state:
     sec
     rts
 #endif
-c128_resident_play_end:
-
-.segment Default
 
 
 #if C128_TEST_TITLE_KEY_TRAP
@@ -4791,6 +4767,7 @@ program_end:
 .assert "Digging-tool ego tail stays in resident PLAY payload", roll_tool_ego_check >= c128_resident_play_body && roll_tool_ego_check < c128_resident_play_end, true
 .assert "Tool ego prefix printer stays in resident PLAY payload", put_tool_ego_prefix >= c128_resident_play_body && put_tool_ego_prefix < c128_resident_play_end, true
 .assert "Gain-stat helpers stay in resident PLAY payload", player_step_healthy_sum_y >= c128_resident_play_body && player_step_healthy_sum_y < c128_resident_play_end && player_apply_stat_delta_y >= c128_resident_play_body && player_apply_stat_delta_y < c128_resident_play_end, true
+.assert "player_get_infra_range stays in resident PLAY payload", player_get_infra_range >= c128_resident_play_body && player_get_infra_range < c128_resident_play_end, true
 .assert "Cache state block stays in Bank0 program RAM", c128_cache_state_start >= $1c01, true
 .assert "Cache state block ends before overlay window", c128_cache_state_end < $e000, true
 .assert "Overlay state block starts in resident Bank0 RAM", overlay_state_block_start >= c128_cache_state_start && overlay_state_block_start < $e000, true

@@ -463,7 +463,7 @@ los_is_visible:
 
 #if PLATFORM_GET_INFRA_RANGE_INLINE
 // player_get_infra_range — Effective Umoria-style infravision range
-// Output: A = race infravision + 1 while timed infravision is active
+// Output: A = race infravision + (zp_eff_infra ? 1 : 0) + (PFLAG2_INFRA ? 2 : 0)
 // Clobbers: A, X, Y, zp_math_a/b
 player_get_infra_range:
     ldx zp_player_race

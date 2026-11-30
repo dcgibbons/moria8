@@ -42,13 +42,16 @@
 // Dungeon generation / place_secrets row-batched scratch-row HAL macros.
 // Row-batched targets batch full-row reads/writes through Bank 0 SCREEN_RAM
 // via common-RAM helpers; direct-map targets fall through to :MapRead_ptr0_y / :MapWrite_ptr0_y.
-.var hal_row_and_mask_val = $ff
-.macro HalMapRowAndMaskSet(mask) {
+// Room-lighting span helpers used by darken_rooms (lit_flag_mem = $00 clears FLAG_LIT; FLAG_LIT sets FLAG_LIT).
+.macro HalMapRowRoomLitInit(lit_flag_mem) {
 #if HAL_LAYOUT_DUNGEON_GEN_ROW_BATCHED_MAP
-    lda #mask
+    lda #0
+    sta mmu_common_row_detect_new
+    lda lit_flag_mem
+    bne !hmr_store_mask+
+    lda #~FLAG_LIT & $ff
+!hmr_store_mask:
     sta mmu_common_row_mask
-#else
-    .eval hal_row_and_mask_val = mask
 #endif
 }
 #if HAL_LAYOUT_DUNGEON_GEN_ROW_BATCHED_MAP
@@ -70,10 +73,16 @@
 .macro HalMapRowScratchSyncY() {
     sta SCREEN_RAM,y
 }
-.macro HalMapRowAndSpan(start_col, end_col) {
+.macro HalMapRowRoomLitSpan(start_col, end_col, lit_flag_mem) {
     ldy start_col
     lda end_col
+    ldx lit_flag_mem
+    bne !hmr_or_span+
     jsr mmu_common_and_map_span
+    jmp !hmr_span_done+
+!hmr_or_span:
+    jsr mmu_common_mark_visited_row_ptr0
+!hmr_span_done:
 }
 #else
 .macro HalMapRowCopyToScratch() {
@@ -88,16 +97,17 @@
 }
 .macro HalMapRowScratchSyncY() {
 }
-.macro HalMapRowAndSpan(start_col, end_col) {
+.macro HalMapRowRoomLitSpan(start_col, end_col, lit_flag_mem) {
     ldy start_col
-!and_col_loop:
+!lit_col_loop:
     :MapRead_ptr0_y()
-    and #hal_row_and_mask_val
+    and #~FLAG_LIT & $ff
+    ora lit_flag_mem
     :MapWrite_ptr0_y()
     cpy end_col
-    beq !and_col_done+
+    beq !lit_col_done+
     iny
-    jmp !and_col_loop-
-!and_col_done:
+    bne !lit_col_loop-
+!lit_col_done:
 }
 #endif

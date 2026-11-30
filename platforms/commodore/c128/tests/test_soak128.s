@@ -9,7 +9,6 @@
 // - Invalid room/stairs invariants
 // - Loss of the row-batched C128 tunnel materialization path
 
-#define C128_TEST_DUNGEON_OVERLAP
 #define DUNGEON_TEST_OVERLAP_HELPERS
 #define C128_TEST_COUNT_MAP_ROW_COPIES
 #define C128_TEST_COUNT_MAP_ROW_STORES
@@ -566,6 +565,10 @@ test_start:
     bcc !ok_connected+
     jmp test_fail
 !ok_connected:
+    jsr audit_room_lighting128
+    bcc !ok_room_lighting+
+    jmp test_fail
+!ok_room_lighting:
 
     // Town generation sanity pass (dlvl=0) to catch bank/map regressions.
     lda #0
@@ -1112,6 +1115,71 @@ audit_one_door_chokepoint128:
     clc
     rts
 !aod128_fail:
+    sec
+    rts
+
+// Audit every room's perimeter-inclusive rectangle matches room_lit[i]:
+// FLAG_LIT set iff room_lit[i] != 0, catching dark doorway holes on lit rooms.
+audit_room_lighting128:
+    lda #0
+    sta audit_pair_count
+!arl128_room:
+    ldx audit_pair_count
+    cpx room_count
+    bcs !arl128_ok+
+
+    lda #0
+    ldy room_lit,x
+    beq !arl128_expect+
+    lda #FLAG_LIT
+!arl128_expect:
+    sta tmp_x                   // Expected FLAG_LIT bitmask (0 or FLAG_LIT)
+
+    lda room_x,x
+    clc
+    adc room_w,x
+    sta audit_door_x            // Inclusive right wall col
+    lda room_y,x
+    clc
+    adc room_h,x
+    sta audit_door_y            // Inclusive bottom wall row
+
+    lda room_y,x
+    sec
+    sbc #1
+    sta audit_check_y
+!arl128_row:
+    ldx audit_pair_count
+    lda room_x,x
+    sec
+    sbc #1
+    sta audit_check_x
+!arl128_col:
+    ldx audit_check_x
+    ldy audit_check_y
+    jsr map_get_tile
+    and #FLAG_LIT
+    cmp tmp_x
+    bne !arl128_fail+
+
+    inc audit_check_x
+    lda audit_check_x
+    cmp audit_door_x
+    beq !arl128_col-
+    bcc !arl128_col-
+
+    inc audit_check_y
+    lda audit_check_y
+    cmp audit_door_y
+    beq !arl128_row-
+    bcc !arl128_row-
+
+    inc audit_pair_count
+    jmp !arl128_room-
+!arl128_ok:
+    clc
+    rts
+!arl128_fail:
     sec
     rts
 

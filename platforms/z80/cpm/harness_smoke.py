@@ -3300,8 +3300,18 @@ dg_res_ok: DB 0
                 ry = cli.read_mem(syms["room_y"], rc)
                 rw = cli.read_mem(syms["room_w"], rc)
                 rh = cli.read_mem(syms["room_h"], rc)
+                rl = cli.read_mem(syms["room_lit"], rc)
                 rt = cli.read_mem(syms["room_type"], rc)
                 seen_room_types.update(rt)
+                for ri in range(rc):
+                    expect_lit = 0x08 if rl[ri] else 0x00
+                    for yy in range(ry[ri] - 1, ry[ri] + rh[ri] + 1):
+                        row_off = yy * 198
+                        for xx in range(rx[ri] - 1, rx[ri] + rw[ri] + 1):
+                            tile = grid[row_off + xx]
+                            assert (tile & 0x08) == expect_lit, (
+                                f"case {idx}: room {ri} (lit={rl[ri]}) tile at ({xx},{yy})=${tile:02x} bad FLAG_LIT"
+                            )
 
                 st_dn = sum(1 for b in grid if (b & 0xF0) == 0x90)
                 st_up = sum(1 for b in grid if (b & 0xF0) == 0xA0)

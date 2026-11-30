@@ -60,7 +60,7 @@ map_bulk_fill_all:
 
 // Input: A = AND mask applied to every map byte
 // Clobbers: A, X, Y, zp_ptr0/zp_ptr0_hi
-#if !HAL_LAYOUT_DUNGEON_GEN_ROW_BATCHED_MAP || C128_TEST_DUNGEON_OVERLAP
+#if DUNGEON_TEST_OVERLAP_HELPERS
 map_bulk_and_all:
     sta map_bulk_and_mask
     ldx #0
@@ -78,10 +78,11 @@ map_bulk_and_all:
     cpx #MAP_ROWS
     bne !mba_row-
     rts
+
+map_bulk_and_mask: .byte 0
 #endif
 
 map_bulk_fill_val: .byte 0
-map_bulk_and_mask: .byte 0
 
 // ============================================================
 // Subroutines
@@ -410,7 +411,7 @@ dungeon_generate:
     jsr place_stairs_dungeon
     jsr place_traps
     jsr place_secrets
-    jsr darken_rooms            // Strip FLAG_LIT from dark rooms (after all generation)
+    jsr darken_rooms            // Finalize per-room FLAG_LIT (clear dark, light lit openings)
     jmp position_player_dungeon              // tail call
 
 // ============================================================
@@ -484,26 +485,25 @@ place_traps:
     rts
 
 // ============================================================
-// darken_rooms — Strip FLAG_LIT from dark rooms
+// darken_rooms — Finalize per-room FLAG_LIT state across all rooms
 // Called after all generation so corridors can detect room walls during
 // carving (FLAG_LIT distinguishes room wall from rock). For each dark
 // room (room_lit[i]==0), clears FLAG_LIT from the full rectangle
 // including walls (room_x-1 to room_x+room_w, room_y-1 to room_y+room_h).
+// For each lit room (room_lit[i]!=0), sets FLAG_LIT across the same
+// rectangle so doorless corridor openings through lit room walls are lit.
 // ============================================================
 darken_rooms:
-    :HalMapRowAndMaskSet(~FLAG_LIT & $ff)
     lda #0
     sta dr_idx
 !dr_loop:
     lda dr_idx
     cmp room_count
-    bcs !dr_done+
-
+    bcc !dr_body+
+    rts
+!dr_body:
     tax
-    lda room_lit,x
-    bne !dr_next+               // Lit room → skip
-
-    // Dark room: clear FLAG_LIT from entire room rectangle
+    // Compute room rectangle including perimeter walls before branching on lit/dark.
     lda room_y,x
     sec
     sbc #1
@@ -521,23 +521,27 @@ darken_rooms:
     adc room_w,x
     sta dr_end_col              // End col (right wall, inclusive)
 
+    ldy #0
+    lda room_lit,x
+    beq !dr_mask+
+    ldy #FLAG_LIT
+!dr_mask:
+    sty dg_tile_scratch         // $00 = dark (clear FLAG_LIT), FLAG_LIT = lit (set FLAG_LIT)
+    :HalMapRowRoomLitInit(dg_tile_scratch)
+
 !dr_row_loop:
     ldx dg_scan_row_start
     jsr dg_set_row_ptr
 
-    :HalMapRowAndSpan(dr_start_col, dr_end_col)
-!dr_row_done:
+    :HalMapRowRoomLitSpan(dr_start_col, dr_end_col, dg_tile_scratch)
     inc dg_scan_row_start
     lda dg_scan_row_start
     cmp dg_scan_row_end
     beq !dr_row_loop-           // Process end row too
     bcc !dr_row_loop-
 
-!dr_next:
     inc dr_idx
     jmp !dr_loop-
-!dr_done:
-    rts
 
 dr_idx:            .byte 0
 // Phase-disjoint row bounds: darken_rooms current/end row, then staged-tunnel
