@@ -1150,6 +1150,7 @@ ovl_storage_apply_slot:
     CALL ovl_storage_read_desc_tbl
     JR   C, .app_fail_recover
 .app_head_done:
+    CALL ovl_storage_migrate_legacy_speed
 
     ; Read floor items (462 B)
     CALL ovl_storage_read_floor_items
@@ -2003,6 +2004,24 @@ ovl_storage_recount_floor_items:
     DJNZ .rcf_lp
     LD   A, C
     LD   (zp_item_count), A
+    RET
+
+; Legacy V2/V3 saves stored slow as negative zp_eff_speed (0x80..0xFF).
+ovl_storage_migrate_legacy_speed:
+    LD   A, (zp_eff_slow)
+    OR   A
+    RET  NZ
+    LD   A, (zp_eff_speed)
+    BIT  7, A
+    RET  Z
+    NEG
+    CP   128
+    JR   C, .store_slow
+    LD   A, 127
+.store_slow:
+    LD   (zp_eff_slow), A
+    XOR  A
+    LD   (zp_eff_speed), A
     RET
 
 ; ============================================================================

@@ -823,6 +823,7 @@ ovl_help_wiz_heal:
     LD   (zp_eff_confuse), A
     LD   (zp_eff_paralyze), A
     LD   (zp_eff_speed), A
+    LD   (zp_eff_slow), A
     LD   (zp_eff_word_recall), A
     LD   (eff_fear_timer), A
     CALL player_sync_to_abi

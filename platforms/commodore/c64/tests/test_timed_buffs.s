@@ -317,35 +317,38 @@ test_start:
     sta tc_results + 1
 
     // ==========================================
-    // Test 3: haste while slowed (timer -20) adds onto it: -20 + 16-40 =
-    // -4..20, i.e. $fc-$ff or 0-20; before the fix the unsigned carry
-    // capped it at 255 (slow 1).
+    // Test 3: haste while slowed (zp_eff_slow = 20) runs concurrently:
+    // zp_eff_speed becomes 16-40 without cancelling zp_eff_slow (stays 20).
     // ==========================================
-    lda #$ec                    // -20
+    lda #20
     sta ttb_start
     lda #1
     sta ttb_ok
     lda #60
     sta ttb_loop
 !t3_loop:
-    lda ttb_start
+    lda #0
     sta zp_eff_speed
+    lda ttb_start
+    sta zp_eff_slow
     jsr ttb_give
     jsr ttb_quaff
+    lda zp_eff_slow
+    cmp #20
+    bne !t3_bad+
     lda zp_eff_speed
-    bmi !t3_neg+
-    cmp #21
+    cmp #16
+    bcc !t3_bad+
+    cmp #41
     bcc !t3_next+
-    bcs !t3_bad+
-!t3_neg:
-    cmp #$fc
-    bcs !t3_next+
 !t3_bad:
     lda #0
     sta ttb_ok
 !t3_next:
     dec ttb_loop
     bne !t3_loop-
+    lda #0
+    sta zp_eff_slow
     lda ttb_ok
     sta tc_results + 2
 

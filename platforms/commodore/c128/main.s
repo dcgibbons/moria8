@@ -1061,6 +1061,48 @@ c128_test_title_art_pass_sym:
 // this build past $6000).
 c128_test_title_art_fail_code: .byte 0
 c128_test_title_art_substage:  .byte 0
+c128_test_title_art_assert:
+    lda #<MAP_BASE
+    sta zp_ptr1
+    lda #>MAP_BASE
+    sta zp_ptr1_hi
+    ldy #0
+    jsr mmu_safe_map_read_ptr1
+    ldx #$10
+    cmp #1
+    bne !ta_fail+
+    ldx #1
+    ldy #21
+    jsr !ta_read_char+
+    ldx #1
+    cmp #$2b
+    bne !ta_fail+
+    ldx #3
+    ldy #24
+    jsr !ta_read_char+
+    ldx #2
+    cmp #$20
+    bne !ta_fail+
+    lda zp_color_hi
+    ldy zp_color_lo
+    jsr !ta_read_vdc+
+    ldx #2
+    cmp #(VDC_WHITE | $40)
+    beq c128_test_title_art_pass_sym
+!ta_fail:
+    sta c128_test_title_art_fail_code
+    stx c128_test_title_art_substage
+    jmp c128_test_title_art_fail_sym
+!ta_read_char:
+    stx zp_cursor_row
+    sty zp_cursor_col
+    jsr screen_set_cursor
+    lda zp_screen_hi
+    ldy zp_screen_lo
+!ta_read_vdc:
+    jsr vdc_set_update_addr
+    ldx #31
+    jmp vdc_read_reg
 #endif
 #if C128_TEST_OVERLAY_TRANSITION_DIAG
 c128_overlay_transition_fail_sym:
@@ -1572,16 +1614,6 @@ tsi_krev_cached: .byte 0
 .const TITLE_CLEAR_LAST_ROW_C128 = SCREEN_ROWS - 3
 .const TITLE_CLEAR_AFTER_LAST_ROW_C128 = TITLE_CLEAR_LAST_ROW_C128 + 1
 
-title_clear_below_menu:
-    ldx #TITLE_CLEAR_FIRST_ROW_C128
-!tcb_loop:
-    txa
-    jsr screen_clear_row
-    inx
-    cpx #TITLE_CLEAR_AFTER_LAST_ROW_C128
-    bcc !tcb_loop-
-    rts
-
 c128_prepare_cache_loading_screen:
     lda c128_startup_preload_display
     bne !done+
@@ -1822,7 +1854,11 @@ restart_entry:
     pha
     lda c128_rt_boot_stages,x
     sta c128_runtime_load_stage
+#if C128_CARTRIDGE
     jsr c128_load_runtime_table_x
+#else
+    jsr c128_load_runtime_table_x_req
+#endif
     bcc !rt_boot_next+
     pla
     jmp runtime_load_failed
@@ -1872,26 +1908,7 @@ title_menu_after_art:
 #endif
 
 title_menu_draw:
-    sei
-    jsr title_clear_below_menu
-
-    jsr title_show_sysinfo
-
-    // --- Show title menu ---
-    lda #COL_WHITE
-    sta zp_text_color
-    lda #18
-    sta zp_cursor_row
-    lda #TITLE_MENU_COL
-    sta zp_cursor_col
-    lda #<title_menu_str
-    sta zp_ptr0
-    lda #>title_menu_str
-    sta zp_ptr0_hi
-    jsr screen_put_string
-    lda disk_setup_done
-    beq title_menu_ready
-    jsr title_draw_save_disk_indicator
+    jsr title_draw_menu_persist
 
 title_menu_ready:
 #if C128_TEST_VIC40_BLANKED_BOOT
@@ -2048,7 +2065,27 @@ runtime_banked_filename_end:
 .const RUNTIME_BANKED_FILENAME_LEN = runtime_banked_filename_end - runtime_banked_filename
 
 // In Default, not with overlay.s: C128ResidentWorld has no room for it.
+#if !C128_CARTRIDGE
+#define ASSET_LOAD_PROMPT_DISMISS_EXTERNAL
+#endif
 #import "../common/asset_load_retry.s"
+#if !C128_CARTRIDGE
+#undef ASSET_LOAD_PROMPT_DISMISS_EXTERNAL
+asset_load_dismiss_key:
+    lda c128_kernal_irq_tail_runtime_owned
+    bne !ald_runtime+
+!ald_rel:
+    jsr input_poll_key_event
+    lda igk_stable
+    ora igk_last_sample
+    bne !ald_rel-
+!ald_key:
+    jsr input_poll_key_event
+    beq !ald_key-
+    rts
+!ald_runtime:
+    jmp input_get_modal_dismiss_key
+#endif
 
 // Repeated on failure as asset_load_retry repeats the HAL loads (a drive can
 // miss a handshake). The inputs are kept: the load clears the bank, and the
@@ -2092,6 +2129,7 @@ c128_load_runtime_prg:
     sta crl_name,x
     dex
     bpl !crl_save-
+crl_retry_saved:
     lda #ASSET_LOAD_ATTEMPTS
     sta crl_left
 !crl_try:
@@ -2192,6 +2230,37 @@ c128_rt_tbl_name_hi:
 c128_rt_tbl_end:
 .assert "c128_rt_tbl arrays all have 9 entries", (c128_rt_tbl_file - c128_rt_tbl_bank) == 9 && (c128_rt_tbl_len - c128_rt_tbl_file) == 9 && (c128_rt_tbl_name_lo - c128_rt_tbl_len) == 9 && (c128_rt_tbl_name_hi - c128_rt_tbl_name_lo) == 9 && (c128_rt_tbl_end - c128_rt_tbl_name_hi) == 9, true
 
+c128_load_runtime_table_x_req:
+    jsr c128_load_runtime_setup_x
+c128_load_runtime_required:
+    lda crl_sa
+    sta crl_req_sa
+    jsr c128_load_runtime_prg
+!clrr_chk:
+    bcc !clrr_done+
+    lda crl_name_len
+    sta alr_len
+    lda crl_name
+    sta alr_name_lo
+    lda crl_name + 1
+    sta alr_name_hi
+    lda #0
+    sta alr_left
+    jsr asset_load_ask_for_disk
+    jsr hal_screen_clear
+    lda c128_startup_preload_display
+    beq !clrr_no_disp+
+    dec c128_load_progress_count
+!clrr_no_disp:
+    lda crl_req_sa
+    sta crl_sa
+    jsr crl_retry_saved
+    jmp !clrr_chk-
+!clrr_done:
+    rts
+crl_req_sa: .byte 1
+.assert "ui_clear_full_screen_safe stays in Default (< $AF00)", ui_clear_full_screen_safe < $af00, true
+
 c128_load_resident_huffman_prg:
     ldx #5
     .byte $2c
@@ -2204,6 +2273,10 @@ c128_load_resident_persist_prg:
 c128_load_resident_play_prg:
     ldx #8
 c128_load_runtime_table_x:
+    jsr c128_load_runtime_setup_x
+    jmp c128_load_runtime_prg
+
+c128_load_runtime_setup_x:
     lda c128_rt_tbl_bank,x
     sta c128_runtime_load_bank
     lda c128_rt_tbl_file,x
@@ -2214,7 +2287,7 @@ c128_load_runtime_table_x:
     sta zp_ptr0
     lda c128_rt_tbl_name_hi,x
     sta zp_ptr0_hi
-    jmp c128_load_runtime_prg
+    rts
 #endif
 
 
@@ -2241,11 +2314,13 @@ c128_load_core_residents:
     jmp runtime_load_failed
 !resident_huffman_loaded:
 #else
-    jsr c128_load_resident_huffman_prg
+    ldx #5
+    jsr c128_load_runtime_table_x_req
     bcc !resident_huffman_loaded+
     jmp runtime_load_failed
 !resident_huffman_loaded:
-    jsr c128_load_resident_huffman_vector_prg
+    ldx #6
+    jsr c128_load_runtime_table_x_req
     bcc !resident_huffman_vector_loaded+
     jmp runtime_load_failed
 !resident_huffman_vector_loaded:
@@ -2297,7 +2372,12 @@ c128_verify_play_sig:
     rts
 
 c128_preload_resident_play:
+#if C128_CARTRIDGE
     jsr c128_load_resident_play_prg
+#else
+    ldx #8
+    jsr c128_load_runtime_table_x_req
+#endif
     bcs !play_preload_failed+
     jsr c128_verify_play_sig
     bcs !play_preload_failed+
@@ -3893,69 +3973,63 @@ c128_ext_stage_persist_and_legal:
 #endif
 #import "../../../core/6502/load_resume_reset_cold.s"
 #import "../common/title_screen.s"
-#if C128_TEST_TITLE_ART_CONTENT
-c128_test_title_art_assert:
-    lda #<MAP_BASE
-    sta zp_ptr1
-    lda #>MAP_BASE
-    sta zp_ptr1_hi
-    ldy #0
-    jsr mmu_safe_map_read_ptr1
-    cmp #1
-    beq !check_screen+
-    sta c128_test_title_art_fail_code
-    lda #$10
-    sta c128_test_title_art_substage
-    jmp c128_test_title_art_fail_sym
-!check_screen:
-    lda #1
-    sta zp_cursor_row
-    lda #21
-    sta zp_cursor_col
-    jsr screen_set_cursor
-    lda zp_screen_hi
-    ldy zp_screen_lo
-    jsr vdc_set_update_addr
-    ldx #31
-    jsr vdc_read_reg
-    cmp #$2b
-    beq !check_logo+
-    sta c128_test_title_art_fail_code
-    lda #1
-    sta c128_test_title_art_substage
-    jmp c128_test_title_art_fail_sym
-!check_logo:
+title_clear_below_menu:
+    ldx #TITLE_CLEAR_FIRST_ROW_C128
+!tcb_loop:
+    txa
+    jsr screen_clear_row
+    inx
+    cpx #TITLE_CLEAR_AFTER_LAST_ROW_C128
+    bcc !tcb_loop-
+    rts
 
-    lda #3
-    sta zp_cursor_row
-    lda #24
-    sta zp_cursor_col
-    jsr screen_set_cursor
-    lda zp_screen_hi
-    ldy zp_screen_lo
-    jsr vdc_set_update_addr
-    ldx #31
-    jsr vdc_read_reg
-    cmp #$20
-    bne !block_fail+
-    lda zp_color_hi
-    ldy zp_color_lo
-    jsr vdc_set_update_addr
-    ldx #31
-    jsr vdc_read_reg
-    cmp #(VDC_WHITE | $40)
-    beq !pass+
-!block_fail:
-    sta c128_test_title_art_fail_code
-    lda #2
-    sta c128_test_title_art_substage
-    jmp c128_test_title_art_fail_sym
+title_draw_menu_persist:
+    sei
+    jsr title_clear_below_menu
 
-!pass:
-    jmp c128_test_title_art_pass_sym
-#endif
+    jsr title_show_sysinfo
+
+    // --- Show title menu ---
+    lda #COL_WHITE
+    sta zp_text_color
+    lda #18
+    sta zp_cursor_row
+    lda #TITLE_MENU_COL
+    sta zp_cursor_col
+    lda #<title_menu_str
+    sta zp_ptr0
+    lda #>title_menu_str
+    sta zp_ptr0_hi
+    jsr screen_put_string
+    lda disk_setup_done
+    beq !tdmp_done+
+
+title_draw_save_disk_indicator:
+    lda #STATUS_ROW
+    jsr hal_screen_clear_row
+    lda #STATUS_ROW + 1
+    jsr hal_screen_clear_row
+    lda #COL_CYAN
+    sta zp_text_color
+    lda #STATUS_ROW
+    sta zp_cursor_row
+    lda #SAVE_DISK_IND_COL
+    sta zp_cursor_col
+    lda #<ds_ind_pfx
+    sta zp_ptr0
+    lda #>ds_ind_pfx
+    sta zp_ptr0_hi
+    jsr hal_screen_put_string
+    lda save_device
+    jsr screen_put_decimal_rj2
+    lda #$1d
+    jsr hal_screen_put_char
+    lda #COL_WHITE
+    sta zp_text_color
+!tdmp_done:
+    rts
 c128_resident_persist_end:
-.assert "C128 title_load_and_draw and load_resume_reset stay in 128.persist", title_load_and_draw >= c128_resident_persist_start && title_load_and_draw < c128_resident_persist_end && load_resume_reset >= c128_resident_persist_start && load_resume_reset < c128_resident_persist_end, true
+.assert "C128 title_load_and_draw, title menu helpers, and load_resume_reset stay in 128.persist", title_load_and_draw >= c128_resident_persist_start && title_load_and_draw < c128_resident_persist_end && title_draw_menu_persist >= c128_resident_persist_start && title_draw_menu_persist < c128_resident_persist_end && title_draw_save_disk_indicator >= c128_resident_persist_start && title_draw_save_disk_indicator < c128_resident_persist_end && load_resume_reset >= c128_resident_persist_start && load_resume_reset < c128_resident_persist_end, true
 
 #define PRESS_KEY_STR_EXTERNAL
 #define WELCOME_STR_EXTERNAL
@@ -4059,11 +4133,11 @@ hal_storage_game_over_disk_prompt_game:
 // The items payload's end label is at the end of this file: the chest open
 // pre-dispatch (ChestRouteSegment) and later imports add to it past here.
 .segment Default
-// Recall prompt and equip-stat helper stay in Bank 0 Default (< $AF00,
-// C128M-010/C128M-011).
+// Equip-stat helper stays in Bank 0 Default (< $AF00, C128M-010/C128M-011);
+// recall prompt stays in Default so C128ResidentPlay keeps test headroom < $D000.
+#import "../../../core/6502/player_adjust_equipment_stat.s"
 recall_prompt_str:
     .text "Recall which? " ; .byte 0
-#import "../../../core/6502/player_adjust_equipment_stat.s"
 .segment C128ResidentPlay
 #define EFF_FEAR_TIMER_EXTERNAL
 #import "../../../core/6502/turn.s"
@@ -4366,6 +4440,29 @@ slain_str:
     .text "You have been slain." ; .byte 0
 slain_str_end:
 
+winner_save_blocked_str:
+    .text "Winner: Shift+Q to claim victory." ; .byte 0
+at_surface_str:
+    .text "You are already at the surface." ; .byte 0
+
+combat_calc_bow_tohit:
+    lda player_data + PL_TOHIT
+    sta cmb_total_tohit
+    lda #4
+    ldx #1
+    jmp combat_calc_tohit_common
+no_stairs_str:
+    .text "You see no stairs here." ; .byte 0
+pmx_cure_poison_msg:
+    lda zp_eff_poison
+    beq !pcpm_done+
+    lda #0
+    sta zp_eff_poison
+    ldx #HSTR_EFF_POISON_END
+    jmp huff_print_msg
+!pcpm_done:
+    rts
+
 // Always-resident Staff of Speed trampoline: the items overlay calls this
 // while either PLAY or PERSIST owns the $AF00 modal slot.
 tramp_staff_speed_items:
@@ -4406,15 +4503,6 @@ combat_append_blow_summary:
     lda #0
     sta combat_msg_buf,x
     rts
-
-// Bow to-hit entry: resident Bank 0 RAM (callable from OVL.ITEMS while the
-// modal slot holds either payload); parked outside DiskIo for space.
-combat_calc_bow_tohit:
-    lda player_data + PL_TOHIT
-    sta cmb_total_tohit
-    lda #4
-    ldx #1
-    jmp combat_calc_tohit_common
 
 // tramp_p3_death_items — Run a death-overlay phase-3 effect, then return with// OVL.ITEMS resident. The phase-3 router executes in the modal-misc overlay
 // and cannot swap to OVL_DEATH itself: the swap would evict its own
@@ -4496,21 +4584,6 @@ runtime_input_data_end:
 .segment RuntimeLowData
     #import "monster_threat_vdc.s"
     #import "dungeon_render_vdc.s"
-winner_save_blocked_str:
-    .text "Winner: Shift+Q to claim victory." ; .byte 0
-at_surface_str:
-    .text "You are already at the surface." ; .byte 0
-no_stairs_str:
-    .text "You see no stairs here." ; .byte 0
-pmx_cure_poison_msg:
-    lda zp_eff_poison
-    beq !pcpm_done+
-    lda #0
-    sta zp_eff_poison
-    ldx #HSTR_EFF_POISON_END
-    jmp huff_print_msg
-!pcpm_done:
-    rts
 runtime_low_data_end:
 .segment Default
 
@@ -4606,10 +4679,10 @@ tramp_winner_royal:
     ldx #<hal_storage_modal_misc_name
     ldy #>hal_storage_modal_misc_name
     jsr asset_load_required
-    lda #0
+    lda #9                      // OVL_MODAL_MISC stays active across cached & uncached paths
     sta current_overlay
 #if !C128_CARTRIDGE
-    beq !twr_done-              // Z=1 from lda #0 -> tail-jump royal_screen
+    bne !twr_done-              // Z=0 from lda #9 -> tail-jump royal_screen
 #else
     jmp royal_screen
 #endif

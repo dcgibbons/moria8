@@ -466,8 +466,11 @@ ovl_spell_eff_m27:
     LD   A, 127
 .h_add:
     LD   HL, zp_eff_speed
-    ADD  A, (HL)                ; signed add: cancels negative slow, saturates at +127 on overflow (6502 bvc)
-    JP   PO, .h_st
+    ADD  A, (HL)                ; unsigned add: concurrent with zp_eff_slow, saturates at 127
+    JR   C, .h_cap
+    CP   128
+    JR   C, .h_st
+.h_cap:
     LD   A, 127
 .h_st:
     LD   (HL), A

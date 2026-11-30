@@ -35,47 +35,6 @@ Acceptance target:
   deviation from VMS recorded and tested, and no change to drop rates for
    legal contents.
 
-### Synchronise the C64 disk-swap smoke's image swaps
-
-`load_then_save_new_empty_product_smoke` (`platforms/commodore/c64/run_tests.sh`)
-now synchronizes all three drive-8 swaps on monitor breakpoints in
-`platforms/commodore/plus4/tests/product_scripted_smoke.py` (`--start-symbol`,
-`--swap-symbol`, `--swap2-symbol`). However, `run_tests.sh` still copies images
-to short workaround names (`lts_load.d64`, `lts_new.d64`, `lts_prog.d64`) in
-`build/test/c64`, `--swap-symbol` still fires before `save_game` rather than at
-the insert-save-disk prompt itself, and `attach_drive8` still sleeps 0.5 s.
-
-Required work:
-
-- Move `--swap-symbol` to the insert-save-disk prompt checkpoint if needed and
-  drop the short `lts_*.d64` name workaround in favor of a long-path regression.
-
-### Add the VMS `x` weapon swap (secondary weapon slot)
-
-Product support shipped 2026-10-31 (`docs/X_WEAPON_SWAP_DESIGN.md`): `SHIFT+X`
-(`CMD_EXCHANGE`, `core/item_exchange.s`) swaps `EQUIP_WEAPON` and
-`EQUIP_SECONDARY` (`TOTAL_INV_SLOTS = 34`, `core/item_defs.s`) across all seven
-ports, displays on the equipment screen (`core/ui_equipment.s`), refuses a
-cursed primary or empty pair without consuming a turn, and is covered by
-`test_item_exchange.s` and per-port save round-trips.
-
-Remaining follow-up (`docs/X_WEAPON_SWAP_DESIGN.md` §0 decision 8, §15): a Rogue
-or Ranger in `playtest/moria_playtest/brain.py` (`wielding_launcher`) still
-keeps its melee weapon in the pack and swaps via `w` (`KEY_WEAR`) instead of
-keeping it (or its launcher) in `EQUIP_SECONDARY` and swapping via `SHIFT+X`.
-
-Required work:
-
-- Teach the playtest bot (`playtest/moria_playtest/brain.py`) to keep its melee
-  weapon (or launcher) in `EQUIP_SECONDARY` and swap with `SHIFT+X` (`$D8`).
-- Optionally add `$D8` to `playtest/moria_playtest/fuzz.py`'s key list.
-
-Acceptance target:
-
-- A playtest Rogue or Ranger with a launcher keeps its alternate weapon in
-  `EQUIP_SECONDARY`, swaps via `SHIFT+X` without spending pack slots, and keeps
-  frozen suites green.
-
 ### Optional: exact Umoria per-blow melee messages
 
 Moria8 now calculates melee blow counts from the Umoria-style STR/DEX/weapon
@@ -154,23 +113,6 @@ Remaining optional expansion:
   level population/species slot budgets above `48` live / `32` species) remains
   optional future work if desired.
 
-### Split player haste and slow into separate saved counters
-
-Moria8 now includes upstream player-slowing sources (`Potion of Slowness`
-`#275`, `Staff of Slowness` `#361`, `of Slowness` ego boots, and the monster
-`Slow Person` spell `MSF2_SLOW`), while `zp_eff_speed` (`$54`) still nets haste
-(`> 0`) and slow (`< 0`) into a single signed timer so haste while slowed
-cancels slow turn for turn (`docs/FEATURE_MAP.md` §3.1, §6.5). VMS Moria keeps
-separate `fast` and `slow` counters that run concurrently and net each turn
-(`potions.inc`).
-
-Required work:
-
-- Split haste and slow into separate saved counters as VMS does: a byte in the
-  saved effect block (`$50-$5F` has none free, so a zero-page or main-RAM
-  allocation the maintainer approves) and a save-format bump.
-- Tests: stacking, haste while slowed, expiry messages, save/load.
-
 ### Faithful breath: what the limited version leaves out
 
 Differences from pinned VMS Moria (and Umoria) left by the 2026-11-08 breath
@@ -232,23 +174,25 @@ Removing it:
   `docs/AI_PLAYTEST_DESIGN.md` §22.
 - `docs/FEATURE_MAP.md`: say SHIFT+Q quits without confirmation.
 
-### Loads the program-disk prompt does not cover yet
+### Boot / non-Commodore failure-injection tests for required-load prompts
 
-Since 2026-10-30 a required load that keeps failing asks for the program
-disk by name and tries again (`asset_load_required`, resident
-`asset_load_ask_for_disk`; `playtest-disk` `load_fail_town`). Still outside it:
+Required-load prompts (`asset_load_required` / `asset_load_ask_for_disk`) now
+cover Atari 8-bit `ATARI.BNK` (`init_load_banked` via resident
+`asset_load_prompt.s` + `runtime_ui_strings.s`), C128 runtime boot payloads
+(`c128_load_runtime_required`, including early-boot `asset_load_dismiss_key`),
+and Commander X16 (bundle loads prompt `"Missing program file"` rather than a
+floppy disk name).
 
-- The Atari's boot load of `ATARI.BNK` halts with a flashing border: the
-  prompt itself lives in the `RuntimeBanked` code that file brings.
-- The C128's runtime payloads (`c128_load_runtime_prg`, with its own inline
-  retry) have not been checked against a load that never succeeds.
-- Only the Commodore ports run the prompt in a test (`load_fail_town`). The
-  Apple IIe, Atari, BBC Master and X16 reach it too (the shared overlay,
-  tier and string loads); on the X16 a file missing from the bundle asks
-  for a disk there is none of.
-- Room: the C64's fullest scripted test builds (dungeon-spell, detect-evil)
-  end at `$BFF9`/`$BFFA`, six or seven bytes under `MAP_BASE`, and the
-  Plus/4's (wand-selector, chest-open) at `$C7F7`/`$C7F3` (2026-10-31).
+Remaining gap:
+
+- Only the Commodore ports run a failure-injection test (`playtest-disk`
+  `load_fail_town`). Early-boot failure paths on C128 (`c128_load_runtime_required`
+  across `128.RUNTIME`/`ITEM.CAT`/`128.HUFF`/`128.CAT`), Atari 8-bit
+  (`ATARI.BNK`), Apple IIe, BBC Master, and Commander X16 still have only
+  happy-path boot verification.
+- Headroom on tight 8-bit targets remains narrow (`Atari 8-bit` disk `Default`
+  has `38 B` free and `RuntimeBanked` has `14 B` free; `Plus/4` `Plus4HighBss`
+  has `27 B` free after moving scratch out of `Default`).
 
 ### Plus/4: why did the 1541 miss a LOAD handshake?
 
@@ -358,24 +302,20 @@ Acceptance target:
 
 ## Testing Infrastructure
 
-### Document build dependencies and test a fresh-machine build
+### Test documented build dependencies on fresh-machine installs
 
-`README.md` now lists the required build tools, auto-downloaded toolchains, and
-ROM/emulator environment variables (`A2ROMS`, `X16EMU`, `X16ROM`, `ATARI8ROMS`,
-`BBCMROMS`). However, it still lacks per-host package names/minimum versions,
-fresh-machine `make test` verification, and lists `Pillow` under "Optional tools"
-even though `tools/png_to_ppm.py` requires Pillow on Linux for C64/C128 boot art.
-No `docs/BUILDING.md` or `make check-deps` target exists yet.
+`docs/BUILDING.md`, updated `README.md` (including the mandatory Linux `Pillow`
+requirement and macOS Homebrew `gmake` 4.3+ / `x16emu` notes), and
+`make check-deps` (`tools/check_deps.py`, gated by `check_deps.py --selftest`
+inside `test-prebuild`) are in place.
 
-Required work:
+Remaining work:
 
-- Build and run `make -j8 -O test` on an empty install of each supported host
-  (at least Arch, Debian/Ubuntu and macOS), recording every package and minimum
-  version each one needs (including moving Pillow out of optional on Linux).
-- Put per-host package names and minimum versions into `README.md` or a linked
-  `docs/BUILDING.md`.
-- Consider a `make check-deps` target that names each missing tool and its
-  package up front, instead of failing midway through a gate.
+- Build and run `make -j8 -O test` (or `gmake -j8 -O test` on macOS) on a fresh
+  empty install of each supported host (Arch Linux, Debian/Ubuntu, and macOS),
+  verifying that the documented package lists and `make check-deps` pass cleanly
+  with no undocumented step (including Debian/Ubuntu VICE ROM setup and macOS
+  `sips` fallback).
 
 Acceptance target:
 
@@ -457,20 +397,14 @@ Tracked candidates from the 2026-07-25 cross-platform render performance
 audit (hand-counted cycle estimates; full analysis in
 `docs/APPLE2_PORT.md` and `docs/C128_PERFORMANCE.md`):
 
-- **P7** — VDC block-fill for `screen_clear` / `screen_clear_row` (C128).
-  **BACKLOGGED** (maintainer, 2026-07-28). Revisit the reverted "Opt 5";
-  requires root-causing the past character-creation crash first.
-- **P9** — Burst variant of `render_single_tile` for C128 local-area
-  updates (batch consecutive cells under one VDC address setup).
-  **BACKLOGGED** (maintainer, 2026-07-28). ~400 -> ~45 cy/cell on the
-  per-step hot path.
-
 Completed: P1 (glyph/item scan early-outs), P2 (A2 AUX row block read),
 P3 (C128 leftward block-copy + V-strip burst), P4 (A2 scroll-delta
 renderer + V half-row overflow fix), P5 (immediate tile render at mark
 time + cheap-path scene dispatch), P6 (A2 128-byte staged `a2_map_char`
-table), P8 (A2 parity branch before `a2_map_char`), P10 (C128 Bank 0
-112 B Huffman corpus tree mirror).
+table), P7 (C128 VDC block-fill for `screen_clear` / `screen_clear_row`),
+P8 (A2 parity branch before `a2_map_char`), P9 (C128 local-area Bank 0
+row staging + `rv_stream_row_span` burst), P10 (C128 Bank 0 112 B Huffman
+corpus tree mirror).
 
 ## Data Width
 

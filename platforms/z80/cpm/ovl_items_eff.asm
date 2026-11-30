@@ -1348,43 +1348,26 @@ _st_speed:
     LD   A, 30
     CALL rng_range
     ADD  A, 16
-    LD   E, A
-    LD   A, (zp_eff_speed)
-    ADD  A, E
-    JP   PO, .ok
-    LD   A, 127
-.ok:
-    LD   (zp_eff_speed), A
-    LD   A, HSTR_PIQ_SPEED
-    JP   msg_print_huff
+    LD   HL, zp_eff_speed
+    LD   E, HSTR_PIQ_SPEED
+    JR   _st_add_u7_msg
 
 _st_slowness:
     LD   A, 16
     CALL rng_range
     ADD  A, 15
-    LD   E, A
-    LD   D, 0
-    LD   A, (zp_eff_speed)
-    LD   L, A
-    ADD  A, A
-    SBC  A, A
-    LD   H, A
-    OR   A
-    SBC  HL, DE
-    BIT  7, H
-    JR   Z, .sl_ok
-    LD   A, H
-    CP   0xFF
-    JR   NZ, .sl_min
-    LD   A, L
-    CP   0x80
-    JR   NC, .sl_ok
-.sl_min:
-    LD   L, 0x80                    ; clamp -128
-.sl_ok:
-    LD   A, L
-    LD   (zp_eff_speed), A
-    LD   A, HSTR_PIQ_DIZZY
+    LD   HL, zp_eff_slow
+    LD   E, HSTR_PIQ_DIZZY
+_st_add_u7_msg:
+    ADD  A, (HL)
+    JR   C, .cap
+    CP   128
+    JR   C, .ok
+.cap:
+    LD   A, 127                     ; clamp 0..127
+.ok:
+    LD   (HL), A
+    LD   A, E
     JP   msg_print_huff
 
 _st_curing:

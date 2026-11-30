@@ -153,7 +153,13 @@ save_slot_index:    .byte $ff
 .assert "CX16 $0642-$0699 scratch fits $0600-$06FF clear of door scan", PLATFORM_ITEM_NAME_DECODE_BUF_BASE >= DUNGEON_GEN_DOOR_SCAN_BASE + 65 && levelup_magic_pending < DUNGEON_GEN_DOOR_SCAN_LIMIT, true
 #import "bank_port_consts.s"
 #import "hal/lifecycle_policy.s"
+#if !CX16_CARTRIDGE
+#define ASSET_LOAD_PROMPT_EXTERNAL
+#endif
 #import "overlay.s"
+#if !CX16_CARTRIDGE
+#undef ASSET_LOAD_PROMPT_EXTERNAL
+#endif
 .const OVL_HOME    = 11
 .const OVL_STORAGE = 12
 .const OVL_TITLE   = 13
@@ -1207,6 +1213,17 @@ hal_player_recalc_pflags:
     plx
     stx CX16_RAM_BANK_REG
     rts
+
+#if !CX16_CARTRIDGE
+// CX16 loads come from SD/bundle rather than a swappable floppy, so prompt
+// with "Missing program file" via the shared asset_load_prompt routine.
+#define ASSET_LOAD_PROMPT_CUSTOM_STR
+.const ASSET_LOAD_PROMPT_TEXT_LEN = 20
+.encoding "screencode_mixed"
+asset_load_prompt_str:
+    .text "Missing program file" ; .byte 0
+#import "../commodore/common/asset_load_prompt.s"
+#endif
 
 // ============================================================
 // Final boundary assertions

@@ -204,7 +204,7 @@ zp_eff_confuse:         DS 1
     EXPORT zp_eff_paralyze
 zp_eff_paralyze:        DS 1
     EXPORT zp_eff_speed
-zp_eff_speed:           DS 1
+zp_eff_speed:           DS 1    ; Haste timer (unsigned 0..127)
     EXPORT zp_eff_protect
 zp_eff_protect:         DS 1
     EXPORT zp_eff_invis
@@ -217,8 +217,8 @@ zp_eff_resist:          DS 1
 zp_eff_bless:           DS 1
     EXPORT zp_eff_hero
 zp_eff_hero:            DS 1
-    EXPORT zp_eff_regen
-zp_eff_regen:           DS 1    ; Reserved/retired (Save V2 slot; always 0)
+    EXPORT zp_eff_slow
+zp_eff_slow:            DS 1    ; Slow timer (unsigned 0..127; reuses retired TRN-016 slot)
     EXPORT eff_resist_cold_timer
 eff_resist_cold_timer:  DS 1
     EXPORT zp_eff_see_inv

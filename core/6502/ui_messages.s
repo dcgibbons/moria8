@@ -207,6 +207,7 @@ mpc_put_row:
     // Clear state and restart from the cached source pointer.
     lda #0
     sta zp_msg_flags
+    sta msg_row1_col
     jmp msg_print_cached
 
 // msg_print_current_ptr — Print the string currently addressed by zp_ptr0.

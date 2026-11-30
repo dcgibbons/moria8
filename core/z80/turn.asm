@@ -401,32 +401,16 @@ _turn_tick_effects:
     POP  HL
 
 .spd:
-    INC  HL                     ; zp_eff_speed (signed)
-    LD   A, (HL)
-    OR   A
-    JR   Z, .blk
-    BIT  7, A
-    JR   NZ, .slw
+    INC  HL                     ; zp_eff_speed (unsigned haste 0..127)
     LD   A, HSTR_EFF_HASTE_END
     CALL _turn_dec_hstr
-    JR   .blk
-.slw:
-    INC  (HL)
-    JR   NZ, .blk
-    PUSH HL
-    LD   A, HSTR_EFF_SLOW_END
-    CALL msg_print_huff
-    POP  HL
 
 .blk:
-    ; HL+1 is zp_eff_protect..zp_eff_see_inv (9 bytes), with +4=bless, +5=hero, +6=retired zp_eff_regen
+    ; HL+1 is zp_eff_protect..zp_eff_see_inv (9 bytes), with +4=bless, +5=hero, +6=zp_eff_slow
     INC  HL
     LD   B, 9
     LD   C, 0
 .blp:
-    LD   A, C
-    CP   6                      ; zp_eff_regen is reserved/retired (never decremented)
-    JR   Z, .bnx
     LD   A, (HL)
     OR   A
     JR   Z, .bnx
@@ -442,7 +426,7 @@ _turn_tick_effects:
     JR   .exp_pop
 .chk_hr:
     CP   5                      ; zp_eff_hero expiry (-10 MHP, clamp HP)
-    JR   NZ, .bnx
+    JR   NZ, .chk_slw
     PUSH HL
     PUSH BC
     LD   HL, (player_data + PL_MHP_LO)
@@ -457,6 +441,14 @@ _turn_tick_effects:
     LD   HL, 0
     CALL eff_heal
     CALL _turn_inc_disturb
+    JR   .exp_pop
+.chk_slw:
+    CP   6                      ; zp_eff_slow expiry (concurrent with haste)
+    JR   NZ, .bnx
+    PUSH HL
+    PUSH BC
+    LD   A, HSTR_EFF_SLOW_END
+    CALL msg_print_huff
 .exp_pop:
     POP  BC
     POP  HL

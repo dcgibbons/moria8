@@ -35,29 +35,4 @@ title_require_disk_setup:
     rts
 
 .segment Default
-title_draw_save_disk_indicator:
-    lda #STATUS_ROW
-    jsr hal_screen_clear_row
-    lda #STATUS_ROW + 1
-    jsr hal_screen_clear_row
-    lda #COL_CYAN
-    sta zp_text_color
-    lda #STATUS_ROW
-    sta zp_cursor_row
-    lda #SAVE_DISK_IND_COL
-    sta zp_cursor_col
-    lda #<ds_ind_pfx
-    sta zp_ptr0
-    lda #>ds_ind_pfx
-    sta zp_ptr0_hi
-    jsr hal_screen_put_string
-    lda save_device
-    jsr screen_put_decimal_rj2
-    lda #$1d
-    jsr hal_screen_put_char
-    lda #COL_WHITE
-    sta zp_text_color
-    rts
-
-.segment Default
     #import "disk_setup_banked.s"

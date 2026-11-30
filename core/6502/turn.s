@@ -185,26 +185,27 @@ turn_tick_effects:
     jsr huff_print_msg
 !no_fear:
 
-    // Haste/slow
+    // Haste (unsigned 0–127)
     lda zp_eff_speed
-    beq !no_speed+
-    // Signed decrement toward 0
-    bpl !pos_speed+
-    inc zp_eff_speed        // Negative, increment toward 0
-    bne !no_speed+
-    ldx #HSTR_EFF_SLOW_END
-    bne !speed_msg+         // always taken
-!pos_speed:
-    dec zp_eff_speed        // Positive, decrement toward 0
-    bne !no_speed+
+    beq !no_haste+
+    dec zp_eff_speed
+    bne !no_haste+
     ldx #HSTR_EFF_HASTE_END
-!speed_msg:
     jsr huff_print_msg
-!no_speed:
+!no_haste:
+
+    // Slow (unsigned 0–127; concurrent with haste)
+    lda zp_eff_slow
+    beq !no_slow+
+    dec zp_eff_slow
+    bne !no_slow+
+    ldx #HSTR_EFF_SLOW_END
+    jsr huff_print_msg
+!no_slow:
 
     // Simple-dec effects: protect($55), invis($56), infra($57),
     // heat/fire resist($58), [skip bless($59)], [skip hero($5a)],
-    // [skip retired/reserved $5b], cold resist($5c), see invisible($5d)
+    // [skip slow($5b)], cold resist($5c), see invisible($5d)
     .assert "Simple-dec range", zp_eff_see_inv - zp_eff_protect, 8
     ldx #zp_eff_protect
 !tse_loop:
@@ -212,7 +213,7 @@ turn_tick_effects:
     beq !tse_next+
     cpx #zp_eff_hero
     beq !tse_next+
-    cpx #zp_eff_regen
+    cpx #zp_eff_slow
     beq !tse_next+
     lda $00,x
     beq !tse_next+

@@ -4077,6 +4077,10 @@ t29_fail_code:
     lda #$27
     sta zp_player_lvl
     sta player_data + PL_LEVEL
+    lda #25
+    sta zp_eff_speed
+    lda #17
+    sta zp_eff_slow
     lda #<T45_STREAM_BUF
     sta zp_ptr2
     lda #>T45_STREAM_BUF
@@ -4154,13 +4158,88 @@ t29_fail_code:
     jsr load_game
     lda #0
     sta test_save_t45_ck_active
-    bcc !t45_fail+
+    bcs !t45e_load_ok+
+    jmp !t45_fail+
+!t45e_load_ok:
     lda load_result
     cmp #LOAD_RESULT_OK
-    bne !t45_fail+
+    beq !t45e_res_ok+
+    jmp !t45_fail+
+!t45e_res_ok:
     lda player_data + PL_LEVEL
     cmp #$27
+    beq !t45e_lvl_ok+
+    jmp !t45_fail+
+!t45e_lvl_ok:
+    lda zp_eff_speed
+    cmp #25
+    beq !t45e_spd_ok+
+    jmp !t45_fail+
+!t45e_spd_ok:
+    lda zp_eff_slow
+    cmp #17
+    beq !t45e_slw_ok+
+    jmp !t45_fail+
+!t45e_slw_ok:
+
+    // 45f: Legacy V2 save with negative zp_eff_speed ($ce = -50, $5b = 0)
+    // migrates cleanly to zp_eff_slow = 50, zp_eff_speed = 0 on load.
+    lda #$ce                    // -50 signed in legacy V2 slot ($54)
+    sta T45_STREAM_BUF + 8 + PL_STRUCT_SIZE + 160 + (zp_eff_speed - ZP_STATE_START)
+    lda #0
+    sta T45_STREAM_BUF + 8 + PL_STRUCT_SIZE + 160 + (zp_eff_slow - ZP_STATE_START)
+    // Recompute exact 16-bit additive checksum across [0..len-3]
+    lda #<T45_STREAM_BUF
+    sta zp_ptr0
+    lda #>T45_STREAM_BUF
+    sta zp_ptr0_hi
+    lda #0
+    sta test_save_t45_ck_lo
+    sta test_save_t45_ck_hi
+!t45f_ck_loop:
+    ldy #0
+    lda (zp_ptr0),y
+    clc
+    adc test_save_t45_ck_lo
+    sta test_save_t45_ck_lo
+    bcc !+
+    inc test_save_t45_ck_hi
+!:  inc zp_ptr0
+    bne !+
+    inc zp_ptr0_hi
+!:  lda zp_ptr0
+    cmp test_save_t45_ck0_lo
+    bne !t45f_ck_loop-
+    lda zp_ptr0_hi
+    cmp test_save_t45_ck0_hi
+    bne !t45f_ck_loop-
+
+    jsr ts_reset_io_state
+    sta test_save_readst_value
+    sta zp_eff_speed
+    lda #99
+    sta zp_eff_slow
+    lda #1
+    sta test_save_t45_ck_active
+    lda #<T45_STREAM_BUF
+    sta zp_ptr2
+    lda #>T45_STREAM_BUF
+    sta zp_ptr2_hi
+    jsr load_game
+    lda #0
+    sta test_save_t45_ck_active
+    bcc !t45_fail+
+    lda zp_eff_speed
     bne !t45_fail+
+    lda zp_eff_slow
+    cmp #50
+    bne !t45_fail+
+
+    // Clear speed timers and restore 25/17 before saving upgraded V3 check
+    lda #25
+    sta zp_eff_speed
+    lda #17
+    sta zp_eff_slow
 
     // Saving again upgrades the stream back to Save V3 ("M8SV"/$23)
     jsr ts_reset_io_state

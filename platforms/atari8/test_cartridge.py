@@ -340,7 +340,8 @@ end
 local function wait_title()
     for _ = 1, 1000 do
         emu.wait(0.1)
-        if screen_has("N)ew") and screen_has("L)oad") then return true end
+        if prog:read_u8(0x02F4) == 0x04 and prog:read_u8(0xD301) == 0xFE
+           and screen_has("N)ew") and screen_has("L)oad") then return true end
     end
     return false
 end

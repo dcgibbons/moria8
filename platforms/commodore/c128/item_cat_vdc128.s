@@ -124,7 +124,7 @@ c128_load_item_cat_vdc:
     sta c128_runtime_load_bank
     lda #0
     sta crl_sa
-    jsr c128_load_runtime_prg
+    jsr c128_load_runtime_required
     bcc !icv_loaded+
     rts
 !icv_loaded:

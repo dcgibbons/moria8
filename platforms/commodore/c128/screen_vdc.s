@@ -311,51 +311,24 @@ vic_to_vdc_color:
 // ============================================================
 
 // screen_clear — Clear entire VDC screen (spaces) and attributes (current color)
-// Reverted to streaming loop (Opt 5 revert) to resolve character creation crash.
+// Uses 8563 block fill (Reg 24 = $00, Reg 31 fill byte, Reg 30 word count) across
+// the exact 2,000 live screen ($0000-$07CF) and attribute ($0800-$0FCF) cells.
 screen_clear:
     php
     sei                     // IRQ off: protect screen fill + attr fill as one atomic block
 
-    // Fill screen RAM: 2000 bytes of SC_SPACE
     lda #>VDC_SCREEN_BASE
     ldy #<VDC_SCREEN_BASE
     jsr vdc_set_update_addr
-    ldx #31
-    jsr vdc_select_reg      // Select Data Register once
-
-    lda #8                  // Clear 8 pages (2048 bytes) to cover 2000-byte screen
-    sta sc_page_cnt
-    ldy #0
     lda #SC_SPACE
-!char_loop:
-    jsr vdc_wait
-    sta VDC_DATA_REG
-    dey
-    bne !char_loop-
-    dec sc_page_cnt
-    bne !char_loop-
+    jsr vdc_fill_2000
 
-    // Fill attribute RAM: 2000 bytes via streaming loop
     lda #>VDC_ATTRIB_BASE
     ldy #<VDC_ATTRIB_BASE
     jsr vdc_set_update_addr
     ldx zp_text_color
     lda vic_to_vdc_color,x
-    sta sc_attr_val
-    ldx #31
-    jsr vdc_select_reg
-
-    lda #8                  // Clear 8 pages (2048 bytes)
-    sta sc_page_cnt
-    ldy #0
-    lda sc_attr_val
-!attr_loop:
-    jsr vdc_wait
-    sta VDC_DATA_REG
-    dey
-    bne !attr_loop-
-    dec sc_page_cnt
-    bne !attr_loop-
+    jsr vdc_fill_2000
 
     plp                     // Restore caller IRQ state
     // Full clear wipes status rows; force next status_draw to repaint.
@@ -374,41 +347,47 @@ screen_clear_for_font_restore:
     lda #>VDC_ATTRIB_BASE
     ldy #<VDC_ATTRIB_BASE
     jsr vdc_set_update_addr
-    ldx #31
-    jsr vdc_select_reg
-
-    lda #8
-    sta sc_page_cnt
-    ldy #0
     lda #VDC_BLACK
-!attr_loop:
-    jsr vdc_wait
-    sta VDC_DATA_REG
-    dey
-    bne !attr_loop-
-    dec sc_page_cnt
-    bne !attr_loop-
+    jsr vdc_fill_2000
 
     lda #>VDC_SCREEN_BASE
     ldy #<VDC_SCREEN_BASE
     jsr vdc_set_update_addr
-    ldx #31
-    jsr vdc_select_reg
-
-    lda #8
-    sta sc_page_cnt
-    ldy #0
     lda #SC_SPACE
-!char_loop:
-    jsr vdc_wait
-    sta VDC_DATA_REG
-    dey
-    bne !char_loop-
-    dec sc_page_cnt
-    bne !char_loop-
+    jsr vdc_fill_2000
 
     plp
     rts
+
+// vdc_fill_2000 — Block-fill exact 2,000 bytes from current VDC update addr.
+// Passes: 256 (1 + 255) + 6 * 256 (Reg 30=0) + 208 = 2,000 bytes.
+// Caller must hold SEI and have set Reg 18/19. Clobbers: A, X, Y. Uses 0 ZP.
+vdc_fill_2000:
+    ldy #$ff
+    jsr vdc_fill_run
+    lda #6
+    sta sc_page_cnt
+!fill_256:
+    ldy #0
+    jsr vdc_fill_cont
+    dec sc_page_cnt
+    bne !fill_256-
+    ldy #208
+    jmp vdc_fill_cont
+
+// vdc_fill_run — Block-fill (1 + Y) bytes starting at current VDC update addr.
+// Forces Reg 24 bit 7 = 0 (Fill mode) so a prior scroll-delta Copy never corrupts.
+// Input: A = fill byte, Y = extra byte count (1..255). Caller must hold SEI.
+vdc_fill_run:
+    jsr vdc_write_data      // Byte 0 -> Reg 31 (latches fill byte, addr += 1)
+    lda #$00
+    ldx #24
+    jsr vdc_write_reg       // Clear Reg 24 Copy bit -> Fill mode
+vdc_fill_cont:
+    tya
+    ldx #30
+    jsr vdc_write_reg       // Fill Y bytes (0 -> 256)
+    jmp vdc_wait            // Wait for block fill idle before next op or plp
 
 // screen_blank / screen_unblank — C128 VDC policy hooks
 // VDC has no VIC-II DEN equivalent on $D011. These hooks keep the shared
@@ -420,7 +399,6 @@ screen_unblank:
     rts
 
 sc_page_cnt: .byte 0
-sc_attr_val: .byte 0
 
 // screen_set_cursor — Set VDC addresses for (row, col)
 // Input:  zp_cursor_row, zp_cursor_col
@@ -592,8 +570,7 @@ screen_set_color:
     sta zp_text_color
     rts
 
-// screen_clear_row — Clear a single VDC row to spaces
-// Reverted to streaming loop (Opt 5 revert) to resolve character creation crash.
+// screen_clear_row — Clear a single VDC row to spaces via block fill.
 // Input: A = row number (0–24)
 // Preserves: nothing
 screen_clear_row:
@@ -602,22 +579,16 @@ screen_clear_row:
     sei                     // IRQ off: protect char fill + attr fill for this row
     stx scr_save_row
 
-    // Clear char row: 80 spaces
+    // Clear char row: exact 80 spaces (1 via Reg 31 + 79 via Reg 30)
     lda screen_row_lo,x
     tay
     lda screen_row_hi,x
     jsr vdc_set_update_addr
-    ldx #31
-    jsr vdc_select_reg
     lda #SC_SPACE
-    ldy #80
-!loop:
-    jsr vdc_wait
-    sta VDC_DATA_REG
-    dey
-    bne !loop-
+    ldy #SCREEN_COLS - 1
+    jsr vdc_fill_run
 
-    // Clear attr row: 80 bytes of current color
+    // Clear attr row: exact 80 bytes of current color
     ldx scr_save_row
     lda color_row_lo,x
     tay
@@ -625,14 +596,8 @@ screen_clear_row:
     jsr vdc_set_update_addr
     ldx zp_text_color
     lda vic_to_vdc_color,x
-    ldx #31
-    jsr vdc_select_reg
-    ldy #80
-!col:
-    jsr vdc_wait
-    sta VDC_DATA_REG
-    dey
-    bne !col-
+    ldy #SCREEN_COLS - 1
+    jsr vdc_fill_run
 
     ldx scr_save_row
     plp                     // Restore caller IRQ state
@@ -651,7 +616,6 @@ screen_clear_row:
     rts
 
 scr_save_row: .byte 0
-scr_attr:     .byte 0
 
 // screen_put_char_at — Write one char at specific (row, col) without moving cursor
 // Input:  A = screen code
@@ -703,51 +667,24 @@ screen_flash_at:
     sei                     // IRQ off: protect all VDC read/write/restore operations
 
     // Read current character at position
-    lda screen_row_lo,x
-    clc
-    adc sfa_col
-    tay
-    lda screen_row_hi,x
-    adc #0
-    jsr vdc_set_update_addr
+    jsr sfa_set_char_addr
     ldx #31
     jsr vdc_read_reg
     sta sfa_save_char
 
     // Read current attribute
-    ldx sfa_row
-    lda color_row_lo,x
-    clc
-    adc sfa_col
-    tay
-    lda color_row_hi,x
-    adc #0
-    jsr vdc_set_update_addr
+    jsr sfa_set_attr_addr
     ldx #31
     jsr vdc_read_reg
     sta sfa_save_attr
 
     // Write '*' at screen position
-    ldx sfa_row
-    lda screen_row_lo,x
-    clc
-    adc sfa_col
-    tay
-    lda screen_row_hi,x
-    adc #0
-    jsr vdc_set_update_addr
+    jsr sfa_set_char_addr
     lda #$2a                    // '*'
     jsr vdc_write_data
 
     // Write transient effect attribute
-    ldx sfa_row
-    lda color_row_lo,x
-    clc
-    adc sfa_col
-    tay
-    lda color_row_hi,x
-    adc #0
-    jsr vdc_set_update_addr
+    jsr sfa_set_attr_addr
     lda sfa_flash_attr
     jsr vdc_write_data
 
@@ -762,6 +699,18 @@ screen_flash_at:
     bne !sfa_delay_o-
 
     // Restore original character
+    jsr sfa_set_char_addr
+    lda sfa_save_char
+    jsr vdc_write_data
+
+    // Restore original attribute
+    jsr sfa_set_attr_addr
+    lda sfa_save_attr
+    jsr vdc_write_data
+    plp                     // Restore caller IRQ state
+    rts
+
+sfa_set_char_addr:
     ldx sfa_row
     lda screen_row_lo,x
     clc
@@ -769,11 +718,9 @@ screen_flash_at:
     tay
     lda screen_row_hi,x
     adc #0
-    jsr vdc_set_update_addr
-    lda sfa_save_char
-    jsr vdc_write_data
+    jmp vdc_set_update_addr
 
-    // Restore original attribute
+sfa_set_attr_addr:
     ldx sfa_row
     lda color_row_lo,x
     clc
@@ -781,11 +728,7 @@ screen_flash_at:
     tay
     lda color_row_hi,x
     adc #0
-    jsr vdc_set_update_addr
-    lda sfa_save_attr
-    jsr vdc_write_data
-    plp                     // Restore caller IRQ state
-    rts
+    jmp vdc_set_update_addr
 
 sfa_row:       .byte 0
 sfa_col:       .byte 0

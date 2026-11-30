@@ -36,6 +36,7 @@ crl_sa:                 .byte 1
 #import "../../../shared/item_catalog/item_cat_data.s"
 .label MAP_BASE = item_cat_data
 
+c128_load_runtime_required:
 c128_load_runtime_prg:
     clc
     rts

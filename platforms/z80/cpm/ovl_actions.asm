@@ -1326,6 +1326,8 @@ ovl_actions_t8_trap_door:
     CALL ovl_actions_apply_trap_dmg
     RET  C
 .descend:
+    CALL msg_show_more
+    CALL input_get_key
     LD   A, (abi_player_dlvl)
     CP   99
     JR   NC, .dlvl_ok

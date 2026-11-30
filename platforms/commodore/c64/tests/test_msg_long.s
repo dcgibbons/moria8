@@ -71,6 +71,28 @@ test_start:
     cmp #'.'
     bne !fail+
 
+    // A 3rd message triggers -more-, clears zp_msg_flags AND resets msg_row1_col
+    // to 0 so the next msg_show_more lands on row 1 col 1 instead of wrapping.
+    lda #<third_msg
+    sta zp_ptr0
+    lda #>third_msg
+    sta zp_ptr0_hi
+    jsr msg_print
+
+    lda test_key_calls
+    cmp #1
+    bne !fail+
+    lda zp_msg_flags
+    cmp #MSG_PENDING
+    bne !fail+
+    lda msg_row1_col
+    bne !fail+
+
+    jsr msg_show_more
+    lda $0400 + 40 + 1
+    cmp #'-'
+    bne !fail+
+
     lda #$01
     sta tc_result
     jmp test_finish
@@ -85,4 +107,8 @@ short_msg:
 
 long_msg:
     .text "The ancient multi-hued dragon shudders."
+    .byte 0
+
+third_msg:
+    .text "Something falls."
     .byte 0

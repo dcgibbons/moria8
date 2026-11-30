@@ -113,8 +113,8 @@ boundary (`item_pickup`, `run_initialize`, `hal_item_cat_read_byte`, and
 
 | VDC Span | Size | Owner/lifetime |
 | --- | --- | --- |
-| `$0000-$07ff` | `2,048 B` | 80x25 character matrix (`$0000-$07cf` = `2,000 B` live; `$07d0-$07ff` = `48 B` `screen_clear` 8-page pad) |
-| `$0800-$0fff` | `2,048 B` | 80x25 attribute matrix (`$0800-$0fcf` = `2,000 B` live with `VDC_ATTR_MODE = $80` selecting Set 1; `$0fd0-$0fff` = `48 B` `screen_clear` pad) |
+| `$0000-$07ff` | `2,048 B` | 80x25 character matrix (`$0000-$07cf` = `2,000 B` live; `$07d0-$07ff` = `48 B` spare past live end, never overwritten by `screen_clear`) |
+| `$0800-$0fff` | `2,048 B` | 80x25 attribute matrix (`$0800-$0fcf` = `2,000 B` live with `VDC_ATTR_MODE = $80` selecting Set 1; `$0fd0-$0fff` = `48 B` spare, never overwritten by `screen_clear`) |
 | `$1000-$10ff` | `256 B` | `dungeon_render_vdc.s` overlap-safe right-scroll scratch (`RVSD_SCRATCH_CHAR = $1000`, `RVSD_SCRATCH_ATTR = $1080`, `78 B` each) |
 | `$1100-$1fff` | `3,840 B` | `ITEM.CAT[0..3839]` (`VDC_ITEM_CAT_LO_BASE..END`, `C128M-015`, disk builds; untouched on `.crt` which reads MD128 ROM directly) |
 | `$2000-$3fff` (bytes `0..7` / 16 B cell) | `4,096 B` | Live 8x8 glyph rasters across all `512` character cells (`$2000-$2fff` Set 0 uppercase/graphics, `$3000-$3fff` Set 1 mixed-case gameplay font; `8` scanlines/row uses only cell bytes `0..7`) |
@@ -1742,3 +1742,15 @@ interrupt/timing assumption: Probe and stream routines hold `SEI` (`PHP/SEI/.../
 runtime test: `item_desc128`, `vdc_scroll_delta128`, `c128_vdc16k_smoke`, `c128_vdc64k_smoke`,
   `hot_path_zero_disk_smoke`, `test128-legal`, `test128-cartridge`.
 ```
+
+---
+
+## C128 VDC P7/P9 Burst Optimization & Required Boot Loader Retry (`2026-11-29`)
+
+- **Physical VDC Fill/Burst (`platforms/commodore/c128/{screen_vdc.s,dungeon_render_vdc.s}`):**
+  - `screen_clear`, `screen_clear_for_font_restore`, and `screen_clear_row` clear exact `2,000`-byte / `80`-byte spans via `vdc_fill_run`/`vdc_fill_cont`/`vdc_fill_2000`, explicitly clearing Reg 24 Copy bit (`$00`, Fill mode) so prior `render_viewport_scroll_delta` Copy operations cannot corrupt clears, and waiting on VDC busy before returning/restoring interrupts (`jmp vdc_wait`).
+  - `render_local_area` computes bounding-box rows through shared `rst_compute_tile` into Bank 0 `$0500` row staging buffers and streams once per row via shared `rv_stream_row_span` in `dungeon_render_vdc.s` (`RuntimeLowData`, convergent with `rv_render_row`).
+- **Required Boot Payload Retry (`platforms/commodore/c128/{main.s,item_cat_vdc128.s,monster_catalog128.s}`, `platforms/commodore/common/asset_load_prompt.s`):**
+  - `c128_load_runtime_required` / `c128_load_runtime_table_x_req` wrap required boot disk loads (`128.RUNTIME`, `128.INPUT`, `128.PROJ`, `128.FDISK`, `128.BANK`, `ITEM.CAT`, `128.HUFF`, `128.HVEC`, `128.CAT`, `128.CNM`, `128.CEX`, and boot `128.PLAY`), prompting via `asset_load_ask_for_disk` and retrying via `crl_retry_saved` while preserving `crl_req_sa`. During early boot (`c128_kernal_irq_tail_runtime_owned == 0`), `asset_load_dismiss_key` uses resident `input_poll_key_event` so `c128_restore_runtime_vectors` never switches away from the KERNAL interrupt regime before boot preload completes.
+  - Relocated `title_clear_below_menu`, `title_draw_menu_persist`, and `title_draw_save_disk_indicator` from `Default` into `C128ResidentPersist` (`128.persist`, strictly before `c128_resident_persist_end` and within `BANK2_PERSIST_PAGES`), keeping `winner_save_blocked_str` and `at_surface_str` in `Default`, `Default` clear of `test_cartridge.py`'s `$AEDF` and `main_vic40probe`'s `$AF00` bounds, and `128.play` (`C128ResidentPlay`) clear of `$D000` across all test variants (`death_overlay_smoke`, `overlay_partial_failure_smoke`); `tramp_winner_royal` sets `current_overlay = 9` (`OVL_MODAL_MISC`) across both cached and uncached/cartridge paths before jumping to `royal_screen`.
+- **Verification:** `make build128 cartridge128`, `test128` (`test128-legal`, `test128-cartridge` PAL & NTSC, `vdc_scroll_delta128`, and full `run_tests128.sh`).

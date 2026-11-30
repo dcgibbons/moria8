@@ -59,11 +59,10 @@ the 8563 has its own clock domain so no 1 MHz forcing is needed.
 | # | Change | Size | Est. impact | Gate |
 |---|--------|------|-------------|------|
 | P3 | ~~Burst-stream the V-scroll strip; fix leftward H-scroll~~ DONE 2026-07-25 (scratch-hop block copy + shared row renderer) | medium | left scrolls ~150 ms -> ~15 ms; V-strip 78x400 -> ~3.5K cy | `TEST_FILTER='vdc_scroll_delta128' make test128` |
-| P7 | VDC block-fill for screen_clear / screen_clear_row (revisit the reverted "Opt 5"; requires root-causing the past character-creation crash first) | small | screen clears at VDC speed | full `make test128` |
-| P9 | Column/row-aware burst variant of render_single_tile for local-area updates (batch consecutive cells under one address setup) | medium | ~400 -> ~45 cy/cell on the per-step hot path | render contract + `make test128` |
+| P7 | ~~VDC block-fill for screen_clear / screen_clear_row~~ DONE 2026-11-29 (exact 2,000-B & 80-B Fill-mode clears with explicit Reg 24 = $00) | small | screen clears at VDC speed | `vdc_scroll_delta128` + `make test128` |
+| P9 | ~~Burst render_local_area via rv_stream_row_span~~ DONE 2026-11-29 (shared row-span burst + rst_compute_tile split) | medium | ~400 -> ~45 cy/cell on the per-step hot path | `vdc_scroll_delta128` + `make test128` |
 
-P7 and P9 are **backlogged** (maintainer decision 2026-07-28); tracked in
-`docs/BACKLOG.md`.
+P7 and P9 implemented 2026-11-29 (see change records below).
 
 ## 2026-07-25 — P1 implemented (glyph + item scan early-outs)
 
@@ -214,3 +213,36 @@ normal product build path. Verified: `make build` and `make disk`
 clean; a synthetic failing `.assert` makes the wrapper exit 1 while raw
 java exits 0. Environment `JAVA=` overrides still bypass the wrapper,
 same as before.
+
+## 2026-11-29 — P7 & P9 implemented (VDC block-fill clears + burst `render_local_area`)
+
+VDC change record (Physical VDC Contract):
+
+- active VDC registers:
+  - P7 (`screen_vdc.s`): Regs 18/19 (update addr), Reg 31 (fill byte write #0),
+    Reg 24 (`$00` Fill mode explicitly forced before every block-fill), Reg 30
+    (word count trigger).
+  - P9 (`dungeon_render_vdc.s`, `screen_vdc.s`): Regs 18/19 (row span start
+    addr), Reg 31 (auto-increment burst write via `rv_stream_row_span`).
+- internal src/dst:
+  - `screen_clear` / `screen_clear_for_font_restore`: exact `2,000` bytes each
+    (`$0000-$07CF` chars, `$0800-$0FCF` attrs) via `vdc_fill_2000` (`1 + 255` +
+    `6 * 256` [Reg 30=`$00`] + `208` = `2,000` B), never overflowing into
+    `$07D0`/`$0FD0`/`$1000`.
+  - `screen_clear_row`: exact `80` bytes per plane (`1 + 79` via `vdc_fill_run`).
+  - `render_local_area`: computes `[rla_min_x..rla_max_x]` per row via
+    `rst_compute_tile` into `row_char_buf`/`row_attr_buf` (`$0500+`), then
+    bursts `rla_span_w` bytes once per plane via `rv_stream_row_span`.
+- ready polling/interrupts:
+  - P7 holds `php`/`sei`/`plp`, forces `Reg 24 = $00` (preventing Copy-mode
+    smearing from prior scroll-delta ops), and executes `jmp vdc_wait` after
+    every Reg 30 fill trigger. Zero ZP temporaries touched (`sc_page_cnt` BSS).
+  - P9 shares `rv_stream_row_span` (inlined `bit $D600 / bpl` poll under `sei`)
+    between `rv_render_row` (`VIEWPORT_W`) and `render_local_area` (`rla_span_w`).
+- horizontal/vertical bound equivalence:
+  - Bounding-box computation (`rla_min_x..rla_max_x`, `rla_min_y..rla_max_y`)
+    unchanged; empty-span guard skips zero/inverted intervals safely.
+- production runtime test:
+  - `test_vdc_scroll_delta128.s` (`test_p7_screen_clear_after_copy_mode`,
+    `test_p7_screen_clear_row_after_copy_mode`, `test_p9_render_local_area_burst`)
+    + full `make test128`.

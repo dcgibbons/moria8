@@ -351,7 +351,7 @@ reset_state:
     sta zp_eff_resist
     sta zp_eff_bless
     sta zp_eff_hero
-    sta zp_eff_regen
+    sta zp_eff_slow
     sta zp_eff_see_inv
     sta zp_eff_word_recall
     sta eff_invuln_timer
@@ -678,8 +678,8 @@ test_start:
     sta tc_results + 6
 !t7_done:
 
-    // Test 8: mana regen ticks every other turn normally, ignores retired
-    // zp_eff_regen, and ticks 3 of every 4 turns under PFLAG2_REGEN.
+    // Test 8: mana regen ticks every other turn normally, ignores zp_eff_slow
+    // ($5B) for MP regen, and ticks 3 of every 4 turns under PFLAG2_REGEN.
     jsr reset_state
     lda #1
     sta player_data + PL_SPELL_TYPE
@@ -692,21 +692,21 @@ test_start:
     lda zp_player_mp
     cmp #1
     bne !t8_fail+
-    // Odd turn with retired zp_eff_regen=5 must not regen MP or decrement timer
+    // Odd turn with zp_eff_slow=5 must not regen MP while ticking slow cleanly
     lda #5
-    sta zp_eff_regen
+    sta zp_eff_slow
     lda #1
     sta zp_turn_lo
     jsr turn_tick_effects
     lda zp_player_mp
     cmp #1
     bne !t8_fail+
-    lda zp_eff_regen
-    cmp #5
+    lda zp_eff_slow
+    cmp #4
     bne !t8_fail+
     // PFLAG2_REGEN: turns 0, 1, 2 regen (+1 each); turn 3 skips
     lda #0
-    sta zp_eff_regen
+    sta zp_eff_slow
     lda #PFLAG2_REGEN
     sta player_pflags2
     lda #0
@@ -1188,12 +1188,18 @@ t21_test:
     sta tc_results + 26
 
 !t28:
-    // Test 28: slow timer expiry prints HSTR_EFF_SLOW_END at zero.
+    // Test 28: slow timer (zp_eff_slow) expiry prints HSTR_EFF_SLOW_END at zero
+    // without touching active haste (zp_eff_speed).
     jsr reset_state
-    lda #$ff
+    lda #1
+    sta zp_eff_slow
+    lda #4
     sta zp_eff_speed
     jsr turn_tick_effects
+    lda zp_eff_slow
+    bne !t28_fail+
     lda zp_eff_speed
+    cmp #3
     bne !t28_fail+
     lda test_huff_calls
     cmp #1
@@ -1209,15 +1215,34 @@ t21_test:
     sta tc_results + 27
 
 !t29:
-    // Test 29: mid-timer haste decays without printing a message.
+    // Test 29: concurrent haste + slow decay silently mid-timer and print both
+    // expiry messages when expiring on the same turn.
     jsr reset_state
     lda #5
     sta zp_eff_speed
+    lda #3
+    sta zp_eff_slow
     jsr turn_tick_effects
     lda zp_eff_speed
     cmp #4
     bne !t29_fail+
+    lda zp_eff_slow
+    cmp #2
+    bne !t29_fail+
     lda test_huff_calls
+    bne !t29_fail+
+    lda #1
+    sta zp_eff_speed
+    sta zp_eff_slow
+    jsr turn_tick_effects
+    lda zp_eff_speed
+    ora zp_eff_slow
+    bne !t29_fail+
+    lda test_huff_calls
+    cmp #2
+    bne !t29_fail+
+    lda test_last_huff_id
+    cmp #HSTR_EFF_SLOW_END
     bne !t29_fail+
     lda #$01
     sta tc_results + 28
@@ -1391,7 +1416,8 @@ t21_test:
 !t39:
     // Test 39: benign silent timers in !tse_loop (protect, invis, infra,
     // resist, resist_cold, see_inv) and eff_detect_timer expire silently,
-    // while retired zp_eff_regen ($5B) is untouched and never decremented.
+    // while zp_eff_slow ($5B) is skipped by !tse_loop and ticks via its own
+    // handler without suppression.
     jsr reset_state
     lda #1
     sta zp_eff_protect
@@ -1402,7 +1428,7 @@ t21_test:
     sta zp_eff_see_inv
     sta eff_detect_timer
     lda #5
-    sta zp_eff_regen
+    sta zp_eff_slow
     jsr turn_tick_effects
     lda zp_eff_protect
     ora zp_eff_invis
@@ -1412,8 +1438,8 @@ t21_test:
     ora zp_eff_see_inv
     ora eff_detect_timer
     bne !t39_fail+
-    lda zp_eff_regen
-    cmp #5
+    lda zp_eff_slow
+    cmp #4
     bne !t39_fail+
     lda zp_disturb
     bne !t39_fail+

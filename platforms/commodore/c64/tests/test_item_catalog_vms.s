@@ -790,6 +790,7 @@ test_start:
     jsr item_init_inventory
     lda #0
     sta zp_eff_speed
+    sta zp_eff_slow
     lda #ITEM_SLOT_RING_OF_SPEED
     sta inv_item_id + EQUIP_RING
     sta inv_item_id + EQUIP_RING2

@@ -47,12 +47,12 @@ monster_ai_tick:
 .chk_spd:
     LD   A, (zp_eff_speed)
     OR   A
+    JR   Z, .chk_slw
+    INC  B
+.chk_slw:
+    LD   A, (zp_eff_slow)
+    OR   A
     JR   Z, .fast_done
-    BIT  7, A
-    JR   NZ, .pl_slow
-    INC  B
-    INC  B
-.pl_slow:
     DEC  B
 .fast_done:
     LD   A, B

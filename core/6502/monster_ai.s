@@ -77,12 +77,12 @@ monster_ai_tick:
     dex
 !mat_timer:
     lda zp_eff_speed
-    beq !mat_fast_done+
-    bpl !mat_hasted+
-    dex
-    dex                         // slowed: one back, after the inx
-!mat_hasted:
+    beq !mat_chk_slow+
     inx
+!mat_chk_slow:
+    lda zp_eff_slow
+    beq !mat_fast_done+
+    dex
 !mat_fast_done:
     stx mat_fast
     // The turn mod 2..5 (Umoria monsterMovementRate: a monster at speed

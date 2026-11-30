@@ -1731,7 +1731,8 @@ test_entry:
     jmp test_fail
 
     // Test 12: level_change_generate_current reloads the dungeon overlay after
-    // tier activation clobbers $E000, before monster spawning on deep levels.
+    // tier activation clobbers $E000, before monster spawning on deep levels,
+    // and clears stale message state matching the cleared screen.
     lda #12
     sta test_case_id
     jsr reset_state
@@ -1739,7 +1740,17 @@ test_entry:
     sta zp_player_dlvl
     lda #1
     sta test_force_overlay_tier_reset
+    lda #$03                    // MSG_PENDING | MSG_FULL
+    sta zp_msg_flags
+    lda #18
+    sta msg_row1_col
     jsr level_change_generate_current
+    lda zp_msg_flags
+    beq *+5
+    jmp test_fail
+    lda msg_row1_col
+    beq *+5
+    jmp test_fail
     lda test_tier_transition_calls
     cmp #1
     beq *+5

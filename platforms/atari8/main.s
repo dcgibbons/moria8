@@ -447,9 +447,7 @@ high_resident_end:
 #import "../../core/6502/recall_defs.s"
 #import "../../core/6502/monster_catalog.s"
 #import "../../core/6502/tier_manager.s"
-#define ASSET_LOAD_PROMPT_EXTERNAL  // in RuntimeBanked below: Default is full
 #import "../commodore/common/overlay.s"
-#undef ASSET_LOAD_PROMPT_EXTERNAL
 #import "../../core/6502/monster_ai.s"
 #import "../../core/6502/scene_dirty.s"
 #import "../../core/6502/scene_mat_tile.s"
@@ -570,9 +568,11 @@ run_initialize:
 #import "../../core/6502/turn.s"
 .segment RuntimeBanked
 #import "../../core/6502/store_data.s"
-#import "../../core/6502/runtime_ui_strings.s"
 #import "../../core/6502/monster_acid.s"
 .segment Default
+// Keep ds_game_str resident before ATARI.BNK loads so asset_load_ask_for_disk
+// can prompt for ATARI.BNK during init_load_banked.
+#import "../../core/6502/runtime_ui_strings.s"
 #import "../commodore/common/compat/io_kernal_consts.s"
 #define SAVE_STATE_SEGMENT_CUSTOM
 .macro SaveStateResidentSegment() {
@@ -672,6 +672,7 @@ title_draw_menu:
     sta zp_ptr0_hi
     jmp screen_put_string
 
+.segment RuntimeBanked
 title_load_game:
     jsr rng_seed
     lda #SFX_PICKUP
@@ -691,6 +692,7 @@ title_load_game:
     jsr input_get_modal_dismiss_key
     jsr disk_prompt_game_required
     jmp title_enter_menu
+.segment Default
 
 atari_banked_fname:
     .text "ATARI.BNK"
@@ -703,13 +705,17 @@ init_load_banked:
     lda #atari_banked_fname_len
     ldx #<atari_banked_fname
     ldy #>atari_banked_fname
-    jsr asset_load_retry        // not asset_load_required: its prompt lives in
-    bcc !ok+                    // the RuntimeBanked code this very load brings
+#if ATARI8_CARTRIDGE
+    jsr asset_load_retry
+    bcc !ok+
 !halt:
     inc COLBK
     jmp !halt-
 !ok:
     rts
+#else
+    jmp asset_load_required
+#endif
 
 #if !ATARI8_CARTRIDGE
 init_xe_preload:
@@ -740,6 +746,7 @@ init_xe_preload:
 !done:
     rts
 
+.segment RuntimeBanked
 xe_show_progress:
     inc xe_loading_count
     lda #12
@@ -749,10 +756,8 @@ xe_show_progress:
     lda #4
     sta zp_cursor_col
     lda #<xe_loading_prefix
-    sta zp_ptr0
-    lda #>xe_loading_prefix
-    sta zp_ptr0_hi
-    jsr hal_screen_put_string
+    ldy #>xe_loading_prefix
+    jsr screen_put_string_ay
     lda xe_loading_count
     jsr screen_put_decimal
     lda #$2f
@@ -760,17 +765,16 @@ xe_show_progress:
     lda #A8_CATALOG_SLOT_COUNT + hal_platform_overlay_count - 1
     jsr screen_put_decimal
     lda #<xe_loading_suffix
-    sta zp_ptr0
-    lda #>xe_loading_suffix
-    sta zp_ptr0_hi
-    jmp hal_screen_put_string
+    ldy #>xe_loading_suffix
+    jmp screen_put_string_ay
 
-xe_preload_idx:   .byte 0
-xe_loading_count: .byte 0
-plus4_title_art_cached: .byte 0
-boot_loading_str:  .text "LOADING MORIA8..." ; .byte 0
+.label xe_preload_idx   = A8_XE_PRELOAD_IDX
+.label xe_loading_count = A8_XE_LOADING_COUNT
 xe_loading_prefix: .text "MORIA8 LOADING " ; .byte 0
 xe_loading_suffix: .text " PLEASE WAIT" ; .byte 0
+.segment Default
+plus4_title_art_cached: .byte 0
+boot_loading_str:  .text "LOADING MORIA8..." ; .byte 0
 #else
 plus4_title_art_cached: .byte 0
 boot_loading_str:  .text "LOADING MORIA8..." ; .byte 0
@@ -1244,27 +1248,6 @@ game_over_prompt:
     jsr disk_prompt_game_required
     jmp restart_entry
 
-#if !ATARI8_CARTRIDGE
-disk_prompt_save:
-    lda disk_mode
-    cmp #1
-    bne !dps_done+
-    lda disk_setup_done
-    cmp #2
-    bcc !dps_prompt+
-    lda #1
-    sta disk_setup_done
-    clc
-    rts
-!dps_prompt:
-    lda #<ds_save_str
-    ldy #>ds_save_str
-    jmp dsm_show_swap_prompt
-!dps_done:
-    clc
-    rts
-#endif
-
 program_end:
 .print "Atari 8-bit Resident Default: " + (program_end - $0c00) + " bytes at $0C00-$" + toHexString(program_end)
 .assert "Program fits below MAP_BASE ($C100)", program_end <= MAP_BASE, true
@@ -1279,11 +1262,6 @@ program_end:
 // RuntimeBanked ($F000-$FFF9)
 // ============================================================
 .segment RuntimeBanked
-#if !ATARI8_CARTRIDGE
-    // Asks for the program disk when a required load keeps failing. Safe
-    // here: every load that reaches it comes after ATARI.BNK is in place.
-    #import "../commodore/common/asset_load_prompt.s"
-#endif
     #define EGO_ARMOUR_SEGMENT_CUSTOM
     .macro EgoArmourSegment() {
         .segment StorageOverlay
@@ -1304,8 +1282,8 @@ program_end:
     #import "../../core/6502/item_desc_banked.s"
 
 // ============================================================
-// Swap prompts: disk_prompt_save rides Default (#if !ATARI8_CARTRIDGE) while
-// disk_prompt_game / dsm_show_swap_prompt (and cart stubs) ride RuntimeBanked
+// Swap prompts: disk_prompt_save, disk_prompt_game, and
+// dsm_show_swap_prompt (and cart stubs) ride RuntimeBanked
 // ============================================================
 #if ATARI8_CARTRIDGE
 disk_prompt_save:
@@ -1313,6 +1291,25 @@ disk_prompt_game:
     clc
     rts
 #else
+disk_prompt_save:
+    lda disk_mode
+    cmp #1
+    bne !dps_done+
+    lda disk_setup_done
+    cmp #2
+    bcc !dps_prompt+
+    lda #1
+    sta disk_setup_done
+    clc
+    rts
+!dps_prompt:
+    lda #<ds_save_str
+    ldy #>ds_save_str
+    jmp dsm_show_swap_prompt
+!dps_done:
+    clc
+    rts
+
 disk_prompt_game:
     lda disk_mode
     cmp #1
@@ -1336,15 +1333,13 @@ dsm_show_swap_prompt:
     lda #12
     sta zp_cursor_col
     jsr hal_screen_put_string
-    lda #<press_key_str
-    sta zp_ptr0
-    lda #>press_key_str
-    sta zp_ptr0_hi
     lda #12
     sta zp_cursor_row
     lda #13
     sta zp_cursor_col
-    jsr hal_screen_put_string
+    lda #<press_key_str
+    ldy #>press_key_str
+    jsr screen_put_string_ay
     jsr input_get_modal_dismiss_key
     jsr hal_screen_clear
     clc

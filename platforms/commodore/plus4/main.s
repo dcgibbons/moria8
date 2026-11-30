@@ -620,12 +620,16 @@ item_cat_idx_sec_count: .byte 0
 item_cat_sec_track:     .fill ITMCAT_SECTOR_COUNT, 0
 item_cat_sec_number:    .fill ITMCAT_SECTOR_COUNT, 0
 item_cat_idx_end:
+item_cat_high_bss_end:
+plus4_high_scratch_start:
+    .fill PLUS4_HIGH_SCRATCH_END - PLUS4_HIGH_SCRATCH_BASE, 0
 plus4_high_bss_end:
 .segment Default
 .const PLUS4_HIGH_BSS_TAIL_FREE = PLUS4_HIGH_BSS_END + 1 - plus4_high_bss_end
 .assert "Plus4HighBss starts at PLUS4_HIGH_BSS_BASE ($DF00)", plus4_high_bss_start == PLUS4_HIGH_BSS_BASE && PLUS4_HIGH_BSS_BASE == $df00 && PLUS4_HIGH_BSS_END == $dfff, true
 .assert "Plus4HighBss fits in $DF00-$DFFF", plus4_high_bss_end <= PLUS4_HIGH_BSS_END + 1, true
-.assert "Plus4HighBss item catalog buffer + idx matches ICR_WINDOW + ITMCAT_IDX_BODY_SIZE", plus4_high_bss_end - plus4_high_bss_start, ICR_WINDOW + ITMCAT_IDX_BODY_SIZE
+.assert "Plus4HighBss item catalog buffer + idx matches ICR_WINDOW + ITMCAT_IDX_BODY_SIZE", item_cat_high_bss_end - plus4_high_bss_start, ICR_WINDOW + ITMCAT_IDX_BODY_SIZE
+.assert "Plus4HighBss scratch base matches config.s", plus4_high_scratch_start == PLUS4_HIGH_SCRATCH_BASE, true
 .assert "Plus4HighBss item.idx table size matches catalog_disk.py", item_cat_idx_end - item_cat_idx_data, ITMCAT_IDX_BODY_SIZE
 .print "Plus4HighBss: " + (plus4_high_bss_end - plus4_high_bss_start) + " bytes used, " + PLUS4_HIGH_BSS_TAIL_FREE + " bytes free at $" + toHexString(plus4_high_bss_end) + "-$" + toHexString(PLUS4_HIGH_BSS_END)
 #endif

@@ -328,8 +328,8 @@ monster_cast_slow:
     jsr mm_print_cast_msg
     jsr mm_spell_save
     bcc mm_print_resist
-    lda zp_eff_speed
-    bmi !mcsl_ext+
+    lda zp_eff_slow
+    bne !mcsl_ext+
     lda #5
     jsr rng_range
     adc #4                      // C clear: VMS randint(5) + 3 = 4..8
@@ -337,14 +337,14 @@ monster_cast_slow:
 !mcsl_ext:
     lda #2                      // Extend active slow by 2
 !mcsl_apply:
-    sta mm_kind
-    lda zp_eff_speed
-    sec
-    sbc mm_kind
-    bvc !mcsl_store+
-    lda #$80                    // Clamp at -128
+    clc
+    adc zp_eff_slow
+    bcs !mcsl_cap+
+    bpl !mcsl_store+
+!mcsl_cap:
+    lda #$7f                    // Cap at 127
 !mcsl_store:
-    sta zp_eff_speed
+    sta zp_eff_slow
     ldx #HSTR_EFF_HASTE_END
     jmp huff_print_msg
 #endif

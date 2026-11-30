@@ -1018,6 +1018,8 @@ _gl_clr_level_latches:
     XOR  A
     LD   (zp_disturb), A
     LD   (auto_rest_active), A
+    LD   (zp_msg_flags), A
+    LD   (msg_row1_col), A
     LD   (md_queue_count), A
     LD   (chest_pending_summons), A
     LD   (chest_loot_pending), A

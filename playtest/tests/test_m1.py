@@ -4,7 +4,7 @@ import unittest
 
 from moria_playtest import abi as abimod, knowledge
 from moria_playtest.auditor import Auditor
-from moria_playtest.brain import (GEAR_TRIP_GOLD, GEAR_TRIP_WAIT, HUNT_HP, KEY_BASH, STUCK_STEPS, FOOD_MAX, FOOD_PER_VISIT, KEY_AUTOREST, KEY_REFUEL, KEY_RETURN, KEY_SEARCH, KEY_WEAR,
+from moria_playtest.brain import (GEAR_TRIP_GOLD, GEAR_TRIP_WAIT, HUNT_HP, KEY_BASH, STUCK_STEPS, FOOD_MAX, FOOD_PER_VISIT, KEY_AUTOREST, KEY_EXCHANGE, KEY_REFUEL, KEY_RETURN, KEY_SEARCH, KEY_WEAR,
                                   LIGHT_RESERVE, DISARM_TRIES, KEY_DISARM, KEY_THROW, REFUEL_AT, RESTOCK_HOPS,
                                   Brain)
 from moria_playtest.game import KEY_RUNSTOP, KEY_SPACE, Mode, Observation
@@ -8941,6 +8941,217 @@ class MissileTest(unittest.TestCase):
         o.mode, o.stage = Mode.ITEM, "list"
         brain.dropping, brain.listed = True, True
         self.assertTrue(brain.decide(o, None).reason.startswith("nothing to drop: cancel"))   # the bow and its arrows stay
+
+    def test_arms_secondary_slot_and_swaps_with_shift_x(self) -> None:
+        brain, _ = self.ranger()
+        town = town_view((5, 5), (30, 30), dlvl=0)
+        obs_town = command_obs(pos=(5, 5), dlvl=0, clvl=5, hp=30, mhp=30)
+
+        d1 = brain.wear(obs_town, town)
+        self.assertEqual((d1.key, brain.secondary_armed, brain.wielding_launcher), (KEY_EXCHANGE, False, False))
+        d2 = brain.wear(obs_town, town)
+        self.assertEqual((d2.key, brain.picking, brain.secondary_armed, brain.wielding_launcher),
+                         (KEY_WEAR, "Short Bow", True, True))
+        brain.picking = None
+        d3 = brain.wear(obs_town, town)
+        self.assertEqual((d3.key, brain.secondary_armed, brain.wielding_launcher), (KEY_EXCHANGE, True, False))
+
+        # Swap into launcher and back via SHIFT+X without spending pack/wear prompts.
+        o = command_obs(pos=(5, 5), dlvl=2, clvl=5, hp=30, mhp=30)
+        view = town_view((5, 5), (30, 30), dlvl=2)
+        view.creatures = {(9, 5): Creature("k", 1)}
+        d_swap_on = brain.shoot(o, view)
+        self.assertEqual((d_swap_on.key, brain.picking, brain.wielding_launcher), (KEY_EXCHANGE, None, True))
+        d_fire = brain.shoot(o, view)
+        self.assertEqual((d_fire.key, brain.ammo), (0xC6, 9))
+        brain.pending = None
+        brain.adjacent = [Creature("k", 1)]
+        d_swap_off = brain.shoot(o, view)
+        self.assertEqual((d_swap_off.key, brain.picking, brain.wielding_launcher), (KEY_EXCHANGE, None, False))
+
+        # ranged_at uses SHIFT+X too once secondary_armed is set.
+        brain.adjacent = []
+        d_blk = brain.ranged_at(o, view, (9, 5))
+        self.assertEqual((d_blk.key, brain.wielding_launcher), (KEY_EXCHANGE, True))
+
+        # Cursed/empty exchange refusal reverts state safely.
+        brain.track_missiles("You cannot remove it, it is cursed!")
+        self.assertFalse(brain.wielding_launcher)
+        self.assertFalse(brain.secondary_armed)
+
+        # EQUIP_SECONDARY Defender resists must not count as active while stowed (even when wrapped).
+        brain.read_resists([
+            "Equipment",
+            " k) Cloak  : Cloak [1,+0]",
+            " l) Secondary: a Katana (Defender) (+3,+3)",
+        ])
+        self.assertEqual(brain.worn_resists, frozenset())
+        brain.read_resists([
+            "Equipment",
+            " k) Cloak : Cloak [1,+0]",
+            " l) Second : a Katana",
+            "   (Defender) (+3,+3)",
+        ])
+        self.assertEqual(brain.worn_resists, frozenset())
+        brain.read_resists([
+            "Equipment",
+            " a) Wielding: a Katana (Defender) (+3,+3)",
+            " l) Secondary: a Short Bow (+1,+1)",
+        ])
+        self.assertEqual(brain.worn_resists, frozenset({"fire", "frost", "acid", "lightning"}))
+
+        # CX16 "Missing program file" is handled identically to "Insert program disk".
+        missing_obs = command_obs(rows={10: "Missing program file", 11: "OVL.TOWN", 12: "Press any key"})
+        missing_obs.mode, missing_obs.stage = Mode.DISMISS, "modal"
+        self.assertEqual(brain.decide(missing_obs, None).key, ord("5"))
+
+    def test_armed_secondary_spends_no_pack_keep_slots_and_rearms_on_upgrade(self) -> None:
+        brain, _ = self.ranger()
+        brain.secondary_armed = True
+        brain.dropping, brain.listed = True, True
+        rows = {0: "Inventory", 2: "a) Short Bow", 3: "b) Dagger", 4: "c) 12 Arrow"}
+        o = command_obs(rows=rows)
+        o.mode, o.stage = Mode.ITEM, "list"
+        self.assertEqual(brain.decide(o, None).reason, "drop Short Bow")
+        del rows[2]
+        o = command_obs(rows=rows)
+        o.mode, o.stage = Mode.ITEM, "list"
+        brain.dropping, brain.listed = True, True
+        self.assertEqual(brain.decide(o, None).reason, "drop Dagger")
+        del rows[3]
+        o = command_obs(rows=rows)
+        o.mode, o.stage = Mode.ITEM, "list"
+        brain.dropping, brain.listed = True, True
+        self.assertTrue(brain.decide(o, None).reason.startswith("nothing to drop: cancel"))
+
+        brain.credit("Heavy Crossbow (+2,+3)", 1)
+        self.assertEqual(brain.launcher, "Heavy Crossbow")
+        self.assertFalse(brain.secondary_armed)
+        town = town_view((5, 5), (30, 30), dlvl=0)
+        d = brain.wear(command_obs(pos=(5, 5), dlvl=0), town)
+        self.assertEqual(d.key, KEY_EXCHANGE)
+
+    def test_refused_stow_exchange_and_shoot_interruptions(self) -> None:
+        brain, _ = self.ranger()
+        town = town_view((5, 5), (30, 30), dlvl=0)
+        obs_town = command_obs(pos=(5, 5), dlvl=0, clvl=5, hp=30, mhp=30)
+
+        # Stow refusal ("No weapons to exchange." / cursed) must keep wielding_launcher False and stop looping.
+        d1 = brain.wear(obs_town, town)
+        self.assertEqual((d1.key, brain.secondary_stage), (KEY_EXCHANGE, "wear_launcher"))
+        brain.track_missiles("No weapons to exchange.")
+        self.assertFalse(brain.wielding_launcher)
+        self.assertFalse(brain.secondary_armed)
+        self.assertIsNone(brain.secondary_stage)
+        self.assertTrue(brain.secondary_blocked)
+        self.assertIsNone(brain.wear(obs_town, town))
+
+        # Refused to_melee on "No weapons to exchange." clears wielding_launcher; cursed refusal keeps it True.
+        brain_refuse, _ = self.ranger()
+        brain_refuse.last_exchange = "to_melee"
+        brain_refuse.wielding_launcher = True
+        brain_refuse.track_missiles("No weapons to exchange.")
+        self.assertFalse(brain_refuse.wielding_launcher)
+        brain_refuse.last_exchange = "to_melee"
+        brain_refuse.track_missiles("You cannot remove it, it is cursed!")
+        self.assertTrue(brain_refuse.wielding_launcher)
+        self.assertTrue(brain_refuse.secondary_blocked)
+
+        # Replacing primary weapon clears secondary_blocked and Word-of-Recall during stow unwinds cleanly.
+        brain.read_weapon(["a) Wielding: a Broad Sword (+1,+1)"])
+        self.assertFalse(brain.secondary_blocked)
+        d2 = brain.wear(obs_town, town)
+        self.assertEqual((d2.key, brain.secondary_stage), (KEY_EXCHANGE, "wear_launcher"))
+        dl2 = town_view((5, 5), (30, 30), dlvl=2)
+        dl2.creatures = {(9, 5): Creature("k", 1)}
+        obs_dl2 = command_obs(pos=(5, 5), dlvl=2, clvl=5, hp=30, mhp=30)
+        d3 = brain.shoot(obs_dl2, dl2)
+        self.assertEqual((d3.key, brain.secondary_armed, brain.secondary_stage, brain.wielding_launcher),
+                         (KEY_EXCHANGE, False, None, False))
+
+        # shoot() swapping back to melee also clears pending swap_to_melee stage.
+        brain.secondary_armed = True
+        brain.secondary_stage = "swap_to_melee"
+        brain.wielding_launcher = True
+        brain.adjacent = [Creature("k", 1)]
+        d4 = brain.shoot(obs_dl2, dl2)
+        self.assertEqual((d4.key, brain.secondary_stage, brain.wielding_launcher), (KEY_EXCHANGE, None, False))
+        self.assertIsNone(brain.wear(obs_town, town))
+
+        # If launcher was worn via KEY_WEAR fallback (secondary_armed=False), wear() restores melee first.
+        brain.secondary_armed = False
+        brain.wielding_launcher = True
+        d5 = brain.wear(obs_town, town)
+        self.assertEqual((d5.key, brain.picking, brain.wielding_launcher, brain.secondary_armed),
+                         (KEY_WEAR, "Broad Sword", False, False))
+
+        # Non-ego melee weapon picked up in dungeon does not pre-swap with KEY_EXCHANGE,
+        # and arming does not stow primary in dungeon either.
+        brain.picking = None
+        brain.secondary_armed = True
+        brain.wielding_launcher = True
+        brain.gear["Long Sword (+1,+1)"] = ("weapon", 1)
+        brain.to_wear = ["Long Sword (+1,+1)"]
+        dl2.creatures = {}
+        self.assertIsNone(brain.wear(obs_dl2, dl2))
+        brain.to_wear = []
+        brain.secondary_armed = False
+        brain.wielding_launcher = False
+        self.assertIsNone(brain.wear(obs_dl2, dl2))
+
+        # Upgrading launcher while wielding armed old launcher swaps melee back via KEY_EXCHANGE first.
+        brain.secondary_armed = True
+        brain.wielding_launcher = True
+        brain.credit("Composite Bow (+3,+4)", 1)
+        self.assertEqual((brain.secondary_armed, brain.melee_stowed), (False, True))
+        d6 = brain.wear(obs_town, town)
+        self.assertEqual((d6.key, brain.wielding_launcher, brain.melee_stowed), (KEY_EXCHANGE, False, False))
+
+        # forget_picking() during step 2 preserves melee_stowed and recovers in town or on dungeon recall.
+        brain3, _ = self.ranger()
+        brain3.wear(obs_town, town)
+        brain3.wear(obs_town, town)
+        brain3.forget_picking()
+        self.assertIsNone(brain3.launcher)
+        self.assertTrue(brain3.melee_stowed)
+        # Crediting a new launcher preserves melee_stowed while melee is still in EQUIP_SECONDARY.
+        brain3.credit("Composite Bow (+3,+4)", 1)
+        self.assertTrue(brain3.melee_stowed)
+        d_un = brain3.wear(obs_town, town)
+        self.assertEqual((d_un.key, brain3.melee_stowed, brain3.wielding_launcher),
+                         (KEY_EXCHANGE, False, False))
+
+        brain4, _ = self.ranger()
+        brain4.melee_stowed = True
+        brain4.launcher = "Composite Bow"
+        brain4.wielding_launcher = False
+        d_rec = brain4.shoot(obs_dl2, dl2)
+        self.assertEqual((d_rec.key, brain4.melee_stowed, brain4.wielding_launcher),
+                         (KEY_EXCHANGE, False, False))
+
+        # Wearing a dungeon Defender weapon while melee_stowed unwinds EQUIP_SECONDARY first, then wields.
+        brain.wielding_launcher = False
+        brain.secondary_armed = False
+        brain.melee_stowed = True
+        brain.secondary_blocked = True
+        brain.gear["Katana (Defender) (+3,+3)"] = ("weapon", 3)
+        brain.to_wear = ["Katana (Defender) (+3,+3)"]
+        d7_ex = brain.wear(obs_dl2, dl2)
+        self.assertEqual((d7_ex.key, brain.wielding_launcher, brain.melee_stowed, brain.secondary_blocked),
+                         (KEY_EXCHANGE, False, False, False))
+        d7 = brain.wear(obs_dl2, dl2)
+        self.assertEqual((d7.key, brain.picking, brain.wielding_launcher, brain.melee_stowed, brain.secondary_blocked),
+                         (KEY_WEAR, "Katana (Defender) (+3,+3)", False, False, False))
+
+        brain.wielding_launcher = True
+        brain.secondary_armed = False
+        brain.melee_stowed = False
+        brain.secondary_blocked = True
+        brain.picking = None
+        brain.to_wear = ["Katana (Defender) (+3,+3)"]
+        d8 = brain.wear(obs_dl2, dl2)
+        self.assertEqual((d8.key, brain.picking, brain.wielding_launcher, brain.melee_stowed, brain.secondary_blocked),
+                         (KEY_WEAR, "Katana (Defender) (+3,+3)", False, False, False))
 
 
 class StartingKitTest(unittest.TestCase):

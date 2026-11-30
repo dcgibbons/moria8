@@ -236,6 +236,7 @@ tst_setup_room:
     sta zp_eff_confuse
     sta zp_eff_paralyze
     sta zp_eff_speed
+    sta zp_eff_slow
     sta player_pflags
     sta vis_room_revealed
     lda #8
@@ -493,6 +494,7 @@ test_start:
     lda #0
     sta zp_eff_blind
     sta zp_eff_speed
+    sta zp_eff_slow
     sta zp_msg_flags
     lda #8
     sta $c6
@@ -501,8 +503,8 @@ test_start:
     beq !t2_chk_slow+
     inc tc_seen_a
 !t2_chk_slow:
-    lda zp_eff_speed
-    bpl !t2_next+
+    lda zp_eff_slow
+    beq !t2_next+
     inc tc_seen_b
 !t2_next:
     dec tc_cnt
@@ -697,14 +699,14 @@ test_start:
     lda #0
     sta tst_save_mode           // Would fail save if reached
     jsr monster_cast_slow
-    lda zp_eff_speed
+    lda zp_eff_slow
     bne !t6_fail+
     lda #0
     sta player_pflags
     lda #1
     sta tst_save_mode           // Pass save
     jsr monster_cast_slow
-    lda zp_eff_speed
+    lda zp_eff_slow
     bne !t6_fail+
     jsr tst_unpatch_save
     lda #$01
@@ -716,28 +718,34 @@ test_start:
     sta tc_results + 5
 
     // ========================================================
-    // Test 7: MSF2_SLOW ($08) on failed save sets zp_eff_speed
-    // in [-8, -4] ($f8..$fc) and extends active slow by -2.
+    // Test 7: MSF2_SLOW ($08) on failed save sets zp_eff_slow
+    // in [4, 8] and extends active slow by +2 while leaving
+    // active haste (zp_eff_speed) untouched.
     // ========================================================
     jsr tst_setup_room
     jsr tst_patch_save
     lda #0
     sta tst_save_mode           // Fail save
+    lda #10
+    sta zp_eff_speed
     lda #23
     ldy #12
     jsr tst_spawn_t5
     jsr monster_cast_slow
     lda zp_eff_speed
-    cmp #$f8                    // -8
+    cmp #10
+    bne !t7_fail+
+    lda zp_eff_slow
+    cmp #4
     bcc !t7_fail+
-    cmp #$fd                    // <= -4 ($fc)
+    cmp #9                      // <= 8
     bcs !t7_fail+
-    lda #$fb                    // -5
-    sta zp_eff_speed
+    lda #5
+    sta zp_eff_slow
     jsr monster_cast_slow
     jsr tst_unpatch_save
-    lda zp_eff_speed
-    cmp #$f9                    // -5 - 2 = -7
+    lda zp_eff_slow
+    cmp #7                      // 5 + 2 = 7
     bne !t7_fail_unpatched+
     lda #$01
     bne !t7_store+

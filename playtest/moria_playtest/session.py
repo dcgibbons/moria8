@@ -30,7 +30,7 @@ from typing import Any
 from . import knowledge, nav
 from .abi import CONSTS
 from .auditor import Auditor
-from .brain import Brain
+from .brain import ASSET_PROMPT, ASSET_PROMPTS, Brain
 from .game import KEY_SPACE, EmulatorUnresponsive, GameFault, Mode, Observation
 from .item_coverage import ItemCoverage
 from .goals import (CHARACTERS, DEFAULT_CHARACTER, GOALS, QUALIFICATION_SEEDS, Goal, for_character,
@@ -49,7 +49,6 @@ MAX_RESTARTS_PER_STEP = 2
 KEY_CLAIM_VICTORY = 0xD1   # Shift+Q: a winner retires (game_loop CMD_QUIT, player_retired)
 VICTORY_SCREENS = 8        # screens kept from the win to the title (capture_victory)
 FIGHT_FRAMES = 4000        # Balrog battle pictures kept a run (record_fight)
-ASSET_PROMPT = "Insert program disk"   # asset_load_ask_for_disk: every attempt at a required load failed
 ASSET_PROMPT_LIMIT = 20  # that prompt this many steps running: the game is stuck under it (Plus/4, 2026-11-09)
 
 
@@ -278,7 +277,7 @@ class Character:
             "keys": list(self.keys), "screen": obs.rows if obs else None,
             "observation": obs.summary() if obs else None})
 
-    def file_asset_load(self, obs: Observation) -> None:
+    def file_asset_load(self, obs: Observation, prompt: str = ASSET_PROMPT) -> None:
         """File a required load that keeps failing (``asset_load_required``):
         the file name it asks for, read from memory, and a snapshot of the
         machine stuck at the prompt."""
@@ -301,7 +300,7 @@ class Character:
             self.snapshot = stuck
         where = f"${hi:02X}{lo:02X}" if lo is not None and hi is not None else "?"
         self.file_finding("asset_load", "game",
-                          f"\"{ASSET_PROMPT}\" stayed {ASSET_PROMPT_LIMIT} steps: last asset {name!r} "
+                          f"\"{prompt}\" stayed {ASSET_PROMPT_LIMIT} steps: last asset {name!r} "
                           f"(length {length}, at {where}), overlay {byte('current_overlay')}, "
                           f"asset_load_retries {byte('asset_load_retries')} (0: the program-media "
                           f"probe's prompt, not a failed load)", obs)
@@ -510,14 +509,17 @@ class Character:
                     self.result.outcome = "died"
                     self.record_fight(obs, final=True)
                     break
-                asset_prompts = asset_prompts + 1 if obs.mode == Mode.DISMISS and any(
-                    ASSET_PROMPT in row for row in obs.rows) else 0
+                matched_prompt = next(
+                    (p for row in obs.rows for p in ASSET_PROMPTS if p in row), None
+                ) if obs.mode == Mode.DISMISS else None
+                asset_prompts = asset_prompts + 1 if matched_prompt is not None else 0
                 if asset_prompts >= ASSET_PROMPT_LIMIT:
+                    assert matched_prompt is not None
                     # A required load failing forever: eight Plus/4 build-queue
                     # games sat on "Insert program disk" to their step budgets,
                     # filed as budget-outs (2026-11-07..09). A finding instead,
                     # with what was being loaded and the machine as it stands.
-                    self.file_asset_load(obs)
+                    self.file_asset_load(obs, prompt=matched_prompt)
                     break
                 if obs.mode == Mode.COMMAND:
                     stuck = levels_seen.note(self.result.steps, obs.clvl, obs.dlvl, self.goal.level_steps)

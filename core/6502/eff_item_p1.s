@@ -1113,14 +1113,13 @@ ep1_slowness:
     jsr rng_range
     clc
     adc #15
-    sta ep1_tmp
-    lda zp_eff_speed
-    sec
-    sbc ep1_tmp
-    bvc !ep1_slow_ok+
-    lda #$80                        // clamp at -128
+    adc zp_eff_slow
+    bcs !ep1_slow_cap+
+    bpl !ep1_slow_ok+
+!ep1_slow_cap:
+    lda #$7f                        // clamp at 127
 !ep1_slow_ok:
-    sta zp_eff_speed
+    sta zp_eff_slow
     ldx #HSTR_PIQ_DIZZY
     jmp huff_print_msg
 

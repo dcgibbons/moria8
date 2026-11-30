@@ -1560,14 +1560,23 @@ test_start:
     jmp !t14+
 
     // Test 14: level_change_generate_current restores tier state after overlay
-    // load invalidation, before monster spawning on deep levels.
+    // load invalidation, before monster spawning on deep levels, and clears
+    // stale message state matching the cleared screen.
 !t14:
     jsr reset_state
     lda #49
     sta zp_player_dlvl
     lda #1
     sta test_force_overlay_tier_reset
+    lda #MSG_PENDING | MSG_FULL
+    sta zp_msg_flags
+    lda #18
+    sta msg_row1_col
     jsr level_change_generate_current
+    lda zp_msg_flags
+    bne !t14_fail+
+    lda msg_row1_col
+    bne !t14_fail+
     lda test_tier_transition_calls
     cmp #1
     bne !t14_fail+

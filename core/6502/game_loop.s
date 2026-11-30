@@ -1642,8 +1642,7 @@ cmd_stairs_up:
 
 stairs_generate_and_clear:
     sta level_entry_dir
-    jsr level_change_generate_current
-    jmp msg_clear
+    jmp level_change_generate_current
 
 // level_change_generate_current — Shared tail after caller has already updated
 // depth/max-depth/restock state and set level_entry_dir.
@@ -1724,6 +1723,8 @@ level_change_generate_current:
 	    lda #0
 	    sta zp_view_x
 	    sta zp_view_y
+	    sta zp_msg_flags
+	    sta msg_row1_col
 	    jsr viewport_update
 	    jsr render_viewport
 	    jsr hal_screen_unblank

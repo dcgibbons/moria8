@@ -1606,25 +1606,25 @@ _me_exec_spell:
     CALL _me_print_mon_hstr
     CALL _me_spell_save
     JP   NC, .resisted
-    LD   A, (zp_eff_speed)
-    BIT  7, A
+    LD   HL, zp_eff_slow
+    LD   A, (HL)
+    OR   A
     JR   NZ, .slow_ext
     LD   A, 5
     CALL rng_range
     ADD  A, 4                   ; randint(5) + 3 = 4..8
-    JR   .slow_sub
+    JR   .slow_add
 .slow_ext:
     LD   A, 2
-.slow_sub:
-    LD   C, A
-    LD   A, (zp_eff_speed)
-    SUB  C
-    JP   PE, .slow_clamp
-    JR   .slw_st
+.slow_add:
+    ADD  A, (HL)
+    JR   C, .slow_clamp
+    CP   128
+    JR   C, .slw_st
 .slow_clamp:
-    LD   A, 0x80                ; clamp at -128
+    LD   A, 127                 ; clamp at 127
 .slw_st:
-    LD   (zp_eff_speed), A
+    LD   (HL), A
     LD   A, HSTR_EFF_HASTE_END
     JP   msg_print_huff
 

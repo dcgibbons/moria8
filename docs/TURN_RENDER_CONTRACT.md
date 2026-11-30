@@ -132,13 +132,15 @@ work16 behavior review; this ledger is their durable approval provenance.
 | TRN-015 | Accepted | Project maintainer, 2026-11-20 (VMS ambient spawning, MON-039) | `turn_post_action` rolls `rng_range(160)` after the pseudo-ID tick and before `monster_ai_tick` on every catalog port (all 7; unit-test builds without the catalog compile it out), as VMS `moria.inc` checks creature generation before the creatures move; a placed wanderer raises `zp_dirty_count`, which the same turn folds into `turn_scene_dirty`. It does not touch `zp_disturb`: a wanderer that comes into view disturbs auto-rest and auto-run through `muvo_apply_visible` (MON-038), never by being placed. The roll adds one RNG draw per consumed turn, shifting later draws. | pinned VMS `moria.inc:3633-3635`; CX16 `harness_smoke.py monster_catalog` `turn_wanderer` (production `turn_post_action` from an empty table) | none |
 | TRN-016 | Accepted | Project maintainer, 2026-11-27 (Backlog #3: Regeneration equipment parity & `zp_eff_regen` retirement) | When `PFLAG2_REGEN` is worn across all 8 ports (`core/6502/turn.s` and `core/z80/turn.asm`): (1) HP regeneration scales the 24-bit `max HP * rate` product (after any auto-rest `x2`) by `x1.5` via `mul_result += (mul_result >> 1)` before adding `REGEN_HPBASE` (`1442`); (2) mana regeneration scales `x1.5` from `1 MP / 2 turns` (`(turn & 1) == 0`) to `3` of every `4` turns (`(turn_lo & $03) != $03`); (3) food digestion adds `+3` per turn when not already starving at `food == 0`, saturating at `0` without underflow or starvation damage on the drop turn (`PFLAG2_SLOW_DIGEST` still skips only the base `1`-point decrement on odd turns, netting `-3` odd / `-4` even). (4) `zp_eff_regen` (`$5B` on 6502, `zp_eff_regen` in `core/z80/state.inc`) is retired: neither `turn_tick_effects` nor HP/MP regen reads or decrements it, while the byte remains reserved/zeroed in Save V2 `$22` with no save-format bump. | explicit maintainer approval 2026-11-27 (Backlog #3); pinned VMS `moria.inc`/`misc.inc` (`regenhp`, `regenmana`, `food_digested`); C64 `test_effects.s` t5/t7/t20, `test_turn.s` t8/t10/t39; CP/M `harness_smoke.py` `turn_regen_poison_repeat` | `TRN-009` `zp_eff_regen` / `x2` equipment scaling and unconditional MP regen |
 | TRN-017 | Accepted | Project maintainer, 2026-11-27 (Wave 4 UI QoL & cross-port parity) | Non-turn modal & status/UI additions across all 8 ports: (1) Chargen displays race stat/HD/XP%/Infra modifiers (`create_draw_race_cols` 80-col table & 40-col live preview; CP/M `ovl_start_draw_race_cols`) and sets `PL_AGE` (`rng_range(race_age_var)+1+race_age_base`) + race `PL_HEIGHT`/`PL_WEIGHT`. (2) `CTRL+P` (`$10`, `CMD_MSG_HISTORY` -> `ui_msg_history_draw` on 6502, `ovl_ui_msg_history` on CP/M Z80) opens the non-turn 8-slot `msg_history` modal and redraws gameplay viewport/status on dismiss. (3) Help (`?`) expands to 3 pages (Page 3 Symbol Legend), while expanded Character Sheet (`C`, 40-col 2-page & 80-col 1-page) and `Burden: X/Y lb` / per-item weights (`ui_weight_helpers.s`, `ui_inventory.s`, `ui_equipment.s`, `ui_home.s`, CP/M `ovl_ui.asm`, `ovl_home.asm`) render read-only without advancing game turns. | `docs/CROSS_PLATFORM_UI_QOL_DESIGN.md`; C64 `test_ui_views.s`, `test_background.s`, `test_input.s`; C128 `test_input128.s`; CP/M `harness_smoke.py`; `tools/bpe_text.py --check` | 2-page help; unpopulated `PL_AGE`/`PL_HEIGHT`/`PL_WEIGHT`; compact char sheet without skills/age/ht/wt |
+| TRN-018 | Accepted | Project maintainer, 2026-11-29 (Backlog #4: Split haste/slow saved timers) | Player haste and slow run as separate unsigned `0..127` saved counters across all 8 ports (`core/6502/` and `core/z80/`): `zp_eff_speed` (`$54`) holds haste (`0..127`) and `zp_eff_slow` (`$5B`, reusing retired `TRN-016` slot `zp_eff_regen`) holds slow (`0..127`) inside Save V3 (`$23`) `$40-$5F` with no format bump. `turn_tick_effects` / `_turn_tick_effects` decrement both independently each turn and emit `HSTR_EFF_HASTE_END` / `HSTR_EFF_SLOW_END` on `1 -> 0`. `monster_ai_tick` nets `+1` if `zp_eff_speed != 0` and `-1` if `zp_eff_slow != 0`. Legacy V2/V3 saves carrying negative `zp_eff_speed` (`$80..$FF`, `$5B == 0`) migrate on load (`save.s` / `ovl_storage.asm`) to `zp_eff_slow = min(-zp_eff_speed, 127)` and `zp_eff_speed = 0`. | `core/6502/{zeropage,turn,monster_ai,player_item_commands,player_magic_feedback,eff_item_extended,eff_item_p1,monster_magic,ui_wizard}.s`, `platforms/shared/save.s`, `core/z80/{state.inc,turn.asm,monster_ai.asm}`, `platforms/z80/cpm/{ovl_items,ovl_items_eff,ovl_mon_ext,ovl_spell_eff,ovl_help,ovl_storage}.asm`; C64 `test_turn.s`, `test_monster_ai.s`, `test_haste_self.s`, `test_timed_buffs.s`, `test_monster_magic3.s`, `test_save.s`; C128 `test_haste_self128.s`; CP/M `harness_smoke.py` | Single signed `zp_eff_speed` (`>0` haste, `<0` slow) cancelling turn for turn |
+| TRN-019 | Accepted | Project maintainer, 2026-11-29 (Silent trap-door descent UX & post-generation message clear) | Surviving a trap door (`TRAP_TRAP_DOOR`) across all 8 ports pauses on `msg_show_more` -> key wait (with `hal_input_wait_release` when `HAL_INPUT_MORE_WAITS_RELEASE` is set) BEFORE regenerating the destination dungeon level (`scroll_teleport_level_exec` / `level_force_regen`) so `"A trap door opens!"` + damage/unaffected feedback is readable before the generation clear (lethal falls skip this pause and use `player_died` / `_gl_handle_death`'s own `-more-`). On every 6502 level regeneration (`level_change_generate_current`, after `hal_screen_clear`) and `!show_more:` wrap (`ui_messages.s`), and in Z80 `_gl_clr_level_latches`, both `zp_msg_flags` and `msg_row1_col` reset to `0` to match the cleared rows 0–1 (fixing stale post-generation message flags across trap doors, Scroll of Teleport Level, and Wizard level jump). | `core/6502/{trap_trigger_cold,ui_messages,game_loop}.s`, `core/z80/game_loop.asm`, `platforms/z80/cpm/ovl_actions.asm`; C64 `test_trap_door_destruction.s` t6, `test_msg_long.s`, `test_main_loop.s` t14; C128 `test_main_loop128.s` t12, `run_tests128.sh` `trap_door_more_release_wait`; CP/M `harness_smoke.py` | Regenerating dungeon immediately after trap-door message without `-more-`; leaving `zp_msg_flags`/`msg_row1_col` nonzero after screen-clearing level transitions and `!show_more:` |
 
 ## Executable Enforcement
 
 | Invariant | Current gate | Command/status |
 | --- | --- | --- |
 | Dirty-latch promotion and monster dirty result | `platforms/commodore/c64/tests/test_turn.s` | `TEST_FILTER='turn' make test64` |
-| Haste/slow timer decay toward zero and expiry messages at zero crossing | `platforms/commodore/c64/tests/test_turn.s` t27-t29 exercise production `turn_tick_effects` | `TEST_FILTER='turn' make test64` |
+| Haste/slow independent unsigned timer decay toward zero, concurrent expiry messages at zero crossing, and legacy V2/V3 load migration (TRN-018) | `platforms/commodore/c64/tests/test_turn.s` t27-t29, `test_monster_ai.s` t39/t71, `test_save.s` t45f, `test_timed_buffs.s` t3, `test_monster_magic3.s` t6-t7; CP/M `harness_smoke.py` | `TEST_FILTER='^(turn\|monster_ai\|save\|timed_buffs\|monster_magic3)$' make test64`; `make testcpm` |
 | C64 command/search/repeat lifecycle | `platforms/commodore/c64/tests/test_main_loop.s` | `TEST_FILTER='main_loop' make test64`; search tests do not prove asymmetric dirty-first/clean-second aggregation |
 | C128 command/search/run redraw lifecycle | `platforms/commodore/c128/tests/test_main_loop128.s` | `TEST_FILTER='main_loop128' make test128`; search tests do not prove asymmetric dirty-first/clean-second aggregation |
 | C128 physical scroll-delta rendering | `platforms/commodore/c128/tests/test_vdc_scroll_delta128.s` | `TEST_FILTER='vdc_scroll_delta128' make test128` |
@@ -158,6 +160,7 @@ work16 behavior review; this ledger is their durable approval provenance.
 | Detected-only production free-look inspection | none | `NOT IMPLEMENTED` |
 | CP/M 2.2 (Z80) turn regen/poison/repeat, LOS/stairs exploration, and dirty-cell ADM-3A/ANSI diff flush (`core/z80/{game_loop,turn,los,viewport}.asm`, `screen_ansi.asm`) | `platforms/z80/cpm/harness_smoke.py` scenarios `turn_regen_poison_repeat`, `los_stairs_and_exploration`, `legal_viewer_nested_trampoline` | `make testcpm` |
 | Regeneration equipment (`PFLAG2_REGEN`) `x1.5` HP/MP scaling, `+3` food digestion with `0` clamp & `PFLAG2_SLOW_DIGEST` interaction, and retired `zp_eff_regen` non-decrement/ignore (TRN-016) | C64 `test_effects.s` t5 (`16-bit` & `24-bit` `x1.5` HP), t7 (`+3` hunger, 256-borrow, `0` clamp, `PFLAG2_SLOW_DIGEST`), t20 (`zp_eff_regen` ignored/preserved & `3/4` MP regen); `test_turn.s` t8, t10, t39; CP/M `harness_smoke.py` `turn_regen_poison_repeat` | `TEST_FILTER='^(effects\|turn)$' make test64`; `make testcpm` |
+| Surviving trap-door `-more-` pause before level regeneration, lethal trap-door skip, and `zp_msg_flags`/`msg_row1_col` clear across level regeneration and `!show_more:` (TRN-019) | C64 `test_trap_door_destruction.s` t6 (6a normal fall, 6b Feather Falling, 6c lethal fall; patched `msg_show_more`/`input_get_key`/`scroll_teleport_level_exec` hooks), `test_msg_long.s`, `test_main_loop.s` t14; C128 `test_main_loop128.s` t12, `run_tests128.sh` `c128_prompt_irq_guard` (`trap_door_more_release_wait`); CP/M `harness_smoke.py` (unstubbed `'D'` bad-fail on `TRAP_TRAP_DOOR`) | `TEST_FILTER='^(trap_door_destruction\|msg_long\|main_loop)$' make test64`; `TEST_FILTER='^(c128_prompt_irq_guard\|main_loop128)$' make test128`; `make testcpm` |
 
 ## License/source modal repair verification (2026-11-11)
 
@@ -642,6 +645,89 @@ Known behavior explicitly out of scope:
 Unresolved uncertainty and risk:
   Atari8 Default (`13 B` free `< $C100`), `ATARI.BNK` (`4 B` free `< $FFFA`),
   `apple2` `ovl.death` (`0 B` free `<= $BA00`), and `bbcmaster` `Default` (`54 B` free `< $8000`) are enforced at link/contract time; all 8 emulator runtime suites and `make playtest-gate` passed (`0` failures).
+```
+
+## Trap-Door `-more-` Pause & Level-Change Message Reset (`TRN-019`, 2026-11-29)
+
+```text
+Problem and success criteria:
+  Prevent TRAP_TRAP_DOOR from immediately wiping "A trap door opens!" and damage/
+  unaffected feedback with generation_busy_begin / level_change_generate_current
+  before a frame is readable, and reset zp_msg_flags + msg_row1_col whenever
+  level regeneration or !show_more: clears rows 0-1.
+State being changed:
+  - core/6502/trap_trigger_cold.s (trap_do_trap_door): pause at !td_descend: via
+    msg_show_more (+ hal_input_wait_release under HAL_INPUT_MORE_WAITS_RELEASE)
+    + hal_input_get_key before incrementing zp_player_dlvl and jumping to
+    scroll_teleport_level_exec (lethal path returns early via beq !td_done+).
+  - platforms/z80/cpm/ovl_actions.asm (ovl_actions_t8_trap_door): pause at
+    .descend: via msg_show_more + input_get_key before incrementing
+    abi_player_dlvl / setting level_force_regen (lethal path exits via RET C).
+  - core/6502/ui_messages.s (!show_more:): clear msg_row1_col alongside
+    zp_msg_flags before msg_print_cached.
+  - core/6502/game_loop.s: reset zp_msg_flags + msg_row1_col beside zp_view_x/y
+    after hal_screen_clear in level_change_generate_current, and tail-jump
+    stairs_generate_and_clear directly into level_change_generate_current.
+  - core/z80/game_loop.asm (_gl_clr_level_latches): zero zp_msg_flags and
+    msg_row1_col on level transitions (_gl_enter_dungeon / _gl_enter_town).
+Search scope and terms:
+  rg across core/6502/, core/z80/, platforms/, and playtest/ for TRAP_TRAP_DOOR,
+  trap_do_trap_door, level_change_generate_current, stairs_generate_and_clear,
+  scroll_teleport_level_exec, level_force_regen, msg_show_more, msg_row1_col.
+Relevant readers/writers found and known exclusions:
+  core/6502/turn.s:295 Word of Recall retains jsr msg_clear because test_turn.s
+  stubs level_change_generate_current; Z80 _gl_clr_level_latches leaves
+  in-turn game_loop_redraw_fresh untouched so repeat/auto-run checks keep
+  seeing zp_msg_flags.
+Initialization, reset and persistence points:
+  zp_msg_flags and msg_row1_col remain transient message-bar state (cleared in
+  msg_init, msg_clear, !show_more:, level_change_generate_current, and Z80
+  _gl_clr_level_latches; zero save-format changes).
+Affected production sequence through the changed transition:
+  Stepping or disarm-failing onto TRAP_TRAP_DOOR -> print message(s) ->
+  surviving -> !td_descend / .descend msg_show_more + key wait -> level change
+  and regeneration -> clear screen + reset zp_msg_flags/msg_row1_col -> draw
+  new level clean.
+Contract decision or selected upstream oracle with source locations:
+  TRN-019 above; matches standard Moria -more- prompt acknowledgement before
+  screen-wiping level regeneration.
+Intentional Moria8 deviations:
+  None.
+Input/intermediate widths, signedness, carry, range and overflow policy:
+  Existing 8-bit zp_msg_flags ($00/$01/$03) and msg_row1_col column index.
+RNG reduction and bias, if applicable:
+  N/A (no RNG changes).
+Affected platforms, overlays, banks and owners:
+  All 7 6502 ports + 5 cartridges (trap_trigger_cold.s in Default on C64/C128/Atari8,
+  ChestOverlay on Apple IIe/BBC Master 128, ItemActionsOverlay on CX16, and
+  RuntimeBanked on Plus/4; ui_messages.s & game_loop.s in Default/play slot) +
+  CP/M 2.2 Z80 (MORIA8.COM + ovl_actions).
+Required production-path tests:
+  C64 test_trap_door_destruction.s t6 (patched hooks), test_msg_long.s,
+  test_main_loop.s t14; C128 test_main_loop128.s t12 & run_tests128.sh
+  c128_prompt_irq_guard (trap_door_more_release_wait); CP/M harness_smoke.py
+  (unstubbed 'D' bad-fail TRAP_TRAP_DOOR); 8-port prebuild and all 8 port
+  runtime suites (after gating Atari 8-bit wait_title() in
+  platforms/atari8/{harness_smoke.py,test_cartridge.py} on OS_CHBAS == $04 &&
+  PORTB == $FE so BOOT_STAGE_BUF $0980-$09FF cannot false-match "N)ew  L)oad"
+  mid-boot).
+Known behavior explicitly out of scope:
+  Word of Recall arrival still prints HSTR_RECALL_ARRIVE after regeneration.
+Unresolved uncertainty and risk:
+  CP/M harness_smoke.py verifies ovl_actions_t8_trap_door's unstubbed -more-
+  pause end-to-end, while 6502 trap_do_trap_door -more- ordering is verified via
+  C64 test_trap_door_destruction.s t6 (with patched msg_show_more/input_get_key/
+  scroll_teleport_level_exec hooks), C128 c128_prompt_irq_guard
+  (trap_door_more_release_wait), 8-port check_overlay_calls.py --check-sym, and
+  all 8 port runtime suites (no dedicated unstubbed 6502 emulator trap-door
+  scenario yet). Verified PASS across: `make -j8 test-prebuild`, `make testcpm`
+  (`27/27`), filtered `make test64` (`7/7`), `make test128-fast`,
+  `TEST_FILTER='^(c128_prompt_irq_guard|main_loop128)$' make test128`, filtered
+  `make testplus4` (`3/3`), `REQUIRE_ALL_ROMS=1 make -C platforms/apple2 test-runtime`,
+  `make testatari8` (`18` a800xl + `5` a130xe + `7` cart),
+  `REQUIRE_ALL_ROMS=1 make -C platforms/bbcmaster test-runtime` (`21/21`),
+  `REQUIRE_ALL_ROMS=1 make testcx16` (`27/27` + cart), `make playtest-smoke`, and
+  `make playtest-tour PORT=c128`.
 ```
 
 

@@ -1057,6 +1057,21 @@ load_open_read_len:
     sta zp_ptr1_hi
     lda #SAVE_BLOCK_PRE_INVENTORY_COUNT
     jsr load_read_block_table
+    // Legacy V2/V3 saves stored slow as negative zp_eff_speed ($80..$ff).
+    lda zp_eff_slow
+    bne !load_speed_ok+
+    lda zp_eff_speed
+    bpl !load_speed_ok+
+    eor #$ff
+    clc
+    adc #1
+    bpl !load_slow_store+
+    lda #$7f
+!load_slow_store:
+    sta zp_eff_slow
+    lda #0
+    sta zp_eff_speed
+!load_speed_ok:
     jsr save_sanitize_inv_ids
 
     // 3. Known-item bitset (ID_KNOWN_BYTES).

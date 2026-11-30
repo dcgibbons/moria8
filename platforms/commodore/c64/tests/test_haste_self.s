@@ -203,6 +203,7 @@ test_reset_haste_self_state:
     sta ths_last_huff_id
     sta ths_rng_idx
     sta zp_eff_speed
+    sta zp_eff_slow
     lda #$ff
     sta ths_last_spell_idx
 
@@ -282,13 +283,16 @@ test_start:
     lda #$00
     sta ths_results + 0
 
-    // Test 2: refresh while already hasted keeps the same message contract and
-    // adds deterministic duration onto the current timer.
+    // Test 2: refresh while already hasted (and concurrently slowed) keeps
+    // the same message contract, adds duration onto zp_eff_speed, and
+    // leaves zp_eff_slow untouched.
 !t2:
     :PatchJump(calc_spell_failure, test_calc_spell_failure_success)
     jsr test_reset_haste_self_state
     lda #5
     sta zp_eff_speed
+    lda #12
+    sta zp_eff_slow
     lda #4
     sta ths_rng_script
     jsr player_cast_spell
@@ -307,6 +311,9 @@ test_start:
     bne !t2_fail+
     lda zp_eff_speed
     cmp #59
+    bne !t2_fail+
+    lda zp_eff_slow
+    cmp #12
     bne !t2_fail+
     lda zp_player_mp
     cmp #8

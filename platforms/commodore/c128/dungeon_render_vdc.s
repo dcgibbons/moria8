@@ -472,38 +472,42 @@ rv_draw_blank:
     jmp !col_loop-
 !col_done:
 
-    // Stream char + attr rows to VDC atomically (sei per row = minimal IRQ window)
-    // Opt 1: reg 31 selected once per pass; vdc_wait inlined as bit/bpl sharing the loop target.
-    // Trick: both bpl (VDC busy → repoll) and bne (next byte) branch to the same !stream: label
-    // (the bit instruction). This eliminates jsr vdc_wait overhead (~9 cycles) per byte,
-    // saving ~13K cycles/refresh, while keeping code size compact (18 bytes per pass).
+    // Stream char + attr rows to VDC atomically using the shared row-span burst.
+    lda #VIEWPORT_X
+    ldx #VIEWPORT_W
+    // Fall through into rv_stream_row_span
+
+// rv_stream_row_span — Stream X bytes from row_char_buf/row_attr_buf to VDC row.
+// Input: zp_screen_lo/hi, zp_color_lo/hi = row base; A = start col; X = count (>= 1).
+// Clobbers: A, X, Y, rst_col_tmp, rst_dim_tmp
+rv_stream_row_span:
+    sta rst_col_tmp
+    stx rst_dim_tmp
     php
     sei
 
-    // Char row: set VDC address, select reg 31 once, then blast 38 bytes
     lda zp_screen_lo
     clc
-    adc #VIEWPORT_X
+    adc rst_col_tmp
     tay
     lda zp_screen_hi
     adc #0
     jsr vdc_set_update_addr
     ldx #31
-    jsr vdc_select_reg      // Wait + select reg 31 + wait (once per row)
+    jsr vdc_select_reg
     ldy #0
 !char_stream:
-    bit VDC_ADDR_REG        // Poll VDC ready (bit 7 -> N flag)
-    bpl !char_stream-       // N=0 (busy) -> repoll; N=1 (ready) -> fall through
+    bit VDC_ADDR_REG
+    bpl !char_stream-
     lda row_char_buf,y
     sta VDC_DATA_REG
     iny
-    cpy #VIEWPORT_W
-    bne !char_stream-       // Loop back to bit - also acts as wait for next byte
+    cpy rst_dim_tmp
+    bne !char_stream-
 
-    // Attr row: same pattern
     lda zp_color_lo
     clc
-    adc #VIEWPORT_X
+    adc rst_col_tmp
     tay
     lda zp_color_hi
     adc #0
@@ -517,10 +521,23 @@ rv_draw_blank:
     lda row_attr_buf,y
     sta VDC_DATA_REG
     iny
-    cpy #VIEWPORT_W
+    cpy rst_dim_tmp
     bne !attr_stream-
 
     plp
+    rts
+
+// rv_load_row_ptrs — Load screen and color row base pointers for screen row X.
+// Input: X = screen row index (0..SCREEN_ROWS-1). Preserves: X, Y.
+rv_load_row_ptrs:
+    lda screen_row_lo,x
+    sta zp_screen_lo
+    lda screen_row_hi,x
+    sta zp_screen_hi
+    lda color_row_lo,x
+    sta zp_color_lo
+    lda color_row_hi,x
+    sta zp_color_hi
     rts
 
 // render_viewport_scroll_delta — Fast path for 1-tile viewport scroll
@@ -988,17 +1005,10 @@ tile_vdc_colors:
     .byte VDC_LGREY     // 15: Secret door
 
 // render_single_tile — Render one tile at map coordinates via VDC
-// Used by dirty rendering to update only changed tiles.
+// Used by scroll-delta exposed column strip and single-tile dirty updates.
 // Input: zp_temp0 = map_x, zp_temp1 = map_y
-// Preserves: zp_temp0, zp_temp1
+// Preserves: zp_temp0, zp_temp1, zp_ptr0/zp_ptr0_hi
 render_single_tile:
-    // Preserve zp_ptr0 across the lookup calls below (monster_find_at and
-    // friends iterate through monster_get_ptr, clobbering it). Callers in
-    // the monster-AI loop depend on that pointer surviving.
-    lda zp_ptr0
-    pha
-    lda zp_ptr0_hi
-    pha
     // Compute screen row
     lda zp_temp1
     sec
@@ -1007,14 +1017,7 @@ render_single_tile:
     adc #VIEWPORT_Y
     tax
     stx rst_row_tmp             // Save screen row for VDC addressing
-    lda screen_row_lo,x
-    sta zp_screen_lo
-    lda screen_row_hi,x
-    sta zp_screen_hi
-    lda color_row_lo,x
-    sta zp_color_lo
-    lda color_row_hi,x
-    sta zp_color_hi
+    jsr rv_load_row_ptrs
 
     // Compute and save absolute screen column (viewport-relative + VIEWPORT_X)
     lda zp_temp0
@@ -1023,6 +1026,48 @@ render_single_tile:
     clc
     adc #VIEWPORT_X
     sta rst_col_tmp
+
+    jsr rst_compute_tile
+
+    php
+    sei                         // IRQ off: protect char + attr VDC writes as atomic pair
+
+    // Set VDC address to screen position and write char
+    lda zp_screen_lo
+    clc
+    adc rst_col_tmp
+    tay
+    lda zp_screen_hi
+    adc #0
+    jsr vdc_set_update_addr
+    lda zp_temp3
+    jsr vdc_write_data
+
+    // Set VDC address to attribute position and write pre-translated VDC color
+    lda zp_color_lo
+    clc
+    adc rst_col_tmp
+    tay
+    lda zp_color_hi
+    adc #0
+    jsr vdc_set_update_addr
+    lda zp_temp4                // Already VDC RGBI (Opt 2: translation moved to each color path)
+    jsr vdc_write_data
+    plp                         // Restore caller IRQ state.
+    rts
+
+// rst_compute_tile — Compute VDC screen code (zp_temp3) and RGBI attr (zp_temp4)
+// for map tile (zp_temp0, zp_temp1). Shared by render_single_tile and burst
+// render_local_area.
+// Preserves: zp_temp0, zp_temp1, zp_ptr0/zp_ptr0_hi
+rst_compute_tile:
+    // Preserve zp_ptr0 across the lookup calls below (monster_find_at and
+    // friends iterate through monster_get_ptr, clobbering it). Callers in
+    // the monster-AI loop depend on that pointer surviving.
+    lda zp_ptr0
+    pha
+    lda zp_ptr0_hi
+    pha
 
     // Read map byte at (map_x, map_y)
     ldx zp_temp1
@@ -1220,31 +1265,6 @@ rst_apply_player_override_vdc:
     bne !rst_monster-
 
 !rst_write:
-    php
-    sei                         // IRQ off: protect char + attr VDC writes as atomic pair
-
-    // Set VDC address to screen position and write char
-    lda zp_screen_lo
-    clc
-    adc rst_col_tmp
-    tay
-    lda zp_screen_hi
-    adc #0
-    jsr vdc_set_update_addr
-    lda zp_temp3
-    jsr vdc_write_data
-
-    // Set VDC address to attribute position and write pre-translated VDC color
-    lda zp_color_lo
-    clc
-    adc rst_col_tmp
-    tay
-    lda zp_color_hi
-    adc #0
-    jsr vdc_set_update_addr
-    lda zp_temp4                // Already VDC RGBI (Opt 2: translation moved to each color path)
-    jsr vdc_write_data
-    plp                         // Restore caller IRQ state.
     pla
     sta zp_ptr0_hi
     pla
@@ -1263,9 +1283,25 @@ old_view_y:    .byte 0
 old_player_x:  .byte 0
 old_player_y:  .byte 0
 
+// rla_clamp_min — Compute max(0, A - zp_light_radius - 1) clamped >= X.
+// Uses rla_col_idx as temporary. Preserves: nothing.
+rla_clamp_min:
+    stx rla_col_idx
+    clc
+    sbc zp_light_radius
+    bcs !rcm_view+
+    lda #0
+!rcm_view:
+    cmp rla_col_idx
+    bcs !rcm_done+
+    lda rla_col_idx
+!rcm_done:
+    rts
+
 // render_local_area — Render tiles around old and new player positions
 // Computes bounding box encompassing light_radius+1 around both positions,
-// clamped to viewport. Calls render_single_tile for each.
+// clamped to viewport. Batches each row into row_char_buf/row_attr_buf and
+// streams via rv_stream_row_span.
 // Uses old_player_x/y and zp_player_x/y.
 // Preserves: nothing
 render_local_area:
@@ -1275,22 +1311,8 @@ render_local_area:
     bcc !rla_ox+
     lda zp_player_x
 !rla_ox:
-    sec
-    sbc zp_light_radius
-    bcs !rla_mx1+
-    lda #0
-    beq !rla_mx2+
-!rla_mx1:
-    sec
-    sbc #1
-    bcs !rla_mx2+
-    lda #0
-!rla_mx2:
-    // Clamp to viewport left
-    cmp zp_view_x
-    bcs !rla_mx3+
-    lda zp_view_x
-!rla_mx3:
+    ldx zp_view_x
+    jsr rla_clamp_min
     sta rla_min_x
 
     // Compute max_x = max(old_player_x, player_x) + light_radius + 1
@@ -1299,10 +1321,8 @@ render_local_area:
     bcs !rla_ox2+
     lda zp_player_x
 !rla_ox2:
-    clc
+    sec
     adc zp_light_radius
-    clc
-    adc #1
     // Clamp to viewport right
     sta rla_max_x
     lda zp_view_x
@@ -1326,21 +1346,8 @@ render_local_area:
     bcc !rla_oy+
     lda zp_player_y
 !rla_oy:
-    sec
-    sbc zp_light_radius
-    bcs !rla_my1+
-    lda #0
-    beq !rla_my2+
-!rla_my1:
-    sec
-    sbc #1
-    bcs !rla_my2+
-    lda #0
-!rla_my2:
-    cmp zp_view_y
-    bcs !rla_my3+
-    lda zp_view_y
-!rla_my3:
+    ldx zp_view_y
+    jsr rla_clamp_min
     sta rla_min_y
 
     // Compute max_y = max(old_player_y, player_y) + light_radius + 1
@@ -1349,10 +1356,8 @@ render_local_area:
     bcs !rla_oy2+
     lda zp_player_y
 !rla_oy2:
-    clc
+    sec
     adc zp_light_radius
-    clc
-    adc #1
     sta rla_max_y
     lda zp_view_y
     clc
@@ -1368,25 +1373,73 @@ render_local_area:
     sta rla_max_y
 !rla_my5:
 
-    // Iterate the bounding box and render each tile
+    // Iterate the bounding box, compute each row into row_char_buf/row_attr_buf,
+    // and stream once per row via rv_stream_row_span (P9: ~400 -> ~45 cy/cell).
+    lda rla_min_x
+    cmp rla_max_x
+    beq !rla_x_ok+
+    bcs !rla_early_ret+
+!rla_x_ok:
+    lda rla_min_y
+    cmp rla_max_y
+    beq !rla_y_ok+
+    bcc !rla_y_ok+
+!rla_early_ret:
+    rts
+!rla_y_ok:
+    lda rla_max_x
+    sec
+    sbc rla_min_x
+    clc
+    adc #1
+    sta rla_span_w
+
+    lda rla_min_x
+    sec
+    sbc zp_view_x
+    clc
+    adc #VIEWPORT_X
+    sta rla_start_col
+
     lda rla_min_y
     sta rla_cur_y
 !rla_row:
+    lda rla_cur_y
+    sec
+    sbc zp_view_y
+    bcc !rla_done+
+    cmp #VIEWPORT_H
+    bcs !rla_done+
+    clc
+    adc #VIEWPORT_Y
+    tax
+    jsr rv_load_row_ptrs
+
     lda rla_min_x
     sta rla_cur_x
+    lda #0
+    sta rla_col_idx
 !rla_col:
     lda rla_cur_x
     sta zp_temp0
     lda rla_cur_y
     sta zp_temp1
-    jsr render_single_tile
-
-    lda rla_cur_x
-    cmp rla_max_x
-    beq !rla_col_done+
+    jsr rst_compute_tile
+    ldx rla_col_idx
+    lda zp_temp3
+    sta row_char_buf,x
+    lda zp_temp4
+    sta row_attr_buf,x
+    inc rla_col_idx
+    inx
+    cpx rla_span_w
+    beq !rla_flush+
     inc rla_cur_x
     bne !rla_col-
-!rla_col_done:
+!rla_flush:
+    lda rla_start_col
+    ldx rla_span_w
+    jsr rv_stream_row_span
 
     lda rla_cur_y
     cmp rla_max_y
@@ -1396,12 +1449,15 @@ render_local_area:
 !rla_done:
     rts
 
-rla_min_x: .byte 0
-rla_max_x: .byte 0
-rla_min_y: .byte 0
-rla_max_y: .byte 0
-rla_cur_x: .byte 0
-rla_cur_y: .byte 0
+rla_min_x:     .byte 0
+rla_max_x:     .byte 0
+rla_min_y:     .byte 0
+rla_max_y:     .byte 0
+rla_cur_x:     .byte 0
+rla_cur_y:     .byte 0
+rla_span_w:    .byte 0
+rla_start_col: .byte 0
+rla_col_idx:   .byte 0
 
 // ============================================================
 // Compile-time validation

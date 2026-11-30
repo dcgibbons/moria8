@@ -799,8 +799,8 @@ suite_matches_filter() {
     return 0
 }
 
-# Python smokes resolve this symbol only when resident (`OVL_NONE`, 0).
-C128_OVERLAY_COND_ARGS=(--overlay-cond ".royal_screen=0")
+# Python smokes resolve royal_screen only when OVL_MODAL_MISC (9) is active.
+C128_OVERLAY_COND_ARGS=(--overlay-cond ".royal_screen=9")
 
 # c128_exit_png: the screen VICE saves when it exits (-exitscreenshot) for the
 # running suite; run_named_suite names it when the suite fails, since a log
@@ -1906,6 +1906,13 @@ required_chains = [
     ]),
     ("player_died_more_release_wait", loop_mod, [
         "player_died:",
+        "jsr msg_show_more",
+        "#if HAL_INPUT_MORE_WAITS_RELEASE",
+        "jsr hal_input_wait_release",
+        "jsr hal_input_get_key",
+    ]),
+    ("trap_door_more_release_wait", (core / "trap_trigger_cold.s").read_text().splitlines(), [
+        "!td_descend:",
         "jsr msg_show_more",
         "#if HAL_INPUT_MORE_WAITS_RELEASE",
         "jsr hal_input_wait_release",

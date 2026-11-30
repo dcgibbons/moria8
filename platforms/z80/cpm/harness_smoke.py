@@ -2546,14 +2546,22 @@ def scenario_save_v2_roundtrip_and_checksum(
             assert cli2.read_z80_state()["current_overlay"] == OVL_TITLE
 
             # 3. Convert SAVE0.SAV to legacy Save V2 ("MORIA01\x22", 17,164 B = 135 recs, 32 monsters),
+            # including legacy negative zp_eff_speed (0xCE = -50 -> zp_eff_slow = 50, zp_eff_speed = 0),
             # verify slot list peek + load + $FF padding of slots 32..47 + automatic V3 upgrade on save.
             mon_off = 8 + 114 + 160 + 32 + 1 + 4 + (8 * 34) + 47 + 174 + (8 * 128) + 7 + 127 + 49
             assert mon_off == 2019
-            v2_body = b"MORIA01\x22" + valid_raw[8 : mon_off + 384] + valid_raw[mon_off + 576 : SAVE_STREAM_BYTES - 2]
+            zp_off = 8 + 114 + 160
+            zp_speed_off = zp_off + (syms["zp_eff_speed"] - syms["zp_state"])
+            zp_slow_off = zp_off + (syms["zp_eff_slow"] - syms["zp_state"])
+            v2_body = bytearray(
+                b"MORIA01\x22" + valid_raw[8 : mon_off + 384] + valid_raw[mon_off + 576 : SAVE_STREAM_BYTES - 2]
+            )
+            v2_body[zp_speed_off] = 0xCE
+            v2_body[zp_slow_off] = 0
             v2_stream_len = 17164
             assert len(v2_body) + 2 == v2_stream_len
             v2_ck = sum(v2_body) & 0xFFFF
-            v2_padded = bytearray(v2_body + struct.pack("<H", v2_ck))
+            v2_padded = bytearray(bytes(v2_body) + struct.pack("<H", v2_ck))
             v2_recs = (v2_stream_len + SAVE_RECORD_BYTES - 1) // SAVE_RECORD_BYTES
             assert v2_recs == 135
             v2_padded.extend(b"\x00" * (v2_recs * SAVE_RECORD_BYTES - len(v2_padded)))
@@ -2571,12 +2579,19 @@ def scenario_save_v2_roundtrip_and_checksum(
             assert cli2.read_mem(syms["monster_table"] + 384, 192) == b"\xff" * 192, (
                 "legacy V2 load did not pad monster slots 32..47 with 0xFF"
             )
+            assert cli2.read_mem(syms["zp_eff_speed"], 1)[0] == 0, (
+                "legacy negative zp_eff_speed was not cleared by TRN-018 migration"
+            )
+            assert cli2.read_mem(syms["zp_eff_slow"], 1)[0] == 50, (
+                f"legacy zp_eff_speed=0xCE did not migrate to zp_eff_slow=50: {cli2.read_mem(syms['zp_eff_slow'], 1)[0]}"
+            )
             cli2.send_keys("S1y")
             cli2.run_idle()
             assert cli2.read_z80_state()["current_overlay"] == OVL_TITLE
             upgraded_raw = (workdir / "SAVE0.SAV").read_bytes()
             assert len(upgraded_raw) == SAVE_SLOT_RECORDS * SAVE_RECORD_BYTES
             assert upgraded_raw[:8] == SAVE_HEADER_BYTES
+            assert upgraded_raw[zp_speed_off] == 0 and upgraded_raw[zp_slow_off] == 50
             assert struct.unpack_from("<H", upgraded_raw, SAVE_STREAM_BYTES - 2)[0] == (
                 sum(upgraded_raw[: SAVE_STREAM_BYTES - 2]) & 0xFFFF
             )
@@ -3792,6 +3807,7 @@ def scenario_features_doors_traps_chests(
         _write_mem(cli, pl_addr + 27, [16, 3, 3, 3, 18, 10])
         _write_mem(cli, syms["zp_eff_confuse"], [20])
         _write_mem(cli, syms["zp_eff_blind"], [20])
+        saw_trap_door_descend_more = False
         for _ in range(15):
             st_mid = cli.read_z80_state()
             if st_mid["player_dlvl"] == 2:
@@ -3805,10 +3821,30 @@ def scenario_features_doors_traps_chests(
             _write_mem(cli, syms["trap_type"], [8])  # TRAP_TRAP_DOOR
             cli.send_keys("Dl")
             cli.run_idle()
+            msg_hdr = "\n".join(cli.screen_lines()[0][:2])
+            if "-more-" in msg_hdr:
+                if "A trap door opens!" in msg_hdr:
+                    # 1st -more- clears before "You take N damage."; step once and
+                    # verify .descend pauses at a 2nd -more- while still on DL1.
+                    cli.send_keys(" ")
+                    cli.run_idle()
+                    msg_hdr2 = "\n".join(cli.screen_lines()[0][:2])
+                    st_pause = cli.read_z80_state()
+                    assert "-more-" in msg_hdr2 and "You take " in msg_hdr2, (
+                        f"expected second -more- after trap-door damage before DL2 regen, got {msg_hdr2!r}"
+                    )
+                    assert st_pause["player_dlvl"] == 1, (
+                        f"expected dlvl 1 while paused on trap-door -more-, got {st_pause}"
+                    )
+                    saw_trap_door_descend_more = True
+                _dismiss_more(cli)
         _write_mem(cli, syms["zp_eff_confuse"], [0])
         _write_mem(cli, syms["zp_eff_blind"], [0])
         st_d2 = cli.read_z80_state()
         assert st_d2["player_dlvl"] == 2, f"'D' bad-fail TRAP_TRAP_DOOR should drop & gen DL2, got {st_d2}"
+        assert saw_trap_door_descend_more, "expected TRAP_TRAP_DOOR to pause with -more- after damage before DL2 generation"
+        assert cli.read_mem(syms["zp_msg_flags"], 1)[0] == 0, "expected zp_msg_flags == 0 after trap-door transition to DL2"
+        assert cli.read_mem(syms["msg_row1_col"], 1)[0] == 0, "expected msg_row1_col == 0 after trap-door transition to DL2"
         lines_d2, _ = cli.screen_lines()
         _assert_status_bar(lines_d2, "Tink", dlvl=2, lvl=st_d2["player_lvl"])
 
@@ -3886,7 +3922,7 @@ def scenario_turn_regen_poison_repeat(
         assert cli.read_mem(syms["regen_frac_lo"], 1)[0] == 0xFC
         assert cli.read_mem(syms["zp_regen_frac"], 1)[0] == 0xD8
 
-        # 1b. TRN-016: retired zp_eff_regen ignored/preserved; PFLAG2_REGEN x1.5 HP/MP +3 food & 0-clamp
+        # 1b. TRN-016/017: $5B (now zp_eff_slow) ignored for MP regen while ticking slow cleanly; PFLAG2_REGEN x1.5 HP/MP +3 food & 0-clamp
         _write_mem(cli, syms["zp_mon_count"], [42])
         _write_mem(cli, pl + 33, [200, 0, 44, 1])   # HP=200, MHP=300
         _write_mem(cli, pl + 51, [0x88, 0x13, 0])   # FOOD=5000, FULL
@@ -3894,7 +3930,7 @@ def scenario_turn_regen_poison_repeat(
         _write_mem(cli, pl + 37, [5, 20])           # PL_MANA=5, PL_MAX_MANA=20
         _write_mem(cli, syms["regen_frac_lo"], [0])
         _write_mem(cli, syms["zp_regen_frac"], [0])
-        _write_mem(cli, syms["zp_eff_regen"], [7])
+        _write_mem(cli, syms["zp_eff_slow"], [7])
         _write_mem(cli, syms["player_pflags2"], [0])
         _write_mem(cli, syms["abi_turn"], [1, 0])
         _write_mem(cli, syms["zp_turn_lo"], [1, 0])
@@ -3903,12 +3939,12 @@ def scenario_turn_regen_poison_repeat(
         assert cli.read_z80_state()["hp"] == 200
         assert cli.read_mem(syms["regen_frac_lo"], 1)[0] == 0x7E
         assert cli.read_mem(syms["zp_regen_frac"], 1)[0] == 0xEC
-        assert cli.read_mem(pl + 37, 1)[0] == 5, "retired zp_eff_regen must not regen MP on odd turn"
-        assert cli.read_mem(syms["zp_eff_regen"], 1)[0] == 7, "retired zp_eff_regen must not decrement"
+        assert cli.read_mem(pl + 37, 1)[0] == 5, "zp_eff_slow must not regen MP on odd turn"
+        assert cli.read_mem(syms["zp_eff_slow"], 1)[0] == 6, "zp_eff_slow must decrement normally (7->6)"
         assert list(cli.read_mem(pl + 51, 2)) == [0x87, 0x13], "normal food drain must stay -1 (5000->4999)"
 
         # PFLAG2_REGEN (0x02): 300*197*1.5 + 1442 = 90092 (0x015FEC) per turn; MP regens turns 0,1,2 of 4; food -4/turn
-        _write_mem(cli, syms["zp_eff_regen"], [0])
+        _write_mem(cli, syms["zp_eff_slow"], [0])
         _write_mem(cli, syms["player_pflags2"], [0x02])
         _write_mem(cli, pl + 33, [200, 0, 44, 1])
         _write_mem(cli, pl + 51, [0x88, 0x13, 0])
@@ -5407,9 +5443,12 @@ me_probe_start:
     LD   (player_pflags), A
     XOR  A
     LD   (zp_eff_speed), A
+    LD   (zp_eff_slow), A
     CALL tramp_mon_ext_cast
     CALL msg_clear
-    LD   A, (zp_eff_speed)
+    LD   HL, (zp_eff_speed)     ; L=zp_eff_speed, H=0 (check slow too via OR)
+    LD   A, (zp_eff_slow)
+    OR   L
     LD   (res_free_slow), A
 
     LD   A, (zp_mon_type)
@@ -7576,18 +7615,22 @@ def scenario_items_potions_scrolls_wands_staves(
                     assert cli.read_mem(syms["level_entry_dir"], 1)[0] == 0, "Town->DL1 Teleport Level must set level_entry_dir=0"
                 _clear_all_monsters(cli, syms)
 
-        # 9. Regression: _st_speed signed overflow when slowed (-50), Magic Mapping floorplan+secret+msg, Genocide spares Balrog
+        # 9. Regression: _st_speed runs concurrently with active slow (zp_eff_slow = 50), Magic Mapping floorplan+secret+msg, Genocide spares Balrog
         _clear_all_monsters(cli, syms)
         px_mm, py_mm = cli.read_z80_state()["player_x"], cli.read_z80_state()["player_y"]
         cli.write_mem(syms["inv_item_id"], bytes([0xFF] * 22))
         _set_inv_item(cli, syms, 0, 177, qty=1, p1=3, flags=0x02)  # Staff of Speed
-        _write_mem(cli, syms["zp_eff_speed"], [0xCE])              # -50 signed
+        _write_mem(cli, syms["zp_eff_speed"], [0])
+        _write_mem(cli, syms["zp_eff_slow"], [50])
         cli.send_keys("za")
         cli.run_idle()
         _dismiss_more(cli)
         spd_raw = cli.read_mem(syms["zp_eff_speed"], 1)[0]
-        spd_s = spd_raw - 256 if spd_raw >= 128 else spd_raw
-        assert -34 <= spd_s <= -5, f"Staff of Speed while slowed (-50) clamped wrong: {spd_s}"
+        slw_raw = cli.read_mem(syms["zp_eff_slow"], 1)[0]
+        assert 16 <= spd_raw <= 45, f"Staff of Speed while slowed must set haste 16..45: {spd_raw}"
+        assert slw_raw == 49, f"Staff of Speed must not cancel zp_eff_slow (50 -> 49 after 1 turn): {slw_raw}"
+        _write_mem(cli, syms["zp_eff_speed"], [0])
+        _write_mem(cli, syms["zp_eff_slow"], [0])
 
         # Scroll of Magic Mapping (106): reveal distant unlit floor + secret door + "You feel your map grow clearer."
         mm_dx_flr, mm_dx_sec = (-5, -6) if px_mm + 6 >= 197 else (5, 6)
