@@ -952,10 +952,10 @@ c64_item_cat_saved_port: .byte 0
 .macro ChestLootRestoreSegment() {
     .segment Default
 }
-// Scripted chest-open fixture rides the CHEST overlay on C64: GEN has no
-// room beside place_secrets and the loot generator.
+// Scripted chest-open fixture rides the UI overlay on C64: CHEST and GEN
+// hold full runtime/breath-ball code.
 .macro ChestFixtureSegment() {
-    .segment ChestOverlay
+    .segment UiOverlay
 }
 .macro ChestFixtureRestoreSegment() {
     .segment Default

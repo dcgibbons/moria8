@@ -1018,7 +1018,7 @@ void cpm_setup_page_zero(CpmVm *vm) {
     uint16_t sp_init;
     uint16_t max_bios;
     uint16_t i;
-    char tail_buf[128];
+    char tail_buf[129];
     size_t tail_len = 0;
     const char *tok_ptr;
 

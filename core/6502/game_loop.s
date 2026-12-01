@@ -36,10 +36,6 @@
 }
 #endif
 
-#if C128_TEST_FORCE_DEATH
-c128_test_force_death_pending: .byte 1
-#endif
-
 #if C128_TEST_SCRIPTED_SPELL || C128_TEST_SCRIPTED_SPELL_CANCEL || C128_TEST_SCRIPTED_BOOK_OVERLAY || C128_TEST_SCRIPTED_SPELL_LIST_OVERLAY
 #if !C128_SCRIPTED_SPELL_SEED_EXTERNAL
 c128_test_seed_scripted_spell_state:
@@ -855,16 +851,7 @@ c128_town_move_diag_loop_top:
     jsr ui_view_redraw_gameplay_view
 !no_prompt_redraw:
 #if C128_TEST_FORCE_DEATH
-    lda c128_test_force_death_pending
-    beq !test_force_death_done+
-    lda #0
-    sta c128_test_force_death_pending
-    lda #DEATH_CURSED
-    sta zp_death_source
-    // The product death path, through game_over_prompt back to the title;
-    // calling tramp_game_over alone showed the screens and resumed play.
-    jmp player_died
-!test_force_death_done:
+    jsr c128_test_force_death_hook
 #endif
 #if C64_TEST_SCRIPTED_SPELL
     lda c64_test_spell_return_pending
@@ -1308,14 +1295,8 @@ c128_town_move_diag_after_status_draw:
 #if C64_TEST_SCRIPTED_CHEST_OPEN_PRODUCT || PLUS4_TEST_SCRIPTED_CHEST_OPEN_PRODUCT
     cpx #(CMD_OPEN - CMD_STAIRS_DN)
     bne !product_not_open+
-    lda chest_product_path_stage
-    beq !product_open_ready+
-    lda #$ff
-    bne !product_store_open_stage+
-!product_open_ready:
-    lda #1
-!product_store_open_stage:
-    sta chest_product_path_stage
+    lda #0
+    jsr chest_product_stage_inc
 !product_not_open:
 #endif
     lda command_dispatch_lo,x
@@ -1719,7 +1700,7 @@ level_change_generate_current:
     jsr item_spawn_level
     jsr generation_busy_tick_if_dungeon_api
 #if C64_TEST_SCRIPTED_CHEST_OPEN_PRODUCT || PLUS4_TEST_SCRIPTED_CHEST_OPEN_PRODUCT
-    lda #OVL_CHEST                // Fixture parks in the CHEST overlay
+    lda #OVL_UI                   // Fixture parks in the UI overlay
     jsr overlay_load_no_kernal
     bcc !lcgc_product_gen_ready+
     lda #$ff
@@ -1736,7 +1717,7 @@ level_change_generate_current:
     jsr chest_product_setup
 #endif
 #if PLUS4_TEST_SCRIPTED_BALROG_PRODUCT
-    lda #OVL_CHEST                // Balrog fixture parks in the CHEST overlay
+    lda #OVL_UI                   // Balrog fixture parks in the UI overlay
     jsr overlay_load_no_kernal
     bcs !lcgc_balrog_done+
     jsr balrog_product_setup

@@ -82,9 +82,9 @@ def main() -> int:
         else []
     )
     vice = subprocess.Popen(
-        [args.vice, "-config", vice_config(args.vice), "-default", "+saveres", "+autostart-delay-random", "+reu",
+        [args.vice, "-console", "-config", vice_config(args.vice), "-default", "+saveres", "+autostart-delay-random", "+reu",
          *drive_args,
-         "-console", "-warp", "+sound", "-sounddev", "dummy", "-remotemonitor", "-remotemonitoraddress",
+         "-warp", "+sound", "-sounddev", "dummy", "-remotemonitor", "-remotemonitoraddress",
          f"127.0.0.1:{port}", "-autostart", str(boot_d64)],
         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     deadline = [0.0, ""]

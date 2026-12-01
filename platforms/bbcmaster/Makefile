@@ -54,7 +54,7 @@ BEEB_MAIN_STAMP = $(OUTBEEB)/.main.stamp
 BEEB_SSD        = $(OUT)/moria8-bbcmaster.ssd
 BEEB_SAVE_SSD   = $(OUTBEEB)/save-disk.ssd
 
-MAME           ?= mame
+MAME           ?= $(or $(shell command -v mame 2>/dev/null),$(wildcard /usr/games/mame),mame)
 BEEB_MACHINE   ?= bbcm
 BBCMROMS       ?=
 REQUIRE_ALL_ROMS ?= 0
@@ -172,7 +172,7 @@ test-memory-contract: build test-memory-contract-selftest
 
 test-runtime: disk
 	@if [ -n "$(BBCMROMS)" ]; then \
-		python3 -B harness_smoke.py --rompath "$(BBCMROMS)" --disk "$(BEEB_SSD)" --sym "$(OUTBEEB)/main.sym" --all; \
+		python3 -B harness_smoke.py --rompath "$(BBCMROMS)" --disk "$(BEEB_SSD)" --sym "$(OUTBEEB)/main.sym" --mame "$(MAME)" --all; \
 	elif [ "$(strip $(REQUIRE_ALL_ROMS))" = "1" ]; then \
 		echo "ERROR: BBCMROMS not set and REQUIRE_ALL_ROMS=1" >&2; exit 1; \
 	else \
@@ -181,7 +181,7 @@ test-runtime: disk
 
 test-fast-smoke: disk
 	@if [ -n "$(BBCMROMS)" ]; then \
-		python3 -B harness_smoke.py --rompath "$(BBCMROMS)" --disk "$(BEEB_SSD)" --sym "$(OUTBEEB)/main.sym" --fast-smoke; \
+		python3 -B harness_smoke.py --rompath "$(BBCMROMS)" --disk "$(BEEB_SSD)" --sym "$(OUTBEEB)/main.sym" --mame "$(MAME)" --fast-smoke; \
 	elif [ "$(strip $(REQUIRE_ALL_ROMS))" = "1" ]; then \
 		echo "ERROR: BBCMROMS not set and REQUIRE_ALL_ROMS=1" >&2; exit 1; \
 	else \

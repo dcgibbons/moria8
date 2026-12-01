@@ -46,12 +46,12 @@ def build_vice_command(args: argparse.Namespace) -> list[str]:
     ensure_monitor_endpoint(args)
     command = [
         args.vice,
+        "-console",
         "-config",
         vice_config(args.vice),
         "-default",
         "+saveres", "-VDC16KB",
         "+autostart-delay-random",
-        "-console",
         "-nativemonitor",
         "-warp",
         "-80col",
@@ -116,12 +116,12 @@ def run_test_via_moncommands(
 
         command = [
             args.vice,
+            "-console",
             "-config",
             vice_config(args.vice),
             "-default",
             "+saveres", "-VDC16KB",
             "+autostart-delay-random",
-            "-console",
             "-nativemonitor",
             "-warp",
             "-80col",

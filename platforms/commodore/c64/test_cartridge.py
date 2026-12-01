@@ -82,8 +82,8 @@ class Experiment:
                 media_args += ["-autostartprgmode", "1", "-drive9type", "1541", "-8", str(args.disk_image.resolve()), "-attach9rw", "-9", str(disk.resolve())]
             else:
                 media_args += ["-8", str(disk.resolve())]
-        command = [args.vice, "-config", vice_config(args.vice),
-            "-default", "+saveres", "+autostart-delay-random", "-console", "-nativemonitor", "-warp",
+        command = [args.vice, "-console", "-config", vice_config(args.vice),
+            "-default", "+saveres", "+autostart-delay-random", "-nativemonitor", "-warp",
             "+sound", "-sounddev", "dummy", "+confirmonexit", "+easyflashcrtwrite",
             *media_args, "-ntsc" if args.ntsc else "-pal", "-remotemonitor", "-remotemonitoraddress",
             f"127.0.0.1:{port}"]

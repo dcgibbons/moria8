@@ -129,8 +129,8 @@ C64 = Port(
         # VICE_CONFIG stands for a per-worker config naming the installed VICE
         # version: an empty one (/dev/null) made VICE pop up "No version tag
         # found in config file" on the desktop for every instance.
-        "-default", "-config", "VICE_CONFIG", "+saveres",
-        "-console", "+sound", "-sounddev", "dummy",
+        "-console", "-default", "-config", "VICE_CONFIG", "+saveres",
+        "+sound", "-sounddev", "dummy",
         "-warp", "-pal", "-seed", "1",
         "-reu", "-reusize", "512",
         "-drive8type", "1541", "-drive8truedrive",
@@ -185,8 +185,8 @@ PLUS4 = Port(
     # JiffyDOS pair (like C128); unset, xplus4 defaults to VICE's stock Plus/4
     # KERNAL and 1541 ROMs.
     resource_args=(
-        "-default", "-config", "VICE_CONFIG", "+saveres",
-        "-console", "+sound", "-sounddev", "dummy",
+        "-console", "-default", "-config", "VICE_CONFIG", "+saveres",
+        "+sound", "-sounddev", "dummy",
         "-warp", "-model", "plus4pal", "-seed", "1",
         "-drive8type", "1541", "-drive8truedrive",
     ),
@@ -234,8 +234,8 @@ C128 = Port(
     # and tiers in it), and the VDC's 80-column screen, on a stock C128's 16 KB
     # VDC: VICE's default is a C128DCR's 64 KB (maintainer, 2026-11-16).
     resource_args=(
-        "-default", "-config", "VICE_CONFIG", "+saveres", "-VDC16KB",
-        "-console", "+sound", "-sounddev", "dummy",
+        "-console", "-default", "-config", "VICE_CONFIG", "+saveres", "-VDC16KB",
+        "+sound", "-sounddev", "dummy",
         "-warp", "-pal", "-seed", "1", "-80col",
         "-reu", "-reusize", "512",
         "-drive8type", "1571", "-drive8truedrive",
@@ -645,8 +645,8 @@ CPM_C128 = replace(
     disk="moria8-cpm-c128.d71",
     disk_target="diskcpm",
     resource_args=(
-        "-default", "-config", "VICE_CONFIG", "+saveres", "-VDC16KB",
-        "-console", "+sound", "-sounddev", "dummy",
+        "-console", "-default", "-config", "VICE_CONFIG", "+saveres", "-VDC16KB",
+        "+sound", "-sounddev", "dummy",
         "-warp", "-pal", "-seed", "1", "-80col",
         "-drive8type", "1571", "-drive8truedrive",
         "-drive9type", "1571", "-drive9truedrive",

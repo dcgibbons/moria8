@@ -70,7 +70,9 @@ player_create:
 #import "../../../../core/6502/monster_ai.s"
 .segment Default
 #import "../../../../core/6502/recall.s"
+#define MONSTER_BREATH_OVERLAY
 #import "../../../../core/6502/monster_magic.s"
+#undef MONSTER_BREATH_OVERLAY
 #define ITEM_SPAWN_EXTERNAL
 #define HAL_PLATFORM_ITEM_CAT_CUSTOM
 #import "../../../../core/6502/item.s"
@@ -122,6 +124,8 @@ eff_earthquake:
     lda #2
     sta spy_kind
     rts
+tramp_monster_breath:
+chest_fulfill_loot:
 chest_mark_found_all:
     rts
 eff_glyph_of_warding:

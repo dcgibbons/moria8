@@ -61,12 +61,12 @@ def run_vice(args: argparse.Namespace) -> int:
     symbols = extract_test_symbols(args.vs)
     command = [
         args.vice,
+        "-console",
         "-config",
         vice_config(args.vice),
         "-default",
         "+saveres", "-VDC16KB",
         "+autostart-delay-random",
-        "-console",
         "-nativemonitor",
         "-warp",
         "-80col",

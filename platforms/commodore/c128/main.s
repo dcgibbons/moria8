@@ -4215,6 +4215,22 @@ c128_resident_play_end:
 
 .segment Default
 
+#if C128_TEST_FORCE_DEATH
+c128_test_force_death_pending: .byte 1
+c128_test_force_death_hook:
+    lda c128_test_force_death_pending
+    beq !tfd_done+
+    lda #0
+    sta c128_test_force_death_pending
+    lda #DEATH_CURSED
+    sta zp_death_source
+    pla
+    pla
+    jmp player_died
+!tfd_done:
+    rts
+#endif
+
 // Cache partial-state validation helpers stay in Default so C128ResidentPlay
 // keeps test headroom < $D000 across C128_CACHE_TEST_SKIP_* variants.
 #if C128_CACHE_TEST_SKIP_TIER || C128_CACHE_TEST_SKIP_OVERLAY

@@ -28,7 +28,7 @@ ROOT = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(ROOT / "tools"))
 import catalog_disk  # noqa: E402
 import make_c128_md128  # noqa: E402
-from vice_config import vice_config  # noqa: E402
+from vice_config import vice_busdevice_flag, vice_config  # noqa: E402
 from vice_connector import PROMPT_RE, VICEConnector, allocate_free_port  # noqa: E402
 
 MONITOR_ERROR_RE = re.compile(
@@ -86,22 +86,22 @@ def build_vice_command(
         attach8 = "-attach8ro" if drive8_ro else "-attach8rw"
         media += ["-drive8truedrive", "-drive8type", "1571", attach8, "-8", str(drive8.resolve())]
     else:
-        media += ["+busdevice8", "-drive8type", "0"]
+        media += [vice_busdevice_flag(vice, 8), "-drive8type", "0"]
     if drive9 is not None:
         media += ["-drive9truedrive", "-drive9type", "1571", "-attach9rw", "-9", str(drive9.resolve())]
     else:
-        media += ["+busdevice9", "-drive9type", "0"]
+        media += [vice_busdevice_flag(vice, 9), "-drive9type", "0"]
     if autostart is not None:
         media += ["-autostart", str(autostart.resolve())]
     return [
         vice,
+        "-console",
         "-config",
         vice_config(vice),
         "-default",
         "+saveres",
         "-VDC64KB" if vdc64k else "-VDC16KB",   # a stock C128's VDC; VICE defaults to 64 KB (maintainer, 2026-11-16)
         "+autostart-delay-random",
-        "-console",
         "-nativemonitor",
         "-warp",
         "-80col",

@@ -138,12 +138,12 @@ def main() -> int:
 
     command = [
         args.vice,
+        "-console",
         "-config",
         vice_config(args.vice),
         "-default",
         "+saveres",
         "+autostart-delay-random",
-        "-console",
         "-warp",
         "+sound",
         "-sounddev",

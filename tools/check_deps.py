@@ -51,6 +51,21 @@ PKG_HINTS: dict[str, dict[str, str]] = {
         "debian": "sudo apt install vice",
         "macos": "brew install vice",
     },
+    "vice_roms": {
+        "arch": "pacman -S vice  # ensure /usr/share/vice or ~/.local/share/vice has ROMs",
+        "debian": "Copy VICE C64/C128/PLUS4/DRIVES ROMs to ~/.local/share/vice (or /usr/share/vice); see docs/BUILDING.md",
+        "macos": "brew reinstall vice  # ensure VICE ROMs exist under ~/.local/share/vice or Homebrew share/vice",
+    },
+    "git": {
+        "arch": "pacman -S git",
+        "debian": "sudo apt install git",
+        "macos": "xcode-select --install",
+    },
+    "iproute2": {
+        "arch": "pacman -S iproute2 util-linux",
+        "debian": "sudo apt install iproute2 util-linux",
+        "macos": "",
+    },
     "cc": {
         "arch": "pacman -S gcc",
         "debian": "sudo apt install gcc",
@@ -262,6 +277,73 @@ def _check_compiler(
     return CheckResult(label, "MISSING", f"{default_cmd}/{alt_cmd} not found", hint_for(hint_key, os_family))
 
 
+_GAMES_MAME_PATH = Path("/usr/games/mame")
+
+
+def _resolve_mame(is_macos: bool) -> str | None:
+    resolved = _resolve_tool("MAME", "mame")
+    if resolved:
+        return resolved
+    if not is_macos and not os.environ.get("MAME", "").strip():
+        if _GAMES_MAME_PATH.is_file() and os.access(_GAMES_MAME_PATH, os.X_OK):
+            return str(_GAMES_MAME_PATH)
+    return None
+
+
+def _vice_data_candidates(vice_paths: list[str]) -> list[Path]:
+    xdg_data = os.environ.get("XDG_DATA_HOME", "").strip()
+    local_share = Path(xdg_data) if xdg_data else (Path.home() / ".local" / "share")
+    raw: list[Path] = [local_share / "vice"]
+    for vp in vice_paths:
+        p = Path(vp)
+        raw.append(p.parent.parent / "share" / "vice")
+        try:
+            raw.append(p.resolve().parent.parent / "share" / "vice")
+        except OSError:
+            pass
+    raw.extend((Path("/usr/share/vice"), Path("/usr/local/share/vice"), Path("/opt/homebrew/share/vice")))
+    seen: set[Path] = set()
+    existing: list[Path] = []
+    for cand in raw:
+        if cand not in seen and cand.is_dir():
+            seen.add(cand)
+            existing.append(cand)
+    return existing
+
+
+def _check_vice_roms(vice_paths: list[str], os_family: str) -> CheckResult:
+    dirs = _vice_data_candidates(vice_paths)
+    if not dirs:
+        return CheckResult(
+            "VICE ROMs",
+            "MISSING",
+            "no VICE ROM directory found (see docs/BUILDING.md)",
+            hint_for("vice_roms", os_family),
+        )
+    required = (("C64", "kernal*"), ("C128", "kernal*"), ("PLUS4", "kernal*"), ("DRIVES", "dos1541*"))
+    missing: list[str] = []
+    matched_dirs: list[str] = []
+    for subdir, pattern in required:
+        hit_dir: Path | None = None
+        for d in dirs:
+            sub = d / subdir
+            if sub.is_dir() and any(sub.glob(pattern)):
+                hit_dir = d
+                break
+        if hit_dir is None:
+            missing.append(f"{subdir}/{pattern}")
+        elif str(hit_dir) not in matched_dirs:
+            matched_dirs.append(str(hit_dir))
+    if missing:
+        return CheckResult(
+            "VICE ROMs",
+            "MISSING",
+            f"missing {', '.join(missing)} (see docs/BUILDING.md)",
+            hint_for("vice_roms", os_family),
+        )
+    return CheckResult("VICE ROMs", "OK", ", ".join(matched_dirs))
+
+
 def _check_gnu_make(os_family: str) -> CheckResult:
     if os.environ.get("MAKE", "").strip():
         make_path = _resolve_tool("MAKE", "make")
@@ -370,6 +452,28 @@ def check_dependencies(mode: str, os_family: str) -> list[CheckResult]:
     )
 
     if mode in ("test", "all"):
+        git_path = shutil.which("git")
+        results.append(
+            CheckResult("git", "OK", git_path)
+            if git_path
+            else CheckResult("git", "MISSING", "not found (needed by playtest-check in `make test`)", hint_for("git", os_family))
+        )
+        if not is_macos:
+            ip_path = shutil.which("ip")
+            unshare_path = shutil.which("unshare")
+            if ip_path and unshare_path:
+                results.append(CheckResult("isolated.sh (netns)", "OK", f"{unshare_path}, {ip_path}"))
+            else:
+                missing_ns = [name for name, found in (("unshare", unshare_path), ("ip", ip_path)) if not found]
+                results.append(
+                    CheckResult(
+                        "isolated.sh (netns)",
+                        "WARN",
+                        f"missing {', '.join(missing_ns)} (needed by tools/isolated.sh for parallel `make -j8 -O test`)",
+                        hint_for("iproute2", os_family),
+                    )
+                )
+
         cartconv_path = shutil.which("cartconv")
         results.append(
             CheckResult("cartconv", "OK", cartconv_path)
@@ -377,9 +481,11 @@ def check_dependencies(mode: str, os_family: str) -> list[CheckResult]:
             else CheckResult("cartconv", "MISSING", "VICE cartridge tool not found (needed for test*-cartridge)", hint_for("vice", os_family))
         )
         vice_env = {"x64sc": "VICE64", "x128": "VICE128", "xplus4": "VICEPLUS4"}
+        found_vice_paths: list[str] = []
         for vice_emu in ("x64sc", "x128", "xplus4"):
             path = _resolve_tool(vice_env[vice_emu], vice_emu)
             if path:
+                found_vice_paths.append(path)
                 ver_rc, ver_text = _run_version([path, "--version"])
                 ver = parse_vice_version(ver_text)
                 if ver_rc != 0:
@@ -394,21 +500,24 @@ def check_dependencies(mode: str, os_family: str) -> list[CheckResult]:
                     results.append(CheckResult(vice_emu, "OK", f"VICE {ver[0]}.{ver[1]}"))
             else:
                 results.append(CheckResult(vice_emu, "MISSING", "VICE emulator not found", hint_for("vice", os_family)))
+        if found_vice_paths:
+            results.append(_check_vice_roms(found_vice_paths, os_family))
 
-        mame_path = _resolve_tool("MAME", "mame")
+        mame_path = _resolve_mame(is_macos)
         if mame_path:
             # Isolate HOME so MAME wrapper scripts neither create ~/.mame nor fail in read-only sandboxes.
             with tempfile.TemporaryDirectory() as tmp_home:
                 mame_rc, mame_ver_text = _run_version([mame_path, "-version"], extra_env={"HOME": tmp_home})
             mame_ver = parse_mame_version(mame_ver_text)
+            suffix = f" ({mame_path})" if mame_path == str(_GAMES_MAME_PATH) else ""
             if mame_rc != 0:
                 results.append(CheckResult("mame", "WARN", f"{mame_path} (-version exited {mame_rc})", hint_for("mame", os_family)))
             elif not mame_ver:
                 results.append(CheckResult("mame", "WARN", f"{mame_path} (unable to parse version)", hint_for("mame", os_family)))
             elif mame_ver < (0, 260):
-                results.append(CheckResult("mame", "WARN", f"MAME {mame_ver[0]}.{mame_ver[1]} (0.260+ recommended)", hint_for("mame", os_family)))
+                results.append(CheckResult("mame", "WARN", f"MAME {mame_ver[0]}.{mame_ver[1]}{suffix} (0.260+ recommended)", hint_for("mame", os_family)))
             else:
-                results.append(CheckResult("mame", "OK", f"MAME {mame_ver[0]}.{mame_ver[1]}"))
+                results.append(CheckResult("mame", "OK", f"MAME {mame_ver[0]}.{mame_ver[1]}{suffix}"))
         else:
             status = "MISSING" if mode == "test" else "WARN"
             results.append(CheckResult("mame", status, "not found (needed for Apple IIe / Atari 8-bit / BBC Master runtime tests)", hint_for("mame", os_family)))
@@ -493,6 +602,8 @@ def run_selftest() -> int:
     real_find_spec = importlib.util.find_spec
     real_which = shutil.which
     real_run_version = _run_version
+    real_vice_data_candidates = _vice_data_candidates
+    real_games_mame_path = _GAMES_MAME_PATH
 
     def fake_which(cmd: str, *a: object, **kw: object) -> str | None:
         return None if os.sep in cmd or "/" in cmd else f"/fake/bin/{cmd}"
@@ -545,76 +656,114 @@ def run_selftest() -> int:
         globals()["_run_version"] = fake_run_version
         shutil.which = fake_which  # type: ignore[assignment]
 
-        os.environ["A2ROMS"] = "/nonexistent/moria8_a2roms"
-        os.environ["KICKASS"] = "/nonexistent/moria8_KickAss.jar"
-        res_bad = {r.name: r for r in check_dependencies("test", "arch")}
-        assert res_bad["$A2ROMS"].status == "WARN"
-        assert res_bad["KickAss.jar"].status == "MISSING"
-        os.environ["A2ROMS"] = str(ROOT)
-        os.environ.pop("KICKASS", None)
-        assert {r.name: r for r in check_dependencies("test", "arch")}["$A2ROMS"].status == "OK"
-        os.environ.pop("A2ROMS", None)
+        with tempfile.TemporaryDirectory() as vice_rom_tmp:
+            vice_rom_dir = Path(vice_rom_tmp) / "vice_with_roms"
+            for sub, fname in (
+                ("C64", "kernal-901227-03.bin"),
+                ("C128", "kernal-318020-05.bin"),
+                ("PLUS4", "kernal-318004-05.bin"),
+                ("DRIVES", "dos1541-325302-01.bin"),
+            ):
+                (vice_rom_dir / sub).mkdir(parents=True, exist_ok=True)
+                (vice_rom_dir / sub / fname).write_bytes(b"\x00")
+            vice_empty_dir = Path(vice_rom_tmp) / "vice_empty"
+            (vice_empty_dir / "C64").mkdir(parents=True, exist_ok=True)
+            fake_games_mame = Path(vice_rom_tmp) / "mame"
+            fake_games_mame.write_text("#!/bin/sh\n", encoding="utf-8")
+            fake_games_mame.chmod(0o755)
 
-        importlib.util.find_spec = lambda name, *a, **kw: None if name == "PIL.Image" else real_find_spec(name, *a, **kw)
-        linux_res = {r.name: r for r in check_dependencies("build", "arch")}
-        assert linux_res["Pillow (PIL)"].status == "MISSING"
-        assert "python-pillow" in linux_res["Pillow (PIL)"].hint
+            globals()["_vice_data_candidates"] = lambda _vp: [vice_rom_dir]
+            globals()["_GAMES_MAME_PATH"] = fake_games_mame
 
-        shutil.which = lambda cmd, *a, **kw: None if cmd == "cartconv" else fake_which(cmd)
-        assert "cartconv" not in {r.name for r in check_dependencies("build", "arch")}
-        assert {r.name: r for r in check_dependencies("test", "arch")}["cartconv"].status == "MISSING"
+            os.environ["A2ROMS"] = "/nonexistent/moria8_a2roms"
+            os.environ["KICKASS"] = "/nonexistent/moria8_KickAss.jar"
+            res_bad = {r.name: r for r in check_dependencies("test", "arch")}
+            assert res_bad["$A2ROMS"].status == "WARN"
+            assert res_bad["KickAss.jar"].status == "MISSING"
+            assert res_bad["VICE ROMs"].status == "OK"
+            assert res_bad["git"].status == "OK"
+            assert res_bad["isolated.sh (netns)"].status == "OK"
+            os.environ["A2ROMS"] = str(ROOT)
+            os.environ.pop("KICKASS", None)
+            assert {r.name: r for r in check_dependencies("test", "arch")}["$A2ROMS"].status == "OK"
+            os.environ.pop("A2ROMS", None)
 
-        shutil.which = lambda cmd, *a, **kw: None if cmd in ("gcc", "g++") else fake_which(cmd)
-        clang_only = {r.name: r for r in check_dependencies("build", "arch")}
-        assert clang_only["C compiler"].status == "MISSING" and "CC=clang" in clang_only["C compiler"].detail
-        assert clang_only["C++ compiler"].status == "MISSING" and "CXX=clang++" in clang_only["C++ compiler"].detail
-        os.environ["CC"] = sys.executable
-        os.environ["CXX"] = sys.executable
-        clang_set = {r.name: r for r in check_dependencies("build", "arch")}
-        assert clang_set["C compiler"].status == "OK" and clang_set["C++ compiler"].status == "OK"
-        os.environ.pop("CC", None)
-        os.environ.pop("CXX", None)
+            # Debian/Ubuntu edge cases: missing git, missing ip, /usr/games/mame fallback, +dfsg empty VICE dir.
+            globals()["_vice_data_candidates"] = lambda _vp: [vice_empty_dir]
+            shutil.which = lambda cmd, *a, **kw: None if cmd in ("git", "ip", "mame") else fake_which(cmd)
+            deb_res = {r.name: r for r in check_dependencies("test", "debian")}
+            assert deb_res["git"].status == "MISSING"
+            assert deb_res["isolated.sh (netns)"].status == "WARN" and "iproute2" in deb_res["isolated.sh (netns)"].hint
+            assert deb_res["mame"].status == "OK" and str(fake_games_mame) in deb_res["mame"].detail
+            assert deb_res["VICE ROMs"].status == "MISSING" and "C64/kernal*" in deb_res["VICE ROMs"].detail
 
-        globals()["_run_version"] = lambda cmd, extra_env=None: (
-            (0, "GNU Make 3.81") if cmd[0] == "/usr/bin/make"
-            else (0, "GNU Make 4.4.1") if cmd[0] in ("/opt/homebrew/bin/gmake", sys.executable)
-            else (0, "x64sc (VICE 3.7)") if Path(cmd[0]).name == "x64sc"
-            else (0, "x128 (VICE 3.8)") if Path(cmd[0]).name == "x128"
-            else (1, "mame probe error") if Path(cmd[0]).name == "mame"
-            else fake_run_version(cmd, extra_env=extra_env)
-        )
-        shutil.which = lambda cmd, *a, **kw: (
-            "/usr/bin/make" if cmd == "make"
-            else "/opt/homebrew/bin/gmake" if cmd == "gmake"
-            else "/usr/bin/sips" if cmd == "sips"
-            else fake_which(cmd)
-        )
-        mac_gmake = {r.name: r for r in check_dependencies("build", "macos")}
-        assert mac_gmake["make"].status == "OK" and "gmake" in mac_gmake["make"].detail
-        assert mac_gmake["Pillow (PIL)"].status == "WARN"
+            globals()["_vice_data_candidates"] = lambda _vp: []
+            no_dir_res = {r.name: r for r in check_dependencies("test", "debian")}
+            assert no_dir_res["VICE ROMs"].status == "MISSING" and "no VICE ROM directory" in no_dir_res["VICE ROMs"].detail
 
-        os.environ["MAKE"] = "make"
-        mac_make_with_gmake = _check_gnu_make("macos")
-        assert mac_make_with_gmake.status == "MISSING"
-        assert "found GNU Make 4.4.1" in mac_make_with_gmake.detail
-        assert "gmake check-deps" in mac_make_with_gmake.hint
+            globals()["_vice_data_candidates"] = lambda _vp: [vice_rom_dir]
+            shutil.which = fake_which  # type: ignore[assignment]
 
-        os.environ["MAKE"] = sys.executable
-        assert _check_gnu_make("macos").status == "OK"
-        os.environ.pop("MAKE", None)
+            importlib.util.find_spec = lambda name, *a, **kw: None if name == "PIL.Image" else real_find_spec(name, *a, **kw)
+            linux_res = {r.name: r for r in check_dependencies("build", "arch")}
+            assert linux_res["Pillow (PIL)"].status == "MISSING"
+            assert "python-pillow" in linux_res["Pillow (PIL)"].hint
 
-        shutil.which = lambda cmd, *a, **kw: (
-            "/usr/bin/make" if cmd == "make"
-            else None if cmd in ("gmake", "sips")
-            else fake_which(cmd)
-        )
-        assert _check_gnu_make("macos").status == "MISSING"
-        mac_no_sips = {r.name: r for r in check_dependencies("test", "macos")}
-        assert mac_no_sips["Pillow (PIL)"].status == "MISSING"
-        assert "sips" in mac_no_sips["Pillow (PIL)"].detail
-        assert mac_no_sips["mame"].status == "WARN" and "exited 1" in mac_no_sips["mame"].detail
-        assert mac_no_sips["x64sc"].status == "MISSING" and "3.8 required" in mac_no_sips["x64sc"].detail
-        assert mac_no_sips["x128"].status == "WARN" and "3.10+ recommended" in mac_no_sips["x128"].detail
+            shutil.which = lambda cmd, *a, **kw: None if cmd == "cartconv" else fake_which(cmd)
+            assert "cartconv" not in {r.name for r in check_dependencies("build", "arch")}
+            assert {r.name: r for r in check_dependencies("test", "arch")}["cartconv"].status == "MISSING"
+
+            shutil.which = lambda cmd, *a, **kw: None if cmd in ("gcc", "g++") else fake_which(cmd)
+            clang_only = {r.name: r for r in check_dependencies("build", "arch")}
+            assert clang_only["C compiler"].status == "MISSING" and "CC=clang" in clang_only["C compiler"].detail
+            assert clang_only["C++ compiler"].status == "MISSING" and "CXX=clang++" in clang_only["C++ compiler"].detail
+            os.environ["CC"] = sys.executable
+            os.environ["CXX"] = sys.executable
+            clang_set = {r.name: r for r in check_dependencies("build", "arch")}
+            assert clang_set["C compiler"].status == "OK" and clang_set["C++ compiler"].status == "OK"
+            os.environ.pop("CC", None)
+            os.environ.pop("CXX", None)
+
+            globals()["_run_version"] = lambda cmd, extra_env=None: (
+                (0, "GNU Make 3.81") if cmd[0] == "/usr/bin/make"
+                else (0, "GNU Make 4.4.1") if cmd[0] in ("/opt/homebrew/bin/gmake", sys.executable)
+                else (0, "x64sc (VICE 3.7)") if Path(cmd[0]).name == "x64sc"
+                else (0, "x128 (VICE 3.8)") if Path(cmd[0]).name == "x128"
+                else (1, "mame probe error") if Path(cmd[0]).name == "mame"
+                else fake_run_version(cmd, extra_env=extra_env)
+            )
+            shutil.which = lambda cmd, *a, **kw: (
+                "/usr/bin/make" if cmd == "make"
+                else "/opt/homebrew/bin/gmake" if cmd == "gmake"
+                else "/usr/bin/sips" if cmd == "sips"
+                else fake_which(cmd)
+            )
+            mac_gmake = {r.name: r for r in check_dependencies("build", "macos")}
+            assert mac_gmake["make"].status == "OK" and "gmake" in mac_gmake["make"].detail
+            assert mac_gmake["Pillow (PIL)"].status == "WARN"
+
+            os.environ["MAKE"] = "make"
+            mac_make_with_gmake = _check_gnu_make("macos")
+            assert mac_make_with_gmake.status == "MISSING"
+            assert "found GNU Make 4.4.1" in mac_make_with_gmake.detail
+            assert "gmake check-deps" in mac_make_with_gmake.hint
+
+            os.environ["MAKE"] = sys.executable
+            assert _check_gnu_make("macos").status == "OK"
+            os.environ.pop("MAKE", None)
+
+            shutil.which = lambda cmd, *a, **kw: (
+                "/usr/bin/make" if cmd == "make"
+                else None if cmd in ("gmake", "sips")
+                else fake_which(cmd)
+            )
+            assert _check_gnu_make("macos").status == "MISSING"
+            mac_no_sips = {r.name: r for r in check_dependencies("test", "macos")}
+            assert mac_no_sips["Pillow (PIL)"].status == "MISSING"
+            assert "sips" in mac_no_sips["Pillow (PIL)"].detail
+            assert mac_no_sips["mame"].status == "WARN" and "exited 1" in mac_no_sips["mame"].detail
+            assert mac_no_sips["x64sc"].status == "MISSING" and "3.8 required" in mac_no_sips["x64sc"].detail
+            assert mac_no_sips["x128"].status == "WARN" and "3.10+ recommended" in mac_no_sips["x128"].detail
     finally:
         for var, prev in saved_env.items():
             if prev is None:
@@ -622,6 +771,8 @@ def run_selftest() -> int:
             else:
                 os.environ[var] = prev
         globals()["_run_version"] = real_run_version
+        globals()["_vice_data_candidates"] = real_vice_data_candidates
+        globals()["_GAMES_MAME_PATH"] = real_games_mame_path
         importlib.util.find_spec = real_find_spec
         shutil.which = real_which
 

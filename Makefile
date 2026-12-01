@@ -127,8 +127,8 @@ test-prebuild: tools-ready-apple2 tools-ready-cpm
 	$(MAKE) -C platforms/cx16 test-memory-contract
 	$(MAKE) -C platforms/atari8 test-memory-contract
 	$(MAKE) -C platforms/atari8 disk
-	$(MAKE) -C platforms/bbcmaster test-memory-contract
 	$(MAKE) -C platforms/bbcmaster disk
+	$(MAKE) -C platforms/bbcmaster test-memory-contract
 	$(MAKE) -C platforms/z80/cpm test-memory-contract
 	$(MAKE) -C platforms/z80/cpm disk
 	python3 -B tools/check_save_schema.py --selftest

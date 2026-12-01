@@ -23,12 +23,12 @@ load_resume_reset:
     sta auto_rest_active
     sta auto_rest_turns
     sta zp_disturb
-    jsr repeat_stop
     sta regen_frac_lo           // not saved (zp_regen_frac, the high byte, is)
     sta md_count                // no drop staged before the load
 #if HAL_PLATFORM_LEVELUP_MAGIC_USES_TRAMPOLINE
     sta levelup_magic_pending   // none owed by the game played before the load
 #endif
+    jsr repeat_stop             // clobbers A (#1); placed after all zero stores
     lda player_data + PL_FLAGS
     and #($ff - PLF_RESTING)
     sta player_data + PL_FLAGS

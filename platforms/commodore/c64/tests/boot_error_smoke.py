@@ -45,7 +45,7 @@ if str(CONNECTOR_DIR) not in sys.path:
 from vice_connector import parse_vs_symbols  # noqa: E402
 
 sys.path.insert(0, str(ROOT / "tools"))
-from vice_config import vice_config  # noqa: E402
+from vice_config import vice_busdevice_flag, vice_config  # noqa: E402
 
 BASIC_MAIN_LOOP_ADDR = 0xA483  # BASIC immediate-mode loop after READY.
 KERNAL_CUR_DEV_ADDR = 0x00BA
@@ -180,12 +180,12 @@ def build_vice_command(
 ) -> list[str]:
     command = [
         args.vice,
+        "-console",
         "-config",
         vice_config(args.vice),
         "-default",
         "+saveres",
         "+autostart-delay-random",
-        "-console",
         "-nativemonitor",
         "-warp",
         "+sound",
@@ -477,7 +477,7 @@ def main() -> int:
                 "-drive8truedrive",
                 "-drive8type",
                 "1541",
-                "+busdevice9",
+                vice_busdevice_flag(args.vice, 9),
                 "-drive9type",
                 "0",
                 "-8",
@@ -496,7 +496,7 @@ def main() -> int:
             run_dir,
             "drive9_only_missing_moria64_after_bootart",
             [
-                "+busdevice8",
+                vice_busdevice_flag(args.vice, 8),
                 "-drive8type",
                 "0",
                 "-drive9truedrive",
@@ -526,7 +526,7 @@ def main() -> int:
                 "-drive9truedrive",
                 "-drive9type",
                 "1541",
-                "-busdevice9",
+                vice_busdevice_flag(args.vice, 9, enable=True),
                 "-9",
                 str(boot9_art_d64),
                 "-autostartprgmode",
@@ -544,7 +544,7 @@ def main() -> int:
             run_dir,
             "drive8_absent_disk_only_in_drive9",
             [
-                "+busdevice8",
+                vice_busdevice_flag(args.vice, 8),
                 "-drive8type",
                 "0",
                 "-drive9truedrive",
@@ -567,10 +567,10 @@ def main() -> int:
             run_dir,
             "drive10_two_digit_device",
             [
-                "+busdevice8",
+                vice_busdevice_flag(args.vice, 8),
                 "-drive8type",
                 "0",
-                "+busdevice9",
+                vice_busdevice_flag(args.vice, 9),
                 "-drive9type",
                 "0",
                 "-drive10truedrive",

@@ -1,3 +1,5 @@
+from __future__ import annotations
+
 import dataclasses
 import struct
 import unittest
@@ -8271,7 +8273,6 @@ class MageBookTest(unittest.TestCase):
     def test_the_least_cast_spell_is_tried_first(self) -> None:
         # 2026-11-05: a level-25 Paladin tried Cure Light Wounds at full HP 308
         # times, its effect never shown, and never Earthquake.
-        import dataclasses
         brain, _ = self.caster("human-paladin", {"Cure Light Wounds": ("b", 1, 1, "Beginners Handbook"),
                                                  "Earthquake": ("f", 15, 21, "Chants and Blessings")}, mp=40)
         brain.goal = dataclasses.replace(brain.goal, exercise=True)

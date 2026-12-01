@@ -3,7 +3,7 @@
 
 set -u
 
-REPO_ROOT="${REPO_ROOT:-$(git rev-parse --show-toplevel 2>/dev/null || pwd)}"
+REPO_ROOT="${REPO_ROOT:-$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)}"
 
 java() {
     if [ "$1" = "-jar" ]; then
@@ -2557,7 +2557,7 @@ run_vic40_blanked_boot_smoke() {
         echo "quit"     # at the next stop: a stop after the last command waited forever
     } > "$mon_file"
 
-    "$VICE" -config "$VICE_CONFIG" -default +saveres -VDC16KB +autostart-delay-random -exitscreenshot "$(c128_exit_png)" -console -nativemonitor -warp -80col -autostart "$abs_d64" \
+    "$VICE" -console -config "$VICE_CONFIG" -default +saveres -VDC16KB +autostart-delay-random -exitscreenshot "$(c128_exit_png)" -nativemonitor -warp -80col -autostart "$abs_d64" \
         -moncommands "$mon_file" -monlogname "$log_file" -monlog \
         -limitcycles 180000000 +sound -sounddev dummy \
         +remotemonitor +binarymonitor >/dev/null 2>&1
@@ -3692,7 +3692,7 @@ run_test() {
     # run before the 8502 takes over set the Z80's PC, so the test never runs.
     # Every C128 launch whose monitor commands set the PC passes it.
     c128_run_with_unit_timeout "$log_file" "$(c128_exit_png)" \
-        "$VICE" -config "$VICE_CONFIG" -default +saveres -VDC16KB +autostart-delay-random -exitscreenshot "$(c128_exit_png)" -console -nativemonitor -warp -80col -initbreak ready \
+        "$VICE" -console -config "$VICE_CONFIG" -default +saveres -VDC16KB +autostart-delay-random -exitscreenshot "$(c128_exit_png)" -nativemonitor -warp -80col -initbreak ready \
         -moncommands "$mon_file" -monlogname "$log_file" -monlog \
         -limitcycles "$cycles" +sound -sounddev dummy \
         +remotemonitor +binarymonitor >/dev/null 2>&1
@@ -3930,7 +3930,7 @@ run_boot_d64_smoke() {
         echo "quit"     # at the next stop: a stop after the last command waited forever
     } > "$mon_file"
 
-    "$VICE" -config "$VICE_CONFIG" -default +saveres -VDC16KB +autostart-delay-random -exitscreenshot "$(c128_exit_png)" -console -nativemonitor -warp -80col -autostart "$abs_d64" \
+    "$VICE" -console -config "$VICE_CONFIG" -default +saveres -VDC16KB +autostart-delay-random -exitscreenshot "$(c128_exit_png)" -nativemonitor -warp -80col -autostart "$abs_d64" \
         -moncommands "$mon_file" -monlogname "$log_file" -monlog \
         -limitcycles 120000000 +sound -sounddev dummy \
         +remotemonitor +binarymonitor >/dev/null 2>&1
@@ -3985,7 +3985,7 @@ run_boot_title_newgame_smoke() {
         echo "quit"     # at the next stop: a stop after the last command waited forever
     } > "$mon_file"
 
-    "$VICE" -config "$VICE_CONFIG" -default +saveres -VDC16KB +autostart-delay-random -exitscreenshot "$(c128_exit_png)" -console -nativemonitor -warp -80col -autostart "$abs_d64" \
+    "$VICE" -console -config "$VICE_CONFIG" -default +saveres -VDC16KB +autostart-delay-random -exitscreenshot "$(c128_exit_png)" -nativemonitor -warp -80col -autostart "$abs_d64" \
         -moncommands "$mon_file" -monlogname "$log_file" -monlog \
         -limitcycles 320000000 +sound -sounddev dummy \
         +remotemonitor +binarymonitor >/dev/null 2>&1
@@ -4043,7 +4043,7 @@ run_new_key_stability_smoke() {
         echo "quit"     # at the next stop: a stop after the last command waited forever
     } > "$mon_file"
 
-    "$VICE" -config "$VICE_CONFIG" -default +saveres -VDC16KB +autostart-delay-random -exitscreenshot "$(c128_exit_png)" -console -nativemonitor -warp -80col -autostart "$abs_d64" \
+    "$VICE" -console -config "$VICE_CONFIG" -default +saveres -VDC16KB +autostart-delay-random -exitscreenshot "$(c128_exit_png)" -nativemonitor -warp -80col -autostart "$abs_d64" \
         -moncommands "$mon_file" -monlogname "$log_file" -monlog \
         -limitcycles 220000000 +sound -sounddev dummy \
         +remotemonitor +binarymonitor >/dev/null 2>&1
@@ -4102,7 +4102,7 @@ run_title_art_smoke() {
         echo "quit"     # at the next stop: a stop after the last command waited forever
     } > "$mon_file"
 
-    "$VICE" -config "$VICE_CONFIG" -default +saveres -VDC16KB +autostart-delay-random -exitscreenshot "$(c128_exit_png)" -console -nativemonitor -warp -80col -autostart "$abs_d64" \
+    "$VICE" -console -config "$VICE_CONFIG" -default +saveres -VDC16KB +autostart-delay-random -exitscreenshot "$(c128_exit_png)" -nativemonitor -warp -80col -autostart "$abs_d64" \
         -moncommands "$mon_file" -monlogname "$log_file" -monlog \
         -limitcycles 180000000 +sound -sounddev dummy \
         +remotemonitor +binarymonitor >/dev/null 2>&1
@@ -4278,12 +4278,15 @@ run_marker_init_d64_smoke() {
 
     local build_log
     build_log="$(test128_tmp_file "test128_${name}_build.log")"
-    local prg_file="tests/test_marker_init_d64_128.prg"
-    local save_d64="../../../build/test/c128/moria128_marker_init_d64_save.d64"
+    mkdir -p "$C128_TEST_OUT"
+    local abs_out
+    abs_out="$(cd "$C128_TEST_OUT" && pwd)"
+    local prg_file="${abs_out}/test_marker_init_d64_128.prg"
 
     if ! java -jar "$KICKASS" tests/test_marker_init_d64_128.s \
             -o "$prg_file" -libdir ../c64 -define C128 -vicesymbols \
-            :OVL_OUT=../../../build/test/c128 >"$build_log" 2>&1; then
+            -symbolfiledir "$abs_out" \
+            :OVL_OUT="$abs_out" >"$build_log" 2>&1; then
         echo "FAIL (marker-init D64 payload assembly failed)"
         tail -20 "$build_log" | sed 's/^/    /'
         FAIL=$((FAIL + 1))
@@ -4292,10 +4295,9 @@ run_marker_init_d64_smoke() {
     fi
 
     local abs_prg abs_vs abs_save_d64 log_file
-    abs_prg="$(cd "$(dirname "$prg_file")" && pwd)/$(basename "$prg_file")"
-    abs_vs="$(cd "$(dirname "$prg_file")" && pwd)/test_marker_init_d64_128.vs"
-    mkdir -p "$C128_TEST_OUT"
-    abs_save_d64="$(cd ../../../build/test/c128 && pwd)/$(basename "$save_d64")"
+    abs_prg="$prg_file"
+    abs_vs="${abs_out}/test_marker_init_d64_128.vs"
+    abs_save_d64="${abs_out}/moria128_marker_init_d64_save.d64"
     log_file="$(test128_tmp_file "test128_${name}.log")"
 
     if ! python3 -u tests/marker_init_d64_smoke.py \
@@ -4492,7 +4494,7 @@ PY
     fi
 
     : > "$log_file"
-    "$VICE" -config "$VICE_CONFIG" -default +saveres -VDC16KB +autostart-delay-random -exitscreenshot "$(c128_exit_png)" -console -nativemonitor -warp -80col -initbreak ready \
+    "$VICE" -console -config "$VICE_CONFIG" -default +saveres -VDC16KB +autostart-delay-random -exitscreenshot "$(c128_exit_png)" -nativemonitor -warp -80col -initbreak ready \
         -moncommands "$mon_file" -monlogname "$log_file" -monlog \
         -limitcycles 50000000 +sound -sounddev dummy \
         +remotemonitor +binarymonitor >/dev/null 2>&1
@@ -4615,7 +4617,7 @@ run_boot_title_idle_smoke() {
         echo "quit"     # at the next stop: a stop after the last command waited forever
     } > "$mon_file"
 
-    "$VICE" -config "$VICE_CONFIG" -default +saveres -VDC16KB +autostart-delay-random -exitscreenshot "$(c128_exit_png)" -console -nativemonitor -warp -80col -autostart "$abs_d64" \
+    "$VICE" -console -config "$VICE_CONFIG" -default +saveres -VDC16KB +autostart-delay-random -exitscreenshot "$(c128_exit_png)" -nativemonitor -warp -80col -autostart "$abs_d64" \
         -moncommands "$mon_file" -monlogname "$log_file" -monlog \
         -limitcycles 120000000 +sound -sounddev dummy \
         +remotemonitor +binarymonitor >/dev/null 2>&1
@@ -4641,7 +4643,7 @@ run_boot_title_idle_smoke() {
         echo "quit"     # at the next stop: a stop after the last command waited forever
     } > "$mon_file"
 
-    "$VICE" -config "$VICE_CONFIG" -default +saveres -VDC16KB +autostart-delay-random -exitscreenshot "$(c128_exit_png)" -console -nativemonitor -warp -80col -autostart "$abs_d64" \
+    "$VICE" -console -config "$VICE_CONFIG" -default +saveres -VDC16KB +autostart-delay-random -exitscreenshot "$(c128_exit_png)" -nativemonitor -warp -80col -autostart "$abs_d64" \
         -moncommands "$mon_file" -monlogname "$log_file" -monlog \
         -limitcycles 120000000 +sound -sounddev dummy \
         +remotemonitor +binarymonitor >/dev/null 2>&1
@@ -4667,7 +4669,7 @@ run_boot_title_idle_smoke() {
         echo "g"
         echo "quit"     # at the next stop: a stop after the last command waited forever
     } > "$mon_file"
-    "$VICE" -config "$VICE_CONFIG" -default +saveres -VDC16KB +autostart-delay-random -exitscreenshot "$(c128_exit_png)" -console -nativemonitor -warp -80col -autostart "$abs_d64" \
+    "$VICE" -console -config "$VICE_CONFIG" -default +saveres -VDC16KB +autostart-delay-random -exitscreenshot "$(c128_exit_png)" -nativemonitor -warp -80col -autostart "$abs_d64" \
         -moncommands "$mon_file" \
         -monlogname "$log_file" -monlog \
         -limitcycles 220000000 +sound -sounddev dummy \
@@ -4725,7 +4727,7 @@ run_boot_tier_transition_smoke() {
         echo "quit"     # at the next stop: a stop after the last command waited forever
     } > "$mon_file"
 
-    "$VICE" -config "$VICE_CONFIG" -default +saveres -VDC16KB +autostart-delay-random -exitscreenshot "$(c128_exit_png)" -console -nativemonitor -warp -80col -autostart "$abs_d64" \
+    "$VICE" -console -config "$VICE_CONFIG" -default +saveres -VDC16KB +autostart-delay-random -exitscreenshot "$(c128_exit_png)" -nativemonitor -warp -80col -autostart "$abs_d64" \
         -moncommands "$mon_file" -monlogname "$log_file" -monlog \
         -limitcycles 320000000 +sound -sounddev dummy \
         +remotemonitor +binarymonitor >/dev/null 2>&1
@@ -4781,7 +4783,7 @@ run_town_overlay_smoke() {
         echo "quit"     # at the next stop: a stop after the last command waited forever
     } > "$mon_file"
 
-    "$VICE" -config "$VICE_CONFIG" -default +saveres -VDC16KB +autostart-delay-random -exitscreenshot "$(c128_exit_png)" -console -nativemonitor -warp -80col -autostart "$abs_d64" \
+    "$VICE" -console -config "$VICE_CONFIG" -default +saveres -VDC16KB +autostart-delay-random -exitscreenshot "$(c128_exit_png)" -nativemonitor -warp -80col -autostart "$abs_d64" \
         -moncommands "$mon_file" -monlogname "$log_file" -monlog \
         -limitcycles 320000000 +sound -sounddev dummy \
         +remotemonitor +binarymonitor >/dev/null 2>&1
@@ -4870,7 +4872,7 @@ run_scroll_p3_return_smoke() {
         echo "quit"
     } > "$mon_file"
 
-    "$VICE" -config "$VICE_CONFIG" -default +saveres -VDC16KB +autostart-delay-random -exitscreenshot "$(c128_exit_png)" -console -nativemonitor -warp -80col -autostart "$abs_d64" \
+    "$VICE" -console -config "$VICE_CONFIG" -default +saveres -VDC16KB +autostart-delay-random -exitscreenshot "$(c128_exit_png)" -nativemonitor -warp -80col -autostart "$abs_d64" \
         -moncommands "$mon_file" -monlogname "$log_file" -monlog \
         -limitcycles 320000000 +sound -sounddev dummy \
         +remotemonitor +binarymonitor >/dev/null 2>&1
@@ -4938,7 +4940,7 @@ run_town_overlay_female_smoke() {
         echo "quit"     # at the next stop: a stop after the last command waited forever
     } > "$mon_file"
 
-    "$VICE" -config "$VICE_CONFIG" -default +saveres -VDC16KB +autostart-delay-random -exitscreenshot "$(c128_exit_png)" -console -nativemonitor -warp -80col -autostart "$abs_d64" \
+    "$VICE" -console -config "$VICE_CONFIG" -default +saveres -VDC16KB +autostart-delay-random -exitscreenshot "$(c128_exit_png)" -nativemonitor -warp -80col -autostart "$abs_d64" \
         -moncommands "$mon_file" -monlogname "$log_file" -monlog \
         -limitcycles 320000000 +sound -sounddev dummy \
         +remotemonitor +binarymonitor >/dev/null 2>&1
@@ -5002,7 +5004,7 @@ run_town_overlay_state_smoke() {
         echo "quit"     # at the next stop: a stop after the last command waited forever
     } > "$mon_file"
 
-    "$VICE" -config "$VICE_CONFIG" -default +saveres -VDC16KB +autostart-delay-random -exitscreenshot "$(c128_exit_png)" -console -nativemonitor -warp -80col -autostart "$abs_d64" \
+    "$VICE" -console -config "$VICE_CONFIG" -default +saveres -VDC16KB +autostart-delay-random -exitscreenshot "$(c128_exit_png)" -nativemonitor -warp -80col -autostart "$abs_d64" \
         -moncommands "$mon_file" -monlogname "$log_file" -monlog \
         -limitcycles 320000000 +sound -sounddev dummy \
         +remotemonitor +binarymonitor >/dev/null 2>&1
@@ -5065,7 +5067,7 @@ run_scripted_summary_to_town_smoke() {
         echo "quit"
     } > "$mon_file"
 
-    "$VICE" -config "$VICE_CONFIG" -default +saveres -VDC16KB +autostart-delay-random -exitscreenshot "$(c128_exit_png)" -console -nativemonitor -warp -80col -8 "$abs_d64" -9 "$abs_d64" -autostart "$abs_d64" \
+    "$VICE" -console -config "$VICE_CONFIG" -default +saveres -VDC16KB +autostart-delay-random -exitscreenshot "$(c128_exit_png)" -nativemonitor -warp -80col -8 "$abs_d64" -9 "$abs_d64" -autostart "$abs_d64" \
         -moncommands "$mon_file" -monlogname "$log_file" -monlog \
         -limitcycles 320000000 +sound -sounddev dummy \
         +remotemonitor +binarymonitor >/dev/null 2>&1
@@ -5156,7 +5158,7 @@ run_scripted_spell_cast_smoke() {
         echo "quit"
     } > "$mon_file"
 
-    "$VICE" -config "$VICE_CONFIG" -default +saveres -VDC16KB +autostart-delay-random -exitscreenshot "$(c128_exit_png)" -console -nativemonitor -warp -80col -autostart "$abs_d64" \
+    "$VICE" -console -config "$VICE_CONFIG" -default +saveres -VDC16KB +autostart-delay-random -exitscreenshot "$(c128_exit_png)" -nativemonitor -warp -80col -autostart "$abs_d64" \
         -moncommands "$mon_file" -monlogname "$log_file" -monlog \
         -limitcycles 320000000 +sound -sounddev dummy \
         +remotemonitor +binarymonitor >/dev/null 2>&1
@@ -5416,7 +5418,7 @@ run_scripted_book_overlay_smoke() {
         echo "quit"
     } > "$mon_file"
 
-    "$VICE" -config "$VICE_CONFIG" -default +saveres -VDC16KB +autostart-delay-random -exitscreenshot "$(c128_exit_png)" -console -nativemonitor -warp -80col -autostart "$abs_d64" \
+    "$VICE" -console -config "$VICE_CONFIG" -default +saveres -VDC16KB +autostart-delay-random -exitscreenshot "$(c128_exit_png)" -nativemonitor -warp -80col -autostart "$abs_d64" \
         -moncommands "$mon_file" -monlogname "$log_file" -monlog \
         -limitcycles 320000000 +sound -sounddev dummy \
         +remotemonitor +binarymonitor >/dev/null 2>&1
@@ -5529,7 +5531,7 @@ run_scripted_spell_list_overlay_smoke() {
         echo "quit"
     } > "$mon_file"
 
-    "$VICE" -config "$VICE_CONFIG" -default +saveres -VDC16KB +autostart-delay-random -exitscreenshot "$(c128_exit_png)" -console -nativemonitor -warp -80col -autostart "$abs_d64" \
+    "$VICE" -console -config "$VICE_CONFIG" -default +saveres -VDC16KB +autostart-delay-random -exitscreenshot "$(c128_exit_png)" -nativemonitor -warp -80col -autostart "$abs_d64" \
         -moncommands "$mon_file" -monlogname "$log_file" -monlog \
         -limitcycles 320000000 +sound -sounddev dummy \
         +remotemonitor +binarymonitor >/dev/null 2>&1
@@ -5646,7 +5648,7 @@ run_scripted_spell_list_cancel_smoke() {
         echo "quit"
     } > "$mon_file"
 
-    "$VICE" -config "$VICE_CONFIG" -default +saveres -VDC16KB +autostart-delay-random -exitscreenshot "$(c128_exit_png)" -console -nativemonitor -warp -80col -autostart "$abs_d64" \
+    "$VICE" -console -config "$VICE_CONFIG" -default +saveres -VDC16KB +autostart-delay-random -exitscreenshot "$(c128_exit_png)" -nativemonitor -warp -80col -autostart "$abs_d64" \
         -moncommands "$mon_file" -monlogname "$log_file" -monlog \
         -limitcycles 320000000 +sound -sounddev dummy \
         +remotemonitor +binarymonitor >/dev/null 2>&1
@@ -5746,7 +5748,7 @@ run_scripted_prayer_cast_smoke() {
         echo "quit"
     } > "$mon_file"
 
-    "$VICE" -config "$VICE_CONFIG" -default +saveres -VDC16KB +autostart-delay-random -exitscreenshot "$(c128_exit_png)" -console -nativemonitor -warp -80col -autostart "$abs_d64" \
+    "$VICE" -console -config "$VICE_CONFIG" -default +saveres -VDC16KB +autostart-delay-random -exitscreenshot "$(c128_exit_png)" -nativemonitor -warp -80col -autostart "$abs_d64" \
         -moncommands "$mon_file" -monlogname "$log_file" -monlog \
         -limitcycles 320000000 +sound -sounddev dummy \
         +remotemonitor +binarymonitor >/dev/null 2>&1
@@ -5866,7 +5868,7 @@ run_real_input_town_move_diag() {
         echo "quit"
     } > "$mon_file"
 
-    "$VICE" -config "$VICE_CONFIG" -default +saveres -VDC16KB +autostart-delay-random -exitscreenshot "$(c128_exit_png)" -console -nativemonitor -warp -80col -autostart "$abs_d64" \
+    "$VICE" -console -config "$VICE_CONFIG" -default +saveres -VDC16KB +autostart-delay-random -exitscreenshot "$(c128_exit_png)" -nativemonitor -warp -80col -autostart "$abs_d64" \
         -moncommands "$mon_file" -monlogname "$log_file" -monlog \
         -limitcycles 320000000 +sound -sounddev dummy \
         +remotemonitor +binarymonitor >/dev/null 2>&1
@@ -5944,7 +5946,7 @@ run_real_boot_crash_harness() {
         echo "quit"     # at the next stop: a stop after the last command waited forever
     } > "$mon_file"
 
-    "$VICE" -config "$VICE_CONFIG" -default +saveres -VDC16KB +autostart-delay-random -exitscreenshot "$(c128_exit_png)" -console -nativemonitor -warp -80col -autostart "$abs_d64" \
+    "$VICE" -console -config "$VICE_CONFIG" -default +saveres -VDC16KB +autostart-delay-random -exitscreenshot "$(c128_exit_png)" -nativemonitor -warp -80col -autostart "$abs_d64" \
         -moncommands "$mon_file" -monlogname "$log_file" -monlog \
         -limitcycles 520000000 +sound -sounddev dummy \
         +remotemonitor +binarymonitor >/dev/null 2>&1
@@ -6016,7 +6018,7 @@ run_overlay_data_transition_smoke() {
         echo "quit"     # at the next stop: a stop after the last command waited forever
     } > "$mon_file"
 
-    "$VICE" -config "$VICE_CONFIG" -default +saveres -VDC16KB +autostart-delay-random -exitscreenshot "$(c128_exit_png)" -console -nativemonitor -warp -80col -autostart "$abs_d64" \
+    "$VICE" -console -config "$VICE_CONFIG" -default +saveres -VDC16KB +autostart-delay-random -exitscreenshot "$(c128_exit_png)" -nativemonitor -warp -80col -autostart "$abs_d64" \
         -moncommands "$mon_file" -monlogname "$log_file" -monlog \
         -limitcycles 420000000 +sound -sounddev dummy \
         +remotemonitor +binarymonitor >/dev/null 2>&1
@@ -6163,7 +6165,7 @@ run_cache_survival_smoke() {
         echo "quit"
     } > "$mon_file"
 
-    "$VICE" -config "$VICE_CONFIG" -default +saveres -VDC16KB +autostart-delay-random -exitscreenshot "$(c128_exit_png)" -console -nativemonitor -warp -80col -autostart "$abs_d71" \
+    "$VICE" -console -config "$VICE_CONFIG" -default +saveres -VDC16KB +autostart-delay-random -exitscreenshot "$(c128_exit_png)" -nativemonitor -warp -80col -autostart "$abs_d71" \
         -moncommands "$mon_file" -monlogname "$log_file" -monlog \
         -limitcycles 700000000 +sound -sounddev dummy \
         +remotemonitor +binarymonitor >/dev/null 2>&1
@@ -6230,7 +6232,7 @@ run_memory128_256k() {
     } > "$mon_file"
 
     c128_run_with_unit_timeout "$log_file" "$(c128_exit_png)" \
-        "$VICE" -config "$VICE_CONFIG" -default +saveres -VDC16KB -c128fullbanks +autostart-delay-random -exitscreenshot "$(c128_exit_png)" -console -nativemonitor -warp -80col -initbreak ready \
+        "$VICE" -console -config "$VICE_CONFIG" -default +saveres -VDC16KB -c128fullbanks +autostart-delay-random -exitscreenshot "$(c128_exit_png)" -nativemonitor -warp -80col -initbreak ready \
         -moncommands "$mon_file" -monlogname "$log_file" -monlog \
         -limitcycles 20000000 +sound -sounddev dummy \
         +remotemonitor +binarymonitor >/dev/null 2>&1
@@ -6811,7 +6813,7 @@ PY
         return
     fi
 
-    "$VICE" -config "$VICE_CONFIG" -default +saveres -VDC16KB +autostart-delay-random -exitscreenshot "$(c128_exit_png)" -console -nativemonitor -warp -80col -autostart "$abs_d71" \
+    "$VICE" -console -config "$VICE_CONFIG" -default +saveres -VDC16KB +autostart-delay-random -exitscreenshot "$(c128_exit_png)" -nativemonitor -warp -80col -autostart "$abs_d71" \
         -moncommands "$mon_file" -monlogname "$log_file" -monlog \
         -limitcycles 700000000 +sound -sounddev dummy \
         +remotemonitor +binarymonitor >/dev/null 2>&1
@@ -6968,7 +6970,7 @@ run_dungeon_attack_stability_smoke() {
         echo "quit"     # at the next stop: a stop after the last command waited forever
     } > "$mon_file"
 
-    "$VICE" -config "$VICE_CONFIG" -default +saveres -VDC16KB +autostart-delay-random -exitscreenshot "$(c128_exit_png)" -console -nativemonitor -warp -80col -autostart "$abs_d64" \
+    "$VICE" -console -config "$VICE_CONFIG" -default +saveres -VDC16KB +autostart-delay-random -exitscreenshot "$(c128_exit_png)" -nativemonitor -warp -80col -autostart "$abs_d64" \
         -moncommands "$mon_file" -monlogname "$log_file" -monlog \
         -limitcycles 620000000 +sound -sounddev dummy \
         +remotemonitor +binarymonitor >/dev/null 2>&1
@@ -7025,7 +7027,7 @@ run_death_overlay_smoke() {
         echo "quit"     # at the next stop: a stop after the last command waited forever
     } > "$mon_file"
 
-    "$VICE" -config "$VICE_CONFIG" -default +saveres -VDC16KB +autostart-delay-random -exitscreenshot "$(c128_exit_png)" -console -nativemonitor -warp -80col -autostart "$abs_d64" \
+    "$VICE" -console -config "$VICE_CONFIG" -default +saveres -VDC16KB +autostart-delay-random -exitscreenshot "$(c128_exit_png)" -nativemonitor -warp -80col -autostart "$abs_d64" \
         -moncommands "$mon_file" -monlogname "$log_file" -monlog \
         -limitcycles 240000000 +sound -sounddev dummy \
         +remotemonitor +binarymonitor >/dev/null 2>&1
@@ -7081,7 +7083,7 @@ run_restart_to_title_smoke() {
         echo "quit"     # at the next stop: a stop after the last command waited forever
     } > "$mon_file"
 
-    "$VICE" -config "$VICE_CONFIG" -default +saveres -VDC16KB +autostart-delay-random -exitscreenshot "$(c128_exit_png)" -console -nativemonitor -warp -80col -autostart "$abs_d64" \
+    "$VICE" -console -config "$VICE_CONFIG" -default +saveres -VDC16KB +autostart-delay-random -exitscreenshot "$(c128_exit_png)" -nativemonitor -warp -80col -autostart "$abs_d64" \
         -moncommands "$mon_file" -monlogname "$log_file" -monlog \
         -limitcycles 420000000 +sound -sounddev dummy \
         +remotemonitor +binarymonitor >/dev/null 2>&1
@@ -7151,7 +7153,7 @@ run_catalog_spawn_smoke() {
         echo "quit"
     } > "$mon_file"
 
-    "$VICE" -config "$VICE_CONFIG" -default +saveres -VDC16KB +autostart-delay-random -exitscreenshot "$(c128_exit_png)" -console -nativemonitor -warp -80col -autostart "$abs_d64" \
+    "$VICE" -console -config "$VICE_CONFIG" -default +saveres -VDC16KB +autostart-delay-random -exitscreenshot "$(c128_exit_png)" -nativemonitor -warp -80col -autostart "$abs_d64" \
         -moncommands "$mon_file" -monlogname "$log_file" -monlog \
         -limitcycles 320000000 +sound -sounddev dummy \
         +remotemonitor +binarymonitor >/dev/null 2>&1
@@ -7212,7 +7214,7 @@ run_overlay_partial_failure_smoke() {
         echo "quit"     # at the next stop: a stop after the last command waited forever
     } > "$mon_file"
 
-    "$VICE" -config "$VICE_CONFIG" -default +saveres -VDC16KB +autostart-delay-random -exitscreenshot "$(c128_exit_png)" -console -nativemonitor -warp -80col -autostart "$abs_d64" \
+    "$VICE" -console -config "$VICE_CONFIG" -default +saveres -VDC16KB +autostart-delay-random -exitscreenshot "$(c128_exit_png)" -nativemonitor -warp -80col -autostart "$abs_d64" \
         -moncommands "$mon_file" -monlogname "$log_file" -monlog \
         -limitcycles 320000000 +sound -sounddev dummy \
         +remotemonitor +binarymonitor >/dev/null 2>&1
@@ -7240,7 +7242,7 @@ run_overlay_partial_failure_smoke() {
         echo "quit"     # at the next stop: a stop after the last command waited forever
     } > "$mon_file"
 
-    "$VICE" -config "$VICE_CONFIG" -default +saveres -VDC16KB +autostart-delay-random -exitscreenshot "$(c128_exit_png)" -console -nativemonitor -warp -80col -autostart "$abs_d64" \
+    "$VICE" -console -config "$VICE_CONFIG" -default +saveres -VDC16KB +autostart-delay-random -exitscreenshot "$(c128_exit_png)" -nativemonitor -warp -80col -autostart "$abs_d64" \
         -moncommands "$mon_file" -monlogname "$log_file" -monlog \
         -limitcycles 320000000 +sound -sounddev dummy \
         +remotemonitor +binarymonitor >/dev/null 2>&1
@@ -7299,7 +7301,7 @@ run_boot_diag_copy() {
         echo "quit"     # at the next stop: a stop after the last command waited forever
     } > "$mon_file"
 
-    "$VICE" -config "$VICE_CONFIG" -default +saveres -VDC16KB +autostart-delay-random -exitscreenshot "$(c128_exit_png)" -console -nativemonitor -warp -80col -initbreak ready \
+    "$VICE" -console -config "$VICE_CONFIG" -default +saveres -VDC16KB +autostart-delay-random -exitscreenshot "$(c128_exit_png)" -nativemonitor -warp -80col -initbreak ready \
         -moncommands "$mon_file" -monlogname "$log_file" -monlog \
         -limitcycles 120000000 +sound -sounddev dummy \
         +remotemonitor +binarymonitor >/dev/null 2>&1

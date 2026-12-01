@@ -33,6 +33,50 @@ chest_summon_y:     .byte 0
 chest_product_path_stage:    .byte 0
 chest_product_loot_placed:   .byte 0
 chest_product_runtime_state: .byte 0
+
+// Advance chest_product_path_stage from A -> A+1 (A in 0..4), else store $ff.
+// Preserves X, Y. Clobbers A.
+chest_product_stage_inc:
+    cmp chest_product_path_stage
+    bne !cpsi_fail+
+    adc #0                  // C=1 from cmp == -> A + 1 (1..5, nonzero)
+    bne !cpsi_store+
+!cpsi_fail:
+    lda #$ff
+!cpsi_store:
+    sta chest_product_path_stage
+    rts
+
+chest_product_stage_open:
+#if C128_TEST_SCRIPTED_CHEST_OPEN_PRODUCT
+    lda #0
+    beq chest_product_stage_inc
+#else
+    lda #1
+    bne chest_product_stage_inc
+#endif
+
+chest_product_stage_gen:
+    lda #2
+    bne chest_product_stage_inc
+
+chest_product_stage_ego:
+    pha
+    lda chest_product_path_stage
+    cmp #4
+    beq !cpse_done+
+    lda #3
+    jsr chest_product_stage_inc
+!cpse_done:
+    pla
+    rts
+
+chest_product_note_placed:
+    bcc !cpnp_done+
+    lda #1
+    sta chest_product_loot_placed
+!cpnp_done:
+    rts
 #endif
 
 // ---- Generator scratch (resident) ------------------------------------------
@@ -114,15 +158,8 @@ chest_product_after_generate_sym:
 #endif
     jsr hal_platform_runtime_resync
 #if C64_TEST_SCRIPTED_CHEST_OPEN_PRODUCT || PLUS4_TEST_SCRIPTED_CHEST_OPEN_PRODUCT
-    lda chest_product_path_stage
-    cmp #4
-    beq !cfl_product_resynced+
-    lda #$ff
-    bne !cfl_product_store_stage+
-!cfl_product_resynced:
-    lda #5
-!cfl_product_store_stage:
-    sta chest_product_path_stage
+    lda #4
+    jsr chest_product_stage_inc
 #if C64_TEST_SCRIPTED_CHEST_OPEN_PRODUCT
     lda hal_memory_cpu_port
 #else
@@ -135,15 +172,8 @@ chest_product_after_generate_sym:
 chest_product_after_generate_sym:
     // C128 fulfillment runs the resident generator after a cache-backed GEN
     // fetch, so there is no runtime resync; stage 5 lands directly.
-    lda chest_product_path_stage
-    cmp #4
-    beq !cfl_product_done+
-    lda #$ff
-    bne !cfl_product_store+
-!cfl_product_done:
-    lda #5
-!cfl_product_store:
-    sta chest_product_path_stage
+    lda #4
+    jsr chest_product_stage_inc
 #endif
 #if HAL_PLATFORM_ITEM_PICKUP_CACHE
     jsr item_pickup_cache_warm_floor
@@ -193,15 +223,7 @@ loot_generate_pending:
 // ============================================================
 chest_generate_loot:
 #if C64_TEST_SCRIPTED_CHEST_OPEN_PRODUCT || PLUS4_TEST_SCRIPTED_CHEST_OPEN_PRODUCT || C128_TEST_SCRIPTED_CHEST_OPEN_PRODUCT
-    lda chest_product_path_stage
-    cmp #2
-    beq !cgl_product_entered+
-    lda #$ff
-    bne !cgl_product_store_stage+
-!cgl_product_entered:
-    lda #3
-!cgl_product_store_stage:
-    sta chest_product_path_stage
+    jsr chest_product_stage_gen
 #endif
     // Drop type from flags bits 0-1
     lda chest_loot_flags
@@ -405,20 +427,7 @@ chest_loot_place_one:
     jsr tramp_roll_ego_type
 #endif
 #if C64_TEST_SCRIPTED_CHEST_OPEN_PRODUCT || PLUS4_TEST_SCRIPTED_CHEST_OPEN_PRODUCT || C128_TEST_SCRIPTED_CHEST_OPEN_PRODUCT
-    pha
-    lda chest_product_path_stage
-    cmp #3
-    beq !clpo_product_first_ego+
-    cmp #4
-    beq !clpo_product_ego_done+
-    lda #$ff
-    bne !clpo_product_store_stage+
-!clpo_product_first_ego:
-    lda #4
-!clpo_product_store_stage:
-    sta chest_product_path_stage
-!clpo_product_ego_done:
-    pla
+    jsr chest_product_stage_ego
 #endif
     sta fi_add_ego
     lda cl_page
@@ -441,10 +450,7 @@ chest_loot_place_one:
     inc zp_dirty_count          // Enclosing turn must redraw newly visible loot
 !clpo_object_done:
 #if C64_TEST_SCRIPTED_CHEST_OPEN_PRODUCT || PLUS4_TEST_SCRIPTED_CHEST_OPEN_PRODUCT || C128_TEST_SCRIPTED_CHEST_OPEN_PRODUCT
-    bcc !clpo_product_not_placed+
-    lda #1
-    sta chest_product_loot_placed
-!clpo_product_not_placed:
+    jsr chest_product_note_placed
 #endif
     rts
 

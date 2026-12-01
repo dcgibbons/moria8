@@ -1,7 +1,7 @@
 #!/bin/bash
 set -u
 
-REPO_ROOT="${REPO_ROOT:-$(git rev-parse --show-toplevel 2>/dev/null || pwd)}"
+REPO_ROOT="${REPO_ROOT:-$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)}"
 RESULT_FILE="$1"
 NAME="$2"
 SRC="$3"
@@ -93,7 +93,7 @@ rm -f "$exit_png"    # never name a stale screen
 
 # -initbreak ready: see run_tests128.sh run_test().
 c128_run_with_unit_timeout "$log_file" "$exit_png" \
-    "$VICE" -config "$VICE_CONFIG" -default +saveres -VDC16KB +autostart-delay-random -exitscreenshot "$exit_png" -console -nativemonitor -warp -80col -initbreak ready \
+    "$VICE" -console -config "$VICE_CONFIG" -default +saveres -VDC16KB +autostart-delay-random -exitscreenshot "$exit_png" -nativemonitor -warp -80col -initbreak ready \
     -moncommands "$mon_file" -monlogname "$log_file" -monlog \
     -limitcycles "$CYCLES" +sound -sounddev dummy \
     +remotemonitor +binarymonitor >/dev/null 2>&1

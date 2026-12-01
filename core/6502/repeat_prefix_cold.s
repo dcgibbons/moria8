@@ -5,7 +5,9 @@
 // MSG_ROW without writing to msg_history. ESC cancels with 0 turns; DEL ($14)
 // edits digits; SPACE/RETURN terminates multi-digit counts before '5'/'1-9'.
 // Uses zp_input_count ($49) directly as the 0..99 accumulator (zero writable
-// scratch inside overlay memory).
+// scratch inside overlay memory). Platforms with tight parse-overlay headroom
+// may set REPEAT_ARM_SEGMENT_CUSTOM (+ REPEAT_ARM_USE_TRAMPOLINE) to host
+// rpp_arm_command in a separate segment or overlay (e.g., Plus/4 SpellOverlay).
 
 #if !REPEAT_PARSE_SEGMENT_CUSTOM
 .macro RepeatParseSegment() {}
@@ -103,7 +105,11 @@ repeat_parse_prefix:
     sta zp_input_cmd
     jsr msg_clear
 #if REPEAT_ARM_SEGMENT_CUSTOM
+#if REPEAT_ARM_USE_TRAMPOLINE
+    jmp tramp_rpp_arm_command
+#else
     jmp rpp_arm_command
+#endif
 :RepeatArmSegment()
 rpp_arm_command:
 #endif

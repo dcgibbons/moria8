@@ -1,9 +1,11 @@
+import os
 import tempfile
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
+from unittest import mock
 
-from moria_playtest import disk, disk_media
+from moria_playtest import disk, disk_media, launch as launchmod, mame as mamemod
 from moria_playtest.session import Character
 
 # c1541 -list of a save disk with another program's file (VICE 3.10).
@@ -223,6 +225,42 @@ class DiskMediaTest(unittest.TestCase):
             raw = ssd.read_bytes()
             idx = files["$.HISCORE"][3]
             self.assertEqual(raw[8 + idx * 8 + 7] & 0x80, 0x80)
+
+
+class EmulatorResolutionTest(unittest.TestCase):
+    def test_find_mame_prefers_env_then_path_then_usr_games(self) -> None:
+        with mock.patch.dict(os.environ, {"MAME": "/custom/mame"}, clear=False):
+            self.assertEqual(mamemod.find_mame(), "/custom/mame")
+        with mock.patch.dict(os.environ, {"MAME": ""}, clear=False), \
+             mock.patch.object(mamemod.shutil, "which", return_value="/usr/bin/mame"):
+            self.assertEqual(mamemod.find_mame(), "/usr/bin/mame")
+        with tempfile.TemporaryDirectory() as tmp:
+            fake_games = Path(tmp) / "mame"
+            fake_games.write_text("#!/bin/sh\n", encoding="utf-8")
+            fake_games.chmod(0o755)
+            with mock.patch.dict(os.environ, {"MAME": ""}, clear=False), \
+                 mock.patch.object(mamemod.shutil, "which", return_value=None), \
+                 mock.patch.object(mamemod, "_GAMES_MAME", fake_games):
+                self.assertEqual(mamemod.find_mame(), str(fake_games))
+
+    def test_normalize_vice_arg_rewrites_busdevice_below_3_10(self) -> None:
+        with mock.patch.object(launchmod, "vice_version", return_value="3.9.1"):
+            self.assertEqual(launchmod.normalize_vice_arg("xplus4", "-busdevice9"), "-virtualdev9")
+            self.assertEqual(launchmod.normalize_vice_arg("xplus4", "+busdevice8"), "+virtualdev8")
+            self.assertEqual(launchmod.normalize_vice_arg("xplus4", "-warp"), "-warp")
+        with mock.patch.object(launchmod, "vice_version", return_value="3.10"):
+            self.assertEqual(launchmod.normalize_vice_arg("xplus4", "-busdevice9"), "-busdevice9")
+            self.assertEqual(launchmod.normalize_vice_arg("xplus4", "+busdevice8"), "+busdevice8")
+        with mock.patch.object(launchmod, "vice_version", return_value=""):
+            self.assertEqual(launchmod.normalize_vice_arg("xplus4", "-busdevice9"), "-busdevice9")
+
+    def test_vice_version_returns_empty_on_subprocess_error(self) -> None:
+        launchmod.vice_version.cache_clear()
+        try:
+            with mock.patch.object(launchmod.subprocess, "run", side_effect=OSError("no such binary")):
+                self.assertEqual(launchmod.vice_version("missing-xplus4"), "")
+        finally:
+            launchmod.vice_version.cache_clear()
 
 
 if __name__ == "__main__":

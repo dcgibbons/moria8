@@ -466,7 +466,7 @@ def build_port_specs() -> dict[tuple[str, str], list[SegmentSpec]]:
             ),
             SegmentSpec("128.huff (Bank1)", "aux", 0xF000, 0xFF00, prg_file="128.huff.prg", measure="prg", note="Bank 1 Huffman corpus"),
             SegmentSpec("legalui", "overlay", 0xE000, 0xEE00, end_sym="legal_code_end", prg_file="legalui", dynamic_ceil_sym="legal_zp_save", note="<= legal_zp_save"),
-            SegmentSpec("cache.ovl.disarm (Bank1)", "cache", 0xE000, 0xE300, prg_file="ovl.disarm", end_sym="ovl_disarm_end", note="Bank 1 cache cap (3 pages = 768 B)"),
+            SegmentSpec("cache.ovl.disarm (Bank1)", "cache", 0xE000, 0xE500, prg_file="ovl.disarm", end_sym="ovl_disarm_end", note="Bank 1 cache cap (5 pages = 1,280 B)"),
         ])
         for fname, sym_name in c128_overlays:
             s.append(SegmentSpec(fname, "overlay", 0xE000, 0xF000, end_sym=sym_name, prg_file=fname))
