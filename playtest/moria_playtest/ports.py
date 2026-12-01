@@ -550,6 +550,8 @@ CPM = Port(
         "abi_light_rad": "core/z80/state.inc",
         "zp_eff_resist": "core/z80/state.inc",
         "eff_resist_cold_timer": "core/z80/state.inc",
+        "zp_eff_blind": "core/z80/state.inc",
+        "zp_eff_speed": "core/z80/state.inc",
         "stack_canary": "core/z80/state.inc",
         "cpm_char_shadow": "core/z80/state.inc",
         "cpm_color_shadow": "core/z80/state.inc",
@@ -562,6 +564,8 @@ CPM = Port(
         "PL_RACE": ("core/z80/defs.inc", 17),
         "PL_CLASS": ("core/z80/defs.inc", 18),
         "PL_LEVEL": ("core/z80/defs.inc", 19),
+        "PL_SPELLS_LEARNT_0": ("core/z80/defs.inc", 61),
+        "PL_SPELLS_FORGOTTEN_0": ("core/z80/defs.inc", 69),
         "PL_DLEVEL": ("core/z80/defs.inc", 20),
         "PL_HP_LO": ("core/z80/defs.inc", 33),
         "PL_MHP_LO": ("core/z80/defs.inc", 35),
@@ -625,6 +629,8 @@ CPM = Port(
         ("zp_light_radius", 0x22, "abi_light_rad"),
         ("zp_eff_resist", 0x40, "zp_eff_resist"),
         ("eff_resist_cold_timer", 0x41, "eff_resist_cold_timer"),
+        ("zp_eff_blind", 0x42, "zp_eff_blind"),
+        ("zp_eff_speed", 0x43, "zp_eff_speed"),
     ),
 )
 

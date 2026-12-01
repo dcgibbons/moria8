@@ -32,6 +32,7 @@ from .abi import CONSTS
 from .auditor import Auditor
 from .brain import Brain
 from .game import KEY_SPACE, EmulatorUnresponsive, GameFault, Mode, Observation
+from .item_coverage import ItemCoverage
 from .goals import (CHARACTERS, DEFAULT_CHARACTER, GOALS, QUALIFICATION_SEEDS, Goal, for_character,
                     for_port, required)
 from .launch import PLAYTEST_OUT, ROOT, Build, StaleDisk, build_identity, check_disk
@@ -194,6 +195,8 @@ def load_brain(snapshot: Path, goal: Goal) -> Brain:
     # and every restore fainted first (C64 Balrog, 2026-11-18).
     brain.magic.ever_books |= brain.magic.listed_books
     brain.magic.books = None
+    # Disk saves can resume on a newer build with different creature speeds.
+    brain._moves_steps = None
     return brain
 
 
@@ -232,6 +235,9 @@ class Character:
         self.loops = LoopWatch()
         self.met: set[str] = set()   # creatures this run has logged a met event for
         self.fight_frames = 0        # Balrog battle pictures taken this run (record_fight)
+        self.item_coverage = ItemCoverage()
+        self.cast_baseline: dict[str, dict[str, Any]] = {}
+        self.inherited_cast = None
 
     # -- snapshots and findings ------------------------------------------------
 
@@ -435,16 +441,53 @@ class Character:
             self.fight_frames = FIGHT_FRAMES
             self.session.event("fight_frame_failed", seed=self.seed, error=f"{type(exc).__name__}: {exc}")
 
+    def record_item_coverage(self, obs: Observation, decision: dict[str, Any] | None = None) -> None:
+        game = self.worker.game
+        if game is not None:
+            for kind, facts in self.item_coverage.observe(game, obs, decision or {}).items():
+                self.session.event(kind, seed=self.seed, step=obs.step, **facts)
+
+    def begin_cast_coverage(self) -> None:
+        self.cast_baseline = {name: dict(stats) for name, stats in self.brain.magic.ledger.items()}
+        self.inherited_cast = self.brain.magic.casting
+
+    def record_cast_progress(self) -> None:
+        # A restored pending cast belongs to the previous run. Its first
+        # effect/failure is resolved by decide(), possibly just before a new
+        # cast is selected. Preserve that new cast's counter and exclude only
+        # the inherited completion.
+        if self.inherited_cast is not None and self.brain.magic.casting is not self.inherited_cast:
+            name = str(self.inherited_cast["name"])
+            stats = self.brain.magic.ledger[name]
+            baseline = self.cast_baseline.setdefault(name, {})
+            for key in ("effect", "failed", "evidence"):
+                baseline[key] = stats.get(key, "" if key == "evidence" else 0)
+            self.inherited_cast = None
+
+    def casts_this_run(self) -> dict[str, dict[str, Any]]:
+        casts = {}
+        for name, stats in self.brain.magic.ledger.items():
+            before = self.cast_baseline.get(name, {})
+            delta = {key: max(0, stats.get(key, 0) - before.get(key, 0)) for key in ("cast", "failed", "effect")}
+            if any(delta.values()):
+                if delta["effect"] and not before.get("effect") and stats.get("evidence"):
+                    delta["evidence"] = stats["evidence"]
+                casts[name] = delta
+        return casts
+
     def play(self) -> Result:
         started = time.monotonic()
         try:
             obs = self.start()
+            self.log.start_step = self.result.steps
+            self.begin_cast_coverage()
             dlvl_seen: int | None = None
             levels_seen = LevelWatch()
             asset_prompts = 0
             while self.result.steps < self.goal.step_budget:
                 game = self.worker.game
                 assert game is not None
+                self.record_item_coverage(obs)
                 tiles = nav.read_map(game) if obs.mode == Mode.COMMAND else None
                 if obs.mode == Mode.COMMAND and obs.dlvl != dlvl_seen:
                     dlvl_seen = obs.dlvl
@@ -494,6 +537,8 @@ class Character:
                     view = build_view(game, obs, tiles, levels)
                     self.noticed(obs, view)
                 decision = self.brain.decide(obs, view)
+                self.record_cast_progress()
+                self.record_item_coverage(obs, decision.as_dict())
                 for event in self.brain.events:
                     self.file_finding("stall", "bot", event, obs)
                 self.brain.events.clear()
@@ -513,17 +558,20 @@ class Character:
                         self.file_finding("loop", "bot", loop, obs)
                 # The brain's kit beside each decision: whether a death came
                 # with potions or oil left (M5f).
-                self.log.decision(obs, {**decision.as_dict(), "clw": self.brain.clw, "oil": self.brain.oil})
+                self.log.decision(obs, {**decision.as_dict(), "clw": self.brain.clw, "oil": self.brain.oil,
+                                       "mana": list(self.brain.magic.mana(obs)),
+                                       "store": self.brain.at_store if obs.mode == Mode.STORE else None})
                 self.record_fight(obs)
                 if self.result.steps % CharacterLog.STATUS_EVERY == 0:
-                    self.log.status(game, obs, self.result.steps, {"character_seed": self.seed})
+                    self.log.status(game, obs, self.result.steps,
+                                    {"character_seed": self.seed, "balrog_fight": self.brain.balrog_fight_on(obs)})
                 obs = self.press(decision.key)
                 self.result.steps += 1
             self.result.dlvl, self.result.clvl = obs.dlvl, obs.clvl
             if self.worker.game is not None:
                 self.result.max_resume_wall_s = round(self.worker.game.stats["max_resume_wall"], 3)
                 self.log.status(self.worker.game, obs, self.result.steps,
-                                {"outcome": self.result.outcome})
+                                {"outcome": self.result.outcome, "balrog_fight": self.brain.balrog_fight_on(obs)})
         except GameFault as fault:
             self.result.outcome = "finding"
             self.file_finding(fault.kind, "game", fault.detail, None, fault.pc)

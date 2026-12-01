@@ -570,6 +570,179 @@ class StatsSinceTest(unittest.TestCase):
             self.assertEqual(dashboard.queue_runs(home, "deep", ("reached", "died"))["runs"], 3)
 
 
+class CoverageEvidenceTest(unittest.TestCase):
+    def test_controlled_spell_evidence_is_separate_from_natural_runs(self) -> None:
+        from unittest import mock
+        with tempfile.TemporaryDirectory() as tmp:
+            home = Path(tmp)
+            scenario = home / "scenarios/fixture"
+            scenario.mkdir(parents=True)
+            (scenario / "result.json").write_text(json.dumps({"id": "fixture", "queue": "scenario",
+                "character": "human-mage", "platform": "c64", "build": "b", "passed": True,
+                "features": {"casts_scope": "run", "casts": {"Genocide": {"cast": 2, "effect": 1}}}}))
+            with mock.patch.object(dashboard, "coverage_creatures", return_value=[]):
+                got = dashboard.coverage(home, platform="c64", build="b")
+            spell = got["spells"]["Genocide"]
+            self.assertEqual(spell["run_effect"], 0)
+            self.assertEqual(spell["scenario_effect"], 1)
+            self.assertEqual(spell["by_class"]["mage"]["scenario_cast"], 1)
+            self.assertEqual(got["controlled_scenarios"], 1)
+            (scenario / "item-coverage.json").write_text(json.dumps({"queue": "scenario", "passed": True,
+                "platform": "c64", "build": "b", "character": "human-mage",
+                "catalog": dashboard.knowledge.item_catalog_signature(),
+                "items": {"83": {"attempted": 1, "consumed": 1, "effect_verified": 1}}}))
+            with mock.patch.object(dashboard, "coverage_creatures", return_value=[]):
+                item = dashboard.coverage(home, platform="c64", build="b")["items_by_id"]["83"]
+            self.assertEqual(item["natural"]["effect_verified"], 0)
+            self.assertEqual(item["controlled"]["effect_verified"], 1)
+
+    def test_monster_evidence_respects_build_and_platform_scope(self) -> None:
+        from unittest import mock
+        with tempfile.TemporaryDirectory() as tmp:
+            home = Path(tmp)
+            rows = [{"id": "a", "queue": "balrog", "platform": "c64", "character": "human-mage", "build": "b1"},
+                    {"id": "b", "queue": "build", "platform": "cpm", "character": "human-ranger", "build": "b2"}]
+            (home / "runs.jsonl").write_text("".join(json.dumps(r) + "\n" for r in rows))
+            for run_id, monster in (("a", "Kobold"), ("b", "Balrog")):
+                run = home / "runs" / run_id
+                run.mkdir(parents=True)
+                (run / "events.jsonl").write_text(json.dumps({"kind": "met", "name": monster}) + "\n")
+            with mock.patch.object(dashboard, "coverage_creatures", return_value=["Kobold", "Balrog"]):
+                all_ = dashboard.coverage(home)
+                self.assertEqual(all_["monsters"]["Kobold"]["met"], 1)
+                self.assertEqual(all_["monsters"]["Balrog"]["met"], 1)
+                one = dashboard.coverage(home, platform="cpm", build="b2", klass="ranger")
+                self.assertEqual(one["monsters"]["Kobold"]["met"], 0)
+                self.assertEqual(one["monsters"]["Balrog"]["met"], 1)
+
+    def test_spell_evidence_is_separate_by_class_and_exact_build(self) -> None:
+        from unittest import mock
+        with tempfile.TemporaryDirectory() as tmp:
+            home = Path(tmp)
+            rows = [{"id": "a", "queue": "balrog", "platform": "c64", "character": "human-mage", "build": "b1",
+                     "features": {"casts": {"Shared": {"cast": 100, "effect": 90}}}},
+                    {"id": "b", "queue": "balrog", "platform": "cpm", "character": "human-ranger", "build": "b2",
+                     "features": {"casts_scope": "run", "casts": {"Shared": {"cast": 1, "effect": 1}}}}]
+            (home / "runs.jsonl").write_text("".join(json.dumps(r) + "\n" for r in rows))
+            spells = lambda klass: {"Shared": 1} if klass in ("mage", "ranger") else {}
+            with (mock.patch.object(dashboard.knowledge, "spells", side_effect=spells),
+                  mock.patch.object(dashboard, "monster_stats", return_value={"creatures": {}}),
+                  mock.patch.object(dashboard, "coverage_creatures", return_value=[])):
+                all_ = dashboard.coverage(home)["spells"]["Shared"]
+                self.assertEqual(all_["by_class"]["mage"]["legacy_effect"], 1)
+                self.assertEqual(all_["by_class"]["ranger"]["effect"], 1)
+                current = dashboard.coverage(home, platform="cpm", build="b2", klass="ranger")
+                self.assertEqual(current["spells"]["Shared"]["effect"], 1)
+                old = dashboard.coverage(home, platform="c64", build="b1", klass="mage")
+                self.assertEqual(old["spells"]["Shared"]["effect"], 0)
+                self.assertEqual(old["spells"]["Shared"]["legacy_effect"], 1)
+
+    def test_duplicate_names_keep_distinct_catalog_ids_and_legacy_attempts(self) -> None:
+        from unittest import mock
+        with tempfile.TemporaryDirectory() as tmp:
+            home = Path(tmp)
+            run = home / "runs/20261129-100000-balrog-cpm-human-ranger-1"
+            run.mkdir(parents=True)
+            row = {"id": run.name, "queue": "balrog", "platform": "cpm", "character": "human-ranger", "build": "b2"}
+            (home / "runs.jsonl").write_text(json.dumps(row) + "\n")
+            (run / "uses.json").write_text(json.dumps({"Scroll of Door/Stair Location": {"Read": 20}}))
+            (run / "item-coverage.json").write_text(json.dumps({"version": 1, **row,
+                "catalog": dashboard.knowledge.item_catalog_signature(), "items": {
+                "113": {"attempted": 1, "consumed": 1, "effect_verified": 0, "egos": {"0": 1}, "verbs": {"Read": 1}},
+                "114": {"attempted": 2, "consumed": 1, "effect_verified": 1, "egos": {"0": 2}, "verbs": {"Read": 2}},
+            }}))
+            with (mock.patch.object(dashboard, "monster_stats", return_value={"creatures": {}}),
+                  mock.patch.object(dashboard, "coverage_creatures", return_value=[])):
+                got = dashboard.coverage(home)
+                self.assertEqual(got["items_by_id"]["113"]["attempted"], 1)
+                self.assertEqual(got["items_by_id"]["114"]["attempted"], 2)
+                self.assertEqual(got["items_by_id"]["113"]["effect_verified"], 0)
+                self.assertEqual(got["items_by_id"]["114"]["effect_verified"], 1)
+                self.assertEqual(got["items"]["Scroll of Door/Stair Location"]["uses"]["Read"], 20)
+                other = dashboard.coverage(home, build="b1")
+                self.assertEqual(other["items_by_id"]["114"]["attempted"], 0)
+
+    def test_item_ids_from_another_catalog_cannot_fill_current_catalog_cells(self) -> None:
+        from unittest import mock
+        with tempfile.TemporaryDirectory() as tmp:
+            home = Path(tmp)
+            run = home / "runs/r1"
+            run.mkdir(parents=True)
+            (run / "item-coverage.json").write_text(json.dumps({"version": 1, "queue": "balrog",
+                "platform": "c64", "character": "human-mage", "build": "b", "catalog": "different-catalog",
+                "items": {"113": {"attempted": 1, "effect_verified": 1}}}))
+            with mock.patch.object(dashboard, "coverage_creatures", return_value=[]):
+                got = dashboard.coverage(home)
+            self.assertEqual(got["items_by_id"]["113"]["attempted"], 0)
+            self.assertEqual(got["foreign_catalogs"], {"different-catalog": 1})
+
+
+class CoverageCacheTest(unittest.TestCase):
+    def test_a_new_file_does_not_scan_every_other_cached_file(self) -> None:
+        from unittest import mock
+        class NoIteration(dict):
+            def __iter__(self):
+                raise AssertionError("full cache scan")
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "uses.json"
+            path.write_text('{"Read": 1}')
+            with mock.patch.object(dashboard, "_cache", NoIteration()):
+                self.assertEqual(dashboard.cached(path, dashboard.read_json), {"Read": 1})
+
+    def test_changed_files_replace_their_previous_cache_entry(self) -> None:
+        import os
+        from unittest import mock
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "uses.json"
+            path.write_text('{"Read": 1}')
+            before = path.stat().st_mtime
+            with mock.patch.object(dashboard, "_cache", {}):
+                self.assertEqual(dashboard.cached(path, dashboard.read_json), {"Read": 1})
+                path.write_text('{"Read": 2}')
+                os.utime(path, (before + 2, before + 2))
+                self.assertEqual(dashboard.cached(path, dashboard.read_json), {"Read": 2})
+                self.assertEqual(len(dashboard._cache), 1)
+
+
+class BalrogQualificationTest(unittest.TestCase):
+    def test_historical_current_bot_and_uninterrupted_wins_are_distinct(self) -> None:
+        from moria_playtest import qualification
+        with tempfile.TemporaryDirectory() as tmp:
+            home = Path(tmp)
+            (home / "state-balrog.json").write_text(json.dumps({"items": {
+                "c64/human-warrior": {"won": 1}, "c64/dwarf-priest": {"won": 0},
+            }}))
+            base = {"queue": "balrog", "goal": "balrog", "outcome": "reached", "platform": "c64",
+                    "character": "human-warrior", "restarts": 0}
+            runs = [dict(base, id="old", build="game-bot-old"),
+                    dict(base, id="new-resumed", build="game-bot-new", resumed_from={"clvl": 40}),
+                    dict(base, id="recovered", character="dwarf-priest", build="game-bot-new", restarts=1),
+                    dict(base, id="fresh", character="human-mage", build="game-bot-new"),
+                    dict(base, id="not-a-win", character="elf-priest", build="game-bot-new", outcome="died"),
+                    dict(base, id="not-balrog", character="gnome-warrior", build="game-bot-new", goal="clvl10")]
+            (home / "runs.jsonl").write_text("".join(json.dumps(r) + "\n" for r in runs))
+            report = qualification.report(home, {"c64": "game-bot-new"})
+            self.assertEqual({k: report[k] for k in ("legal", "enrolled", "historical", "current", "fresh_current")},
+                             {"legal": 31, "enrolled": 2, "historical": 3, "current": 3, "fresh_current": 1})
+            rows = report["combinations"]
+            self.assertEqual(rows["c64/human-warrior"]["current_runs"], ["new-resumed"])
+            self.assertEqual(rows["c64/dwarf-priest"]["fresh_current_runs"], [])
+            self.assertFalse(rows["c64/halfling-mage"]["enrolled"])
+            changed = qualification.report(home, {"c64": "game-bot-later"})
+            self.assertEqual((changed["historical"], changed["current"]), (3, 0))
+
+    def test_qualification_reads_the_index_without_scanning_the_history_log(self) -> None:
+        from unittest import mock
+        from moria_playtest import qualification, records
+        with tempfile.TemporaryDirectory() as tmp:
+            home = Path(tmp)
+            records.insert({"id": "r1", "queue": "qualification", "goal": "balrog", "outcome": "reached",
+                            "platform": "cpm", "character": "dwarf-priest", "build": "game-bot-b", "restarts": 0}, home)
+            with mock.patch.object(Path, "open", side_effect=AssertionError("history scan")):
+                report = qualification.report(home, {"cpm": "game-bot-b"})
+            self.assertEqual((report["historical"], report["current"], report["fresh_current"]), (1, 1, 1))
+
+
 class TraceTailTest(unittest.TestCase):
     def test_a_growing_trace_is_read_on_from_where_the_last_read_stopped(self) -> None:
         """2026-11-13: reading the 26 live traces from their start took 523

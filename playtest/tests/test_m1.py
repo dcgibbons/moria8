@@ -1163,6 +1163,29 @@ class LightTest(unittest.TestCase):
         self.assertEqual(brain.pick_item(spent).reason, "item to pick not listed: cancel")
         self.assertEqual(brain.torches, 0)
 
+    def test_full_pack_consumes_replaced_cures_to_make_room_for_a_spare_torch(self) -> None:
+        from moria_playtest.brain import CCW, CLW, CSW, HEALING, KEY_DROP
+        from moria_playtest.goals import for_character
+        brain = Brain(for_character(GOALS["balrog"], "dwarf-priest"))
+        brain.clvl, brain.max_dlvl, brain.dark, brain.torches = 39, 39, True, 3
+        brain.strong = {CCW: 11, CSW: 8, HEALING: 46}
+        brain.pack_full, brain.clw = True, 3
+        view = town_view((5, 5), (40, 40), dlvl=39)
+        obs = command_obs(pos=(5, 5), dlvl=39, clvl=39, hp=353, mhp=353)
+        view.creatures[(6, 5)] = Creature("k", 1)
+        self.assertIsNone(brain.drop_junk(obs, view))
+        view.creatures.clear()
+        for count in (3, 2, 1):
+            decision = brain.drop_junk(obs, view)
+            self.assertEqual((decision.layer, decision.key, brain.picking), ("light", ord("Q"), CLW))
+            listing = command_obs(rows={0: "Quaff which potion?", 2: f" a) {count} Potion of Cure Light Wounds"})
+            brain.listed = True
+            self.assertEqual(brain.pick_item(listing).key, ord("A"))
+            self.assertEqual(brain.clw, count - 1)
+        self.assertEqual(brain.light(obs, view).key, KEY_WEAR)
+        brain.clvl, brain.clw, brain.strong = 40, 5, {HEALING: 15, CSW: 0, CCW: 0}
+        self.assertEqual(brain.drop_junk(obs, view).key, KEY_DROP)  # retain the Balrog's blindness cures
+
     def test_a_stack_of_torches_counts_every_torch(self) -> None:
         """C64 Balrog, 2026-11-13: a clvl 37 Rogue's 255 torches were one
         line of the list, counted as one, and it bought five a visit."""
@@ -1962,20 +1985,111 @@ class UnstuckTest(unittest.TestCase):
         self.assertTrue(brain.life_restore_short())
         self.assertTrue(brain.needs_resupply(o))
 
+    def test_final_level_training_restores_xp_before_farming_more(self) -> None:
+        from moria_playtest.brain import LIFE, RESTORE_LIFE
+        from moria_playtest.goals import for_character
+        brain = Brain(for_character(GOALS["balrog"], "gnome-mage"))
+        brain.clvl, brain.drained = 39, {LIFE}
+        obs = command_obs(pos=(5, 5), dlvl=39, clvl=39, hp=273, mhp=273)
+        player = bytearray(obs.player)
+        player[ABI.PL_XP_0:ABI.PL_XP_0 + 3] = (7_080_500).to_bytes(3, "little")
+        player[ABI.PL_MAX_XP_0:ABI.PL_MAX_XP_0 + 3] = (7_225_000).to_bytes(3, "little")
+        obs.player = bytes(player)
+        view = town_view((5, 5), (40, 40), dlvl=39)
+        for held in (1, 2, 3):
+            with self.subTest(held=held):
+                brain.restores[RESTORE_LIFE] = held
+                decision = brain.quaff(obs, view)
+                self.assertIsNotNone(decision)
+                self.assertEqual((decision.key, brain.picking), (ord("Q"), RESTORE_LIFE))
+        view.creatures = {(6, 5): Creature("k", 1, "Kobold")}
+        self.assertIsNone(brain.quaff(obs, view))                  # still waits until clear of contact
+
+    def test_mage_trap_door_spell_does_not_replace_stair_mapping(self) -> None:
+        from moria_playtest.brain import MAGIC_MAPPING, MAPPING_RESERVE
+        from moria_playtest.goals import for_character
+        from moria_playtest.magic import DETECT_DOORS, FIND_TRAPS, Prayer
+        brain = Brain(for_character(GOALS["balrog"], "gnome-mage"))
+        brain.clvl, brain.max_dlvl, brain.gold_seen = 39, 42, 16_000_000
+        brain.magic.known[FIND_TRAPS] = Prayer("c", 3, 2, "Beginners-Magick")
+        brain.magic.spare = lambda obs, name: name in brain.magic.known   # type: ignore[method-assign]
+        self.assertEqual(brain.mapping_reserve(), MAPPING_RESERVE)
+        brain.mapping_scrolls = 3
+        obs = command_obs(pos=(5, 5), dlvl=39, clvl=39, hp=273, mhp=273)
+        no_stairs = town_view((5, 5), (40, 40), dlvl=39, stairs_type=0)
+        decision = brain.way_on(obs, no_stairs)
+        self.assertEqual((decision.key, brain.picking), (ord("R"), MAGIC_MAPPING))
+        self.assertIsNone(brain.magic.wanted)
+
+        brain.magic.known[DETECT_DOORS] = Prayer("d", 9, 3, "Words of Wisdom")
+        self.assertEqual(brain.mapping_reserve(), 0)
+        brain.level.detect_after = 0
+        self.assertEqual(brain.way_on(obs, no_stairs).layer, "pray")
+        self.assertEqual(brain.magic.wanted, DETECT_DOORS)
+
+    def test_mage_restock_mapping_for_a_complete_recall_climb(self) -> None:
+        from moria_playtest.brain import CCW, HEALING, RESTORE_LIFE
+        from moria_playtest.goals import for_character
+        from moria_playtest.magic import TELEPORT_SELF, Prayer
+        brain = Brain(for_character(GOALS["balrog"], "gnome-mage"))
+        brain.clvl, brain.max_dlvl, brain.gold_seen = 39, 42, 16_000_000
+        brain.food, brain.recall, brain.phase = 20, 10, 20
+        brain.magic.known[TELEPORT_SELF] = Prayer("f", 7, 6, "Magick I")
+        brain.strong = {CCW: 25, HEALING: 50}
+        brain.restores[RESTORE_LIFE] = 3
+        brain.resist_heat = 30
+        brain.jewel_names = {"Ring": "Ring of Speed", "Ring2": "Ring of Resist Fire",
+                             "Amulet": "Amulet of the Magi"}
+        brain.depth_ready = lambda obs, dlvl, slack=0: dlvl - slack <= 39  # type: ignore[method-assign]
+        town = command_obs(pos=(5, 5), clvl=39, hp=273, mhp=273)
+        brain.mapping_scrolls = 2
+        self.assertFalse(brain.recall_returns(town))
+        self.assertEqual(brain.restock_needed(town), "Magic Mapping")
+        brain.mapping_scrolls = 3
+        self.assertTrue(brain.recall_returns(town))
+        self.assertIsNone(brain.restock_needed(town))
+
+    def test_all_balrog_training_classes_restock_restore_life_levels(self) -> None:
+        from moria_playtest.brain import CCW, HEALING, RESTORE_LIFE, RESTORE_LIFE_DEEP_SCUM, RESTOCK_SCUMS_DEEP_SOFT
+        from moria_playtest.goals import for_character
+        town = command_obs(pos=(5, 5), clvl=39, hp=353, mhp=353,
+                           rows={23: "HP:353/353 MP:118/118 AC:60 AU:16000K"})
+        for character in ("human-warrior", "human-ranger", "human-rogue", "human-priest",
+                          "human-paladin", "gnome-mage"):
+            with self.subTest(character=character):
+                brain = Brain(for_character(GOALS["balrog"], character))
+                brain.clvl, brain.max_dlvl = 39, 39
+                brain.food, brain.recall, brain.phase, brain.teleports = 20, 10, 20, 5
+                brain.mapping_scrolls, brain.resist_heat = 5, 30
+                brain.strong = {CCW: 25, HEALING: 50}
+                brain.jewel_names = {"Ring": "Ring of Speed", "Ring2": "Ring of Resist Fire",
+                                     "Amulet": "Amulet of the Magi"}
+                brain.restores[RESTORE_LIFE] = RESTORE_LIFE_DEEP_SCUM - 1
+                self.assertEqual(brain.restock_needed(town), "Restore Life Levels")
+                brain.restores[RESTORE_LIFE] = RESTORE_LIFE_DEEP_SCUM
+                self.assertIsNone(brain.restock_needed(town))
+
+        brain.restores[RESTORE_LIFE] = RESTORE_LIFE_DEEP_SCUM - 1  # Mage: the positive-stock cap still applies
+        brain.lamp, brain.light_left, brain.oil = True, 9000, 6
+        brain.shopped = brain.potions_done = brain.magic_done = brain.alchemist_done = True
+        brain.market_done = brain.weapons_done = brain.armoury_done = True
+        brain.restock_scums, brain.restock_scumming = RESTOCK_SCUMS_DEEP_SOFT, False
+        decision = brain.recall_trip(town, town_view((5, 5), (5, 5)))
+        self.assertTrue(decision is None or decision.layer != "restock")
+        self.assertTrue(brain.level.restock_done)
+
     def test_restore_life_levels_waits_for_five_percent(self) -> None:
-        """C64 Balrog, 2026-11-24: a clvl 39 Human Mage drank five Restore
-        Life Levels in 25 minutes, one each 2% touch, and the DL23 drain
-        limit held it once they were gone. One potion for 5% of the peak."""
+        """Before final-level training, scarce restorers still cover several touches."""
         from moria_playtest.brain import LIFE, RESTORE_LIFE
         brain = Brain(GOALS["balrog"])
-        brain.clvl = 39
+        brain.clvl = 38
         brain.drained.add(LIFE)
         brain.restores[RESTORE_LIFE] = 2
         view = town_view((5, 5), (40, 40), dlvl=39)
         view.creatures = {}
 
         def drained(xp: int, peak: int) -> Observation:
-            o = command_obs(pos=(5, 5), dlvl=39, clvl=39, hp=352, mhp=352)
+            o = command_obs(pos=(5, 5), dlvl=39, clvl=38, hp=352, mhp=352)
             player = bytearray(o.player)
             player[ABI.PL_XP_0:ABI.PL_XP_0 + 3] = xp.to_bytes(3, "little")
             player[ABI.PL_MAX_XP_0:ABI.PL_MAX_XP_0 + 3] = peak.to_bytes(3, "little")
@@ -2665,9 +2779,9 @@ class WornOutTest(unittest.TestCase):
 
     def test_out_of_phase_door_a_scroll_of_teleportation_is_the_far_escape(self) -> None:
         """2026-11-08: a level-37 Priest, out of Phase Door and its staff
-        spent, meleed an Earth Elemental to its death with 10,000K gold; the
-        Alchemist sells Scrolls of Teleportation and it never carried one."""
-        from moria_playtest.brain import ALCHEMIST, TELEPORT_RESERVE, TELEPORT_SCROLL, TELEPORT_STAFF
+        spent, meleed an Earth Elemental to its death with 10,000K gold;
+        Scrolls of Teleportation also provide a long escape."""
+        from moria_playtest.brain import BLACK_MARKET, TELEPORT_RESERVE, TELEPORT_SCROLL, TELEPORT_STAFF
         brain = Brain(GOALS["deep"])
         o = command_obs(pos=(5, 5), dlvl=34, clvl=37, hp=140, mhp=291)
         self.assertIsNone(brain.far_escape(o, "why"))
@@ -2677,11 +2791,11 @@ class WornOutTest(unittest.TestCase):
         brain.wands[TELEPORT_STAFF] = 3
         self.assertEqual(brain.far_escape(o, "why").reason, f"why: use the {TELEPORT_STAFF}")   # the staff's charges first
         self.assertTrue(brain.can_phase(command_obs(pos=(5, 5), dlvl=34, clvl=37)))
-        # Deep, it keeps a reserve and the Alchemist sells it
+        # Deep, it keeps a reserve; the Black Market can stock it.
         brain.teleports, brain.max_dlvl = 0, 34
         self.assertEqual(brain.teleport_reserve(), TELEPORT_RESERVE)
-        brain.at_store = ALCHEMIST
-        self.assertIn(TELEPORT_SCROLL, brain.shopping_list(None))
+        brain.at_store = BLACK_MARKET
+        self.assertIn(TELEPORT_SCROLL, brain.shopping_list(16_000_000))
         brain.max_dlvl = 5
         self.assertEqual(brain.teleport_reserve(), 0)
 
@@ -3641,6 +3755,7 @@ class ThreatDepthTest(unittest.TestCase):
         brain.resist_heat = RESIST_SUSTAINED_RESERVE
         brain.jewel_names.update(Ring="Ring of Speed", Ring2="Ring of Resist Fire", Amulet="Amulet of the Magi")
         brain.food, brain.max_dlvl, brain.clvl = 20, 50, 40
+        brain.teleports = 3
         brain.lamp, brain.light_left, brain.oil = True, 9000, 5
         brain.shopped = brain.potions_done = brain.magic_done = brain.alchemist_done = True
         brain.market_done = brain.weapons_done = brain.armoury_done = True
@@ -3741,6 +3856,21 @@ class ThreatDepthTest(unittest.TestCase):
         target = next((5 + dx, 5 + dy) for (dx, dy), k in DIRS.items() if k == step.key)
         self.assertGreater(chebyshev(target, (6, 5)), 1)                    # a square out of its reach
 
+    def test_recall_wait_moves_away_from_remembered_lethal_breather(self) -> None:
+        from moria_playtest.goals import for_character
+        brain = Brain(for_character(GOALS["balrog"], "half-orc-warrior"))
+        brain.recalling = True
+        brain.level.deadly, brain.level.deadly_oneshot = (15, 5), True
+        view = town_view((5, 5), (20, 20), dlvl=39)
+        view.types[4 * COLS + 4] = TYPE_TRAP
+        view.types[6 * COLS + 4] = TYPE_STAIRS_UP
+        o = command_obs(pos=(5, 5), dlvl=39, clvl=39, hp=513, mhp=513)
+        decision = brain.recall_trip(o, view)
+        self.assertEqual(decision.key, DIRS[(-1, 0)], decision.reason)
+        # No safer step: keep waiting rather than enter a trap or take stairs.
+        view.types[5 * COLS + 4] = WALL
+        self.assertEqual(brain.recall_trip(o, view).key, ord("5"))
+
     def test_hunting_deep_the_hop_keeps_word_of_recall_coming_back(self) -> None:
         """The hop below its depth sets the deepest level: never so deep
         that Word of Recall stops coming back down (recall_keeps)."""
@@ -3756,6 +3886,31 @@ class ThreatDepthTest(unittest.TestCase):
         self.assertIsNone(brain.way_on(o, down))                            # DL38 would leave recall behind
         brain.depth_ready = lambda obs, dlvl, slack=0: dlvl - slack <= 37   # type: ignore[method-assign]
         self.assertEqual(brain.way_on(o, down).reason, "no way up: path to the down stairs")
+
+    def test_run_keeps_single_steps_toward_a_remembered_drainer(self) -> None:
+        from moria_playtest.brain import SLOW_AVOID
+        from moria_playtest.goals import for_character
+        brain = Brain(for_character(GOALS["balrog"], "dwarf-priest"))
+        view = town_view((22, 19), (1, 1), dlvl=39, stairs_type=0)
+        view.last_path = [(22, y) for y in range(18, 8, -1)]
+        obs = command_obs(pos=(22, 19), dlvl=39, clvl=39, hp=353, mhp=353)
+        obs.step = 14649613
+        # Real replay: last detected 130 keys ago, beyond the four-square
+        # run prefix. Run reached (22,13) and lost 90,853 XP to this Wraith.
+        brain.level.drainers_seen[(21, 12)] = obs.step - 130
+        decision = brain.run_or_move(obs, view, (0, -1), "explore", "explore")
+        self.assertEqual(decision.key, DIRS[(0, -1)])
+        self.assertIsNone(brain.last_run)
+
+        # A remembered drainer away from the route does not prevent running.
+        brain.level.drainers_seen = {(40, 12): obs.step - 130}
+        self.assertEqual(brain.run_or_move(obs, view, (0, -1), "explore", "explore").key,
+                         DIRS[(0, -1)] | 0x80)
+        brain.level.runs_from.clear()
+        brain.last_run = None
+        brain.level.drainers_seen = {(21, 12): obs.step - SLOW_AVOID}
+        self.assertEqual(brain.run_or_move(obs, view, (0, -1), "explore", "explore").key,
+                         DIRS[(0, -1)] | 0x80)
 
     def test_explore_runs_a_straight_corridor(self) -> None:
         """C64 Balrog, 2026-11-22: 53% of a clvl 39 Elf Priest's keys were
@@ -4050,6 +4205,88 @@ class ThreatDepthTest(unittest.TestCase):
         brain.armour_names["ICAT_HELM"] = "Steel Helm [6,+2]"
         self.assertEqual(brain.armour_resist_better("Silver Crown of the Magi [0,+3] (+1)"), ("ICAT_HELM", 3))
         self.assertIsNone(brain.armour_resist_better("Silver Crown [0,+3]"))
+
+    def test_balrog_preparation_shops_for_free_action_despite_an_expensive_amulet(self) -> None:
+        brain = self.priest()
+        brain.clvl = 39
+        brain.jewel_names = {"Ring": "Ring of Speed", "Ring2": "Ring of Resist Fire",
+                             "Amulet": "Amulet of Resist Acid"}
+        brain.jewels = {slot: brain.jewel_value(name) for slot, name in brain.jewel_names.items()}
+        town = command_obs(clvl=39, hp=353, mhp=353, rows={23: "HP:353/353 MP:118/118 AC:54 AU:16777K"})
+        self.assertFalse(brain.free_action())
+        self.assertTrue(brain.jewels_wanted(town))
+        brain.weapon = ("Two-Handed Sword (Defender)", 10)
+        self.assertTrue(brain.free_action())
+        self.assertFalse(brain.jewels_wanted(town))
+        brain.weapon = ("Two-Handed Sword", 10)
+        brain.clvl = 38
+        self.assertFalse(brain.jewels_wanted(town))
+
+    def test_fast_restock_keeps_the_magic_shop_open_when_free_action_is_missing(self) -> None:
+        from moria_playtest.brain import HEALING, MAGIC_SHOP
+        from moria_playtest.magic import PORTAL, Prayer
+        brain = self.priest()
+        brain.clvl, brain.max_dlvl = 39, 40
+        brain.jewel_names = {"Ring": "Ring of Speed", "Ring2": "Ring of Resist Fire",
+                             "Amulet": "Amulet of Resist Acid"}
+        brain.jewels = {slot: brain.jewel_value(name) for slot, name in brain.jewel_names.items()}
+        brain.food, brain.recall, brain.resist_heat = 20.0, 10, 8
+        brain.lamp, brain.light_left, brain.oil = True, 9000, 10
+        brain.strong[HEALING] = 48
+        brain.magic.known[PORTAL] = Prayer("b", 4, 5, "Words of Wisdom")
+        brain.restock_scums, brain.restock_scumming, brain.last_dlvl = 1, True, 1
+        brain.restores["Potion of Restore Life Levels"] = 0
+        town = command_obs(pos=(10, 10), clvl=39, hp=353, mhp=353,
+                           rows={23: "HP:353/353 MP:118/118 AC:54 AU:16777K"})
+        view = town_view((10, 10), (30, 10))
+        view.stores = [(2 + i, 2) for i in range(8)]
+        self.assertTrue(brain.temple_market_scum(town))
+        brain.track(town, view)
+        self.assertFalse(brain.magic_done)
+        brain.shopped = brain.potions_done = brain.alchemist_done = brain.market_done = True
+        self.assertIsNotNone(brain.shop(town, view))
+        self.assertEqual(brain.at_store, MAGIC_SHOP)
+
+    def test_missing_balrog_protection_gets_targeted_restock_visits(self) -> None:
+        from moria_playtest.brain import HEALING, MAGIC_SHOP, RESTOCK_SCUMS
+        from moria_playtest.goals import for_character
+        for character, amulet, second_ring in (
+                ("dwarf-priest", "Amulet of Resist Acid", "Ring of Resist Fire"),
+                ("gnome-mage", "Amulet of the Magi", "Ring of See Invisible")):
+            with self.subTest(character=character):
+                brain = Brain(for_character(GOALS["balrog"], character))
+                brain.clvl, brain.max_dlvl = 39, 40
+                brain.jewel_names = {"Ring": "Ring of Speed", "Ring2": second_ring, "Amulet": amulet}
+                brain.jewels = {s: brain.jewel_value(n) for s, n in brain.jewel_names.items()}
+                brain.food, brain.recall, brain.phase, brain.teleports = 20.0, 10, 20, 5
+                brain.mapping_scrolls = brain.mapping_reserve()
+                brain.lamp, brain.light_left, brain.oil = True, 9000, 10
+                brain.strong[HEALING] = 48
+                brain.restores["Potion of Restore Life Levels"] = 6
+                brain.resist_heat = 20
+                brain.restock_scums, brain.restock_scumming, brain.last_dlvl = 1, True, 1
+                town = command_obs(pos=(10, 10), clvl=39, hp=353, mhp=353,
+                                   rows={23: "HP:353/353 MP:118/118 AC:54 AU:16777K"})
+                view = town_view((10, 10), (30, 10))
+                view.stores = [(2 + i, 2) for i in range(8)]
+                self.assertEqual(brain.restock_needed(town), "Balrog protection")
+                self.assertTrue(brain.market_only_scum(town))
+                brain.track(town, view)
+                self.assertFalse(brain.magic_done)
+                self.assertTrue(brain.potions_done)
+                brain.market_done = True
+                brain.alchemist_done = True
+                self.assertIsNone(brain.recall_trip(town, view))
+                self.assertIsNotNone(brain.shop(town, view))
+                self.assertEqual(brain.at_store, MAGIC_SHOP)
+                brain.magic_done = True
+                brain.restock_scums, brain.restock_scumming = RESTOCK_SCUMS, False
+                capped = brain.recall_trip(town, view)
+                self.assertTrue(capped is None or capped.layer != "restock")
+                self.assertGreater(brain.restock_scum_after, town.step)
+                brain.jewel_names.update(Amulet="Amulet of the Magi", Ring2="Ring of Resist Fire")
+                self.assertIsNone(brain.restock_needed(town))
+                self.assertFalse(brain.market_only_scum(town))
 
     def test_at_the_top_level_a_ring_of_resist_fire_outranks_speed(self) -> None:
         """C64 Balrog, 2026-11-11: with two Rings of Speed (1000 each) the
@@ -4444,6 +4681,70 @@ class ResistFireTest(unittest.TestCase):
         self.assertIn(RESIST_HEAT_COLD, brain.resist_fire(fighting(RESIST_TIMER_LOW), view).reason)
         self.assertIsNone(brain.resist_fire(fighting(15), view))
 
+    def test_balrog_low_resist_timer_allows_one_safe_healing_action(self) -> None:
+        import copy
+        from moria_playtest.brain import HEALING, RESIST_TIMER_LOW
+        from moria_playtest.goals import for_character
+
+        brain = Brain(for_character(GOALS["balrog"], "dwarf-priest"))
+        brain.clvl = 40
+        brain.jewel_names.update(Ring="Ring of Speed", Ring2="Ring of Resist Fire")
+        brain.strong[HEALING] = 40
+        abi = copy.copy(ABI)
+        object.__setattr__(abi, "zp_eff_resist", 0x58)
+        view = town_view((10, 10), (40, 40), dlvl=50)
+        view.creatures = {(11, 10): Creature(*knowledge.kinds_by_name()["Balrog"], "Balrog")}
+        base = command_obs(pos=(10, 10), dlvl=50, clvl=40, hp=207, mhp=362)
+        for turns in (2, RESIST_TIMER_LOW):
+            with self.subTest(turns=turns):
+                zp = bytearray(base.zp)
+                zp[0x58] = turns
+                obs = dataclasses.replace(base, zp=bytes(zp), abi=abi)
+                self.assertEqual(brain.resist_div(obs, "fire"), 3)
+                decision = brain.balrog_fight(obs, view)
+                self.assertIsNotNone(decision)
+                self.assertEqual((decision.key, brain.picking), (ord("Q"), HEALING))
+
+        for turns in (0, 1):
+            zp = bytearray(base.zp)
+            zp[0x58] = turns
+            self.assertIsNone(brain.balrog_fight(dataclasses.replace(base, zp=bytes(zp), abi=abi), view))
+        zp[0x58] = RESIST_TIMER_LOW
+        obs = dataclasses.replace(base, zp=bytes(zp), abi=abi)
+        brain.blind_until = obs.step + 10
+        self.assertIsNone(brain.balrog_fight(obs, view))
+        brain.blind_until = 0
+        brain.strong[HEALING] = 0
+        self.assertIsNone(brain.balrog_fight(obs, view))
+        brain.strong[HEALING] = 40
+        brain.jewel_names.pop("Ring2")
+        self.assertIsNone(brain.balrog_fight(obs, view))
+
+    def test_balrog_low_timer_heal_does_not_ignore_other_lethal_breaths(self) -> None:
+        import copy
+        from moria_playtest.brain import HEALING, RESIST_TIMER_LOW
+        from moria_playtest.goals import for_character
+
+        brain = Brain(for_character(GOALS["balrog"], "dwarf-priest"))
+        brain.clvl = 40
+        brain.jewel_names.update(Ring="Ring of Speed", Ring2="Ring of Resist Fire")
+        brain.strong[HEALING] = 40
+        abi = copy.copy(ABI)
+        object.__setattr__(abi, "zp_eff_resist", 0x58)
+        base = command_obs(pos=(10, 10), dlvl=50, clvl=40, hp=207, mhp=362)
+        zp = bytearray(base.zp)
+        zp[0x58] = RESIST_TIMER_LOW
+        obs = dataclasses.replace(base, zp=bytes(zp), abi=abi)
+        view = town_view((10, 10), (40, 40), dlvl=50)
+        view.creatures = {
+            (11, 10): Creature(*knowledge.kinds_by_name()["Balrog"], "Balrog"),
+            (12, 10): Creature(*knowledge.kinds_by_name()["Ancient Multi-Hued Dragon"], "Ancient Multi-Hued Dragon"),
+        }
+        self.assertIsNone(brain.balrog_fight(obs, view))
+        view.creatures.pop((12, 10))
+        brain.level.breathers[frozenset({"gas"})] = (obs.step, 693)
+        self.assertIsNone(brain.balrog_fight(obs, view))
+
     def test_no_rest_that_outlasts_a_running_fire_resistance(self) -> None:
         """C64 Balrog, 2026-11-15: a clvl 40 Human Paladin on DL50 prayed
         Resist Heat and Cold, rested back to full mana, which outlasted the
@@ -4586,6 +4887,17 @@ class ResistFireTest(unittest.TestCase):
         priest.extra[INVULNERABILITY] = 3
         self.assertEqual(priest.balrog_damage(o), 60 * 50.0)   # prayers and wands, as before
 
+    def test_weak_potions_do_not_reduce_the_balrog_fighting_budget(self) -> None:
+        from moria_playtest.brain import CCW, CSW, HEALING
+        brain = self.warrior()
+        brain.strong = {HEALING: 10}
+        obs = command_obs(dlvl=50, clvl=40, hp=650, mhp=650)
+        turns, damage = brain.balrog_turns(obs), brain.balrog_damage(obs)
+        brain.clw = 50
+        brain.strong.update({CCW: 50, CSW: 50})
+        self.assertAlmostEqual(brain.balrog_turns(obs), turns)
+        self.assertAlmostEqual(brain.balrog_damage(obs), damage)
+
     def test_a_fighter_buys_invulnerability_for_what_its_blows_lack(self) -> None:
         """The Black Market's Potions of Invulnerability (708f3df: the full
         item list), bought rich and Balrog-bound: three, and for a fighter
@@ -4633,8 +4945,253 @@ class ResistFireTest(unittest.TestCase):
         view.creatures = {(14, 10): Creature(*kind)}
         brain.extra[INVULNERABILITY] = 0
         brain.heroic_until = o.step + 25
-        self.assertIsNone(brain.balrog_fight(o, view))                 # close in: no Word of Recall
+        decision = brain.balrog_fight(o, view)
+        self.assertEqual((decision.layer, decision.key), ("fight", DIRS[(1, 0)]))
         self.assertEqual(INVULNERABLE, "You feel invulnerable.")   # core/6502/eff_item_extended.s ee_msg_invuln
+
+    def test_haste_uses_the_actual_signed_timer_after_a_saved_game_load(self) -> None:
+        """The Elf Mage encounter saved hasted=True with zp_eff_speed=0:
+        every fight skipped Haste Self despite its actual expiry."""
+        from moria_playtest.brain import HASTE_SELF
+        for timer, remembered, expected in ((0, True, False), (1, True, False),
+                                            (255, True, False), (2, False, True), (127, False, True)):
+            with self.subTest(timer=timer):
+                brain = self.mage()
+                brain.hasted = remembered
+                o = command_obs(pos=(10, 10), dlvl=50, clvl=40, hp=500, mhp=500)
+                o.abi = abimod.Abi(labels={**ABI.labels, "zp_eff_speed": 0x54},
+                                   consts=ABI.consts, all_symbols={})
+                zp = bytearray(o.zp)
+                zp[0x54] = timer
+                o = dataclasses.replace(o, zp=bytes(zp))
+                view = town_view((10, 10), (40, 40), dlvl=50)
+                view.creatures = {(14, 10): Creature(*knowledge.kinds_by_name()["Balrog"])}
+                brain.decide(o, view)
+                self.assertEqual(brain.hasted, expected)
+                decision = brain.balrog_fight(o, view)
+                self.assertEqual(HASTE_SELF in decision.reason, not expected)
+
+    def test_blind_mage_uses_a_cure_before_losing_the_balrog(self) -> None:
+        """Elf Mage rehearsal step 20711994: blinded after 93 Frost Balls,
+        then fled with 17 Critical, 8 Serious and 6 Healing potions left."""
+        from moria_playtest.brain import CLW, CSW, CCW, HEALING
+        for potion in (CLW, CSW, CCW, HEALING):
+            with self.subTest(potion=potion):
+                brain = self.mage()
+                brain.clw = int(potion == CLW)
+                brain.strong = {CSW: 0, CCW: 0, HEALING: 0}
+                if potion != CLW:
+                    brain.strong[potion] = 1
+                o = command_obs(pos=(10, 10), dlvl=50, clvl=40, hp=320, mhp=320)
+                o.abi = abimod.Abi(labels={**ABI.labels, "zp_eff_blind": 0x51, "eff_invuln_timer": 0x6F},
+                                   consts=ABI.consts, all_symbols={})
+                zp = bytearray(o.zp)
+                zp[0x51], zp[0x6F] = 10, 6
+                o = dataclasses.replace(o, zp=bytes(zp))
+                brain.level.balrog_seen, brain.level.balrog_pos = o.step, (11, 10)
+                brain.blind_until = o.step + 20
+                view = town_view((10, 10), (40, 40), dlvl=50)
+                view.creatures = {}
+                decision = brain.choose(o, view)
+                self.assertEqual((decision.key, brain.picking), (ord("Q"), potion), decision.reason)
+                brain.level.balrog_seen = None
+                self.assertIsNone(brain.cure_blindness(o, view))  # ordinary play keeps its existing priorities
+
+    def test_blindness_cure_protects_a_fighter_from_a_lethal_turn(self) -> None:
+        from moria_playtest.brain import CLW, INVULNERABILITY
+        brain = self.mage()
+        brain.clw = 1
+        brain.strong = {name: 0 for name in brain.strong}
+        o = command_obs(pos=(10, 10), dlvl=50, clvl=40, hp=80, mhp=320)
+        o.abi = abimod.Abi(labels={**ABI.labels, "zp_eff_blind": 0x51, "eff_invuln_timer": 0x6F},
+                           consts=ABI.consts, all_symbols={})
+        zp = bytearray(o.zp)
+        zp[0x51] = 10
+        o = dataclasses.replace(o, zp=bytes(zp))
+        brain.level.balrog_seen = o.step
+        view = town_view((10, 10), (40, 40), dlvl=50)
+        view.creatures = {}
+        self.assertIsNone(brain.cure_blindness(o, view))  # 8 HP cannot bridge the breath
+        brain.extra[INVULNERABILITY] = 1
+        decision = brain.cure_blindness(o, view)
+        self.assertEqual((decision.key, brain.picking), (ord("Q"), INVULNERABILITY))
+        zp[0x6F] = 6
+        protected = dataclasses.replace(o, zp=bytes(zp))
+        self.assertEqual(brain.cure_blindness(protected, view).key, ord("Q"))
+        self.assertEqual(brain.picking, CLW)
+        zp[0x51] = 0
+        self.assertIsNone(brain.cure_blindness(dataclasses.replace(o, zp=bytes(zp)), view))
+
+    def test_restored_sight_clears_the_read_refusal_wait(self) -> None:
+        brain = self.mage()
+        brain.blind_until = 100
+        view = town_view((10, 10), (40, 40), dlvl=0)
+        o = command_obs(pos=(10, 10), rows={0: "You can see again."})
+        brain.decide(o, view)
+        self.assertEqual(brain.blind_until, 0)
+
+    def test_blindness_cure_does_not_assume_an_average_healing_roll(self) -> None:
+        from moria_playtest.brain import HEALING
+        brain = self.mage()
+        brain.clw = 1
+        brain.strong = {name: 0 for name in brain.strong}
+        o = command_obs(pos=(10, 10), dlvl=50, clvl=40, hp=217, mhp=320)
+        o.abi = abimod.Abi(labels={**ABI.labels, "zp_eff_blind": 0x51},
+                           consts=ABI.consts, all_symbols={})
+        zp = bytearray(o.zp)
+        zp[0x51] = 10
+        o = dataclasses.replace(o, zp=bytes(zp))
+        brain.level.balrog_seen = o.step
+        view = town_view((10, 10), (40, 40), dlvl=50)
+        view.creatures = {}
+        # A 222-HP turn: Cure Light's minimum 2 leaves 219, despite its mean 8.
+        self.assertIsNone(brain.cure_blindness(o, view))
+        brain.strong[HEALING] = 1
+        decision = brain.cure_blindness(o, view)
+        self.assertEqual((decision.key, brain.picking), (ord("Q"), HEALING))
+
+    def test_invulnerability_saves_resist_heat_and_allows_balrog_attacks(self) -> None:
+        """The Half-Elf Warrior drank Resist Heat two commands after gaining
+        Invulnerability (step 17748865). Keep attacking while HP damage is
+        blocked; renew fire resistance when protection is about to expire."""
+        from moria_playtest.brain import RESIST_HEAT
+        for factory in (self.warrior, self.mage):
+            brain = factory()
+            del brain.resist_div
+            brain.jewel_names.update(Ring="Ring of Speed", Ring2="Ring of Resist Fire")
+            brain.resist_heat = 20
+            brain.hasted = True
+            view = town_view((10, 10), (40, 40), dlvl=50)
+            view.creatures = {(11, 10): Creature(*knowledge.kinds_by_name()["Balrog"])}
+            hp = 525 if brain.goal.klass == "warrior" else 321
+            o = command_obs(pos=(10, 10), dlvl=50, clvl=40, hp=hp, mhp=hp)
+            o.abi = abimod.Abi(labels={**ABI.labels, "eff_invuln_timer": 0x6F},
+                               consts=ABI.consts, all_symbols={})
+            self.assertEqual(brain.resist_div(o, "fire"), 3)
+            for turns in (0, 1, 2, 9):
+                zp = bytearray(o.zp)
+                zp[0x6F] = turns
+                current = dataclasses.replace(o, zp=bytes(zp))
+                with self.subTest(klass=brain.goal.klass, timer=turns, layer="resist"):
+                    decision = brain.resist_fire(current, view)
+                    if turns > 1:
+                        self.assertIsNone(decision)
+                    else:
+                        self.assertEqual((decision.key, brain.picking), (ord("Q"), RESIST_HEAT))
+                with self.subTest(klass=brain.goal.klass, timer=turns, layer="fight"):
+                    decision = brain.balrog_fight(current, view)
+                    if turns > 1:
+                        self.assertIsNotNone(decision)
+                        self.assertIn(decision.layer, ("fight", "pray"))
+                    else:
+                        self.assertIsNone(decision)
+
+    def test_a_hybrid_uses_its_stronger_balrog_attack(self) -> None:
+        """Half-Elf Ranger step 19654021 cast a 7-damage Magic Missile
+        beside the Balrog instead of its ~23 expected melee damage."""
+        from moria_playtest.goals import for_character
+        from moria_playtest.magic import MAGIC_MISSILE, FROST_BALL, Prayer
+        from moria_playtest.brain import HASTE_SELF
+        cases = (
+            ("weak spell", 153, MAGIC_MISSILE, None, 1, 0, "fight"),
+            ("weak spell and spare mana", 153, MAGIC_MISSILE, None, 1, 3, "fight"),
+            ("empty mana", 0, MAGIC_MISSILE, None, 1, 3, "fight"),
+            ("weak wand", 153, MAGIC_MISSILE, "Wand of Fire Balls", 1, 0, "fight"),
+            ("strong wand", 153, MAGIC_MISSILE, "Wand of Drain Life", 1, 0, "aim"),
+            ("strong spell", 153, FROST_BALL, None, 1, 0, "pray"),
+            ("refill for strong spell", 0, FROST_BALL, None, 1, 3, "quaff"),
+            ("distant target", 153, MAGIC_MISSILE, None, 4, 0, "pray"),
+            ("haste before melee", 153, MAGIC_MISSILE, None, 1, 0, "pray"),
+        )
+        for name, mana, spell, wand, distance, restore, layer in cases:
+            with self.subTest(name=name):
+                brain = Brain(for_character(GOALS["balrog"], "half-elf-ranger"))
+                brain.clvl, brain.last_stats = 40, (28, 28)
+                brain.weapon = ("Two-Handed Sword", 8)
+                brain.jewel_names.update(Ring="Ring of Speed", Ring2="Ring of Resist Fire")
+                brain.resist_div = lambda obs, element, lasting=False, assume=frozenset(): 9
+                brain.magic.known[spell] = Prayer("a", 1 if spell == MAGIC_MISSILE else 12, 1)
+                if name == "haste before melee":
+                    brain.magic.known[HASTE_SELF] = Prayer("d", 12, 25)
+                brain.magic.mana = lambda obs: (mana, 153)
+                brain.restore_mana = restore
+                if wand:
+                    brain.wands[wand] = 3
+                o = command_obs(pos=(10, 10), dlvl=50, clvl=40, hp=500, mhp=500)
+                view = town_view((10, 10), (40, 40), dlvl=50)
+                view.creatures = {(10 + distance, 10): Creature(*knowledge.kinds_by_name()["Balrog"])}
+                self.assertGreater(brain.balrog_melee(o), 20)
+                decision = brain.balrog_fight(o, view)
+                self.assertEqual(decision.layer, layer, decision.reason)
+                if name == "haste before melee":
+                    self.assertIn(HASTE_SELF, decision.reason)
+
+    def test_life_drain_does_not_abort_an_existing_balrog_fight(self) -> None:
+        """A protected Half-Elf Warrior recalled at full HP after the Balrog
+        drained clvl 40 to 39 (2026-11-28, step 17806401)."""
+        for factory in (self.warrior, self.mage):
+            brain = factory()
+            if "balrog_bound" in vars(brain):
+                del brain.balrog_bound
+            brain.clvl = brain.max_clvl = 40
+            brain.invulnerable_until = 200
+            brain.hasted = True
+            view = town_view((10, 10), (40, 40), dlvl=50)
+            view.creatures = {(11, 10): Creature(*knowledge.kinds_by_name()["Balrog"])}
+            o = command_obs(pos=(10, 10), dlvl=50, clvl=40, hp=525, mhp=525)
+            o.step = 100
+            with self.subTest(klass=brain.goal.klass):
+                self.assertIsNotNone(brain.balrog_fight(o, view))
+                brain.clvl = 39
+                drained = command_obs(pos=(10, 10), dlvl=50, clvl=39, hp=512, mhp=512)
+                drained.step = 101
+                self.assertFalse(brain.balrog_bound())
+                self.assertFalse(brain.balrog_dive(drained, 50))
+                decision = brain.balrog_fight(drained, view)
+                self.assertIsNotNone(decision)
+                self.assertIn(decision.layer, ("fight", "pray"))
+                self.assertEqual(brain.level.balrog_seen, drained.step)
+
+    def test_a_drained_character_does_not_start_a_new_balrog_fight(self) -> None:
+        from moria_playtest.brain import BALROG_NEAR_STEPS
+        brain = self.warrior()
+        brain.clvl, brain.max_clvl = 39, 40
+        o = command_obs(pos=(10, 10), dlvl=50, clvl=39, hp=512, mhp=512)
+        o.step = 200
+        view = town_view((10, 10), (40, 40), dlvl=50)
+        view.creatures = {(11, 10): Creature(*knowledge.kinds_by_name()["Balrog"])}
+        self.assertIsNone(brain.balrog_fight(o, view))
+        brain.level.balrog_seen = o.step - BALROG_NEAR_STEPS - 1
+        self.assertIsNone(brain.balrog_fight(o, view))
+        brain.level.balrog_seen = o.step - 1
+        brain.max_clvl = 39
+        self.assertIsNone(brain.balrog_fight(o, view))
+
+    def test_invulnerability_uses_game_timer_after_inventory_and_more_keys(self) -> None:
+        from moria_playtest.brain import INVULNERABILITY
+        brain = self.warrior()
+        brain.extra[INVULNERABILITY] = 2
+        kind = knowledge.kinds_by_name()["Balrog"]
+        view = town_view((10, 10), (40, 40), dlvl=50)
+        view.creatures = {(11, 10): Creature(*kind)}
+        o = command_obs(pos=(10, 10), dlvl=50, clvl=40, hp=300, mhp=650)
+        o.step, brain.invulnerable_until = 100, 90
+        o.abi = abimod.Abi(labels={**ABI.labels, "eff_invuln_timer": 0x6F},
+                           consts=ABI.consts, all_symbols={})
+        timer = o.abi.eff_invuln_timer
+        zp = bytearray(o.zp)
+        zp[timer] = 9
+        o.zp = bytes(zp)
+        decision = brain.balrog_fight(o, view)
+        self.assertEqual(decision.layer, "fight", decision.reason)
+
+        # Conversely, a turn-consuming action can exhaust the protection
+        # before the old keypress estimate: renew it before fighting.
+        brain.invulnerable_until = o.step + 14
+        zp[timer] = 0
+        o.zp = bytes(zp)
+        decision = brain.balrog_fight(o, view)
+        self.assertEqual((decision.layer, brain.picking), ("quaff", INVULNERABILITY), decision.reason)
 
     def test_one_turn_from_death_the_priest_teleports_before_praying(self) -> None:
         """C64 Balrog, 2026-11-23: a clvl 40 Half-Orc Priest's Holy Word
@@ -4717,22 +5274,27 @@ class ResistFireTest(unittest.TestCase):
         to what the spells kill."""
         from moria_playtest.magic import FIRE_BALL, FROST_BALL
         brain = self.mage()
-        kind = knowledge.kinds_by_name()["Mature Red Dragon"]
-        red = Creature(kind[0], kind[1], "Mature Red Dragon")
+        kind = knowledge.kinds_by_name()["Young Red Dragon"]
+        red = Creature(kind[0], kind[1], "Young Red Dragon")
         self.assertEqual(brain.spell_hurt(FIRE_BALL, 49.0, red), 49.0 / 4)   # it breathes fire
         self.assertEqual(brain.spell_hurt(FROST_BALL, 33.0, red), 33.0)
         o = command_obs(pos=(5, 5), dlvl=39, clvl=40, hp=352, mhp=352)
+        mature = Creature(*knowledge.kinds_by_name()["Mature Red Dragon"], "Mature Red Dragon")
+        # Fixed 480 HP needs 15 Frost Balls, beyond this 157-mana bar;
+        # the Young Red Dragon's fixed 288 HP fits in ten casts.
+        self.assertFalse(brain.spell_kills(o, mature))
+        self.assertTrue(brain.lore_strong(mature, o))
         self.assertTrue(brain.spell_kills(o, red))
         self.assertFalse(brain.lore_strong(red, o))
         self.assertEqual(brain.mage_attack(o, red), FROST_BALL)
-        brain.tough["Mature Red Dragon"] = 39                                 # once nearly killed by one
+        brain.tough["Young Red Dragon"] = 39                                 # once nearly killed by one
         self.assertTrue(brain.engageable(red, o))
         from moria_playtest.magic import LIGHTNING_BOLT
         bolts = {n: p for n, p in brain.magic.known.items() if n == LIGHTNING_BOLT}
         saved = dict(brain.magic.known)
         brain.magic.known.clear()
         brain.magic.known.update(bolts)                                       # a Ranger's bolts only (2026-11-25)
-        self.assertFalse(brain.spell_kills(o, red))                           # 25 casts of 13.5: no
+        self.assertFalse(brain.spell_kills(o, red))                           # more than ten casts of 13.5: no
         brain.magic.known.update(saved)
         brain.magic.mana = lambda obs: (20, 157)                              # type: ignore[method-assign]
         self.assertFalse(brain.spell_kills(o, red))
@@ -4744,7 +5306,7 @@ class ResistFireTest(unittest.TestCase):
         for mages. they have very powerful spells". The Balrog breathes fire:
         Frost Ball (33) over Fire Ball (49, a quarter through it); Haste
         Self first; a wand only when it does more; readiness counts the bars."""
-        from moria_playtest.brain import HASTE_SELF, RESTORE_MANA
+        from moria_playtest.brain import BALROG_SPELL_HITS, HASTE_SELF, INVULNERABILITY, RESTORE_MANA
         from moria_playtest.magic import FROST_BALL, FIRE_BALL
         brain = self.mage()
         o = command_obs(pos=(10, 10), dlvl=50, clvl=40, hp=500, mhp=500)   # 222 a turn here: two turns' HP
@@ -4764,15 +5326,20 @@ class ResistFireTest(unittest.TestCase):
         brain.wands["Wand of Drain Life"] = 0
         brain.wands["Wand of Fire Balls"] = 5                                          # 49 of fire: 12 to it
         self.assertIn(FROST_BALL, brain.balrog_fight(o, view).reason)
-        self.assertEqual(brain.balrog_damage(o), (157 // 12) * 33.0 + 5 * 49 / 4)
+        brain.extra[INVULNERABILITY] = 13    # enough protection to spend the mana bars
+        self.assertEqual(brain.balrog_damage(o), 5 * 49 / 4)
         brain.wands["Wand of Fire Balls"] = 0
+        brain.restore_mana = 2  # one bar remains after the two-bar Drain Mana allowance
         ready = brain.balrog_damage(o)
-        self.assertEqual(ready, (157 // 12) * 33.0)                                   # 13 Frost Balls
-        self.assertEqual(brain.restore_mana_reserve(o), 6)                             # bought to reach it
+        self.assertEqual(ready, (157 // 12) * 33.0 * BALROG_SPELL_HITS)
+        self.assertEqual(brain.restore_mana_reserve(o), 13)
         from moria_playtest.brain import RESTORE_MANA_RESERVE
         self.assertEqual(self.priest().restore_mana_reserve(o), RESTORE_MANA_RESERVE)  # the Orb's: as before
-        brain.restore_mana = 6
-        self.assertGreaterEqual(brain.balrog_damage(o), 3000)                          # 7 bars: the Balrog's 3,000
+        brain.restore_mana = 12
+        self.assertLess(brain.balrog_damage(o), brain.balrog_hp_budget(o))
+        brain.restore_mana = 13
+        self.assertGreaterEqual(brain.balrog_damage(o), brain.balrog_hp_budget(o))
+        brain.extra[INVULNERABILITY] = 0
         brain.magic.mana = lambda obs: (2, 157)                                        # type: ignore[method-assign]
         decision = brain.balrog_fight(o, view)
         self.assertEqual((decision.key, brain.picking), (ord("Q"), RESTORE_MANA), decision.reason)
@@ -4971,7 +5538,9 @@ class ResistFireTest(unittest.TestCase):
         far.creatures = {(30, 25): Creature(*kind)}                    # out of Orb's line
         known.discard(DISPEL_EVIL)
         known.add(ORB)
-        self.assertIsNone(brain.balrog_fight(o, far))                  # Orb's mana: close in, not recall
+        decision = brain.balrog_fight(o, far)
+        self.assertEqual(decision.layer, "fight")
+        self.assertIn(decision.key, DIRS.values())
         known.clear()
         known.update(saved)
         # Short of the HP that stands (balrog_stand_hp): a heal, not an attack.
@@ -5204,6 +5773,45 @@ class ResistFireTest(unittest.TestCase):
         brain.note_breath(o, view, 6, "frost")
         self.assertIsNone(brain.level.deadly)
         self.assertEqual(brain.level.breaths_taken, 0)
+
+    def test_empty_escape_staff_prompts_do_not_age_out_the_caster_warning(self) -> None:
+        from moria_playtest.brain import TELEPORT_STAFF
+        from moria_playtest.goals import for_character
+        from moria_playtest.magic import TELEPORT_SELF, Prayer
+        knowledge.use_port("c64")
+        self.addCleanup(knowledge.use_port, "")
+        brain = Brain(for_character(GOALS["balrog"], "gnome-mage"))
+        brain.clvl, brain.max_dlvl, brain.last_dlvl = 39, 42, 39
+        brain.food, brain.lamp, brain.light_left, brain.oil = 10.0, True, 9000, 5
+        brain.magic.study_due = False
+        brain.magic.listed = True
+        brain.magic.known[TELEPORT_SELF] = Prayer("f", 6, 7, "Magick I")
+        brain.wands[TELEPORT_STAFF] = 1  # unidentified, actually empty
+        view = town_view((13, 19), (40, 19), dlvl=39, stairs_type=TYPE_STAIRS_UP)
+
+        def command(step: int, message: str = "") -> Observation:
+            obs = command_obs(pos=view.pos, dlvl=39, clvl=39, hp=273, mhp=273,
+                              rows={0: message, 23: "HP:273/273 MP:16/157 AC:47 AU:16777K"})
+            obs.step = step
+            return obs
+
+        for step in (98, 99):
+            brain.decide(command(step), view)
+        brain.level.casters[knowledge.kinds_by_name()["Ancient White Dragon"]] = 100
+        first = brain.decide(command(100), view)
+        self.assertEqual((first.layer, brain.picking), ("phase", TELEPORT_STAFF))
+        which = dataclasses.replace(command(101, "Use which staff (a-a)?"), mode=Mode.ITEM, stage="which")
+        brain.decide(which, None)
+        listed = dataclasses.replace(command_obs(rows={0: "Inventory", 1: " a) Staff of Teleportation"}),
+                                     mode=Mode.ITEM, stage="list", step=102)
+        brain.decide(listed, None)
+        retry = brain.decide(command(103, "The staff is empty."), view)
+        self.assertEqual(brain.wands[TELEPORT_STAFF], 0)
+        self.assertEqual((retry.layer, brain.magic.wanted), ("pray", TELEPORT_SELF), retry.reason)
+        # Actual command stops still expire the immediate-escape window.
+        brain.decide(command(104), view)
+        later = brain.decide(command(105), view)
+        self.assertEqual(later.layer, "leave-caster", later.reason)
 
     def test_a_caster_that_kills_in_two_casts_is_teleported_from_not_walked_from(self) -> None:
         """C64 Balrog, 2026-11-21: a clvl 33 Half-Elf Mage at 265/265 walked
@@ -5625,6 +6233,67 @@ class HuntDeepTest(unittest.TestCase):
         o.step = step
         return o
 
+    def test_zero_xp_creatures_are_not_hunted_or_counted_as_a_paying_floor(self) -> None:
+        from moria_playtest.goals import for_character
+        knowledge.use_port("c64")
+        self.addCleanup(knowledge.use_port, "")
+        brain = Brain(for_character(GOALS["balrog"], "half-elf-warrior"))
+        brain.clvl, brain.max_dlvl, brain.last_dlvl, brain.last_xp = 39, 39, 39, 0
+        brain.level.paid = 10
+        obs = command_obs(pos=(5, 5), dlvl=39, clvl=39, hp=525, mhp=525)
+        obs.step = 200
+        kobold = Creature(*knowledge.kinds_by_name()["Kobold"], "Kobold")
+        self.assertFalse(brain.engageable(kobold, obs))
+        self.assertEqual(knowledge.experience()["Kobold"], 5)       # 5 * level 1 / clvl 39 -> 0 XP
+        self.assertEqual(knowledge.experience()["Sorcerer"], 2150 * 39)
+        view = town_view((5, 5), (40, 40), dlvl=39)
+        view.creatures = {(10, 5): kobold}
+        brain.track(obs, view)
+        self.assertEqual(brain.level.paid, 10)
+        self.assertEqual(brain.level.marks, {})
+        self.assertIsNone(brain.hunt(obs, view))
+
+        # A nearby threat is still fought; and early on this kill earns XP.
+        view.creatures = {(6, 5): kobold}
+        self.assertEqual(brain.fight(obs, view).key, DIRS[(1, 0)])
+        novice = command_obs(pos=(5, 5), dlvl=1, clvl=1, hp=40, mhp=40)
+        self.assertTrue(brain.engageable(kobold, novice))
+
+    def test_hunting_routes_stay_out_of_a_drainers_reach(self) -> None:
+        from moria_playtest.brain import chebyshev
+        from moria_playtest.goals import for_character
+        knowledge.use_port("c64")
+        self.addCleanup(knowledge.use_port, "")
+        obs = command_obs(pos=(10, 10), dlvl=36, clvl=39, hp=353, mhp=353)
+        for quarry_visible in (True, False):
+            for drainer_visible in (True, False):
+                with self.subTest(quarry_visible=quarry_visible, drainer_visible=drainer_visible):
+                    brain = Brain(for_character(GOALS["balrog"], "dwarf-priest"))
+                    brain.clvl, brain.max_dlvl = 39, 39
+                    view = town_view((10, 10), (30, 10), dlvl=36)
+                    ghost = (12, 11)
+                    if drainer_visible:
+                        view.creatures[ghost] = Creature(*knowledge.kinds_by_name()["Ghost"], "Ghost")
+                    else:
+                        brain.level.drainers_seen[ghost] = obs.step
+                    if quarry_visible:
+                        view.creatures[(20, 10)] = Creature(*knowledge.kinds_by_name()["Black Yeek"], "Black Yeek")
+                    else:
+                        brain.level.marks[(20, 10)] = obs.step
+                    blocked = view.blocked = {(30, 30)}
+                    decision = brain.hunt(obs, view)
+                    self.assertIsNotNone(decision)
+                    direction = next(delta for delta, key in DIRS.items() if key == decision.key)
+                    target = (view.pos[0] + direction[0], view.pos[1] + direction[1])
+                    self.assertGreater(chebyshev(target, ghost), 1)
+                    self.assertIs(view.blocked, blocked)
+                    # A corridor through the Ghost's reach is no hunting route.
+                    view.types = [WALL] * (COLS * ROWS)
+                    for x in range(10, 21):
+                        view.types[10 * COLS + x] = 0
+                    self.assertIsNone(brain.hunt(obs, view))
+                    self.assertIs(view.blocked, blocked)
+
     def test_deep_and_strong_it_does_not_search_dead_ends(self) -> None:
         brain = Brain(GOALS["balrog"])
         view = UnstuckTest.corridor(UnstuckTest(), 26, (40, 40), unknown_behind=True)
@@ -6005,6 +6674,31 @@ class MemoryTest(unittest.TestCase):
         decision = brain.decide(command_obs(pos=(8, 5), dlvl=4, clvl=8, hp=60, mhp=60), view)
         self.assertEqual((decision.layer, decision.key), ("collect", ord("G")))
         self.assertIn((8, 5), brain.level.collected)
+
+    def test_gold_at_currency_cap_is_left_but_useful_supplies_are_collected(self) -> None:
+        from moria_playtest.brain import RESTORE_MANA
+        from moria_playtest.goals import for_character
+        brain = prepared(Brain(for_character(GOALS["balrog"], "gnome-mage")))
+        brain.clvl, brain.food = 39, 10
+        view = town_view((5, 5), (40, 40), dlvl=38)
+        view.screen = (0, 0, COLS, ROWS)
+        brain.items_seen[(8, 5)] = ("$", "Gold (large)")
+        capped = command_obs(pos=(5, 5), dlvl=38, clvl=39, hp=273, mhp=273,
+                             rows={23: "HP:273/273 MP:118/118 AC:57 AU:16777K"})
+        self.assertIsNone(brain.collect(capped, view))
+        brain.items_seen[(5, 8)] = ("!", RESTORE_MANA)
+        self.assertEqual(brain.collect(capped, view).key, ord("J"))
+        self.assertEqual(brain.collect_to, (5, 8))
+
+        # After spending gold, the same treasure is useful again.
+        brain.items_seen.pop((5, 8))
+        spent = command_obs(pos=(5, 5), dlvl=38, clvl=39, hp=273, mhp=273,
+                            rows={23: "HP:273/273 MP:118/118 AC:57 AU:16776K"})
+        self.assertEqual(brain.collect(spent, view).key, ord("L"))
+
+        # Unknown '$' can be a Creeping Coins creature: still identify it.
+        view.unknown = {(8, 5): "$"}
+        self.assertEqual(brain.look(capped, view).layer, "look")
 
     def test_gold_is_collected_past_one_asleep_a_way_off(self) -> None:
         """C64 Balrog replay, 2026-11-06: a giant seen only from inside a room
@@ -6977,10 +7671,13 @@ class GearTest(unittest.TestCase):
         view = town_view((5, 5), (40, 40), dlvl=0)
         decision = brain.decide(command_obs(pos=(5, 5), dlvl=0, clvl=3), view)
         self.assertEqual((decision.layer, decision.key, brain.picking), ("wear", KEY_WEAR, "Metal Cap [1,+2]"))
-        self.assertNotIn("ICAT_HELM", brain.armour)           # worn only once picked from the pack
+        self.assertNotIn("ICAT_HELM", brain.armour)
         listed = BrainM2Test.store_obs(BrainM2Test(), "list", {1: " a) Metal Cap [1,+2]"})
         listed.mode = Mode.ITEM
         self.assertEqual(brain.decide(listed, None).key, ord("A"))
+        self.assertNotIn("ICAT_HELM", brain.armour)
+        brain.decide(command_obs(pos=(5, 5), clvl=3,
+                                 rows={0: "You are wearing a Metal Cap [1,+2]."}), view)
         self.assertEqual(brain.armour["ICAT_HELM"], 3)
 
     def test_a_refused_purchase_is_not_worn(self) -> None:
@@ -10145,6 +10842,38 @@ class PrayerTest(unittest.TestCase):
         brain.items_seen = {(8, 5): ("!", "Potion of Cure Light Wounds")}
         self.assertIsNotNone(brain.collect(o, view))                     # room: taken
 
+    def test_balrog_preparation_carries_stat_restorers_before_the_drain(self) -> None:
+        from moria_playtest.goals import for_character
+        con, dex = "Potion of Restore Constitution", "Potion of Restore Dexterity"
+        warrior = Brain(for_character(GOALS["balrog"], "half-elf-warrior"))
+        warrior.clvl = 40
+        self.assertIn(con, warrior.restores_wanted())
+        self.assertIn(dex, warrior.restores_wanted())
+        self.assertTrue(warrior.restorer_wanted(dex))
+        warrior.pack_listed = [(f"item {i}", 1) for i in range(22)]
+        self.assertFalse(warrior.pack_blocks_optional_buy(dex, dex))
+        self.assertTrue(warrior.pack_blocks_optional_buy("Potion of Restore Intelligence",
+                                                       "Potion of Restore Intelligence"))
+        warrior.credit(dex, 1)
+        self.assertNotIn(dex, warrior.restores_wanted())
+        self.assertFalse(warrior.restorer_wanted(dex))
+        warrior.drained = {"DX"}
+        obs = command_obs(pos=(5, 5), dlvl=50, clvl=40, hp=525, mhp=525)
+        self.assertEqual(warrior.quaff(obs, town_view((5, 5), (40, 40), dlvl=50)).key, ord("Q"))
+        self.assertEqual(warrior.picking, dex)
+        warrior.restored(dex)
+        self.assertIn(dex, warrior.restores_wanted())
+
+        mage = Brain(for_character(GOALS["balrog"], "gnome-mage"))
+        mage.clvl = 39
+        self.assertIn(con, mage.restores_wanted())
+        self.assertNotIn(dex, mage.restores_wanted())
+        mage.clvl = 38
+        self.assertNotIn(con, mage.restores_wanted())
+        ordinary = Brain(for_character(GOALS["deep"], "half-elf-warrior"))
+        ordinary.clvl = 40
+        self.assertNotIn(dex, ordinary.restores_wanted())
+
     def test_a_restore_strength_is_carried_and_drunk_where_drained(self) -> None:
         """C64 Balrog, 2026-11-19: strength darts drained a clvl 29 Halfling
         Rogue until the stores refused even the Restore Strength that would
@@ -10660,6 +11389,35 @@ class FightDeviceTest(unittest.TestCase):
 class FightOddsTest(unittest.TestCase):
     """M5a: whether a creature is too strong depends on the character's own
     melee, not its level alone (50 of 141 baseline deaths were nagas)."""
+
+    def test_lasting_speed_changes_incoming_melee_at_the_monsters_cadence(self) -> None:
+        from moria_playtest.goals import for_character
+        knowledge.use_port("c64")
+        self.addCleanup(knowledge.use_port, "")
+        b = Brain(for_character(GOALS["balrog"], "half-orc-warrior"))
+        b.clvl, b.weapon, b.last_stats = 39, ("Two-Handed Sword", 10), (28, 28)
+        b.strong["Potion of Healing"] = 47
+        b.jewel_names = {"Amulet": "Amulet of the Magi", "Ring2": "Ring of Resist Fire"}
+        obs = command_obs(pos=(10, 10), dlvl=39, clvl=39, hp=513, mhp=513,
+                          rows={23: "HP:513/513 MP:0/0 AC:60 AU:16770K"})
+        white = Creature(*knowledge.kinds_by_name()["Ancient White Dragon"], "Ancient White Dragon")
+        unsped = b.incoming(white, obs)
+        b.jewel_names["Ring"] = "Ring of Speed"
+        # MON-026 cadence: fast 2 -> 1 with one ring, -> 1/2 with two.
+        self.assertAlmostEqual(b.incoming(white, obs), unsped / 2)
+        self.assertTrue(b.engageable(white, obs))
+        b.weapon = ("Dagger", 0)
+        self.assertFalse(b.engageable(white, obs))   # fixed 704 HP still outlasts the starting weapon
+        b.weapon = ("Two-Handed Sword", 10)
+        b.jewel_names["Ring2"] = "Ring of Speed"
+        self.assertAlmostEqual(b.incoming(white, obs), unsped / 4)
+        b.hasted = True
+        self.assertAlmostEqual(b.incoming(white, obs), unsped / 4)   # temporary haste may expire during a fight
+        b.jewel_names["Ring2"] = "Ring of Resist Fire"
+        lethal = Creature(*knowledge.kinds_by_name()["Ancient Multi-Hued Dragon"], "Ancient Multi-Hued Dragon")
+        ghost = Creature(*knowledge.kinds_by_name()["Ghost"], "Ghost")
+        self.assertFalse(b.engageable(lethal, obs))
+        self.assertFalse(b.engageable(ghost, obs))
 
     @staticmethod
     def obs(hp: int, clvl: int, strength: str):
@@ -11248,6 +12006,325 @@ class GenocideTest(unittest.TestCase):
         self.assertEqual(brain.level.kinds[kind[0]], Brain.creature_danger(Creature(*kind), 1, obs))
 
 
+class DrainerLoreTest(unittest.TestCase):
+    def setUp(self) -> None:
+        from moria_playtest.goals import for_character
+        knowledge.use_port("c64")
+        self.addCleanup(knowledge.use_port, "")
+        self.brain = Brain(for_character(GOALS["balrog"], "human-warrior"))
+        self.brain.clvl = 39
+
+    def priest(self) -> Brain:
+        from moria_playtest.brain import RESTORE_LIFE
+        from moria_playtest.goals import for_character
+        from moria_playtest.magic import PORTAL, Prayer
+        brain = Brain(for_character(GOALS["balrog"], "dwarf-priest"))
+        brain.clvl, brain.max_dlvl, brain.phase, brain.food = 39, 40, 18, 20.0
+        brain.restores[RESTORE_LIFE] = 6
+        brain.jewel_names.update(Ring="Ring of Speed", Amulet="Amulet of the Magi")
+        brain.magic.known[PORTAL] = Prayer("b", 4, 5, "Words of Wisdom")
+        brain.magic.mana = lambda obs: (118, 118)
+        return brain
+
+    def test_priest_uses_portal_before_spending_drainer_scrolls(self) -> None:
+        from moria_playtest.brain import DRAINER_PHASE_CAP
+        from moria_playtest.magic import PORTAL
+        brain = self.priest()
+        view = town_view((10, 10), (30, 10), dlvl=36, stairs_type=TYPE_STAIRS_UP)
+        view.creatures = {(11, 10): Creature(*knowledge.kinds_by_name()["Ghost"], "Ghost")}
+        o = command_obs(pos=(10, 10), dlvl=36, clvl=39, hp=353, mhp=353)
+        for used in (0, DRAINER_PHASE_CAP):
+            with self.subTest(scrolls_used=used):
+                brain.level.drainer_phases = used
+                decision = brain.avoid_drainer(o, view)
+                self.assertIsNotNone(decision)
+                self.assertEqual(decision.layer, "pray")
+                self.assertIn(PORTAL, decision.reason)
+                self.assertEqual(brain.level.drainer_phases, used)
+        brain.level.drainer_phases = 0
+        brain.magic.mana = lambda obs: (3, 118)
+        self.assertEqual(brain.avoid_drainer(o, view).layer, "phase")
+        brain.magic.mana = lambda obs: (118, 118)
+        brain.magic.refused.add(PORTAL)
+        self.assertEqual(brain.avoid_drainer(o, view).layer, "phase")
+
+    def test_unseen_drainer_touch_uses_portal_before_the_walk_to_stairs(self) -> None:
+        """Dwarf Priest step 14310788 walked under an invisible Ghost at
+        full mana; Portal was known but not considered by either escape rule."""
+        from moria_playtest.brain import DRAINS_TO_LEAVE
+        from moria_playtest.magic import PORTAL
+        brain = self.priest()
+        view = town_view((10, 10), (30, 10), dlvl=36, stairs_type=TYPE_STAIRS_UP)
+        view.creatures = {}
+        o = command_obs(pos=(10, 10), dlvl=36, clvl=39, hp=353, mhp=353)
+        brain.level.drains = DRAINS_TO_LEAVE
+        brain.seen_messages = "You feel your life draining away! | the Ghost touches you."
+        decision = brain.leave_deadly(o, view)
+        self.assertIsNotNone(decision)
+        self.assertEqual(decision.layer, "pray", decision.reason)
+        self.assertIn(PORTAL, decision.reason)
+        brain.drainers.add("Large Green Snake")  # old false lore must not create contact
+        brain.seen_messages = "You feel your life draining away! | the Large Green Snake bites you."
+        self.assertIsNone(brain.avoid_drainer(o, view))
+        self.assertEqual(brain.leave_deadly(o, view).layer, "leave")
+
+    def test_a_teleport_discards_contact_from_before_the_jump(self) -> None:
+        brain = self.priest()
+        view = town_view((10, 10), (30, 10), dlvl=36)
+        view.creatures = {}
+        brain.seen_messages = "the Ghost touches you. | You feel disoriented."
+        self.assertFalse(brain.drainer_contact(view))
+        brain.seen_messages += " | the Ghost claws you."
+        self.assertTrue(brain.drainer_contact(view))
+
+    def test_non_catalog_lore_keeps_known_and_learned_drainers(self) -> None:
+        from unittest.mock import patch
+        b = self.brain
+        b.drainers.add("Observed Wight")
+        with patch.object(knowledge, "uses_catalog", return_value=False), \
+                patch.object(knowledge, "drainer_names", return_value=frozenset({"Known Wight"})):
+            self.assertTrue(b.drainer(Creature("W", 30, "Known Wight")))
+            self.assertTrue(b.drainer(Creature("W", 30, "Observed Wight")))
+            self.assertFalse(b.drainer(Creature("W", 30, "Other creature")))
+
+    def test_drain_message_does_not_teach_that_another_attacker_drains_xp(self) -> None:
+        from moria_playtest.brain import LIFE
+        b = self.brain
+        obs = dataclasses.replace(command_obs(rows={0: "You feel your life draining away!",
+                                                   1: "the Large Green Snake bites you."}),
+                                  mode=Mode.DISMISS, stage="anykey")
+        b.decide(obs, None)
+        self.assertIn(LIFE, b.drained)
+        self.assertEqual(b.level.drains, 1)
+        self.assertNotIn("Large Green Snake", b.drainers)
+        obs.rows[1] = "the Grave Wight touches you."
+        b.decide(obs, None)
+        self.assertIn("Grave Wight", b.drainers)
+
+    def test_old_false_drainer_memory_does_not_spend_escapes_on_catalog_non_drainers(self) -> None:
+        # Human Warrior 20261128-020015: saved lore called these XP drainers;
+        # FEATURE_MAP's monster catalog gives them no drain-XP attack.
+        b = self.brain
+        b.drainers.update({"Bloodshot Icky-Thing", "Large Green Snake", "Xorn", "Uruk-Hai Orc",
+                           "Ancient White Dragon", "Ghost"})
+        for name in sorted(b.drainers - {"Ghost"}):
+            with self.subTest(name=name):
+                self.assertFalse(b.drainer(Creature(*knowledge.kinds_by_name()[name], name)))
+        b.phase = 5
+        view = town_view((5, 5), (20, 20), dlvl=39)
+        view.creatures[(6, 5)] = Creature(*knowledge.kinds_by_name()["Bloodshot Icky-Thing"], "Bloodshot Icky-Thing")
+        obs = command_obs(pos=(5, 5), dlvl=39, clvl=39, hp=513, mhp=513)
+        self.assertIsNone(b.avoid_drainer(obs, view))
+        self.assertTrue(b.drainer(Creature(*knowledge.kinds_by_name()["Ghost"], "Ghost")))
+        b.drainers.add("Uncatalogued Wight")
+        self.assertTrue(b.drainer(Creature("W", 30, "Uncatalogued Wight")))
+
+
+class CatalogParsingTest(unittest.TestCase):
+    def test_named_dragon_does_not_inherit_other_dragons_breath_resistances(self) -> None:
+        from moria_playtest.magic import FIRE_BALL, FROST_BALL
+        knowledge.use_port("c64")
+        self.addCleanup(knowledge.use_port, "")
+        kind = knowledge.kinds_by_name()["Young Red Dragon"]
+        red = Creature(*kind, "Young Red Dragon")
+        self.assertEqual(Brain.spell_hurt(FROST_BALL, 33.0, red), 33.0)
+        self.assertEqual(Brain.spell_hurt(FIRE_BALL, 49.0, red), 49.0 / 4)
+        self.assertEqual(Brain.spell_hurt(FROST_BALL, 33.0, Creature(*kind)), 33.0 / 4)
+
+    def test_fixed_hp_creatures_use_the_catalog_max_hp_flag(self) -> None:
+        # CR_MAX_HP is cr_speed bit 7 (monster.s:monster_spawn_one): N*S,
+        # while ordinary creatures use the mean N*(S+1)/2 for fight estimates.
+        knowledge.use_port("c64")
+        self.addCleanup(knowledge.use_port, "")
+        expected = {"White Icky-Thing": 9, "Xorn": 160, "Mature Red Dragon": 480,
+                    "Ancient White Dragon": 704, "Balrog": 3000}
+        for name, hp in expected.items():
+            with self.subTest(name=name):
+                self.assertEqual(knowledge.strength_by_name()[name][0], hp)
+                self.assertGreaterEqual(knowledge.strength()[knowledge.kinds_by_name()[name]][0], hp)
+
+    def test_catalog_decodes_each_table_once_for_all_creatures(self) -> None:
+        from collections import Counter
+        from unittest.mock import patch
+        knowledge.use_port("c64")
+        self.addCleanup(knowledge.use_port, "")
+        original_search = knowledge.re.search
+        calls = Counter()
+
+        def search(pattern, *args, **kwargs):
+            if pattern.startswith("^cat_"):
+                calls[pattern] += 1
+            return original_search(pattern, *args, **kwargs)
+
+        with patch.object(knowledge.re, "search", side_effect=search):
+            names, tables = knowledge._catalog()
+        self.assertEqual(tables["level"][names.index("Balrog")], 100)
+        self.assertTrue(all(len(table) == len(names) for table in tables.values()))
+        self.assertTrue(calls)
+        self.assertEqual(max(calls.values()), 1, "catalog tables are reparsed for every creature")
+
+
+class EscapeRestockTest(unittest.TestCase):
+    def setUp(self) -> None:
+        from moria_playtest.brain import CCW, HEALING, RESTORE_LIFE, RESTORE_STR
+        from moria_playtest.goals import for_character
+        knowledge.use_port("c64")
+        self.addCleanup(knowledge.use_port, "")
+        self.brain = Brain(for_character(GOALS["balrog"], "human-warrior"))
+        b = self.brain
+        b.clvl, b.max_dlvl, b.gold_seen, b.ac_seen = 39, 42, 16_000_000, 100
+        b.food, b.lamp, b.light_left, b.oil = 20.0, True, 9000, 6
+        b.recall, b.phase, b.teleports, b.mapping_scrolls = 10, 20, 0, 35
+        b.strong = {CCW: 25, HEALING: 10}
+        b.restores = {RESTORE_LIFE: 6, RESTORE_STR: 2}
+        b.restores.update({"Potion of Restore Constitution": 1, "Potion of Restore Dexterity": 1})
+        b.resist_heat = 40
+        b.jewel_names = {"Amulet": "Amulet of the Magi", "Ring": "Ring of Resist Fire"}
+        self.town = command_obs(pos=(5, 5), dlvl=0, clvl=39, hp=513, mhp=513,
+                                rows={23: "HP:513/513 MP:0/0 AC:60 AU:16000K"})
+        self.town.step = 500
+        self.view = town_view((5, 5), (2, 2))
+        self.view.stores = [(2, 2), (3, 2), (4, 2), (5, 2), (6, 2), (7, 2), (5, 9)]
+
+    def test_restored_brain_recomputes_monster_speed_for_the_current_build(self) -> None:
+        import tempfile
+        from pathlib import Path
+        from moria_playtest.session import load_brain, save_brain
+        b = self.brain
+        b.jewel_names["Ring"] = "Ring of Speed"
+        kind = knowledge.kinds_by_name()["Balrog"]
+        # Saved before the catalog changed its speed from fast to very fast.
+        b._moves_steps, b._moves_cache = 1, {kind: 1.0}
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "saved"
+            save_brain(b, path)
+            restored = load_brain(path, b.goal)
+        self.assertEqual(restored.moves()[kind], 2.0)
+
+    def test_learned_long_escape_works_for_hybrid_and_prayer_classes_too(self) -> None:
+        import copy
+        from moria_playtest.goals import for_character
+        from moria_playtest.magic import Magic, PORTAL, TELEPORT_SELF, Prayer
+        for character, spell in (("half-elf-ranger", TELEPORT_SELF), ("human-mage", TELEPORT_SELF),
+                                 ("dwarf-priest", PORTAL), ("human-paladin", PORTAL)):
+            with self.subTest(character=character):
+                b = copy.deepcopy(self.brain)
+                b.goal = for_character(GOALS["balrog"], character)
+                b.magic = Magic(b.goal.klass)
+                b.magic.known[spell] = Prayer("a", 10, 13)
+                self.assertFalse(b.no_escape())
+                self.assertFalse(b.restock_short())
+                self.assertIsNone(b.restock_needed(self.town))
+                b.magic.refused.add(spell)
+                self.assertTrue(b.no_escape())
+                self.assertEqual(b.restock_needed(self.town), "Teleportation")
+                b.magic.refused.clear()
+                b.magic.known[spell] = Prayer("a", 10, 40)
+                self.assertTrue(b.no_escape())
+
+    def test_escape_restock_visits_magic_shop_and_buys_teleport_staff_first(self) -> None:
+        from moria_playtest.brain import MAGIC_SHOP, STORE_GOLD_ROW, TELEPORT_STAFF
+        b = self.brain
+        b.last_dlvl, b.restock_scums, b.restock_scumming = 1, 1, True
+        self.assertEqual(b.restock_needed(self.town), "Teleportation")
+        b.track(self.town, self.view)
+        self.assertFalse(b.magic_done)
+        b.alchemist_done = b.market_done = True
+        self.assertIsNone(b.recall_trip(self.town, self.view),
+                          "finish the Magic Shop visit before another restock or recall")
+        d = b.shop(self.town, self.view)
+        self.assertIsNotNone(d)
+        self.assertIn("Magic Shop", d.reason)
+
+        b.at_store = MAGIC_SHOP
+        menu = command_obs(rows={STORE_GOLD_ROW: "Gold: 16000000",
+                                 3: "a) Wand of Drain Life 500 GP",
+                                 4: "b) Staff of Teleportation 400 GP"})
+        menu.mode, menu.stage = Mode.STORE, "menu"
+        d_buy = b.store(menu)
+        self.assertEqual(d_buy.key, ord("B"))
+        self.assertTrue(b.buying.startswith(TELEPORT_STAFF), d_buy.reason)
+        b.count_purchase()
+        self.assertGreater(b.wands[TELEPORT_STAFF], 0)
+        self.assertIsNone(b.restock_needed(self.town))
+        self.assertTrue(b.recall_returns(self.town))
+
+    def test_missing_teleport_alone_does_not_send_warrior_to_alchemy(self) -> None:
+        # Alchemy's 26 stock choices have Phase Door and Mapping, not Teleportation
+        # (core/6502/store_restock_overlay.s:sro_alchemy_choice).
+        from moria_playtest.brain import ALCHEMIST, TELEPORT_SCROLL
+        b = self.brain
+        self.assertFalse(b.alchemist_worth_it(self.town))
+        b.at_store = ALCHEMIST
+        self.assertNotIn(TELEPORT_SCROLL, b.shopping_list(16_000_000, self.town))
+        b.shopped = b.potions_done = b.magic_done = True
+        b.weapons_done = b.armoury_done = b.market_done = True
+        self.assertIsNone(b.shop(self.town, self.view))
+
+    def test_other_restock_needs_do_not_skip_the_missing_escape_staff(self) -> None:
+        import copy
+        from moria_playtest.brain import CCW, HEALING, RESTORE_LIFE
+        for need in ("Healing", "Restore Life Levels"):
+            with self.subTest(need=need):
+                b = copy.deepcopy(self.brain)
+                if need == "Healing":
+                    b.strong[HEALING] = 0
+                    b.strong[CCW] = 50
+                else:
+                    b.restores[RESTORE_LIFE] = 0
+                b.last_dlvl, b.restock_scums, b.restock_scumming = 1, 1, True
+                self.assertEqual(b.restock_needed(self.town), need)
+                b.track(self.town, self.view)
+                self.assertFalse(b.magic_done)
+                b.market_done = b.alchemist_done = b.potions_done = True
+                self.assertIsNone(b.recall_trip(self.town, self.view))
+                decision = b.shop(self.town, self.view)
+                self.assertIsNotNone(decision)
+                self.assertIn("Magic Shop", decision.reason)
+
+    def test_empty_teleport_staff_recharged_before_attack_wand_without_long_escape(self) -> None:
+        from moria_playtest.brain import DRAIN_WAND, TELEPORT_STAFF
+        b = self.brain
+        b.recharge_scrolls = 1
+        b.wands = {DRAIN_WAND: 0, TELEPORT_STAFF: 0}
+        d = b.recharge(self.town, self.view)
+        self.assertIsNotNone(d)
+        self.assertEqual(b.recharge_target, TELEPORT_STAFF, d.reason)
+        b.teleports = 5
+        b.recharge(self.town, self.view)
+        self.assertEqual(b.recharge_target, DRAIN_WAND)
+
+    def test_recharge_skips_empty_counts_for_devices_no_longer_carried(self) -> None:
+        from moria_playtest.brain import DRAIN_WAND, TELEPORT_STAFF
+        b = self.brain
+        b.recharge_scrolls = 2
+        b.wands = {DRAIN_WAND: 0, TELEPORT_STAFF: 0}
+        b.pack_listed = [(f"{DRAIN_WAND} (0 charges)", 1)]
+        d = b.recharge(self.town, self.view)
+        self.assertIsNotNone(d)
+        self.assertEqual(b.recharge_target, DRAIN_WAND, d.reason)
+        b.pack_listed = []
+        self.assertIsNone(b.recharge(self.town, self.view))
+
+    def test_long_escape_restock_keeps_trying_when_phase_door_alone_cannot_restore_recall(self) -> None:
+        from moria_playtest.brain import RECALL, RESTOCK_SCUMS, RESTOCK_SCUMS_DEEP_SOFT, TELEPORT_STAFF
+        b = self.brain
+        b.shopped = b.potions_done = b.magic_done = b.alchemist_done = True
+        b.market_done = b.weapons_done = b.armoury_done = True
+        b.restock_scums = RESTOCK_SCUMS
+        self.assertFalse(b.recall_returns(self.town))
+        restock = b.recall_trip(self.town, self.view)
+        self.assertIsNotNone(restock)
+        self.assertEqual(restock.layer, "restock", restock.reason)
+
+        b.restock_scums, b.restock_scumming = RESTOCK_SCUMS_DEEP_SOFT, False
+        self.assertIsNone(b.recall_trip(self.town, self.view))
+        b.wands[TELEPORT_STAFF] = 5
+        recall = b.recall_trip(self.town, self.view)
+        self.assertIsNotNone(recall)
+        self.assertEqual((recall.layer, b.picking), ("recall", RECALL), recall.reason)
+
+
 class HumanMageBalrogPrepTest(unittest.TestCase):
     """C64 Balrog, 2026-11-25: Human Mage prep and drainer kiting."""
 
@@ -11271,16 +12348,246 @@ class HumanMageBalrogPrepTest(unittest.TestCase):
                              "Ring2": "Ring of Speed"}
         brain.jewels = brain.read_jewels(["Equipment", " h) Ring:   Ring of Resist Fire",
                                           " i) Amulet: Amulet of the Magi (+1)", " j) Ring:   Ring of Speed"])
-        brain.restore_mana = 6
+        brain.restore_mana = 13
         brain.strong[HEALING] = 45
         brain.recall = 3
         return brain
+
+    def test_mage_plans_protection_for_the_full_balrog_casting_budget(self) -> None:
+        from moria_playtest.brain import BLACK_MARKET, CCW, HEALING, INVULNERABILITY
+        knowledge.use_port("c64")
+        self.addCleanup(knowledge.use_port, "")
+        brain = self.mage()
+        brain.strong = {CCW: 25, HEALING: 10}
+        brain.restore_mana, brain.extra[INVULNERABILITY], brain.resist_heat = 13, 3, 20
+        brain.food, brain.lamp, brain.light_left, brain.oil = 20.0, True, 9000, 10
+        brain.recall, brain.teleports, brain.max_dlvl, brain.restock_scums = 10, 3, 50, 1
+        obs = command_obs(clvl=40, hp=321, mhp=321,
+                          rows={23: "HP:321/321 MP:161/161 AC:60 AU:16000K"})
+        self.assertLessEqual(brain.balrog_damage(obs), max(0, brain.balrog_turns(obs) - brain.restore_mana) * 33)
+        self.assertFalse(brain.balrog_ready(obs))
+        need = brain.invuln_reserve(obs)
+        self.assertEqual(need, 13)
+        brain.at_store = BLACK_MARKET
+        self.assertIn(INVULNERABILITY, brain.shopping_list(16_000_000, obs))
+        self.assertTrue(brain.market_only_scum(obs))
+        brain.extra[INVULNERABILITY] = need
+        self.assertGreaterEqual(brain.balrog_damage(obs), 3000)
+        self.assertTrue(brain.balrog_ready(obs))
+        self.assertGreaterEqual(brain.carry_limit(INVULNERABILITY)[1], need)
+
+    def test_mage_mana_budget_allows_for_failed_casts_and_restock(self) -> None:
+        from moria_playtest.brain import BLACK_MARKET, INVULNERABILITY, RESTORE_MANA
+        knowledge.use_port("c64")
+        self.addCleanup(knowledge.use_port, "")
+        brain = self.mage()
+        brain.clw = brain.clw_reserve()
+        brain.extra[INVULNERABILITY], brain.restore_mana, brain.resist_heat = 13, 6, 20
+        brain.food, brain.lamp, brain.light_left, brain.oil = 20.0, True, 9000, 10
+        brain.recall, brain.teleports, brain.max_dlvl, brain.restock_scums = 10, 3, 50, 1
+        obs = command_obs(clvl=40, hp=321, mhp=321,
+                          rows={23: "HP:321/321 MP:161/161 AC:60 AU:16000K"})
+        self.assertLess(brain.balrog_damage(obs), 3000)
+        self.assertFalse(brain.balrog_ready(obs))
+        self.assertEqual(brain.restore_mana_reserve(obs), 13)
+        brain.at_store = BLACK_MARKET
+        self.assertIn(RESTORE_MANA, brain.shopping_list(16_000_000, obs))
+        self.assertTrue(brain.market_only_scum(obs))
+        brain.restore_mana = 13
+        self.assertGreaterEqual(brain.balrog_damage(obs), brain.balrog_hp_budget(obs))
+        self.assertTrue(brain.balrog_ready(obs))
+
+    def test_prepared_caster_and_fighter_approach_a_visible_distant_balrog(self) -> None:
+        from moria_playtest.brain import BALROG
+        from moria_playtest.goals import for_character
+        knowledge.use_port("c64")
+        self.addCleanup(knowledge.use_port, "")
+        warrior = Brain(for_character(GOALS["balrog"], "human-warrior"))
+        warrior.clvl, warrior.max_clvl = 40, 40
+        warrior.weapon, warrior.last_stats = ("Two-Handed Sword (Espadon)", 10), (28, 28)
+        warrior.jewel_names = {"Ring": "Ring of Speed", "Ring2": "Ring of Resist Fire",
+                               "Amulet": "Amulet of the Magi"}
+        warrior.strong["Potion of Healing"] = 15
+        for brain in (self.mage(), warrior):
+            with self.subTest(klass=brain.goal.klass):
+                brain.resist_div = lambda o, e, lasting=False, assume=frozenset(): 9  # type: ignore[method-assign]
+                view = town_view((5, 5), (5, 5), dlvl=50)
+                view.types = [WALL] * (COLS * ROWS)
+                for x in range(5, 31):
+                    view.types[5 * COLS + x] = 0
+                view.creatures = {(30, 5): Creature(*knowledge.kinds_by_name()[BALROG], BALROG)}
+                obs = command_obs(pos=(5, 5), dlvl=50, clvl=40, hp=444, mhp=444)
+                self.assertFalse(brain.engageable(view.creatures[(30, 5)], obs))
+                decision = brain.balrog_fight(obs, view)
+                self.assertIsNotNone(decision)
+                self.assertEqual((decision.layer, decision.key), ("fight", DIRS[(1, 0)]))
+
+    def test_known_unreachable_balrog_maps_before_discarding_its_floor(self) -> None:
+        from moria_playtest.brain import BALROG, MAGIC_MAPPING
+        knowledge.use_port("c64")
+        self.addCleanup(knowledge.use_port, "")
+        brain = self.mage()
+        brain.resist_div = lambda o, e, lasting=False, assume=frozenset(): 9  # type: ignore[method-assign]
+        brain.mapping_scrolls = 2
+        view = town_view((5, 5), (5, 5), dlvl=50)
+        view.types = [UNKNOWN] * (COLS * ROWS)
+        for y in range(4, 7):
+            for x in range(4, 7):
+                view.types[y * COLS + x] = 0
+        view.creatures = {(30, 5): Creature(*knowledge.kinds_by_name()[BALROG], BALROG)}
+        obs = command_obs(pos=(5, 5), dlvl=50, clvl=40, hp=280, mhp=280)
+        obs.step = 100
+        decision = brain.balrog_fight(obs, view)
+        self.assertIsNotNone(decision)
+        self.assertEqual((decision.layer, decision.key, brain.picking), ("scout", ord("R"), MAGIC_MAPPING))
+        self.assertTrue(brain.level.mapped)
+        self.assertIsNone(brain.approach_balrog(obs, view, (30, 5)))  # one map attempt per floor
+        brain.level.mapped, brain.blind_until = False, 101
+        self.assertIsNone(brain.approach_balrog(obs, view, (30, 5)))
+        brain.blind_until, brain.mapping_scrolls = 0, 0
+        self.assertIsNone(brain.approach_balrog(obs, view, (30, 5)))
+        brain.mapping_scrolls = 2
+        self.assertIsNone(brain.approach_balrog(obs, view, (20, 5)))  # no mapping inside its spell reach
+
+
+    def test_known_balrog_mapping_checks_actual_danger_of_other_detected_monsters(self) -> None:
+        from moria_playtest.brain import BALROG, MAGIC_MAPPING
+        knowledge.use_port("c64")
+        self.addCleanup(knowledge.use_port, "")
+        brain = self.mage()
+        brain.mapping_scrolls = 2
+        view = town_view((5, 5), (5, 5), dlvl=50)
+        view.types = [UNKNOWN] * (COLS * ROWS)
+        for y in range(4, 7):
+            for x in range(4, 7):
+                view.types[y * COLS + x] = 0
+        view.creatures = {(30, 5): Creature(*knowledge.kinds_by_name()[BALROG], BALROG),
+                          (10, 5): Creature("k", 1, "Kobold")}
+        obs = command_obs(pos=(5, 5), dlvl=50, clvl=40, hp=280, mhp=280)
+        decision = brain.approach_balrog(obs, view, (30, 5))
+        self.assertIsNotNone(decision)
+        self.assertEqual((decision.layer, brain.picking), ("scout", MAGIC_MAPPING))
+        brain.level.mapped = False
+        view.creatures[(10, 5)] = Creature(*knowledge.kinds_by_name()["Ancient Multi-Hued Dragon"], "Ancient Multi-Hued Dragon")
+        self.assertIsNone(brain.approach_balrog(obs, view, (30, 5)))
+        view.creatures.pop((10, 5))
+        brain.level.deadly = (15, 5)
+        self.assertIsNone(brain.approach_balrog(obs, view, (30, 5)))
+        brain.level.deadly, brain.recalling = None, True
+        self.assertIsNone(brain.approach_balrog(obs, view, (30, 5)))
+
+    def test_caster_draws_adjacent_balrog_out_of_a_wall_before_attacking(self) -> None:
+        from moria_playtest.brain import BALROG
+        knowledge.use_port("c64")
+        self.addCleanup(knowledge.use_port, "")
+        brain = self.mage()
+        brain.resist_div = lambda o, e, lasting=False, assume=frozenset(): 9  # type: ignore[method-assign]
+        view = town_view((5, 5), (5, 5), dlvl=50)
+        view.types = [WALL] * (COLS * ROWS)
+        view.types[5 * COLS + 4] = view.types[5 * COLS + 5] = 0
+        view.creatures = {(6, 5): Creature(*knowledge.kinds_by_name()[BALROG], BALROG)}
+        obs = command_obs(pos=(5, 5), dlvl=50, clvl=40, hp=280, mhp=280)
+        self.assertIsNone(brain.line_to(view, (6, 5), missile=True))
+        decision = brain.balrog_fight(obs, view)
+        self.assertIsNotNone(decision)
+        self.assertEqual((decision.layer, decision.key), ("fight", DIRS[(-1, 0)]))
+        view.types[5 * COLS + 4] = WALL
+        self.assertIsNone(brain.approach_balrog(obs, view, (6, 5)))  # no clear square: never bump its wall
+
+    def test_mage_budget_covers_two_stolen_bars_measured_in_the_encounter(self) -> None:
+        from moria_playtest.brain import INVULNERABILITY
+        knowledge.use_port("c64")
+        self.addCleanup(knowledge.use_port, "")
+        brain = self.mage()
+        brain.magic.mana = lambda obs: (121, 121)  # type: ignore[method-assign]
+        brain.extra[INVULNERABILITY], brain.restore_mana, brain.resist_heat = 12, 15, 28
+        obs = command_obs(clvl=40, hp=280, mhp=280)
+        self.assertEqual(brain.balrog_hp_budget(obs), 4452)
+        self.assertAlmostEqual(brain.balrog_damage(obs), 4389)
+        self.assertFalse(brain.balrog_ready(obs))
+        self.assertEqual(brain.restore_mana_reserve(obs), 16)
+        brain.restore_mana = 16
+        self.assertAlmostEqual(brain.balrog_damage(obs), 4702.5)
+        self.assertTrue(brain.balrog_ready(obs))
+        brain.restore_mana = 0
+        self.assertEqual(brain.balrog_damage(obs), 0)  # stolen-bar allowance never makes damage negative
+
+    def test_mage_budget_also_replaces_the_mana_stolen_by_drain(self) -> None:
+        from moria_playtest.brain import INVULNERABILITY
+        knowledge.use_port("c64")
+        self.addCleanup(knowledge.use_port, "")
+        brain = self.mage()
+        brain.magic.mana = lambda obs: (121, 121)  # type: ignore[method-assign]
+        brain.extra[INVULNERABILITY], brain.restore_mana, brain.resist_heat = 12, 15, 28
+        obs = command_obs(clvl=40, hp=280, mhp=280)
+        self.assertAlmostEqual(brain.balrog_damage(obs), 4389)
+        self.assertFalse(brain.balrog_ready(obs))
+        self.assertEqual(brain.restore_mana_reserve(obs), 16)
+        brain.restore_mana = 16
+        self.assertAlmostEqual(brain.balrog_damage(obs), 4702.5)
+        self.assertTrue(brain.balrog_ready(obs))
+
+    def test_mage_balrog_budget_covers_mana_drain_healing(self) -> None:
+        from moria_playtest.brain import INVULNERABILITY, RESTORE_MANA
+        knowledge.use_port("c64")
+        self.addCleanup(knowledge.use_port, "")
+        brain = self.mage()
+        brain.magic.mana = lambda obs: (121, 121)  # type: ignore[method-assign]
+        brain.extra[INVULNERABILITY], brain.restore_mana, brain.resist_heat = 12, 9, 28
+        obs = command_obs(clvl=40, hp=280, mhp=280,
+                          rows={23: "HP:280/280 MP:121/121 AC:60 AU:16000K"})
+        self.assertAlmostEqual(brain.balrog_damage(obs), 2508)
+        self.assertEqual(brain.balrog_hp_budget(obs), 4452)
+        self.assertFalse(brain.balrog_ready(obs))
+        self.assertEqual(brain.restore_mana_reserve(obs), 16)
+        self.assertIn(RESTORE_MANA, brain.shopping_list(16_000_000, obs))
+        brain.restore_mana = 16
+        self.assertGreaterEqual(brain.balrog_damage(obs), brain.balrog_hp_budget(obs))
+        self.assertTrue(brain.balrog_ready(obs))
+
+    def test_low_mana_mage_can_buy_enough_bars_for_the_balrog(self) -> None:
+        from moria_playtest.brain import BLACK_MARKET, INVULNERABILITY, RESTORE_MANA
+        knowledge.use_port("c64")
+        self.addCleanup(knowledge.use_port, "")
+        brain = self.mage()
+        brain.magic.mana = lambda obs: (121, 121)  # type: ignore[method-assign]
+        brain.extra[INVULNERABILITY], brain.restore_mana, brain.resist_heat = 12, 8, 28
+        obs = command_obs(clvl=40, hp=280, mhp=280,
+                          rows={23: "HP:280/280 MP:121/121 AC:60 AU:16000K"})
+        self.assertAlmostEqual(brain.balrog_damage(obs), 2194.5)
+        self.assertFalse(brain.balrog_ready(obs))
+        self.assertEqual(brain.restore_mana_reserve(obs), 16)
+        brain.at_store = BLACK_MARKET
+        self.assertIn(RESTORE_MANA, brain.shopping_list(16_000_000, obs))
+        brain.restore_mana = 16
+        self.assertNotIn(RESTORE_MANA, brain.shopping_list(16_000_000, obs))
+        self.assertGreaterEqual(brain.balrog_damage(obs), brain.balrog_hp_budget(obs))
+        self.assertTrue(brain.balrog_ready(obs))
+
+    def test_low_mana_mage_search_keeps_its_larger_fight_reserve(self) -> None:
+        from moria_playtest.brain import RESTORE_MANA
+        from moria_playtest.magic import DETECT_MONSTERS, TELEPORT_SELF, Prayer
+        mage = self.mage()
+        mage.magic.known[DETECT_MONSTERS] = Prayer("b", 1, 1, "Beginners-Magick")
+        mage.magic.known[TELEPORT_SELF] = Prayer("f", 7, 6, "Magick I")
+        mage.magic.mana = lambda obs: (40, 121)  # type: ignore[method-assign]
+        mage.resist_div = lambda o, e, lasting=False, assume=frozenset(): 9 if e == "fire" else 1  # type: ignore[method-assign]
+        mage.level.scouted_at = 100
+        mage.restore_mana = 16
+        obs = command_obs(pos=(10, 10), dlvl=50, clvl=40, hp=280, mhp=280)
+        obs.step = 103
+        view = town_view((10, 10), (35, 18), dlvl=50)
+        self.assertIsNone(mage.balrog_teleport_hunt(obs, view))
+        mage.restore_mana = 17
+        decision = mage.balrog_teleport_hunt(obs, view)
+        self.assertEqual((decision.layer, decision.key, mage.picking), ("quaff", ord("Q"), RESTORE_MANA))
 
     def test_sustained_resist_heat_potions_ready_a_352_hp_mage(self) -> None:
         from moria_playtest.brain import (BALROG, BALROG_HEAT_POTIONS, RESIST_HEAT, RESIST_RESERVE,
                                           RESIST_SUSTAINED_POTIONS, RESIST_SUSTAINED_RESERVE,
                                           RESIST_SUSTAINED_STAY)
         brain = self.mage(clvl=40)
+        brain.extra["Potion of Invulnerability"] = 13
         brain.resist_heat = 3
         o = command_obs(pos=(5, 5), dlvl=0, clvl=40, hp=352, mhp=352)
         self.assertFalse(brain.resist_sustained(o))
@@ -11363,6 +12670,62 @@ class HumanMageBalrogPrepTest(unittest.TestCase):
         amhd = knowledge.kinds_by_name()["Ancient Multi-Hued Dragon"]
         view.creatures = {(14, 13): Creature(*amhd)}
         self.assertIsNotNone(brain.leave_deadly(full, view))
+
+    def test_tracking_does_not_mark_a_prepared_balrog_as_a_lethal_breather(self) -> None:
+        knowledge.use_port("c64")
+        self.addCleanup(knowledge.use_port, "")
+        mage = self.mage()
+        mage.max_clvl, mage.max_dlvl, mage.resist_heat = 40, 51, 19
+        view = town_view((10, 10), (35, 18), dlvl=50)
+        boss = (22, 14)
+        view.creatures[boss] = Creature(*knowledge.kinds_by_name()["Balrog"], "Balrog")
+        for clvl in (40, 39):
+            with self.subTest(clvl=clvl):
+                mage.clvl = clvl
+                mage.level = type(mage.level)()
+                mage.level.balrog_seen = 99 if clvl == 39 else None
+                obs = command_obs(pos=(10, 10), dlvl=50, clvl=clvl, hp=320, mhp=320)
+                obs.step = 100
+                mage.note_breathers(obs, view)
+                self.assertIsNone(mage.level.deadly)
+                self.assertIsNone(mage.leave_deadly(obs, view))
+        mage.clvl = 40
+        obs = command_obs(pos=(10, 10), dlvl=50, clvl=40, hp=320, mhp=320)
+        obs.step = 100
+        mage.level = type(mage.level)()
+        mage.resist_heat = 0
+        mage.note_breathers(obs, view)
+        self.assertEqual(mage.level.deadly, boss)
+        mage.level = type(mage.level)()
+        mage.resist_heat = 19
+        dragon = (18, 13)
+        view.creatures[dragon] = Creature(*knowledge.kinds_by_name()["Ancient Multi-Hued Dragon"],
+                                         "Ancient Multi-Hued Dragon")
+        mage.note_breathers(obs, view)
+        self.assertEqual(mage.level.deadly, dragon)
+
+    def test_named_protected_balrog_breath_does_not_become_an_unknown_lethal_breath(self) -> None:
+        knowledge.use_port("c64")
+        self.addCleanup(knowledge.use_port, "")
+        mage = self.mage()
+        mage.max_clvl, mage.max_dlvl, mage.resist_heat = 40, 51, 19
+        mage.seen_messages = "the Balrog breathes fire."
+        mage.level.balrog_seen = 100
+        obs = command_obs(pos=(10, 10), dlvl=50, clvl=40, hp=320, mhp=320)
+        obs.step = 100
+        view = town_view((10, 10), (35, 18), dlvl=50)
+        mage.note_breath(obs, view, 111, "fire")
+        self.assertIsNone(mage.level.deadly)
+        self.assertIsNone(mage.level.breath)
+        self.assertIsNone(mage.breath_guard(obs, view))
+        mage.seen_messages = "the Balrog breathes fire. the Ancient Multi-Hued Dragon breathes fire."
+        mage.note_breath(obs, view, 111, "fire")
+        self.assertIsNotNone(mage.level.deadly)
+        self.assertTrue(mage.level.deadly_oneshot)
+        mage.level = type(mage.level)()
+        mage.seen_messages = "the Balrog breathes fire. Something breathes fire."
+        mage.note_breath(obs, view, 111, "fire")
+        self.assertIsNotNone(mage.level.deadly)
 
     def test_mage_makes_room_for_resist_heat_and_buys_fire_ring_at_clvl39(self) -> None:
         from moria_playtest.brain import BALROG_FIRE_RING, BLACK_MARKET
@@ -11449,6 +12812,105 @@ class HumanMageBalrogPrepTest(unittest.TestCase):
         listing2.stage = "list"
         self.assertEqual(brain.drop_prompt(listing2).key, KEY_RUNSTOP)
 
+    def test_cursed_amulet_does_not_grant_free_action_and_is_uncursed_before_retry(self) -> None:
+        from moria_playtest.goals import for_character
+        from moria_playtest.magic import Prayer
+        brain = Brain(for_character(GOALS["balrog"], "dwarf-priest"))
+        brain.clvl, brain.max_dlvl = 39, 40
+        brain.jewel_names["Amulet"] = "Amulet of Resist Acid"
+        brain.jewels["Amulet"] = 800
+        name = "Amulet of the Magi"
+        brain.gear[name] = ("jewel", ("Amulet", 900))
+        brain.to_wear = [name]
+        brain.magic.known["Remove Curse"] = Prayer("g", 6, 7, "Words of Wisdom")
+        town = command_obs(pos=(10, 10), clvl=39, hp=353, mhp=353,
+                           rows={23: "HP:353/353 MP:118/118 AC:54 AU:16777K"})
+        view = town_view((10, 10), (30, 10))
+        self.assertIsNotNone(brain.wear(town, view))
+        pick = dataclasses.replace(town, mode=Mode.ITEM, stage="list",
+                                   rows=["Inventory", " a) Amulet of the Magi"] + [""] * 23)
+        self.assertEqual(brain.pick_item(pick).key, ord("A"))
+        self.assertFalse(brain.free_action())
+        rejected = dataclasses.replace(town, rows=["You cannot remove it, it is cursed!"] + [""] * 24)
+        brain.decide(rejected, view)
+        self.assertFalse(brain.free_action())
+        self.assertEqual(brain.jewel_names["Amulet"], "Amulet of Resist Acid")
+        self.assertIn(name, brain.to_wear)
+        self.assertEqual(brain.wear(town, view).layer, "pray")
+        self.assertEqual(brain.magic.wanted, "Remove Curse")
+        failed = dataclasses.replace(town, rows=["Your spell fails."] + [""] * 24)
+        brain.decide(failed, view)
+        self.assertEqual(brain.wear(town, view).layer, "pray")
+        cleansed = dataclasses.replace(town, rows=["You feel cleansed."] + [""] * 24)
+        brain.decide(cleansed, view)
+        if brain.picking != name:
+            self.assertIsNotNone(brain.wear(town, view))
+        self.assertEqual(brain.pick_item(pick).key, ord("A"))
+        self.assertFalse(brain.free_action())
+        accepted = dataclasses.replace(town, rows=["You are wearing a Amulet of the Magi."] + [""] * 24)
+        brain.decide(accepted, view)
+        self.assertTrue(brain.free_action())
+        self.assertNotIn(name, brain.gear)
+
+    def test_warrior_shops_for_and_reads_remove_curse_before_wearing_upgrade(self) -> None:
+        from moria_playtest.brain import TEMPLE
+        from moria_playtest.goals import for_character
+        from moria_playtest.magic import Prayer
+        brain = Brain(for_character(GOALS["balrog"], "half-elf-warrior"))
+        brain.clvl, brain.max_dlvl = 40, 51
+        brain.cursed_equipment = True
+        brain.to_wear = ["Amulet of the Magi"]
+        town = command_obs(pos=(10, 10), clvl=40, hp=525, mhp=525,
+                           rows={23: "HP:525/525 MP:0/0 AC:60 AU:16777K"})
+        view = town_view((10, 10), (30, 10))
+        brain.at_store = TEMPLE
+        self.assertIn("Scroll of Remove Curse", brain.shopping_list(16_000_000, town))
+        brain.magic.known["Remove Curse"] = Prayer("g", 6, 7, "Words of Wisdom")
+        brain.magic.refused.add("Remove Curse")
+        self.assertIn("Scroll of Remove Curse", brain.shopping_list(16_000_000, town))
+        brain.credit("Scroll of Remove Curse", 1)
+        decision = brain.wear(town, view)
+        self.assertEqual((decision.key, brain.picking), (ord("R"), "Scroll of Remove Curse"))
+        listing = dataclasses.replace(town, mode=Mode.ITEM, stage="list",
+                                      rows=["Inventory", " a) Scroll of Remove Curse"] + [""] * 23)
+        self.assertEqual(brain.pick_item(listing).key, ord("A"))
+        self.assertEqual(brain.remove_curse_scrolls, 0)
+        self.assertTrue(brain.cursed_equipment)
+        brain.decide(dataclasses.replace(town, rows=["You feel cleansed."] + [""] * 24), view)
+        self.assertFalse(brain.cursed_equipment)
+
+    def test_full_pack_makes_room_for_a_refused_lantern(self) -> None:
+        from moria_playtest.brain import BLACK_MARKET, LANTERN
+        from moria_playtest.goals import for_character
+        brain = Brain(for_character(GOALS["balrog"], "half-elf-warrior"))
+        brain.clvl, brain.max_dlvl = 40, 51
+        brain.launcher = "Heavy Crossbow"
+        brain.food, brain.lamp, brain.light_left = 20.0, False, 134
+        brain.at_store, brain.buying = BLACK_MARKET, "Brass Lantern (250 turns)"
+        brain.gold_seen = 16_000_000
+        refused = command_obs(clvl=40, rows={23: " Your pack is full."})
+        refused.stage = "message"
+        brain.store(refused)
+        items = ["Heavy Crossbow (+10,+9)", "10 Scroll of Word of Recall", "13 Potion of Resist Heat",
+                 "15 Potion of Healing", "5 Potion of Neutralize Poison", "50 Bolt (+2,+2)",
+                 "20 Scroll of Phase Door", "35 Scroll of Magic Mapping", "4 Potion of Invulnerability",
+                 "3 Potion of Restore Life Levels", "Potion of Restore Intelligence", "Potion of Restore Constitution",
+                 "50 Bolt", "Wooden Torch (134 turns)", "20 Ration of Food", "Wand of Drain Life (5 charges)",
+                 "Potion of Restore Strength", "Staff of Speed (3 charges)", "Staff of Dispel Evil (4 charges)",
+                 "Wand of Cold Balls (7 charges)", "Staff of Teleportation (5 charges)", "5 Scroll of Teleportation"]
+        rows = {i + 1: f" {chr(97 + i)}) {name}" for i, name in enumerate(items)}
+        listing = command_obs(clvl=40, rows={0: "Inventory", **rows})
+        listing.stage = "list"
+        brain.dropping, brain.listed = True, True
+        decision = brain.drop_prompt(listing)
+        self.assertEqual(decision.key, ord("K"), decision.reason)
+        self.assertIn(LANTERN, decision.reason)
+        self.assertFalse(brain.market_done)
+        self.assertEqual(brain.recall, 10)
+        self.assertEqual(brain.resist_heat, 13)
+        self.assertEqual(brain.strong["Potion of Healing"], 15)
+        self.assertEqual(brain.extra["Potion of Invulnerability"], 4)
+
     def test_full_pack_makes_room_from_expanded_order_and_for_balrog_ammo(self) -> None:
         from moria_playtest.brain import ALCHEMIST, WEAPONSMITH
         from moria_playtest.goals import for_character
@@ -11521,6 +12983,7 @@ class HumanMageBalrogPrepTest(unittest.TestCase):
         town = command_obs(pos=(5, 5), dlvl=0, clvl=39, hp=352, mhp=352,
                            rows={23: "HP:352/352 MP:157/157 AC:55 AU:16777K"})
         brain = self.mage(clvl=39)
+        brain.teleports = 3
         brain.food, brain.max_dlvl, brain.recall = 20, 40, 9
         brain.lamp, brain.light_left, brain.oil = True, 9000, 5
         brain.strong[HEALING] = 40
@@ -11534,7 +12997,7 @@ class HumanMageBalrogPrepTest(unittest.TestCase):
         self.assertIn("Restore Life Levels", d_rll.reason)
 
         brain.restock_scumming, brain.restock_scums = False, 0
-        brain.restores = {RESTORE_LIFE: 1}
+        brain.restores = {RESTORE_LIFE: 3}
         brain.resist_heat = 6
         d_heat = brain.recall_trip(town, on_stairs)
         self.assertIsNotNone(d_heat)
@@ -11706,6 +13169,7 @@ class HumanMageBalrogPrepTest(unittest.TestCase):
     def test_non_healer_restocks_and_waits_for_healing_potions_before_balrog(self) -> None:
         from moria_playtest.brain import CSW, HEALING, HEALING_DEEP_SCUM, HEALING_RESERVE, RESTORE_LIFE, RESIST_SUSTAINED_RESERVE
         brain = self.mage(clvl=39)
+        brain.teleports = 3
         brain.food, brain.max_dlvl, brain.recall = 20, 40, 9
         brain.lamp, brain.light_left, brain.oil = True, 9000, 5
         brain.resist_heat = RESIST_SUSTAINED_RESERVE
@@ -11724,6 +13188,8 @@ class HumanMageBalrogPrepTest(unittest.TestCase):
         self.assertIn("Healing", d.reason)
 
         mage40 = self.mage(clvl=40)
+        mage40.extra["Potion of Invulnerability"] = 13
+        mage40.teleports = 3
         mage40.food, mage40.max_dlvl, mage40.recall = 20, 40, 9
         mage40.lamp, mage40.light_left, mage40.oil = True, 9000, 5
         mage40.resist_heat = RESIST_SUSTAINED_RESERVE
@@ -11872,6 +13338,95 @@ class HumanMageBalrogPrepTest(unittest.TestCase):
         d_drop = mage.drop_prompt(listing)
         self.assertEqual(d_drop.key, ord("V"), d_drop.reason)
         self.assertIn("Wand of Fire Balls", d_drop.reason)
+
+    def test_balrog_shopping_keeps_cheap_blindness_cures_with_healing(self) -> None:
+        from moria_playtest.brain import CLW, CSW, CCW, HEALING
+        from moria_playtest.goals import for_character
+
+        for character in ("half-elf-rogue", "gnome-mage", "dwarf-priest"):
+            with self.subTest(character=character):
+                brain = Brain(for_character(GOALS["balrog"], character))
+                brain.clvl, brain.max_dlvl = 40, 50
+                brain.strong = {HEALING: 15, CSW: 0, CCW: 0}
+                brain.clw = 0
+                self.assertIn(CLW, brain.shopping_list(16_000_000))
+                brain.clw = brain.clw_reserve()
+                self.assertNotIn(CLW, brain.shopping_list(16_000_000))
+                brain.clw, brain.strong[CSW] = 0, 5
+                self.assertNotIn(CLW, brain.shopping_list(16_000_000))
+                brain.clvl, brain.strong[CSW] = 39, 0
+                self.assertNotIn(CLW, brain.shopping_list(16_000_000))
+
+    def test_full_balrog_pack_keeps_blindness_cures_before_surplus_mana(self) -> None:
+        from moria_playtest.brain import BLACK_MARKET, CLW, CSW, CCW, HEALING, RESTORE_MANA
+        from moria_playtest.goals import for_character
+
+        brain = Brain(for_character(GOALS["balrog"], "half-elf-rogue"))
+        brain.clvl, brain.max_dlvl = 40, 50
+        brain.gold_seen, brain.launcher = 16_000_000, "Heavy Crossbow"
+        brain.lamp = True
+        brain.strong, brain.clw = {HEALING: 15, CSW: 0, CCW: 0}, 5
+        brain.at_store, brain.refused_at, brain.refused_item = BLACK_MARKET, 1, "Potion of Gain Dexterity"
+        items = ["15 Potion of Healing", "5 Potion of Cure Light Wounds",
+                 "18 Ration of Food", "5 Flask of Oil", "10 Scroll of Word of Recall",
+                 "3 Scroll of Teleportation", "20 Potion of Resist Heat",
+                 "8 Potion of Invulnerability", "Spellbook Beginners-Magick",
+                 "Spellbook Magick I", "Spellbook Magick II",
+                 "Potion of Restore Strength", "Potion of Restore Dexterity",
+                 "Potion of Restore Constitution", "3 Potion of Restore Life Levels",
+                 "10 Scroll of Magic Mapping", "200 Bolt", "Heavy Crossbow (+3,+1)",
+                 "5 Potion of Neutralize Poison", "6 Potion of Restore Mana",
+                 "Potion of Restore Wisdom", "Scroll of Protect from Evil"]
+        rows = {i + 2: f" {chr(97 + i)}) {name}" for i, name in enumerate(items)}
+        brain.dropping, brain.listed = True, True
+        listing = command_obs(clvl=40, rows=rows)
+        listing.stage = "list"
+        decision = brain.drop_prompt(listing)
+        self.assertEqual(decision.key, ord("T"), decision.reason)
+        self.assertIn(RESTORE_MANA, decision.reason)
+
+    def test_balrog_market_scum_visits_the_temple_for_missing_blindness_cures(self) -> None:
+        from moria_playtest.brain import CCW, CSW, HEALING, INVULNERABILITY
+        from moria_playtest.goals import for_character
+        brain = Brain(for_character(GOALS["balrog"], "half-elf-rogue"))
+        brain.clvl, brain.max_dlvl, brain.restock_scums = 40, 51, 1
+        brain.food, brain.lamp, brain.light_left, brain.oil, brain.recall = 20, True, 9000, 5, 10
+        brain.phase, brain.teleports, brain.resist_heat, brain.gold_seen = 10, 3, 2, 16_000_000
+        brain.strong, brain.extra[INVULNERABILITY] = {HEALING: 15, CCW: 0, CSW: 0}, 13
+        brain.jewel_names = {"Ring": "Ring of Speed", "Ring2": "Ring of Resist Fire",
+                             "Amulet": "Amulet of the Magi (+1)"}
+        town = command_obs(clvl=40, hp=444, mhp=444, rows={23: "HP:444/444 MP:145/145 AC:60 AU:16000K"})
+        self.assertEqual(brain.restock_needed(town), "Resist Heat")
+        self.assertFalse(brain.market_only_scum(town))
+        brain.clw = brain.clw_reserve()
+        self.assertTrue(brain.market_only_scum(town))
+        brain.clw, brain.strong[CSW] = 0, 5
+        self.assertTrue(brain.market_only_scum(town))
+
+    def test_balrog_full_pack_makes_room_for_blindness_cures(self) -> None:
+        from moria_playtest.brain import CLW, CSW, CCW, HEALING, TEMPLE
+        from moria_playtest.goals import for_character
+        brain = Brain(for_character(GOALS["balrog"], "half-elf-rogue"))
+        brain.clvl, brain.max_dlvl, brain.gold_seen = 40, 51, 16_000_000
+        brain.launcher, brain.lamp, brain.recall = "Heavy Crossbow", True, 10
+        brain.strong = {HEALING: 11, CCW: 0, CSW: 0}
+        brain.at_store, brain.buying = TEMPLE, CLW
+        refused = command_obs(clvl=40, rows={23: "Your pack is full."})
+        refused.stage = "message"
+        brain.store(refused)
+        items = ["Heavy Crossbow (+5,+7)", "Spellbook Magick II", "Spellbook Magick I",
+                 "Spellbook Beginners-Magick", "5 Potion of Neutralize Poison",
+                 "10 Scroll of Word of Recall", "204 Bolt", "20 Ration of Food", "51 Bolt (+2,+2)",
+                 "2 Potion of Restore Strength", "2 Potion of Restore Dexterity",
+                 "Potion of Restore Constitution", "7 Potion of Restore Life Levels",
+                 "35 Scroll of Magic Mapping", "13 Potion of Invulnerability", "10 Potion of Resist Heat",
+                 "11 Potion of Healing", "4 Scroll of Teleportation", "4 Flask of Oil (250 turns)",
+                 "Potion of Super Heroism", "2 Potion of Heroism", "10 Scroll of Phase Door"]
+        listing = command_obs(clvl=40, rows={i + 2: f" {chr(97 + i)}) {name}" for i, name in enumerate(items)})
+        listing.stage, brain.dropping, brain.listed = "list", True, True
+        decision = brain.drop_prompt(listing)
+        self.assertEqual(decision.key, ord("U"), decision.reason)
+        self.assertIn("room for Potion of Cure Light", decision.reason)
 
     def test_drop_prompt_makes_room_for_gain_potion_and_csw_in_town(self) -> None:
         from moria_playtest.brain import BLACK_MARKET, CCW, CLW, CSW, HEALING
@@ -12030,7 +13585,8 @@ class HumanMageBalrogPrepTest(unittest.TestCase):
         def obs_with_xp(clvl: int) -> Observation:
             obs = command_obs(pos=(5, 5), dlvl=39, clvl=clvl, hp=352, mhp=352)
             player = bytearray(obs.player)
-            player[ABI.PL_XP_0:ABI.PL_XP_0 + 3] = (6_386_051).to_bytes(3, "little")
+            # Losing clvl 40 restores even below ordinary training's 1% threshold.
+            player[ABI.PL_XP_0:ABI.PL_XP_0 + 3] = (6_499_000).to_bytes(3, "little")
             player[ABI.PL_MAX_XP_0:ABI.PL_MAX_XP_0 + 3] = (6_500_000).to_bytes(3, "little")
             return dataclasses.replace(obs, player=bytes(player))
 
@@ -12334,6 +13890,7 @@ class HumanMageBalrogPrepTest(unittest.TestCase):
     def test_dl50_resist_sustained_hysteresis_and_skips_gold(self) -> None:
         from moria_playtest.brain import BALROG_DLVL, RESIST_SUSTAINED_STAY
         mage = self.mage(clvl=40)
+        mage.extra["Potion of Invulnerability"] = 13
         mage.resist_heat = 10
         town = command_obs(pos=(5, 5), dlvl=0, clvl=40, hp=361, mhp=361)
         dl50 = command_obs(pos=(5, 5), dlvl=BALROG_DLVL, clvl=40, hp=361, mhp=361)
@@ -12477,6 +14034,8 @@ class HumanMageBalrogPrepTest(unittest.TestCase):
         self.assertIn("Restore Intelligence", d39.reason)
 
         mage3 = self.mage(clvl=40)
+        mage3.extra["Potion of Invulnerability"] = 13
+        mage3.teleports = 3
         mage3.max_dlvl, mage3.food, mage3.recall = 39, 20.0, 5
         mage3.lamp, mage3.light_left, mage3.oil = True, 9000, 5
         mage3.resist_heat = 20
@@ -12595,6 +14154,7 @@ class HumanMageBalrogPrepTest(unittest.TestCase):
         self.assertGreaterEqual(RESTOCK_SCUMS_BALROG, 150)
 
         rogue = Brain(for_character(GOALS["balrog"], "elf-rogue"))
+        rogue.jewel_names = {"Ring2": "Ring of Resist Fire", "Amulet": "Amulet of the Magi"}
         rogue.clvl, rogue.max_dlvl = 39, 39
         rogue.strong[HEALING] = 20
         rogue.restores = {RESTORE_LIFE: 5}
@@ -12818,9 +14378,12 @@ class HumanMageBalrogPrepTest(unittest.TestCase):
         self.assertGreaterEqual(RESTOCK_SCUMS_BALROG, 150)
         self.assertGreaterEqual(RESTOCK_SCUMS_MARKET, 2000)
         mage = self.mage(clvl=40)
+        mage.clw = mage.clw_reserve()
+        mage.teleports = 3
         mage.resist_heat = 7
         mage.strong[HEALING] = 25
         mage.restores = {RESTORE_STR: 2, RESTORE_LIFE: 6}
+        mage.restores.update({"Potion of Restore Constitution": 1})
         mage.recall = 10
         mage.food = 18.0
         mage.lamp = True
@@ -12921,6 +14484,136 @@ class HumanMageBalrogPrepTest(unittest.TestCase):
         mage.messages = ""
         mage.note_bump(obs_dl, view_dl)
         self.assertIn((11, 10), mage.level.bumped)
+
+    def test_new_level_40_mage_recalls_for_fight_stock_despite_unsafe_return(self) -> None:
+        from moria_playtest.brain import INVULNERABILITY, RECALL, RESTORE_LIFE, RESTORE_STR
+        knowledge.use_port("c64")
+        self.addCleanup(knowledge.use_port, "")
+        brain = self.mage()
+        brain.max_dlvl, brain.recall, brain.phase, brain.teleports = 43, 10, 10, 3
+        brain.food, brain.lamp, brain.light_left, brain.oil, brain.resist_heat = 20, True, 9000, 5, 28
+        brain.restores = {RESTORE_LIFE: 3, RESTORE_STR: 2, "Potion of Restore Constitution": 1}
+        brain.gold_seen = 16_000_000
+        brain.gear_trip_after = brain.book_trip_after = 100_000
+        brain.restock_trip_after = 5000
+        obs = command_obs(pos=(10, 10), dlvl=39, clvl=40, hp=280, mhp=280,
+                          rows={23: "HP:280/280 MP:161/161 AC:57 AU:16000K"})
+        obs.step = 6000
+        view = town_view((10, 10), (30, 30), dlvl=39)
+        self.assertFalse(brain.recall_returns(obs))
+        self.assertFalse(brain.balrog_ready(obs))
+        self.assertEqual(brain.restock_needed(obs), "Balrog weapons")
+        self.assertTrue(brain.needs_resupply(obs))
+        decision = brain.recall_trip(obs, view)
+        self.assertEqual((decision.layer, decision.key, brain.picking), ("recall", ord("R"), RECALL))
+
+        brain.restock_trip_after = obs.step + 1
+        self.assertFalse(brain.needs_resupply(obs))  # no immediate retry after an empty shop visit
+        brain.restock_trip_after = 5000
+        brain.clvl = 39
+        training = command_obs(dlvl=39, clvl=39, hp=280, mhp=280, rows={23: obs.rows[23]})
+        training.step = obs.step
+        self.assertFalse(brain.needs_resupply(training))
+        brain.clvl = 40
+        brain.extra[INVULNERABILITY] = brain.invuln_reserve(obs)
+        self.assertTrue(brain.balrog_ready(obs))
+        self.assertFalse(brain.needs_resupply(obs))  # stocked: proceed toward the Balrog
+
+    def test_final_training_restocks_cures_for_drained_critical_stats(self) -> None:
+        from moria_playtest.brain import HEALING, RESTORE_LIFE, RESTORE_STR
+        from moria_playtest.goals import for_character
+        for character, missing, stat, reason in (("gnome-mage", "Potion of Restore Constitution", "CO", "Restore Constitution"),
+                                                 ("dwarf-priest", "Potion of Restore Constitution", "CO", "Restore Constitution"),
+                                                 ("half-elf-rogue", "Potion of Restore Dexterity", "DX", "Restore Dexterity")):
+            with self.subTest(character=character):
+                brain = Brain(for_character(GOALS["balrog"], character))
+                brain.clvl, brain.max_dlvl = 39, 39
+                brain.strong, brain.phase, brain.teleports = {HEALING: 15}, 10, 3
+                brain.restores = {"Potion of Restore Constitution": 1, "Potion of Restore Dexterity": 1}
+                brain.restores.update({RESTORE_LIFE: 3, RESTORE_STR: 2})
+                brain.restores[missing] = 0
+                brain.drained = {stat}
+                obs = command_obs(clvl=39, hp=273, mhp=273)
+                self.assertEqual(brain.restock_needed(obs), reason)
+                brain.drained.clear()
+                self.assertNotEqual(brain.restock_needed(obs), reason)
+                brain.drained = {stat}
+                brain.clvl = 38
+                self.assertNotEqual(brain.restock_needed(obs), reason)
+
+    def test_drained_constitution_retries_town_stores_only_to_the_cap(self) -> None:
+        from moria_playtest.brain import RESTOCK_SCUMS, RESTORE_LIFE, RESTORE_STR
+        brain = self.mage(clvl=39)
+        brain.max_dlvl, brain.recall, brain.phase, brain.teleports = 37, 10, 15, 3
+        brain.food, brain.lamp, brain.light_left, brain.oil, brain.resist_heat = 20, True, 9000, 5, 20
+        brain.restores = {RESTORE_LIFE: 3, RESTORE_STR: 2}
+        brain.drained = {"CO"}
+        brain.shopped = brain.potions_done = brain.magic_done = brain.alchemist_done = True
+        brain.market_done = brain.weapons_done = brain.armoury_done = True
+        view = town_view((5, 5), (5, 5))
+        obs = command_obs(pos=(5, 5), clvl=39, hp=235, mhp=235,
+                          rows={23: "HP:235/235 MP:157/157 AC:60 AU:16000K"})
+        decision = brain.recall_trip(obs, view)
+        self.assertEqual((decision.layer, decision.key), ("restock", ord(">")))
+        self.assertIn("Restore Constitution", decision.reason)
+        brain.restock_scumming, brain.restock_scums = False, RESTOCK_SCUMS
+        decision = brain.recall_trip(obs, view)
+        self.assertEqual((decision.layer, decision.key), ("recall", ord("R")), decision.reason)
+        self.assertTrue(brain.level.restock_done)
+
+    def test_drained_balrog_training_stats_buy_the_cure_and_keep_a_spare(self) -> None:
+        from moria_playtest.goals import for_character
+        for character, kind, stat in (("gnome-mage", "Potion of Restore Constitution", "CO"),
+                                       ("half-elf-rogue", "Potion of Restore Dexterity", "DX")):
+            with self.subTest(character=character, stat=stat):
+                brain = Brain(for_character(GOALS["balrog"], character))
+                brain.clvl, brain.max_dlvl = 39, 39
+                brain.drained = {stat}
+                brain.restores = {kind: 1}
+                self.assertIn(kind, brain.shopping_list(16_000_000))
+                self.assertTrue(brain.restorer_wanted(kind))
+                brain.restores[kind] = 2
+                self.assertNotIn(kind, brain.shopping_list(16_000_000))
+                brain.restored(kind)
+                self.assertNotIn(stat, brain.drained)
+                self.assertEqual(brain.restores[kind], 1)
+                self.assertEqual(brain.restore_reserve(kind), 1)
+                self.assertNotIn(kind, brain.shopping_list(16_000_000))
+                brain.clvl, brain.drained = 38, {stat}
+                self.assertNotIn(kind, brain.shopping_list(16_000_000))  # one cure before final training
+
+    def test_rogue_balrog_budget_includes_healing_from_its_unused_mana(self) -> None:
+        from moria_playtest.brain import BALROG_HP, CCW, HEALING, INVULNERABILITY
+        from moria_playtest.goals import for_character
+        knowledge.use_port("c64")
+        self.addCleanup(knowledge.use_port, "")
+        rogue = Brain(for_character(GOALS["balrog"], "half-elf-rogue"))
+        rogue.clvl, rogue.max_clvl, rogue.max_dlvl = 40, 40, 51
+        rogue.weapon, rogue.last_stats = ("Two-Handed Sword (Espadon)", 10), (28, 28)
+        rogue.jewel_names = {"Ring": "Ring of Speed", "Ring2": "Ring of Resist Fire",
+                             "Amulet": "Amulet of the Magi (+1)"}
+        rogue.strong, rogue.extra[INVULNERABILITY] = {HEALING: 15, CCW: 0}, 8
+        rogue.resist_heat, rogue.teleports, rogue.phase = 20, 3, 10
+        rogue.food, rogue.lamp, rogue.light_left, rogue.oil, rogue.recall = 20, True, 9000, 10, 10
+        rogue.gold_seen = 16_000_000
+        no_mana = command_obs(clvl=40, hp=444, mhp=444,
+                              rows={23: "HP:444/444 MP:0/0 AC:60 AU:16000K"})
+        mana = command_obs(clvl=40, hp=444, mhp=444,
+                           rows={23: "HP:444/444 MP:145/145 AC:60 AU:16000K"})
+        self.assertGreaterEqual(rogue.balrog_damage(mana), BALROG_HP)
+        self.assertLess(rogue.balrog_damage(mana), BALROG_HP + 6 * 145)
+        self.assertTrue(rogue.balrog_ready(no_mana))
+        self.assertEqual(rogue.invuln_reserve(no_mana), 8)
+        self.assertFalse(rogue.balrog_ready(mana))
+        self.assertEqual(rogue.restock_needed(mana), "Balrog weapons")
+        rogue.clw = rogue.clw_reserve()
+        rogue.restock_scums = 1
+        self.assertTrue(rogue.market_only_scum(mana))
+        need = rogue.invuln_reserve(mana)
+        self.assertGreater(need, 8)
+        rogue.extra[INVULNERABILITY] = need
+        self.assertGreaterEqual(rogue.balrog_damage(mana), BALROG_HP + 6 * 145)
+        self.assertTrue(rogue.balrog_ready(mana))
 
     def test_balrog_fighter_blows_scale_invuln_pack_and_market_scum(self) -> None:
         from moria_playtest.brain import (AMMO_AVERAGE, BALROG, BALROG_DLVL, BALROG_HP, BALROG_SHOT_HITS,
@@ -13023,12 +14716,14 @@ class HumanMageBalrogPrepTest(unittest.TestCase):
         rogue.restores = {RESTORE_STR: 1, RESTORE_LIFE: 10}
         rogue.drained = set()
         rogue.phase = 0
+        rogue.clw = rogue.clw_reserve()
         rogue.restock_scums = 2
         self.assertTrue(rogue.market_only_scum(town))
         rogue.at_store, rogue.buying = BLACK_MARKET, PHASE
         rogue.store(refused)
         rogue_pack[12] = " k) Wand of Lightning Balls (4 charges)"
         rogue_pack[17] = " p) Wand of Stinking Cloud (4 charges)"
+        rogue_pack[18] = " q) 5 Potion of Cure Light Wounds"
         rogue_pack[20] = " s) Potion of Invulnerability"
         rogue.dropping, rogue.listed = True, True
         r_phase = command_obs(pos=(5, 5), dlvl=0, clvl=40, rows=rogue_pack)
@@ -13099,6 +14794,52 @@ class HumanMageBalrogPrepTest(unittest.TestCase):
         self.assertTrue(d_stop is None or d_stop.layer != "restock")
         self.assertEqual(warrior.restock_scums, 0)
         self.assertTrue(warrior.level.restock_done)
+
+    def test_balrog_fighter_does_not_rebuy_attack_devices_while_restocking(self) -> None:
+        from moria_playtest.brain import INVULNERABILITY, TELEPORT_STAFF
+        from moria_playtest.goals import for_character
+        rogue = Brain(for_character(GOALS["balrog"], "half-elf-rogue"))
+        rogue.clvl, rogue.max_dlvl, rogue.gold_seen = 40, 51, 16_000_000
+        rogue.extra[INVULNERABILITY] = 3
+        self.assertFalse(rogue.balrog_fighter_no_devices())
+        self.assertEqual(rogue.wands_wanted(), [TELEPORT_STAFF])
+        rogue.wands[TELEPORT_STAFF] = 1
+        self.assertEqual(rogue.wands_wanted(), [])
+        rogue.wands[TELEPORT_STAFF], rogue.teleports = 0, 3
+        self.assertEqual(rogue.wands_wanted(), [])
+        rogue.clvl = 39
+        self.assertIn("Wand of Drain Life", rogue.wands_wanted())
+
+    def test_balrog_restock_frees_attack_devices_before_escape_and_potion_reserves(self) -> None:
+        from moria_playtest.brain import (ATTACK_WANDS, BLACK_MARKET, CCW, CSW, HEALING,
+                                         INVULNERABILITY, RESIST_HEAT, TELEPORT_SCROLL)
+        from moria_playtest.goals import for_character
+        items = ["Heavy Crossbow (+2,+5)", "Spellbook Magick II", "Spellbook Magick I",
+                 "Spellbook Beginners-Magick", "5 Potion of Neutralize Poison",
+                 "10 Scroll of Word of Recall", "203 Bolt", "9 Ration of Food", "48 Bolt (+2,+2)",
+                 "2 Potion of Restore Strength", "2 Potion of Restore Dexterity",
+                 "Potion of Restore Constitution", "Flask of Oil (250 turns)",
+                 "6 Potion of Restore Life Levels", "25 Scroll of Magic Mapping",
+                 "17 Potion of Cure Critical Wounds", "13 Potion of Cure Serious Wounds",
+                 "Wand of Cold Balls (3 charges)", "3 Potion of Invulnerability",
+                 "Wand of Drain Life (3 charges)", "Wand of Acid Balls (4 charges)",
+                 "Staff of Speed (3 charges)"]
+        rows = {i + 2: f" {chr(97 + i)}) {name}" for i, name in enumerate(items)}
+        for supply in (TELEPORT_SCROLL, RESIST_HEAT, HEALING, INVULNERABILITY):
+            with self.subTest(supply=supply):
+                rogue = Brain(for_character(GOALS["balrog"], "half-elf-rogue"))
+                rogue.clvl, rogue.max_dlvl, rogue.gold_seen = 40, 51, 16_000_000
+                rogue.launcher, rogue.lamp = "Heavy Crossbow", True
+                rogue.extra[INVULNERABILITY] = 3
+                rogue.strong = {CCW: 17, CSW: 13, HEALING: 0}
+                rogue.at_store, rogue.refused_at, rogue.refused_item = BLACK_MARKET, BLACK_MARKET, supply
+                rogue.dropping, rogue.listed = True, True
+                listing = command_obs(clvl=40, rows=rows)
+                listing.stage = "list"
+                decision = rogue.drop_prompt(listing)
+                self.assertIn("room for", decision.reason)
+                dropped = items[decision.key - ord("A")]
+                self.assertTrue(dropped.startswith(tuple(ATTACK_WANDS)), decision.reason)
 
     def test_balrog_invuln_fighter_drops_charged_devices_in_town(self) -> None:
         from moria_playtest.brain import INVULNERABILITY, KEY_DROP
@@ -13287,7 +15028,7 @@ class HumanMageBalrogPrepTest(unittest.TestCase):
         self.assertIsNotNone(d_melee)
         self.assertEqual(d_melee.layer, "fight", d_melee.reason)
 
-    def test_ranger_drinks_healing_before_teleport_self_and_restocks_teleportation(self) -> None:
+    def test_ranger_drinks_healing_before_teleport_self_and_restocks_when_spell_unavailable(self) -> None:
         from moria_playtest.brain import CSW, HEALING, RESTORE_LIFE, RESTORE_LIFE_DEEP_SCUM
         from moria_playtest.goals import for_character
         from moria_playtest.magic import TELEPORT_SELF, Prayer
@@ -13316,6 +15057,10 @@ class HumanMageBalrogPrepTest(unittest.TestCase):
 
         town = command_obs(pos=(5, 5), dlvl=0, clvl=39, hp=393, mhp=393,
                            rows={23: "HP:393/393 MP:149/149 AC:58 AU:16777K"})
+        self.assertFalse(ranger.restock_short())
+        self.assertIsNone(ranger.restock_needed(town))
+
+        ranger.magic.refused.add(TELEPORT_SELF)
         self.assertTrue(ranger.restock_short())
         self.assertEqual(ranger.restock_needed(town), "Teleportation")
 
@@ -13413,6 +15158,7 @@ class HumanMageBalrogPrepTest(unittest.TestCase):
                                           RESIST_SUSTAINED_RESERVE, RESIST_SUSTAINED_STAY)
 
         mage = self.mage(clvl=40)
+        mage.extra["Potion of Invulnerability"] = 13
         town_sub = command_obs(pos=(5, 5), dlvl=0, clvl=40, hp=311, mhp=311)
         mage.resist_heat = RESIST_SUSTAINED_POTIONS
         self.assertFalse(mage.resist_sustained(town_sub))
@@ -13474,6 +15220,191 @@ class HumanMageBalrogPrepTest(unittest.TestCase):
         mage.adjacent = [Creature("k", 1)]
         self.assertIsNone(mage.balrog_teleport_hunt(obs, view))
 
+    def test_balrog_fighter_search_uses_only_spare_teleport_scrolls(self) -> None:
+        from moria_playtest.brain import TELEPORT_SCROLL
+        from moria_playtest.goals import for_character
+        brain = Brain(for_character(GOALS["balrog"], "half-elf-warrior"))
+        brain.clvl, brain.max_dlvl = 40, 51
+        brain.teleports = 5
+        brain.extra["Potion of Invulnerability"] = 6
+        brain.resist_div = lambda o, e, lasting=False, assume=frozenset(): 9 if e == "fire" else 1  # type: ignore[method-assign]
+        obs = command_obs(pos=(10, 10), dlvl=50, clvl=40, hp=525, mhp=525)
+        obs.step = 1000
+        view = town_view((10, 10), (35, 18), dlvl=50)
+        decision = brain.balrog_teleport_hunt(obs, view)
+        self.assertIsNotNone(decision)
+        self.assertEqual((decision.key, brain.picking), (ord("R"), TELEPORT_SCROLL))
+        brain.teleports = 3
+        self.assertIsNone(brain.balrog_teleport_hunt(obs, view))
+        self.assertTrue(brain.balrog_fighter_no_devices())
+        brain.teleports = 5
+        brain.blind_until = obs.step + 10
+        self.assertIsNone(brain.balrog_teleport_hunt(obs, view))
+        brain.blind_until = 0
+        view.unknown[(12, 10)] = "B"
+        self.assertIsNone(brain.balrog_teleport_hunt(obs, view))
+        view.unknown.clear()
+        view.creatures[(14, 10)] = Creature("k", 1, "Kobold")
+        self.assertIsNone(brain.balrog_teleport_hunt(obs, view))
+        view.creatures.clear()
+        brain.level.iggy_floor = True
+        self.assertIsNone(brain.balrog_teleport_hunt(obs, view))
+        brain.level.iggy_floor = False
+        brain.resist_div = lambda o, e, lasting=False, assume=frozenset(): 3 if e == "fire" else 1  # type: ignore[method-assign]
+        self.assertIsNone(brain.balrog_teleport_hunt(obs, view))
+
+    def test_balrog_search_uses_surplus_mana_without_spending_fight_reserve(self) -> None:
+        from moria_playtest.brain import RESTORE_MANA
+        from moria_playtest.magic import DETECT_MONSTERS, TELEPORT_SELF, Prayer
+        mage = self.mage()
+        mage.magic.known[DETECT_MONSTERS] = Prayer("b", 1, 1, "Beginners-Magick")
+        mage.magic.known[TELEPORT_SELF] = Prayer("f", 7, 6, "Magick I")
+        mage.magic.mana = lambda obs: (50, 161)  # type: ignore[method-assign]
+        mage.resist_div = lambda o, e, lasting=False, assume=frozenset(): 9 if e == "fire" else 1  # type: ignore[method-assign]
+        mage.level.scouted_at = 100
+        mage.restore_mana = 15
+        obs = command_obs(pos=(10, 10), dlvl=50, clvl=40, hp=321, mhp=321)
+        obs.step = 103
+        view = town_view((10, 10), (35, 18), dlvl=50)
+        decision = mage.balrog_teleport_hunt(obs, view)
+        self.assertIsNotNone(decision)
+        self.assertEqual((decision.layer, decision.key, mage.picking), ("quaff", ord("Q"), RESTORE_MANA))
+        mage.restore_mana = 14
+        self.assertIsNone(mage.balrog_teleport_hunt(obs, view))
+        mage.restore_mana = 15
+        mage.magic.mana = lambda obs: (100, 161)  # type: ignore[method-assign]
+        self.assertIsNone(mage.balrog_teleport_hunt(obs, view))
+        mage.magic.mana = lambda obs: (50, 161)  # type: ignore[method-assign]
+        mage.level.iggy_floor = True
+        self.assertIsNone(mage.balrog_teleport_hunt(obs, view))
+        mage.level.iggy_floor = False
+        mage.resist_div = lambda o, e, lasting=False, assume=frozenset(): 3 if e == "fire" else 1  # type: ignore[method-assign]
+        self.assertIsNone(mage.balrog_teleport_hunt(obs, view))
+
+    def test_observed_iggy_floor_is_left_without_burning_balrog_supplies(self) -> None:
+        from moria_playtest.magic import TELEPORT_SELF, DETECT_MONSTERS, Prayer
+        knowledge.use_port("c64")
+        self.addCleanup(knowledge.use_port, "")
+        for heard in (False, True):
+            with self.subTest(heard=heard):
+                mage = self.mage()
+                mage.resist_heat, mage.max_dlvl = 20, 51
+                mage.extra["Potion of Invulnerability"] = 8
+                mage.magic.known[TELEPORT_SELF] = Prayer("f", 6, 7, "Magick I")
+                mage.magic.known[DETECT_MONSTERS] = Prayer("b", 1, 1, "Beginners-Magick")
+                view = town_view((10, 10), (10, 10), dlvl=50, stairs_type=TYPE_STAIRS_UP)
+                obs = command_obs(pos=(10, 10), dlvl=50, clvl=40, hp=321, mhp=321,
+                                  rows={21: "bot                         LV:40 DL:50"})
+                if heard:
+                    more = dataclasses.replace(command_obs(rows={0: "the Evil Iggy casts a spell."}),
+                                               mode=Mode.DISMISS, stage="more")
+                    mage.decide(more, None)
+                else:
+                    view.creatures[(14, 10)] = Creature(*knowledge.kinds_by_name()["Evil Iggy"], "Evil Iggy")
+                decision = mage.decide(obs, view)
+                self.assertEqual(decision.key, ord("<"), decision.reason)
+                self.assertIn("Iggy", decision.reason)
+                self.assertIsNone(mage.resist_fire(obs, view))
+                self.assertIsNone(mage.balrog_teleport_hunt(obs, view))
+                self.assertEqual(mage.resist_heat, 20)
+                # Other observed breathers still receive the usual protection.
+                view.creatures[(12, 10)] = Creature(*knowledge.kinds_by_name()["Ancient Red Dragon"],
+                                                   "Ancient Red Dragon")
+                self.assertIsNotNone(mage.resist_fire(obs, view))
+                # The next deep floor is a new roll; unseen Balrog protection returns.
+                fresh = town_view((10, 10), (10, 10), dlvl=51, stairs_type=TYPE_STAIRS_UP)
+                new_obs = command_obs(pos=(10, 10), dlvl=51, clvl=40, hp=321, mhp=321)
+                new_obs.step = 2
+                mage.decide(new_obs, fresh)
+                self.assertIsNotNone(mage.resist_fire(new_obs, fresh))
+
+    def test_iggy_floor_teleports_or_recalls_instead_of_searching_a_sealed_wing(self) -> None:
+        from moria_playtest.brain import RECALL
+        from moria_playtest.magic import TELEPORT_SELF, Prayer
+        from moria_playtest.view import View, UNKNOWN, WALL
+        mage = self.mage()
+        mage.food, mage.lamp, mage.light_left = 20.0, True, 4000
+        mage.max_dlvl, mage.recall = 51, 3
+        mage.level.iggy_floor = True
+        mage.magic.known[TELEPORT_SELF] = Prayer("f", 6, 7, "Magick I")
+        types = [UNKNOWN] * (COLS * ROWS)
+        for y in range(8, 13):
+            for x in range(8, 13):
+                types[y * COLS + x] = WALL if x in (8, 12) or y in (8, 12) else 0
+        types[15 * COLS + 30] = TYPE_STAIRS_UP
+        view = View(COLS, ROWS, types, (10, 10), 50, {})
+        obs = command_obs(pos=(10, 10), dlvl=50, clvl=40, hp=321, mhp=321)
+        decision = mage.leave_iggy_floor(obs, view)
+        self.assertIsNotNone(decision)
+        self.assertEqual((decision.layer, mage.magic.wanted), ("pray", TELEPORT_SELF), decision.reason)
+        mage.magic.mana = lambda o: (100, 157)  # type: ignore[method-assign]
+        decision = mage.leave_iggy_floor(obs, view)
+        self.assertEqual((decision.layer, decision.key, mage.picking), ("recall", ord("R"), RECALL))
+        mage.recall = 0
+        decision = mage.leave_iggy_floor(obs, view)
+        self.assertEqual(decision.layer, "search")
+        view.types[10 * COLS + 10] = TYPE_STAIRS_UP
+        decision = mage.leave_iggy_floor(obs, view)
+        self.assertEqual(decision.key, ord("<"), decision.reason)
+
+    def test_a_balrog_sighting_overrides_iggy_inference(self) -> None:
+        knowledge.use_port("c64")
+        self.addCleanup(knowledge.use_port, "")
+        mage = self.mage()
+        mage.resist_heat, mage.max_dlvl = 20, 51
+        mage.extra["Potion of Invulnerability"] = 8
+        view = town_view((10, 10), (10, 10), dlvl=50, stairs_type=TYPE_STAIRS_UP)
+        view.creatures[(14, 10)] = Creature(*knowledge.kinds_by_name()["Evil Iggy"], "Evil Iggy")
+        obs = command_obs(pos=(10, 10), dlvl=50, clvl=40, hp=321, mhp=321)
+        self.assertEqual(mage.decide(obs, view).key, ord("<"))
+        view.creatures[(11, 10)] = Creature(*knowledge.kinds_by_name()["Balrog"], "Balrog")
+        obs.step = 2
+        decision = mage.decide(obs, view)
+        self.assertNotEqual(decision.key, ord("<"), decision.reason)
+        self.assertIsNotNone(mage.resist_fire(obs, view))
+
+    def test_iggy_floor_maps_unknown_up_stairs_before_walking_to_a_down_stair(self) -> None:
+        from moria_playtest.brain import MAGIC_MAPPING
+        from moria_playtest.view import TYPE_STAIRS_DN
+        knowledge.use_port("c64")
+        self.addCleanup(knowledge.use_port, "")
+        mage = self.mage()
+        mage.resist_heat, mage.max_dlvl, mage.mapping_scrolls = 20, 51, 35
+        mage.extra["Potion of Invulnerability"] = 8
+        view = town_view((10, 10), (30, 10), dlvl=50, stairs_type=TYPE_STAIRS_DN)
+        view.creatures[(14, 10)] = Creature(*knowledge.kinds_by_name()["Evil Iggy"], "Evil Iggy")
+        obs = command_obs(pos=(10, 10), dlvl=50, clvl=40, hp=321, mhp=321)
+        decision = mage.decide(obs, view)
+        self.assertEqual((decision.key, mage.picking), (ord("R"), MAGIC_MAPPING), decision.reason)
+
+    def test_balrog_teleport_search_scans_the_landing_view_before_jumping_again(self) -> None:
+        from moria_playtest.magic import DETECT_MONSTERS, TELEPORT_SELF, Prayer
+        mage = self.mage(clvl=40)
+        mage.magic.known[DETECT_MONSTERS] = Prayer("b", 1, 1, "Beginners-Magick")
+        mage.magic.known[TELEPORT_SELF] = Prayer("f", 7, 6, "Magick I")
+        mage.level.scouted_at, mage.level.scouted_view = 100, (0, 0)
+        mage.resist_div = lambda o, e, lasting=False, assume=frozenset(): 9
+        for origin in ((1, 0), (30, 0)):
+            with self.subTest(origin=origin):
+                obs = command_obs(pos=(35, 10), view=origin, dlvl=50, clvl=40, hp=321, mhp=321)
+                obs.step = 104
+                view = town_view((35, 10), (35, 18), dlvl=50)
+                self.assertIsNone(mage.balrog_teleport_hunt(obs, view))
+                scan = mage.scout(obs, view)
+                self.assertIsNotNone(scan)
+                self.assertEqual(mage.magic.wanted, DETECT_MONSTERS)
+                self.assertEqual(mage.level.scouted_view, origin)
+                obs.step += 3
+                jump = mage.balrog_teleport_hunt(obs, view)
+                self.assertIsNotNone(jump)
+                self.assertEqual(mage.magic.wanted, TELEPORT_SELF)
+
+        # Ordinary deep scouting still waits for a half-screen move or its timer.
+        mage.level.scouted_at, mage.level.scouted_view = 100, (0, 0)
+        obs = command_obs(pos=(35, 10), view=(1, 0), dlvl=39, clvl=40, hp=321, mhp=321)
+        obs.step = 104
+        self.assertIsNone(mage.scout(obs, town_view((35, 10), (35, 18), dlvl=39)))
+
     def test_non_oneshot_breather_uses_stairs_not_recall_when_recall_cannot_return(self) -> None:
         from moria_playtest.brain import DIRS, HEALING, RECALL
         from moria_playtest.goals import for_character
@@ -13518,6 +15449,8 @@ class HumanMageBalrogPrepTest(unittest.TestCase):
         town_w = command_obs(pos=(5, 5), dlvl=0, clvl=39, hp=513, mhp=513,
                              rows={23: "HP:513/513 MP:0/0 AC:55 AU:16777K"})
         warrior = Brain(for_character(GOALS["balrog"], "human-warrior"))
+        warrior.jewel_names = {"Ring2": "Ring of Resist Fire", "Amulet": "Amulet of the Magi"}
+        warrior.mapping_scrolls = 5
         warrior.clvl, warrior.food, warrior.max_dlvl, warrior.recall, warrior.teleports = 39, 20.0, 42, 10, 5
         warrior.gold_seen = 16_000_000
         warrior.resist_heat = 30
@@ -13528,6 +15461,8 @@ class HumanMageBalrogPrepTest(unittest.TestCase):
         self.assertEqual(warrior.restock_needed(town_w), "Restore Life Levels")
 
         ranger = Brain(for_character(GOALS["balrog"], "half-elf-ranger"))
+        ranger.jewel_names = {"Ring2": "Ring of Resist Fire", "Amulet": "Amulet of the Magi"}
+        ranger.mapping_scrolls = 5
         ranger.clvl, ranger.food, ranger.max_dlvl, ranger.recall, ranger.teleports = 39, 20.0, 42, 10, 5
         ranger.gold_seen = 16_000_000
         ranger.restores = {RESTORE_LIFE: RESTORE_LIFE_DEEP_SCUM}
@@ -13789,6 +15724,8 @@ class HumanMageBalrogPrepTest(unittest.TestCase):
         from moria_playtest.goals import for_character
         warrior = Brain(for_character(GOALS["balrog"], "human-warrior"))
         warrior.clvl, warrior.food, warrior.max_dlvl, warrior.recall = 39, 20.0, 42, 10
+        warrior.jewel_names["Amulet"] = "Amulet of the Magi"  # no Free Action purchase needed
+        warrior.jewel_names["Ring2"] = "Ring of Resist Fire"
         warrior.phase, warrior.teleports = 10, 5
         warrior.lamp, warrior.light_left, warrior.oil = True, 9000, 5
         warrior.gold_seen = 16_000_000
@@ -13891,6 +15828,7 @@ class HumanMageBalrogPrepTest(unittest.TestCase):
         ranger.phase, ranger.teleports = 10, 5
         ranger.drained = set()
         ranger.restores = {RESTORE_LIFE: 2, RESTORE_STR: 0}
+        ranger.restores.update({"Potion of Restore Constitution": 1, "Potion of Restore Dexterity": 1})
         ranger.strong = {CCW: 25, HEALING: 1}
         ranger.restock_scums = 3
         ranger.restock_scumming = True
@@ -14062,7 +16000,7 @@ class HumanMageBalrogPrepTest(unittest.TestCase):
         self.assertTrue(warrior.alchemist_market_scum(town))
         warrior.track(town, view_town)
         self.assertTrue(warrior.shopped)
-        self.assertTrue(warrior.magic_done)
+        self.assertFalse(warrior.magic_done)   # the Magic Shop stocks teleport staffs
         self.assertTrue(warrior.armoury_done)
         self.assertTrue(warrior.weapons_done)
         self.assertTrue(warrior.potions_done)
@@ -14075,7 +16013,8 @@ class HumanMageBalrogPrepTest(unittest.TestCase):
         warrior.restock_scums = RESTOCK_SCUMS
         warrior.restock_scumming = False
         d_done = warrior.recall_trip(town, on_stairs)
-        self.assertTrue(d_done is None or d_done.layer != "restock")
+        self.assertIsNotNone(d_done)
+        self.assertEqual(d_done.layer, "restock")   # Phase Door still leaves the long escape missing
 
     def test_trap_hit_messages_do_not_trigger_unseen_attack_or_poison(self) -> None:
         from moria_playtest.brain import SEALED_SEARCHES, UNKNOWN
@@ -14199,6 +16138,7 @@ class HumanMageBalrogPrepTest(unittest.TestCase):
         warrior.recall, warrior.phase, warrior.teleports = 10, 10, 5
         warrior.strong = {CCW: 30, HEALING: 10}
         warrior.restores = {RESTORE_LIFE: 1, RESTORE_STR: 2}
+        warrior.restores.update({"Potion of Restore Constitution": 1, "Potion of Restore Dexterity": 1})
         warrior.drained = {LIFE}
         warrior.last_dlvl = 1
         warrior.restock_scums = 5
@@ -14238,6 +16178,8 @@ class HumanMageBalrogPrepTest(unittest.TestCase):
             b.market_done = b.weapons_done = b.armoury_done = True
 
         ranger = Brain(for_character(GOALS["balrog"], "elf-ranger"))
+        ranger.jewel_names = {"Ring2": "Ring of Resist Fire", "Amulet": "Amulet of the Magi"}
+        ranger.mapping_scrolls = 5
         ranger.clvl, ranger.max_dlvl, ranger.gold_seen = 39, 42, 16_000_000
         ranger.food, ranger.lamp, ranger.light_left, ranger.oil = 20.0, True, 3000, 6
         ranger.recall, ranger.phase, ranger.teleports = 10, 10, 5
@@ -14321,6 +16263,7 @@ class HumanMageBalrogPrepTest(unittest.TestCase):
         warrior.recall = 10
         warrior.strong = {CCW: 26, HEALING: 12}
         warrior.restores = {RESTORE_LIFE: 0, RESTORE_STR: 2}
+        warrior.restores.update({"Potion of Restore Constitution": 1, "Potion of Restore Dexterity": 1})
         warrior.resist_heat = 25
         warrior.jewels = {"Ring": 1000, "Ring2": 800, "Amulet": 900}
         warrior.jewel_names = {
@@ -14511,6 +16454,52 @@ class HumanMageBalrogPrepTest(unittest.TestCase):
         self.assertIsNotNone(d_lv)
         self.assertEqual((d_lv.layer, d_lv.key), ("leave", DIRS[(1, 0)] | 0x80), d_lv.reason)
 
+    def test_stair_routes_do_not_return_to_a_drainer_after_retreating(self) -> None:
+        from moria_playtest.goals import for_character
+        from moria_playtest.brain import chebyshev
+        knowledge.use_port("c64")
+        self.addCleanup(knowledge.use_port, "")
+        for remembered in (False, True):
+            with self.subTest(remembered=remembered):
+                mage = Brain(for_character(GOALS["balrog"], "gnome-mage"))
+                mage.clvl, mage.max_dlvl = 39, 39
+                mage.jewel_names["Amulet"] = "Amulet of the Magi"
+                view = town_view((10, 10), (20, 10), dlvl=39, stairs_type=TYPE_STAIRS_UP)
+                obs = command_obs(pos=(10, 10), dlvl=39, clvl=39, hp=273, mhp=273)
+                obs.step = 1000
+                if remembered:
+                    mage.level.drainers_seen[(12, 10)] = obs.step
+                else:
+                    view.creatures[(12, 10)] = Creature(*knowledge.kinds_by_name()["Master Vampire"],
+                                                       "Master Vampire")
+                mage.level.route = [(11, 10), (12, 10), (20, 10)]
+                blocked = set(view.blocked)
+                decision = mage.stair_scum(obs, view)
+                self.assertIsNotNone(decision)
+                delta = next(d for d, key in DIRS.items() if key == decision.key & 0x7f)
+                destination = (view.pos[0] + delta[0], view.pos[1] + delta[1])
+                self.assertGreater(chebyshev(destination, (12, 10)), 1, decision.reason)
+                self.assertEqual(view.blocked, blocked)
+
+    def test_drainer_blocking_only_stair_route_triggers_teleport(self) -> None:
+        from moria_playtest.goals import for_character
+        from moria_playtest.magic import TELEPORT_SELF, Prayer
+        knowledge.use_port("c64")
+        self.addCleanup(knowledge.use_port, "")
+        mage = Brain(for_character(GOALS["balrog"], "gnome-mage"))
+        mage.clvl, mage.max_dlvl = 39, 39
+        mage.jewel_names["Amulet"] = "Amulet of the Magi"
+        mage.magic.known[TELEPORT_SELF] = Prayer("f", 6, 7, "Magick I")
+        walls = [(x, y) for x in range(COLS) for y in (9, 11)]
+        view = town_view((10, 10), (20, 10), dlvl=39, stairs_type=TYPE_STAIRS_UP, walls=walls)
+        view.types[9 * COLS + 12] = 0
+        view.creatures[(12, 9)] = Creature(*knowledge.kinds_by_name()["Master Vampire"], "Master Vampire")
+        obs = command_obs(pos=(10, 10), dlvl=39, clvl=39, hp=273, mhp=273,
+                          rows={23: "HP:273/273 MP:118/118 AC:52 AU:16777K"})
+        decision = mage.stair_scum(obs, view)
+        self.assertIsNotNone(decision)
+        self.assertEqual((decision.layer, mage.magic.wanted), ("pray", TELEPORT_SELF), decision.reason)
+
     def test_shake_paralyzer_skips_committed_stationary_blocker(self) -> None:
         from moria_playtest import knowledge
         from moria_playtest.goals import for_character
@@ -14583,7 +16572,7 @@ class HumanMageBalrogPrepTest(unittest.TestCase):
         ranger.clvl, ranger.max_dlvl, ranger.food = 39, 42, 10.0
         ranger.weapon = ("Two-Handed Sword", 10)
         ranger.strong = {}
-        ranger.jewel_names = {"Ring": "Ring of Resist Fire"}
+        ranger.jewel_names = {"Ring": "Ring of Resist Fire", "Ring2": "Ring of Speed"}
         o_r = command_obs(pos=(10, 10), dlvl=39, clvl=39, hp=393, mhp=393,
                           rows={19: "ST:18/80 DX:18/50", 23: "HP:393/393 MP:100/100 AC:55 AU:10000K"})
         self.assertTrue(ranger.melee_kills(o_r, mrd))
@@ -14994,6 +16983,8 @@ class HumanMageBalrogPrepTest(unittest.TestCase):
         self.assertEqual(RESTOCK_SCUMS_DEEP_SOFT, 12)
 
         warrior = Brain(for_character(GOALS["balrog"], "human-warrior"))
+        warrior.jewel_names = {"Ring2": "Ring of Resist Fire", "Amulet": "Amulet of the Magi"}
+        warrior.mapping_scrolls = 5
         warrior.clvl, warrior.max_dlvl, warrior.gold_seen = 39, 42, 16_000_000
         warrior.food, warrior.lamp, warrior.light_left, warrior.oil = 20.0, True, 3000, 6
         warrior.recall, warrior.phase, warrior.teleports = 10, 10, 5
@@ -15331,6 +17322,7 @@ class HumanMageBalrogPrepTest(unittest.TestCase):
         warrior.recall, warrior.phase, warrior.teleports, warrior.mapping_scrolls = 10, 0, 0, 35
         warrior.strong = {CCW: 25, HEALING: 10}
         warrior.restores = {RESTORE_LIFE: 4, RESTORE_STR: 2}
+        warrior.restores.update({"Potion of Restore Constitution": 1, "Potion of Restore Dexterity": 1})
         warrior.resist_heat = 40
         warrior.ac_seen = 200
         warrior.shopped = warrior.potions_done = warrior.magic_done = True
@@ -15602,6 +17594,7 @@ class HumanMageBalrogPrepTest(unittest.TestCase):
         warrior.strong = {HEALING: 10, CCW: 25}
         warrior.resist_heat = 40
         warrior.jewel_names["Amulet"] = "Amulet of the Magi"
+        warrior.jewel_names["Ring2"] = "Ring of Resist Fire"
 
         town = command_obs(pos=(5, 5), dlvl=0, clvl=39, hp=433, mhp=433,
                            rows={23: "HP:433/433  MP:0/0   AC:55  AU:16000K"})

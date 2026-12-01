@@ -20,6 +20,8 @@ import gzip
 import json
 import threading
 import time
+import re
+from collections import Counter
 from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
@@ -95,10 +97,49 @@ class SessionLog:
         return path
 
 
+class Activity:
+    """Count preparation transitions, rather than every walk toward a shop."""
+
+    def __init__(self) -> None:
+        self.layers: Counter[str] = Counter()
+        self.trips: Counter[str] = Counter()
+        self.stores: Counter[str] = Counter()
+        self.depth: int | None = None
+        self.need: str | None = None
+        self.trip: str | None = None
+        self.store: str | None = None
+
+    def note(self, depth: int, mode: str, decision: dict[str, Any]) -> None:
+        layer = decision.get("layer", "unknown")
+        self.layers[layer] += 1
+        if depth == 0 and self.depth == 1 and self.trip:
+            self.trips[self.trip] += 1
+            self.trip = None
+            self.need = None
+        if depth == 1 and self.depth == 0:
+            self.trip, self.need = self.need, None
+        elif depth > 1:
+            self.trip = self.need = None
+        if depth == 0:
+            match = re.match(r"short of (.+?) with ", decision.get("reason", ""))
+            if layer == "restock" and match:
+                self.need = match.group(1)
+            elif layer != "restock":
+                self.need = None
+        store = str(decision["store"]) if mode == "STORE" and decision.get("store") is not None else None
+        if store is not None and store != self.store:
+            self.stores[store] += 1
+        self.store, self.depth = store, depth
+
+    def summary(self) -> dict[str, Any]:
+        return {"layers": dict(self.layers), "restock_trips": dict(self.trips), "store_visits": dict(self.stores)}
+
+
 class CharacterLog:
     """Per-character trace and live dashboard status for one worker."""
 
     STATUS_EVERY = 10
+    FLUSH_SECONDS = 1.0
 
     def __init__(self, session: SessionLog, worker: int, seed: int, goal: str) -> None:
         self.session = session
@@ -110,8 +151,14 @@ class CharacterLog:
         self.trace = gzip.open(self.dir / "trace.jsonl.gz", "wt")
         self.recent: list[dict[str, Any]] = []
         self.started = time.monotonic()
+        self.start_step: int | None = None
+        self.flush_after = self.started + self.FLUSH_SECONDS
+        self.activity = Activity()
 
     def decision(self, obs: Observation, decision: dict[str, Any]) -> None:
+        self.activity.note(obs.dlvl, obs.mode.value, decision)
+        if self.start_step is None:
+            self.start_step = obs.step
         entry = {"step": obs.step, "mode": obs.mode.value, "stage": obs.stage, "dlvl": obs.dlvl,
                  "pos": list(obs.pos), "hp": obs.hp,
                  "msg": " | ".join(r.strip() for r in obs.rows[:2] if r.strip()),
@@ -119,14 +166,21 @@ class CharacterLog:
                  # 2026-11-12 (dashboard: a starvation death reads "Weak").
                  "status": obs.rows[23].strip(), "states": obs.rows[21].strip(), **decision}
         self.trace.write(json.dumps(entry) + "\n")
+        now = time.monotonic()
+        if now >= self.flush_after:
+            self.trace.flush()
+            self.flush_after = now + self.FLUSH_SECONDS
         self.recent = (self.recent + [entry])[-30:]
 
     def status(self, game: Game, obs: Observation, steps: int, extra: dict[str, Any]) -> None:
         colors = game.colors()
         elapsed = time.monotonic() - self.started
+        run_steps = max(0, steps - self.start_step) if self.start_step is not None else 0
         write_json(self.session.dir / f"status-w{self.worker}.json", {
             "worker": self.worker, "seed": self.seed, "goal": self.goal, "port": game.port.name, "steps": steps,
-            "steps_per_s": round(steps / elapsed, 1) if elapsed else 0, **obs.summary(), **extra,
+            "run_steps": run_steps, "steps_per_s": round(run_steps / elapsed, 1) if elapsed else 0,
+            "activity": self.activity.summary(),
+            **obs.summary(), **extra,
             "rows": obs.rows, "colors": colors.hex(),
             "decisions": self.recent, "updated": round(time.time(), 1)})
 

@@ -94,11 +94,12 @@ ARMOUR_CHECKPOINT_AC = 5
 # 729,169 start and began again from 729,169).
 CHECKPOINT_XP_SHARE = 20     # 1/20 (5%) of the start's experience
 CHECKPOINT_XP_FLOOR = 10_000
+CHECKPOINT_XP_CAP = 25_000   # late training must survive deaths before another 5% is earned
 
 
 def checkpoint_xp(last_xp: int) -> int:
     """The experience a checkpoint at the start's level must add."""
-    return max(CHECKPOINT_XP_FLOOR, last_xp // CHECKPOINT_XP_SHARE)
+    return max(CHECKPOINT_XP_FLOOR, min(CHECKPOINT_XP_CAP, last_xp // CHECKPOINT_XP_SHARE))
 # A checkpoint waits for a character out of danger: not poisoned, at least
 # half its HP. The C64 Human Warrior's clvl 10 checkpoint was taken on its
 # arrival in town poisoned, short of the Temple, and all 1,722 of its
@@ -144,6 +145,10 @@ DEFAULTS: dict[str, Any] = {
     # port with the most combinations left per run it plays, so the slow disk
     # ports take the slots the fast ones are done with (maintainer, 2026-11-18)
     "build_workers": 0,
+    "qualification_enabled": False,
+    "qualification_platforms": [],
+    "qualification_workers": 26,
+    "qualification_after_commit": "",
     # Non-empty: the Balrog queue plays every combination of these ports,
     # from level 1 when it has no start, and takes no other port's
     # graduates (maintainer, 2026-11-06: the C64)
@@ -172,12 +177,16 @@ DEFAULTS: dict[str, Any] = {
 
 
 def checkpoint_wanted(clvl: int, ac: int | None, last_clvl: int | None, last_ac: int | None,
-                      xp: int = 0, last_xp: int | None = None, *, dlvl: int) -> bool:
+                      xp: int = 0, last_xp: int | None = None, *, dlvl: int,
+                      handed_over: bool = False) -> bool:
     """A Balrog run's arrival in town (``dlvl`` 0) is a checkpoint past its
     latest start's character level, or at it with ARMOUR_CHECKPOINT_AC more
-    AC or ``checkpoint_xp`` more experience."""
+    AC or ``checkpoint_xp`` more experience. A handover also keeps shopping
+    progress at unchanged experience."""
     if dlvl != 0 or last_clvl is None or clvl < last_clvl:
         return False
+    if handed_over:
+        return last_xp is not None and xp >= last_xp
     if clvl > last_clvl:
         return True
     if last_xp is not None and xp >= last_xp + checkpoint_xp(last_xp):
@@ -305,6 +314,8 @@ NOT_GAME = ("playtest/", "docs/")
 def game_changed(old: str, new: str) -> bool:
     """Whether ``new`` changes the game since ``old``: any path but playtest/,
     docs/ and top-level Markdown. True when git cannot tell."""
+    if old == new:
+        return False
     try:
         names = git("diff", "--name-only", old, new).splitlines()
     except (RuntimeError, OSError, subprocess.SubprocessError):
@@ -348,13 +359,17 @@ def link_kickass(src: Path) -> None:
             dest.symlink_to(tools, target_is_directory=True)
 
 
-def snapshot_build(platforms: list[str], source: str = "commit", home: Path = HOME) -> str:
+def snapshot_build(platforms: list[str], source: str = "commit", home: Path = HOME, *, commit: str | None = None) -> str:
     """Snapshot the sources and build ``platforms`` there; returns the build id.
 
     ``commit`` takes HEAD's tracked files (``git archive``); ``tree`` takes
     the working tree as it stands, edits and new files included (a subqueue
     testing a change). A build that exists already is reused."""
     state = tree_state()
+    if commit is not None:
+        if source != "commit":
+            raise ValueError("an explicit commit requires a committed source snapshot")
+        state = {**state, "commit": commit, "dirty": False}
     if source == "commit":
         build_id = state["commit"][:12]
     else:
@@ -505,10 +520,18 @@ def newer_build(build: str, platform: str, home: Path = HOME) -> str | None:
     return max(later)[1] if later else None
 
 
-def rotate_due(goal: str, dlvl: int, steps: int, build: str, platform: str, home: Path = HOME) -> str | None:
+def rotate_due(goal: str, dlvl: int, steps: int, build: str, platform: str, home: Path = HOME,
+               *, campaign: str | None = None) -> str | None:
     """The newer build a Balrog run in town hands over to (QueueCharacter.
     rotate), looked for every ROTATE_POLL_STEPS; None to play on."""
     if goal != "balrog" or dlvl != 0 or steps % ROTATE_POLL_STEPS:
+        return None
+    if campaign:
+        qualified = (read_json(home / "service.json") or {}).get("qualification") or {}
+        candidate = qualified.get("build")
+        if (qualified.get("active") == campaign and candidate and candidate != build
+                and candidate.split(BOT_MARK)[0] == build.split(BOT_MARK)[0]):
+            return candidate
         return None
     return newer_build(build, platform, home)
 
@@ -708,7 +731,8 @@ def run_one(run_dir: Path) -> int:
         return int(match.group(1)) if match else None
     from .launch import Build, StaleDisk, build_identity, check_disk
     from .recorder import SessionLog
-    from . import graduate
+    from .item_coverage import summarize as item_coverage
+    from . import graduate, knowledge
     from .launch import allocate_port
     from .session import Character, Result, load_brain, save_brain
     from .worker import Snapshot, Worker
@@ -833,7 +857,7 @@ def run_one(run_dir: Path) -> int:
                     "character": job["character"], "pos": list(view.pos),
                     "balrog": [list(p) for p, c in view.creatures.items() if (c.glyph, c.level) == BALROG]}
             self.session.event("balrog_seen", **info)
-            snapshot = self.worker.snapshot(f"balrog-{self.seed}-s{self.result.steps}-dl{obs.dlvl}",
+            snapshot = self.worker.snapshot(f"encounter-{self.seed}-s{self.result.steps}-dl{obs.dlvl}",
                                             {"seed": self.seed, "step": self.result.steps, "dlvl": obs.dlvl,
                                              "brain": self.brain.state(),
                                              "auditor_command_sp": self.auditor.command_sp})
@@ -846,20 +870,21 @@ def run_one(run_dir: Path) -> int:
 
         def rotate(self, obs) -> None:   # type: ignore[no-untyped-def]
             """In town with a newer build waiting: keep a checkpoint (if
-            experience was gained since the last) and end the run, so the
+            experience has not gone backward) and end the run, so the
             next one plays the new code from here. Replaces ending on a short
             step budget, which cut runs off on their way back down to the
             Balrog (maintainer, 2026-11-11). A saved-game port ends after
             the save (press)."""
             newer = None if self.rotating else (
                 rotate_due(goal.name, obs.dlvl, self.result.steps, job["build"], job["platform"],
-                           run_home(run_dir))
+                           run_home(run_dir), campaign=job.get("campaign"))
                 or yield_due(run_dir, goal.name, obs.dlvl, self.result.steps))
             if newer is None or not checkpoint_safe(obs.hp, obs.mhp, self.brain.poisoned):
                 return   # in danger: the next poll (checkpoint_safe)
             self.rotating = True
             self.session.event("rotate", seed=self.seed, step=self.result.steps, build=newer)
-            if self.checkpoint_xp is not None and obs.xp > self.checkpoint_xp:
+            if checkpoint_wanted(obs.clvl, status_ac(obs), self.checkpoint_clvl, self.checkpoint_ac,
+                                 obs.xp, self.checkpoint_xp, dlvl=obs.dlvl, handed_over=True):
                 self.keep_checkpoint(obs)
             if not self.checkpoint_due:
                 self.end_now()
@@ -907,6 +932,8 @@ def run_one(run_dir: Path) -> int:
             snapshot, with its whole brain, and new dice: the game's RNG is
             reseeded from this run's seed, so each run goes its own way."""
             resume = job.get("resume")
+            if job.get("campaign") and resume and resume.get("build", "").split(BOT_MARK)[0] != job["build"].split(BOT_MARK)[0]:
+                raise ValueError("qualification cannot restore a checkpoint from another game build")
             if not resume:
                 obs = super().start()
                 if job["queue"] == "balrog":   # a new character: a checkpoint at each level past 1
@@ -965,6 +992,8 @@ def run_one(run_dir: Path) -> int:
                               "step_budget": job["step_budget"], "build": job["build"],
                               "commit": job["commit"], "dirty": job["dirty"], "started": job["started"],
                               "epoch": job.get("epoch", "")}
+    if job.get("campaign"):
+        record["campaign"] = job["campaign"]
     if job.get("variant") or job.get("arm"):
         record.update({"variant": job.get("variant") or "", "arm": job.get("arm"),
                        "tactics": sorted(goal.tactics)})
@@ -996,6 +1025,7 @@ def run_one(run_dir: Path) -> int:
         text_port = allocate_port(graduate.TEXT_MONITOR_WORKER)
         text = graduate.TextMonitor(text_port)
         extra = graduate.drive9_args(save_disk, text_port)
+    worker: Worker | None = None
     try:
         worker = Worker(run_dir, job.get("slot", 0), build=build, extra_args=extra)
         character = QueueCharacter(worker, goal, job["seed"], session)
@@ -1012,13 +1042,21 @@ def run_one(run_dir: Path) -> int:
                 session.event("graduate_saved", seed=job["seed"], step=result.steps)
             except Exception as exc:   # the success stands; the Balrog queue has no start from it
                 session.event("graduate_save_failed", seed=job["seed"], error=repr(exc))
-        if port.graduate_save:
-            if text is not None:
-                text.close()
-            worker.stop()
     except Exception as exc:   # anything but a GameFault: a harness error
         session.event("worker_error", seed=job["seed"], error=repr(exc), traceback=traceback.format_exc())
         result = Result(job["seed"], outcome="error", findings=[f"error: {exc!r}"])
+    finally:
+        try:
+            if text is not None:
+                text.close()
+        finally:
+            if worker is not None:
+                worker.stop()
+            items_by_id = item_coverage(run_dir / "events.jsonl")
+            write_json(run_dir / "item-coverage.json", {"version": 1, "build": job["build"],
+                       "platform": job["platform"], "character": job["character"], "queue": job["queue"],
+                       "catalog": knowledge.item_catalog_signature(),
+                       "items": items_by_id})
     session.character(result.__dict__)
     traces = sorted(run_dir.glob("w*/*/*/trace.jsonl.gz"))
     record.update({"outcome": result.outcome, "steps": result.steps, "clvl": result.clvl,
@@ -1026,7 +1064,9 @@ def run_one(run_dir: Path) -> int:
                    "findings": result.findings, "wall_s": round(time.time() - started, 1),
                    "milestones": character.milestones if character else {},
                    "features": {**(features(traces[0]) if traces else {}),
-                                "casts": character.brain.magic.ledger if character else {},
+                                "items_by_id": items_by_id,
+                                "activity": character.log.activity.summary() if character else {},
+                                "casts": character.casts_this_run() if character else {}, "casts_scope": "run",
                                 "missiles": character.brain.missiles if character else {},
                                 "kit": kit(character.brain) if character else {}},
                    "ended": now()})
@@ -1330,8 +1370,8 @@ class Balrog:
         ARMOUR_CHECKPOINT_AC more AC (§23.9): the start before it goes on the
         history. ``restores``: the runs of the chain that ended before this
         start. ``handed_over``: the run ended in town for a newer build or a
-        waiting character (rotate, yield), cut short, and any experience it
-        gained is kept: six builds on 2026-11-22 ended runs an hour in, and a
+        waiting character (rotate, yield), cut short, and its supplies and any
+        experience gained are kept: six builds on 2026-11-22 ended runs an hour in, and a
         clvl 39 Elf Priest's 184,000 since its 5,764,000 start, short of 5%,
         was thrown away."""
         item = self.state["items"].get(f"{record['platform']}/{record['character']}")
@@ -1346,7 +1386,7 @@ class Balrog:
                 base = start.get("base_ac")   # a start from before 2026-11-07: the run's own AC at it
             more_ac = base is not None and start.get("ac") is not None and start["ac"] >= base + ARMOUR_CHECKPOINT_AC \
                 and start.get("xp", 0) >= current.get("xp", 0)   # better armour, never for less experience
-            more_xp = start.get("xp", 0) >= current.get("xp", 0) + (1 if handed_over else checkpoint_xp(current.get("xp", 0)))
+            more_xp = start.get("xp", 0) >= current.get("xp", 0) + (0 if handed_over else checkpoint_xp(current.get("xp", 0)))
             if not (more_ac or more_xp):
                 return False
         resume = job.get("resume") or {}
@@ -1380,7 +1420,8 @@ class Balrog:
         return start.get("quick_deaths", 0) >= DOOMED_DEATHS
 
     def take(self, busy: Collection[str] = (), only: Collection[str] = (),
-             exclude: Collection[str] = (), full: Collection[str] = ()) -> dict[str, Any] | None:
+             exclude: Collection[str] = (), full: Collection[str] = (),
+             platforms: Collection[str] = ()) -> dict[str, Any] | None:
         """The next graduate, the longest waiting first (``rank``), which goes
         to the back; None when there is none. One not playing already
         (``busy``) first: a long game was
@@ -1396,7 +1437,9 @@ class Balrog:
         # (maintainer, 2026-11-12, after the C64 Human Priest's two wins).
         def eligible() -> list[str]:
             return [k for k in self.state["order"] if (not only or k.split("/", 1)[-1] in only)
-                    and k.split("/", 1)[-1] not in exclude and not self.state["items"][k].get("won")]
+                    and k.split("/", 1)[-1] not in exclude and not self.state["items"][k].get("won")
+                    and not self.state["items"][k].get("blocked")
+                    and (not platforms or self.state["items"][k]["platform"] in platforms)]
         if not eligible():
             return None
         self.rank()
@@ -1449,6 +1492,7 @@ class Balrog:
         restores = (record.get("resumed_from") or {}).get("restores", 0)
         item["last"].update(deepest=deepest(record), cause=(record.get("death") or {}).get("cause"), restores=restores)
         if record["outcome"] == "reached":   # a win through checkpoints counts (maintainer, 2026-11-05)
+            item.pop("handover_starts", None)
             item.setdefault("wins", []).append({"id": record["id"], "restores": restores, "ended": record.get("ended")})
         # Best by character level, then depth (maintainer: clvl over depth;
         # 2026-11-06: an L27 game ranked below an L24 one that went deeper).
@@ -1531,11 +1575,14 @@ class BuildQueue:
         if entry.get("build") != build:
             if entry.get("build") is not None:
                 entry["cycle"] += 1
-            entry.update(build=build, next=0, retry=[])
+            entry.update(build=build, next=0, retry=[], smoke={})
         return entry
 
     def finish(self, record: dict[str, Any]) -> None:
         entry = self.platform(record["platform"])
+        if record.get("build") == entry.get("build") and record["outcome"] in COUNTED:
+            entry.setdefault("smoke", {})[record["character"]] = {
+                "run": record["id"], "outcome": record["outcome"], "build": record.get("build")}
         if record["outcome"] not in COUNTED:
             if record.get("build") in (None, entry.get("build")):   # not an older build's run
                 entry["retry"] = [*self.retries(entry), record["character"]]
@@ -1551,6 +1598,140 @@ class BuildQueue:
         if best is None or progress > (best["clvl"], best["max_dlvl"]):
             item["best"] = {"clvl": progress[0], "max_dlvl": progress[1], "run": record["id"],
                             "commit": record.get("commit")}
+
+    def smoke_status(self, build: str, platforms: list[str]) -> dict[str, Any]:
+        targets = {}
+        for platform in platforms:
+            entry = self.state["platforms"].get(platform, {})
+            receipts = entry.get("smoke", {}) if entry.get("build") == build else {}
+            failures = [r for r in receipts.values() if r["outcome"] in ("finding", "error", "retrying")]
+            passed = sum(r["outcome"] == "reached" for r in receipts.values())
+            targets[platform] = {"ready": bool(passed) and not failures, "reached": passed,
+                                 "attempted": len(receipts), "failures": failures}
+        return {"ready": bool(targets) and all(t["ready"] for t in targets.values()), "targets": targets}
+
+    def retry_smoke(self, platform: str, build: str) -> None:
+        entry = self.platform(platform)
+        if entry.get("build") != build:
+            return
+        retry = self.retries(entry)
+        for character, receipt in entry.get("smoke", {}).items():
+            if receipt["outcome"] in ("finding", "error"):
+                receipt["outcome"] = "retrying"
+                if character not in retry:
+                    retry.append(character)
+        entry["retry"] = retry
+
+
+class QualificationCampaigns:
+    """One pinned game matrix; newer smoke candidates replace each other, not the active campaign."""
+
+    def __init__(self, home: Path = HOME) -> None:
+        self.home = home
+        self.path = home / "qualification.json"
+        self.state = read_json(self.path) or {"active": None, "candidate": None, "campaigns": {}}
+
+    def save(self) -> None:
+        write_json(self.path, self.state)
+
+    def balrog(self) -> Balrog | None:
+        active = self.state["active"]
+        return Balrog(self.home / "campaigns" / active) if active else None
+
+    def refresh(self, build: str, platforms: list[str], smoke: dict[str, Any],
+                after_commit: str = "", inflight: bool = False) -> bool:
+        game = build.split(BOT_MARK)[0]
+        meta = build_meta(build, self.home) or build_meta(game, self.home)
+        candidate = {"game": game, "build": build, "commit": meta.get("commit"),
+                     "platforms": platforms, "smoke": smoke, "status": "waiting for smoke"}
+        self.state["candidate"] = candidate
+        active = self.state["active"]
+        current = self.balrog()
+        complete = current is not None and bool(current.state["items"]) and all(
+            item.get("won") for item in current.state["items"].values())
+        if complete and not inflight:
+            self.state["campaigns"][active].setdefault("completed", now())
+        eligible = bool(platforms) and set(platforms) <= set(meta.get("platforms", []))
+        if not meta.get("commit"):
+            eligible = False
+        elif after_commit and not self.state["campaigns"] and not game_changed(after_commit, meta["commit"]):
+            eligible = False
+            candidate["status"] = "armed for the next game-changing merge"
+        superseded = self.state.get("superseded_game")
+        if superseded and meta.get("commit") and not game_changed(
+                self.state["campaigns"][superseded]["commit"], meta["commit"]):
+            eligible = False
+            candidate["status"] = "waiting for a replacement game build"
+        if active:
+            old = self.state["campaigns"][active]
+            if game == old["game"] or not game_changed(old["commit"], meta.get("commit", "")):
+                eligible = False
+                candidate["status"] = "same game as pinned campaign"
+            elif not complete or inflight:
+                eligible = False
+                candidate["status"] = "waiting for pinned campaign to finish"
+        switched = eligible and smoke["ready"] and not inflight
+        if switched:
+            # No old wins, starts or save-compatibility shortcuts cross this boundary.
+            root = self.home / "campaigns" / game
+            root.mkdir(parents=True, exist_ok=True)
+            if game not in self.state["campaigns"]:
+                balrog = Balrog(root)
+                for platform in platforms:
+                    balrog.join(platform)
+                balrog.save()
+                self.state["campaigns"][game] = {"game": game, "commit": meta["commit"],
+                    "platforms": list(platforms), "created": now(), "smoke_build": build, "blocked": {}}
+            self.state["active"] = game
+            candidate["status"] = "pinned"
+        self.save()
+        return bool(switched)
+
+    def block(self, platform: str, run: str, reason: str) -> None:
+        active = self.state["active"]
+        if not active:
+            return
+        blocked = {"run": run, "reason": reason, "at": now()}
+        self.state["campaigns"][active]["blocked"][platform] = blocked
+        balrog = self.balrog()
+        assert balrog is not None
+        for item in balrog.state["items"].values():
+            if item["platform"] == platform:
+                item["blocked"] = blocked
+        balrog.save()
+        self.save()
+
+    def retry_target(self, platform: str) -> None:
+        active = self.state["active"]
+        if not active:
+            return
+        meta = self.state["campaigns"][active]
+        old = meta["blocked"].pop(platform, None)
+        if old:
+            meta.setdefault("attention_history", []).append({**old, "platform": platform, "retried": now()})
+        balrog = self.balrog()
+        for item in balrog.state["items"].values():
+            if item["platform"] == platform:
+                item.pop("blocked", None)
+        balrog.save()
+        self.save()
+
+    def supersede(self) -> None:
+        active = self.state["active"]
+        if active:
+            self.state["campaigns"][active]["superseded"] = now()
+            self.state["superseded_game"] = active
+            self.state["active"] = None
+            self.save()
+
+    def view(self) -> dict[str, Any]:
+        active = self.state["active"]
+        meta = self.state["campaigns"].get(active, {})
+        balrog = self.balrog()
+        items = list(balrog.state["items"].values()) if balrog else []
+        return {**meta, "active": active, "candidate": self.state["candidate"],
+                "total": len(items), "passed": sum(bool(i.get("won")) for i in items),
+                "completed_campaigns": sum(bool(c.get("completed")) for c in self.state["campaigns"].values())}
 
 
 # -- subqueues ---------------------------------------------------------------------
@@ -1769,6 +1950,9 @@ class Service:
         self.log_lines: list[str] = []
         self.backoff: dict[str, float] = {}   # platform (build/<platform>) -> time a stale build may be retried
         self.balrog = Balrog(home)
+        self.campaigns = QualificationCampaigns(home)
+        if self.config.get("qualification_enabled") and self.campaigns.state["active"]:
+            self.balrog = self.campaigns.balrog()
         self.buildq = BuildQueue(home)
         built = (read_json(home / "service.json") or {}).get("build_queue_build")
         self.ci_build: str | None = built if built and build_meta(built, home) else None
@@ -1789,7 +1973,58 @@ class Service:
         write_json(self.home / "service.json", {
             "pid": os.getpid(), "updated": now(), "config": self.config, "build": self.build_id,
             "build_state": self.build_state, "build_queue_build": self.ci_build, "build_queue_state": self.ci_state,
-            "log": self.log_lines})
+            "qualification": self.qualification_status(), "log": self.log_lines})
+
+    def qualification_status(self) -> dict[str, Any]:
+        if not self.config.get("qualification_enabled"):
+            return {}
+        view = self.campaigns.view()
+        if view.get("game"):
+            view["build"] = with_bot(view["game"], self.home)
+        view["enabled"] = True
+        return view
+
+    def refresh_qualification(self) -> None:
+        if not self.config.get("qualification_enabled") or not self.ci_build:
+            return
+        ports = list(self.config.get("qualification_platforms") or self.config.get("build_platforms") or [])
+        switched = self.campaigns.refresh(self.ci_build, ports, self.buildq.smoke_status(self.ci_build, ports),
+            self.config.get("qualification_after_commit", ""),
+            any(j["queue"] == "balrog" for j in self.running.values()))
+        if self.campaigns.state["active"]:
+            self.balrog = self.campaigns.balrog()
+        if switched:
+            self.log(f"qualification: pinned {self.campaigns.state['active']} for {len(ports) * len(CHARACTERS)} cells")
+
+    def qualification_request(self) -> None:
+        path = self.home / "qualification-request.json"
+        request = read_json(path)
+        if not request or not self.config.get("qualification_enabled"):
+            return
+        if request.get("supersede"):
+            old = self.campaigns.state["active"]
+            for run_id, job in list(self.running.items()):
+                if old and job.get("campaign") == old:
+                    self.stop_run(run_id)
+            self.campaigns.supersede()
+            self.balrog = Balrog(self.home / "campaigns" / "pending")
+            self.log(f"qualification: superseded {old}; history retained")
+        elif request.get("retry_target") in PORTS:
+            if self.ci_build:
+                self.buildq.retry_smoke(request["retry_target"], self.ci_build)
+                self.buildq.save()
+            self.campaigns.retry_target(request["retry_target"])
+            if self.campaigns.state["active"]:
+                self.balrog = self.campaigns.balrog()
+        path.unlink()
+
+    def block_qualification_target(self, platform: str, run_id: str, reason: str) -> None:
+        self.campaigns.block(platform, run_id, reason)
+        self.balrog = self.campaigns.balrog()
+        for other_id, job in list(self.running.items()):
+            if job.get("campaign") == self.campaigns.state["active"] and job["platform"] == platform:
+                self.stop_run(other_id)
+        self.log(f"Needs you: qualification {platform}: {reason}; inspect runs/{run_id}")
 
     # -- builds and origin
 
@@ -1812,6 +2047,16 @@ class Service:
             git("fetch", "--quiet", source, f"+refs/heads/{branch}:refs/remotes/{upstream}", timeout=300)
         except (RuntimeError, subprocess.TimeoutExpired) as exc:
             state["fetch_error"] = str(exc)
+        if self.config.get("qualification_enabled"):
+            # Committed upstream code is built separately; the working branch
+            # may contain uncommitted bot tuning and is never fast-forwarded.
+            try:
+                state["head"] = git("rev-parse", upstream)
+            except RuntimeError as exc:
+                state["error"] = str(exc)
+            state["playing"] = build_meta(self.ci_build, self.home) if self.ci_build else {}
+            self.build_state = state
+            return
         try:
             tree = tree_state()
             contained = subprocess.run(["git", "merge-base", "--is-ancestor", "HEAD", upstream],
@@ -1876,7 +2121,12 @@ class Service:
         self.last_ci = time.time()
         state: dict[str, Any] = {"checked": now()}
         try:
-            head = git("rev-parse", "HEAD")
+            head = git("rev-parse", f"{self.config['remote']}/{self.config['branch']}"
+                       if self.config.get("qualification_enabled") else "HEAD")
+            def snapshot() -> str:
+                if self.config.get("qualification_enabled"):
+                    return snapshot_build(platforms, "commit", self.home, commit=head)
+                return snapshot_build(platforms, "commit", self.home)
             state["head"] = head
             current = build_meta(self.ci_build, self.home) if self.ci_build else {}
             ported = set(platforms) <= set(current.get("platforms", []))
@@ -1885,14 +2135,14 @@ class Service:
                 # bot, while each port's coverage of the game goes on.
                 old = self.ci_build
                 self.log(f"build queue: {head[:12]} changes no game file: building it, coverage goes on")
-                self.ci_build = with_bot(snapshot_build(platforms, "commit", self.home), self.home)
+                self.ci_build = with_bot(snapshot(), self.home)
                 self.buildq.carry(old, self.ci_build)
                 self.buildq.save()
                 state["game_unchanged"] = head
                 self.log(f"build queue: playing build {self.ci_build}")
             elif current.get("commit") != head or not ported:
                 self.log(f"build queue: building {head[:12]} for {', '.join(platforms)}")
-                self.ci_build = with_bot(snapshot_build(platforms, "commit", self.home), self.home)
+                self.ci_build = with_bot(snapshot(), self.home)
                 self.log(f"build queue: playing build {self.ci_build}")
         except (RuntimeError, OSError, subprocess.SubprocessError) as exc:
             state["error"] = str(exc)[-2000:]
@@ -1958,12 +2208,14 @@ class Service:
             if record is None:
                 outcome = "cancelled" if job.get("cancelled") else "abandoned" if adopting else "error"
                 record = {**{k: job.get(k) for k in ("id", "queue", "platform", "character", "goal", "seed",
-                                                     "step_budget", "build", "commit", "dirty", "started")},
+                                                     "step_budget", "build", "commit", "dirty", "started", "campaign")},
                           "outcome": outcome, "findings": [f"error: run process exited without a result "
                                                            f"(see {run_dir.name}/run.log)"], "ended": now()}
                 write_json(run_dir / "result.json", record)
             del self.running[run_id]
             self.save_running()
+            if job.get("campaign"):
+                record["campaign"] = job["campaign"]
             if record["outcome"] == "stale":
                 self.backoff[("build/" if job["queue"] == "build" else "") + job["platform"]] = time.time() + 60
             if job.get("suite"):
@@ -1999,12 +2251,25 @@ class Service:
                 self.buildq.finish(record)
                 self.buildq.save()
                 self.build_graduate(record)
+                if (self.config.get("qualification_enabled") and self.campaigns.state["active"]
+                        and record["outcome"] in ("finding", "error")
+                        and job["build"].split(BOT_MARK)[0] == self.campaigns.state["active"]):
+                    self.block_qualification_target(job["platform"], run_id, f"smoke {record['outcome']}")
+                elif self.config.get("qualification_enabled") and record["outcome"] in ("finding", "error"):
+                    self.log(f"Needs you: smoke {job['platform']}: {record['outcome']}; inspect runs/{run_id}")
                 continue
             if job["queue"] == "balrog":
+                if self.config.get("qualification_enabled"):
+                    active = self.campaigns.state["active"]
+                    if job.get("campaign") != active or job["build"].split(BOT_MARK)[0] != active:
+                        self.log(f"qualification: retained old campaign result {run_id} without current credit")
+                        continue
                 if not self.balrog_checkpoint(record, job):
                     self.balrog.fell_short(record, job)
                 self.balrog.finish(record)
                 self.balrog.save()
+                if self.config.get("qualification_enabled") and record["outcome"] in ("finding", "error"):
+                    self.block_qualification_target(job["platform"], run_id, record["outcome"])
                 continue
             sub = subs.get(job["queue"])
             if sub is None:
@@ -2060,6 +2325,26 @@ class Service:
         self.log(f"balrog queue: restart {len(old)} runs on older builds in {self.build_id}")
         for run_id in old:
             self.stop_run(run_id)
+
+    def enroll_balrog(self) -> None:
+        """Apply an explicit enrollment request without rewriting live queue state from the CLI."""
+        if self.config.get("qualification_enabled"):
+            return   # enrollment is the pinned campaign's complete legal matrix
+        path = self.home / "enroll-balrog"
+        request = read_json(path)
+        if request is None:
+            return
+        platforms, characters = request.get("platforms", []), request.get("characters", [])
+        if (not platforms or not characters or any(p not in PORTS for p in platforms)
+                or any(c not in CHARACTERS for c in characters)):
+            self.log("balrog queue: invalid enrollment request")
+            path.unlink()
+            return
+        added = sum(self.balrog.graduate(p, c, {"ended": now(), "level1": True, "manual": True})
+                    for p in platforms for c in characters)
+        self.balrog.save()
+        path.unlink()
+        self.log(f"balrog queue: explicitly enrolled {added} combinations")
 
     def stop_balrog(self) -> None:
         """``make playtest-queue-stop-balrog CHARACTERS=...``: end the named
@@ -2126,6 +2411,9 @@ class Service:
                 self.save_running()
                 continue
             start = job["first_xp"]
+            # Finish a live Balrog battle before judging lost training XP.
+            if status.get("balrog_fight") and (status.get("dlvl") or 0) >= 50 and (status.get("hp") or 0) > 0:
+                continue
             recent = [t for t in self.drain_restarts.get(job["character"], []) if t > time.time() - 3600]
             if xp < start * (1 - DRAIN_RESTART) and len(recent) < DRAIN_RESTARTS_PER_HOUR:
                 self.drain_restarts[job["character"]] = [*recent, time.time()]
@@ -2138,6 +2426,8 @@ class Service:
         (``balrog_characters``, ``balrog_focus_workers``) and, with
         ``balrog_focus_min_clvl``, every character not yet won whose start
         is at that level or higher, a shared slot each."""
+        if self.config.get("qualification_enabled"):
+            return (), 0
         named = tuple(self.config.get("balrog_characters") or ())
         share = int(self.config.get("balrog_focus_workers") or 0)
         least = int(self.config.get("balrog_focus_min_clvl") or 0)
@@ -2160,6 +2450,7 @@ class Service:
         playing = {f"{j['platform']}/{j['character']}" for j in balrog.values()}
         waiting = [k for k in self.balrog.state["order"] if k not in playing
                    and not self.balrog.state["items"][k].get("won")
+                   and not self.balrog.state["items"][k].get("blocked")
                    and t - self.balrog.waiting_since(k) > BALROG_SLICE_S]
         flagged = [r for r in balrog if (self.home / "runs" / r / YIELD).exists()]
         due = sorted((j["started"], r) for r, j in balrog.items()
@@ -2269,6 +2560,8 @@ class Service:
         """Keep an M7 success's last snapshot, taken at clvl 25 with the whole
         brain beside it, as its combination's Balrog start (§23.9). Runs
         keep snapshots for ``retention_days``; a start is kept while used."""
+        if self.config.get("qualification_enabled"):
+            return
         from .session import brain_pickle_path
         from .graduate import BRAIN
         if not self.balrog_takes(record["platform"]):
@@ -2304,11 +2597,21 @@ class Service:
         self.log(f"balrog queue: {record['character']} starts from {source.name} (run {record['id']})")
 
     def balrog_checkpoint(self, record: dict[str, Any], job: dict[str, Any]) -> bool:
-        """A finished Balrog run's highest checkpoint (run_one's
-        QueueCharacter) becomes its combination's start when it is past the
-        start's level: copied to ``balrog/<run>-clvl<N>/``, played in the
-        run's build (§23.9). True when it did."""
+        """Promote a recovery checkpoint, or retain a rotating copy's own town
+        checkpoint without replacing a better global start. Each retained
+        handover is consumed once by start_balrog, including after a restart."""
         root = self.home / "runs" / record["id"] / CHECKPOINTS
+        events = self.home / "runs" / record["id"] / "events.jsonl"
+        event_text = events.read_text(errors="replace") if events.exists() else ""
+        handed_over = '"kind": "rotate"' in event_text
+        rotate_step = None
+        for line in event_text.splitlines() if handed_over else ():
+            try:
+                event = json.loads(line)
+            except json.JSONDecodeError:
+                continue
+            if event.get("kind") == "rotate" and isinstance(event.get("step"), int):
+                rotate_step = max(rotate_step or 0, event["step"])
         found = []
         for ckpt in root.glob("clvl*"):
             state = read_json(ckpt / "checkpoint.json") or {}
@@ -2316,7 +2619,8 @@ class Service:
                 found.append((int(state["clvl"]), state.get("xp") or 0, state.get("ac") or 0, ckpt, state))
         if not found:
             return False
-        clvl, _, _, ckpt, state = max(found, key=lambda f: f[:3])
+        clvl, _, _, ckpt, state = max(found, key=lambda f: (f[0], f[1], f[4].get("step", 0), f[2])
+                                      if handed_over else f[:3])
         name = f"{record['id']}-{ckpt.name}"
         dest = self.home / "balrog" / name
         start: dict[str, Any] = {"run": name, "build": job["build"], "step": state.get("step", 0),
@@ -2328,13 +2632,28 @@ class Service:
             start["snapshot"] = str(dest / state["snapshot"])
         else:
             start["save"] = str(dest)
-        events = self.home / "runs" / record["id"] / "events.jsonl"
-        handed_over = events.exists() and '"kind": "rotate"' in events.read_text(errors="replace")
-        if not self.balrog.checkpoint(record, job, start, handed_over):
+        item = self.balrog.state["items"].get(f"{record['platform']}/{record['character']}")
+        resume = job.get("resume") or {}
+        resume_level = resume.get("clvl") or 0
+        own_handover = (item is not None and not item.get("won")
+                        and record["outcome"] == "budget" and rotate_step is not None
+                        and state.get("dlvl") == 0 and start["step"] >= rotate_step
+                        and clvl >= ((item.get("start") or {}).get("clvl") or 0)
+                        and (clvl > resume_level or (clvl == resume_level
+                             and (start.get("xp") or 0) >= (resume.get("xp") or 0))))
+        promoted = self.balrog.checkpoint(record, job, start, handed_over)
+        if not promoted and not own_handover:
             return False
         shutil.copytree(ckpt, dest, dirs_exist_ok=True)
-        self.log(f"balrog queue: {record['character']} goes on from its {ckpt.name} checkpoint (run {record['id']}, "
-                 f"{start['restores']} restores)")
+        if own_handover:
+            assert item is not None
+            item.setdefault("handover_starts", []).append({
+                **start, "checkpoint": True, "graduate": resume.get("graduate") or resume.get("run"),
+                "restores": (resume.get("restores") or 0) + (resume.get("fails") or 0) + 1})
+            self.log(f"balrog queue: {record['character']} keeps its own town handover from {record['id']}")
+        if promoted:
+            self.log(f"balrog queue: {record['character']} goes on from its {ckpt.name} checkpoint (run {record['id']}, "
+                     f"{start['restores']} restores)")
         return True
 
     def balrog_takes(self, platform: str) -> bool:
@@ -2345,7 +2664,7 @@ class Service:
         """Every combination with an M7 success joins the Balrog queue (on
         ``balrog_platforms`` alone, when set); the build queue's clvl 10
         runs join theirs as they reach it (``build_graduate``)."""
-        if queue.goal != "deep":
+        if self.config.get("qualification_enabled") or queue.goal != "deep":
             return
         for platform, entry in queue.state["platforms"].items():
             if not self.balrog_takes(platform):
@@ -2362,6 +2681,8 @@ class Service:
         unless it is in already (maintainer, 2026-11-15: the Balrog queue is
         filled by the build queue as each platform/race/class reaches the
         level 10 bar, not every combination at once)."""
+        if self.config.get("qualification_enabled"):
+            return
         platform, combo = record.get("platform"), record.get("character")
         if record.get("outcome") != "reached" or not platform or not combo or not self.balrog_takes(platform):
             return
@@ -2411,8 +2732,12 @@ class Service:
         balrog_running = sum(1 for j in self.running.values() if j["queue"] == "balrog")
         balrog_pending = 0
         main_backoff = max((t for p, t in self.backoff.items() if not p.startswith("build/")), default=0)
-        if self.balrog.ready() and self.build_id and main_backoff < time.time():
-            balrog_pending = max(0, int(config["balrog_workers"]) - balrog_running)
+        qualified = self.config.get("qualification_enabled")
+        if qualified:
+            main_backoff = 0   # stale targets back off independently in start_balrog
+        if self.balrog.ready() and (self.build_id or (qualified and self.campaigns.state["active"])) and main_backoff < time.time():
+            pool = config["qualification_workers"] if qualified else config["balrog_workers"]
+            balrog_pending = max(0, int(pool) - balrog_running)
         # The build queue: build_per_port runs of each port, out of the total as
         # the Balrog queue's are, never more than its coverage has left.
         build_ready = self.build_ready(config)
@@ -2482,11 +2807,25 @@ class Service:
         playing = collections.Counter(f"{job['platform']}/{job['character']}" for job in self.running.values()
                                       if job["queue"] == "balrog")
         copies = max(1, int(self.config.get("balrog_copies") or 1))
+        campaign = self.campaigns.state["active"] if self.config.get("qualification_enabled") else None
+        if self.config.get("qualification_enabled") and campaign is None:
+            return False
         focus, share = self.balrog_focus()
         focused = sum(1 for job in self.running.values() if job["queue"] == "balrog" and job["character"] in focus)
         item = None
         full = {k for k, n in playing.items() if n >= copies}
-        if not (focus and share and focused >= share):
+        if campaign:
+            per_target = collections.Counter(j["platform"] for j in self.running.values() if j["queue"] == "balrog")
+            targets = {i["platform"] for k, i in self.balrog.state["items"].items()
+                       if not i.get("won") and not i.get("blocked") and k not in full
+                       and self.backoff.get(i["platform"], 0) < time.time()}
+            if not targets:
+                return False
+            target = min(targets, key=lambda p: (per_target[p], min(
+                self.balrog.waiting_since(k) for k, i in self.balrog.state["items"].items()
+                if i["platform"] == p and not i.get("won") and not i.get("blocked")), p))
+            item = self.balrog.take(full, full=full, platforms=[target])
+        elif not (focus and share and focused >= share):
             item = self.balrog.take(full, focus, full=full)
         if item is None and focus and share:
             # The focus has its share (or every copy plays): everyone else's
@@ -2494,10 +2833,22 @@ class Service:
             item = self.balrog.take(set(playing), exclude=focus, full=full)
         if item is None:
             return False
-        build = self.newest_build(item["platform"])
+        build = with_bot(campaign, self.home) if campaign else self.newest_build(item["platform"])
         if build is None:
             return False
         start = item.get("start")
+        if campaign and start and start.get("build", "").split(BOT_MARK)[0] != campaign:
+            self.balrog.retire_start(item)
+            start = None
+        for_level = (start or {}).get("clvl") or 0
+        while item.get("handover_starts"):
+            candidate = item["handover_starts"].pop(0)
+            if campaign and candidate.get("build", "").split(BOT_MARK)[0] != campaign:
+                continue
+            if ((candidate.get("clvl") or 0) >= for_level and not self.balrog.doomed(candidate)
+                    and start_loads(candidate, build, item["platform"], self.home)):
+                start = candidate
+                break
         if start and not start_loads(start, build, item["platform"], self.home):
             self.log(f"balrog queue: {item['character']}'s start (run {start.get('run')}, build "
                      f"{start.get('build')}) does not load in {build}: a new character from level 1")
@@ -2513,7 +2864,8 @@ class Service:
         if start and start.get("checkpoint"):
             budget += int(start.get("step", 0))   # a checkpoint's run: counted from its start
         job = self.new_job("balrog", item["platform"], item["character"], "balrog", seed, budget, build,
-                           **({"resume": {**start, "build": build}} if start else {}))
+                           **({"resume": {**start, "build": build}} if start else {}),
+                           **({"campaign": campaign} if campaign else {}))
         self.balrog.save()
         self.start(job)
         return True
@@ -2585,12 +2937,21 @@ class Service:
         self.last_sweep = time.time()
         cutoff = time.time() - float(self.config["retention_days"]) * 86400
         kept_builds = {self.build_id, self.ci_build} | {job["build"] for job in self.running.values()}
+        protected_runs = set()
+        campaign_starts = []
+        for game in self.campaigns.state["campaigns"]:
+            kept_builds.add(game)
+            campaign = Balrog(self.home / "campaigns" / game)
+            for item in campaign.state["items"].values():
+                protected_runs.update(w["id"] for w in item.get("wins", []))
+                campaign_starts.extend(s for s in [item.get("start"), *item.get("start_history", [])] if s)
         for run_dir in (self.home / "runs").glob("*"):
             if run_dir.name in self.running:
                 continue
             result = read_json(run_dir / "result.json")
             ended = (result or {}).get("ended") or run_dir.stat().st_mtime
-            if ended < cutoff:
+            if (ended < cutoff and run_dir.name not in protected_runs
+                    and (result or {}).get("campaign") not in self.campaigns.state["campaigns"]):
                 shutil.rmtree(run_dir, ignore_errors=True)
                 self.log(f"retention: removed {run_dir.name}")
             elif result:
@@ -2601,6 +2962,7 @@ class Service:
                 kept_builds.add(data.get("build"))
         starts = [start for item in self.balrog.state["items"].values()
                   for start in [item.get("start"), *item.get("start_history", [])] if start]
+        starts += campaign_starts
         kept_builds |= {start["build"] for start in starts}
         kept_starts = {start["run"] for start in starts} | {
             job["resume"]["run"] for job in self.running.values() if job.get("resume")}
@@ -2631,11 +2993,14 @@ class Service:
         self.graduate(queue)
         self.refresh_build()
         self.restart_balrog()
+        self.enroll_balrog()
         self.stop_balrog()
         self.drained_restart()
         self.balrog_yield()
         self.refresh_ci()
         self.refresh_bot()
+        self.qualification_request()
+        self.refresh_qualification()
         self.stop_stale_build()
         self.finish_subs(subs)
         subs = {name: sub for name, sub in subs.items() if not sub.get("done")}
@@ -2740,6 +3105,13 @@ def main(argv: list[str] | None = None) -> int:
     sub.add_parser("bot", help="snapshot the working tree's playtest/ as the bot new runs play")
     stop = sub.add_parser("stop-balrog", help="end these characters' live Balrog runs now")
     stop.add_argument("--characters", required=True, help='comma-separated "character" or "platform/character"')
+    enroll = sub.add_parser("enroll-balrog", help="explicitly enroll characters from level 1")
+    enroll.add_argument("--platforms", required=True, help="comma-separated target names")
+    enroll.add_argument("--characters", required=True, help='comma-separated character names, or "all"')
+    qualification = sub.add_parser("qualification", help="show the pinned campaign or request recovery")
+    recovery = qualification.add_mutually_exclusive_group()
+    recovery.add_argument("--retry-target", choices=sorted(PORTS), help="retry a blocked target after inspection")
+    recovery.add_argument("--supersede", action="store_true", help="retain this campaign as incomplete and wait for a replacement game")
     rebuild = sub.add_parser("rebuild", help="play this working tree as it stands from the next run on")
     rebuild.add_argument("--restart-balrog", action="store_true",
                          help="then end every Balrog run on an older build: each goes on from its start")
@@ -2748,6 +3120,9 @@ def main(argv: list[str] | None = None) -> int:
     if args.command == "serve":
         return Service().serve()
     if args.command == "run":
+        # Unwind Character.play's finally block, including its gzip trace
+        # and emulator, when the service cancels this worker.
+        signal.signal(signal.SIGTERM, lambda signum, frame: sys.exit(128 + signum))
         return run_one(args.run_dir)
     if args.command == "cancel":
         path = HOME / "subqueues" / f"{args.name}.json"
@@ -2769,10 +3144,28 @@ def main(argv: list[str] | None = None) -> int:
         return 0
     if args.command == "status":
         return status()
+    if args.command == "qualification":
+        if args.retry_target or args.supersede:
+            write_json(HOME / "qualification-request.json", {"retry_target": args.retry_target, "supersede": args.supersede})
+            print("the service applies the qualification request on its next tick")
+        else:
+            print(json.dumps(QualificationCampaigns(HOME).view(), indent=2))
+        return 0
     if args.command == "stop-balrog":
         names = [c.strip() for c in args.characters.split(",") if c.strip()]
         write_json(HOME / "stop-balrog", names)
         print(f"the queue service ends the live Balrog runs of {', '.join(names)} on its next tick")
+        return 0
+    if args.command == "enroll-balrog":
+        platforms = list(dict.fromkeys(p.strip() for p in args.platforms.split(",") if p.strip()))
+        characters = list(CHARACTERS) if args.characters == "all" else list(dict.fromkeys(
+            c.strip() for c in args.characters.split(",") if c.strip()))
+        if not platforms or any(p not in PORTS for p in platforms):
+            parser.error("--platforms must name known targets")
+        if not characters or any(c not in CHARACTERS for c in characters):
+            parser.error("--characters must name legal race/class combinations")
+        write_json(HOME / "enroll-balrog", {"platforms": platforms, "characters": characters})
+        print(f"the queue service enrolls {len(platforms) * len(characters)} requested combinations on its next tick")
         return 0
     if args.command == "bot":
         bot_id = snapshot_bot()
@@ -2879,7 +3272,7 @@ def status() -> int:
                   f"  last {last.get('outcome', '-')} clvl {last.get('clvl', '-')} DL {last.get('max_dlvl', '-')}")
     if config.get("build_platforms"):
         ci = service.get("build_queue_state") or {}
-        print(f"build queue: goal {config['build_goal']}, build {service.get('build_queue_build')}"
+        print(f"smoke queue: goal {config['build_goal']}, build {service.get('build_queue_build')}"
               f"{' (build failed: ' + ci['error'][:200] + ')' if ci.get('error') else ''}")
         buildq = BuildQueue()
         for name in config["build_platforms"]:
@@ -2889,6 +3282,14 @@ def status() -> int:
             covered = " covered" if entry["next"] >= len(items) and not entry["retry"] else ""
             print(f"  {name}: build {str(entry.get('build') or '-')[:12]} {entry['next']}/{len(items)}{covered}, "
                   f"{runs} runs, {sum(i['reached'] for i in items.values())} reached")
+    if config.get("qualification_enabled"):
+        view = QualificationCampaigns(HOME).view()
+        candidate = view.get("candidate") or {}
+        total = view["total"] or len(config.get("qualification_platforms") or config.get("build_platforms") or []) * len(CHARACTERS)
+        print(f"qualification: pinned {view.get('game') or 'waiting for next merge'}, {view['passed']}/{total} wins")
+        print(f"  latest candidate {candidate.get('commit') or '-'}: {candidate.get('status') or 'waiting for build'}")
+        for target, problem in view.get("blocked", {}).items():
+            print(f"  Needs you: {target}: {problem['reason']} (runs/{problem['run']})")
     for path in sorted((HOME / "subqueues").glob("*.json")):
         sub = read_json(path) or {}
         state = "done" if sub.get("done") else "cancelled" if sub.get("cancelled") else "running"

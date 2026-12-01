@@ -1,8 +1,9 @@
 # Moria8 Player Guide
 
-This guide is intentionally more practical than the manual. It is for the first
-few hours of play: how to stop dying to avoidable mistakes, how to evaluate
-characters, and which systems are easy to underestimate.
+This guide is intentionally more practical than the manual. It covers the first
+few hours of play and preparation for the deep dungeon: how to stop dying to
+avoidable mistakes, how to evaluate characters, and which systems are easy to
+underestimate.
 
 ## First Town Visit
 
@@ -95,3 +96,86 @@ near-death retreat, you are not ready to go deeper.
 
 Better equipment, more levels, known consumables, and reliable escape options
 are all valid reasons to return later instead of forcing progress.
+
+## Preparing For The Deep Dungeon
+
+Judge the next monster turn, including its speed. A fast creature may attack or
+cast more than once before you act again. Armor helps against blows; a large
+armor number does not make an elemental breath harmless. Detect creatures on
+arrival, identify the dangerous ones, and choose an exit while you still have
+the resources to reach it.
+
+Word of Recall is a journey home with a delay, not an immediate escape from an
+adjacent monster. Carry a way to break contact as well, such as teleportation.
+After teleporting, heal and renew protection before returning to the fight.
+Do not assume that losing sight of a dangerous creature removed the threat.
+
+Experience drain can undo a long training trip. Keep Restore Life Levels and
+avoid running through remembered drainers. Restore drained attributes too:
+Constitution affects maximum HP, while Strength affects both weapon handling
+and the supplies you can carry. A caster still needs room for books, food,
+light, cures, and an escape kit. Equipment already worn also contributes to
+carried weight.
+
+Train where ordinary kills provide useful experience without consuming your
+emergency resources. A floor full of creatures that award little or no XP is
+a reason to move on, rather than a reason to keep clearing it indefinitely.
+
+## Preparing For The Balrog
+
+Build a plan for the whole fight, not just its first breath. The Balrog has
+3,000 HP, can paralyze, and can heal itself through Drain Mana. Free Action
+and fire resistance solve different problems; prepare for both.
+
+Permanent fire resistance, from suitable equipment, divides fire damage by
+three. Temporary Resist Heat divides it by three again. Together they can
+reduce a full-strength 1,000-point fire breath to 111 damage. Two permanent
+sources do not multiply protection this way. Keep the temporary effect running:
+the return to equipment alone can turn a manageable fight lethal. Speed also
+matters because the Balrog can take multiple actions before your next turn.
+
+Allow for more than 3,000 damage from your attacks. Each MP stolen by Drain
+Mana heals the Balrog by six HP. A caster loses both offense and mana needed
+for healing or protection; even a character whose main attack uses no mana
+can feed it with an unused mana bar.
+
+Reserve enough healing, mana, and protection for repeated attacks, failed
+spells, and emergency actions. Invulnerability buys attack turns but has a
+variable duration. Keep extra protection and an escape ready for its expiry;
+do not assume every potion lasts the same time. Keep an escape separate from the
+resources you intend to spend finishing the fight.
+
+Healing potions are valuable for prayer users too: they preserve offensive
+mana and do not suffer prayer failure. A Potion of Healing restores up to
+1,000 HP and cures blindness, confusion, and poison. Smaller cure-wounds
+potions remain useful for status cures after their healing becomes modest.
+Restore sight before trying to read an escape scroll.
+
+## Choosing An Endgame Attack
+
+| Class | A demonstrated route | What to watch |
+| --- | --- | --- |
+| Warrior | Melee with temporary protection and combat buffs. | Compare weapon weight, accuracy, damage, and multiple blows. A large weapon is not automatically the better weapon. |
+| Mage | Haste Self and effective elemental attacks, with Restore Mana. | The Balrog resists fire; frost attacks were effective in the winning campaign. Account for mana drain and keep protection funded. |
+| Priest | Orb of Draining against evil, with healing and resistance renewal. | Spending every mana point on Orbs leaves none for the other prayers in the plan. Healing potions preserve that mana. |
+| Paladin | Prayer attacks or melee, according to the character's equipment and mana. | A hybrid does not have to use melee exclusively; a winning paladin relied on Orb of Draining. |
+| Ranger | Melee, missiles, and spells chosen for their actual damage. | Weak spells can waste turns when the weapon beside the target is much stronger. |
+| Rogue | Weapons and devices for damage, utility magic for preparation and escape. | Carrying a large stack of ammunition does not make shooting better than a strong melee attack. |
+
+Positioning is part of the attack. A monster that can pass through walls may
+stand in a wall that blocks your projectile. Draw it onto open ground instead
+of repeatedly firing or walking into the blocked square.
+
+## What The Winning Campaign Demonstrated
+
+The playtesting campaign recorded Balrog victories for 29 enrolled C64
+race/class combinations. These runs used checkpoint and resume chains and
+different game and bot versions. Gnome Priest and Halfling Mage were not
+enrolled in that campaign. The results establish useful winning routes, not
+fresh-character win rates or a ranking of the easiest races.
+
+Preparation included substantial shopping and repeated returns to town to
+refresh stores. This demonstrates that the supplies can support a winning
+plan; it does not establish a convenient shopping burden or a minimum winning
+kit. The bots' level-40 dive policy and exact potion or ammunition reserves
+are planning choices, not requirements imposed by the game.

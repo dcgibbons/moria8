@@ -482,6 +482,29 @@ class ScheduleTest(unittest.TestCase):
         service.drained_restart()
         self.assertEqual(stopped, ["drained"])                            # a third this hour: plays on
 
+    def test_drain_restart_waits_for_an_active_balrog_battle_to_end(self) -> None:
+        service = self.service(4)
+        service.running = {r: {"queue": "balrog", "platform": "c64", "character": c,
+                               "started": 100.0, "resume": {"xp": 6_015_232}, "first_xp": 6_015_232}
+                           for r, c in (("fight", "half-elf-rogue"), ("training", "dwarf-priest"),
+                                        ("town", "half-elf-warrior"))}
+        stopped = []
+        service.stop_run = stopped.append   # type: ignore[method-assign]
+        service.save_running = lambda: None   # type: ignore[method-assign]
+        status = {"xp": 5_116_953, "updated": 200.0, "clvl": 39, "dlvl": 50,
+                  "hp": 391, "balrog_fight": True}
+        queue.write_json(service.home / "runs/fight/status-w1.json", status)
+        queue.write_json(service.home / "runs/training/status-w1.json", {**status, "balrog_fight": False})
+        queue.write_json(service.home / "runs/town/status-w1.json", {**status, "dlvl": 0})
+        service.drained_restart()
+        self.assertEqual(stopped, ["training", "town"])
+        self.assertNotIn("half-elf-rogue", service.drain_restarts)
+
+        # A lost/escaped Balrog no longer exempts the run from its drain limit.
+        queue.write_json(service.home / "runs/fight/status-w1.json", {**status, "balrog_fight": False})
+        service.drained_restart()
+        self.assertIn("fight", stopped)
+
     def test_a_subqueue_plays_beside_a_focus(self) -> None:
         """2026-11-10: an A/B subqueue's 64 games were all stopped within five
         seconds by the Balrog focus; only the main queue's runs and other
@@ -690,6 +713,24 @@ class BalrogQueueTest(unittest.TestCase):
         self.assertEqual(service.balrog.state["items"][f"c64/{combo}"]["graduated"]["epoch"], "e1")
         service.graduate(queue.Queue("deep", service.home, "e2"))   # a new epoch, no successes yet
         self.assertEqual(queue.Balrog(service.home).state["order"], [f"c64/{combo}"])
+
+    def test_explicit_enrollment_adds_missing_combinations_without_resetting_wins(self) -> None:
+        service = self.service(4, 2)
+        service.balrog.graduate("c64", "human-warrior", {"level1": True})
+        service.balrog.state["items"]["c64/human-warrior"]["won"] = 1
+        service.balrog.save()
+        with mock.patch.object(queue, "HOME", service.home):
+            self.assertEqual(queue.main(["enroll-balrog", "--platforms", "c64", "--characters",
+                                         "gnome-priest,halfling-mage"]), 0)
+        self.assertNotIn("c64/gnome-priest", service.balrog.state["items"])
+        service.enroll_balrog()
+        service.enroll_balrog()
+        items = queue.Balrog(service.home).state["items"]
+        self.assertEqual(len(items), 3)
+        self.assertEqual(items["c64/human-warrior"]["won"], 1)
+        self.assertEqual(items["c64/gnome-priest"]["won"], 0)
+        self.assertTrue(items["c64/halfling-mage"]["graduated"]["level1"])
+        self.assertFalse((service.home / "enroll-balrog").exists())
 
     def test_its_workers_come_out_of_the_total(self) -> None:
         service = self.service(4, 2)
@@ -1213,15 +1254,37 @@ class BalrogQueueTest(unittest.TestCase):
         # 2026-11-10: a run that ended on its step budget at clvl 39 went back
         # 2,000,000 experience to its clvl 39 checkpoint.
         self.assertTrue(wanted(39, 40, 39, 40, 4_100_000, 3_850_000))
-        self.assertTrue(wanted(39, 40, 39, 40, 4_042_500, 3_850_000))    # 5% more
-        self.assertFalse(wanted(39, 40, 39, 40, 4_042_499, 3_850_000))
+        self.assertTrue(wanted(39, 40, 39, 40, 3_875_000, 3_850_000))    # late-level 25,000 cap
+        self.assertFalse(wanted(39, 40, 39, 40, 3_874_999, 3_850_000))
+        self.assertTrue(wanted(30, 40, 30, 40, 315_000, 300_000))        # 5% below the cap
+        self.assertFalse(wanted(30, 40, 30, 40, 314_999, 300_000))
         self.assertFalse(wanted(5, 40, 5, 40, 109_999, 100_000))         # the 10,000 floor
+        self.assertTrue(wanted(5, 40, 5, 40, 110_000, 100_000))
         # 2026-11-11: armour checkpoints on DL37 and DL39 level entries put
         # every later game of two clvl 31 Warriors on the level that had
         # killed the last, 84 steps in for one: in town only.
         self.assertFalse(queue.checkpoint_wanted(28, 40, 27, 40, dlvl=37))
         self.assertFalse(queue.checkpoint_wanted(31, 36, 31, 31, dlvl=39))
         self.assertTrue(queue.checkpoint_wanted(31, 36, 31, 31, dlvl=0))
+
+    def test_high_xp_training_keeps_town_gains_before_another_death(self) -> None:
+        """The Gnome Mage gained less than 5% before dying on DL39, so its
+        repeated town visits never saved the training it had earned."""
+        service = self.service(4, 2)
+        item = self.c128_graduate(service)
+        self.checkpoint_run(service, "b1", 39, 350_000, xp=6_834_396)
+        self.assertTrue(service.balrog_checkpoint(self.balrog_record("b1"),
+                                                 {"build": "b0", "resume": item["start"]}))
+        start = dict(item["start"])
+        self.checkpoint_run(service, "b2", 39, 360_000, xp=6_999_129)
+        self.assertTrue(service.balrog_checkpoint(self.balrog_record("b2"),
+                                                 {"build": "b0", "resume": start}))
+        self.assertEqual(item["start"]["xp"], 6_999_129)
+        wanted = functools.partial(queue.checkpoint_wanted, dlvl=0)
+        self.assertFalse(wanted(39, 40, 39, 40, 6_859_395, 6_834_396))
+        self.assertTrue(wanted(39, 40, 39, 40, 6_859_396, 6_834_396))
+        self.assertFalse(wanted(38, 40, 39, 40, 6_859_396, 6_834_396))
+        self.assertFalse(queue.checkpoint_wanted(39, 40, 39, 40, 6_859_396, 6_834_396, dlvl=39))
 
     def test_an_old_start_without_ac_takes_its_runs_better_armour(self) -> None:
         service = self.service(4, 2)
@@ -1245,7 +1308,7 @@ class BalrogQueueTest(unittest.TestCase):
         self.assertTrue(service.balrog_checkpoint(self.balrog_record("b1"), {"build": "b0", "resume": item["start"]}))
         level = dict(item["start"])
         self.assertEqual(level["xp"], 3_500_000)
-        self.checkpoint_run(service, "b2", 39, 360_000, ac=40, base_ac=40, xp=3_600_000)
+        self.checkpoint_run(service, "b2", 39, 360_000, ac=40, base_ac=40, xp=3_524_999)
         self.assertFalse(service.balrog_checkpoint(self.balrog_record("b2"), {"build": "b0", "resume": level}))
         self.checkpoint_run(service, "b3", 39, 370_000, ac=40, base_ac=40, xp=4_000_000)
         self.checkpoint_run(service, "b3", 39, 380_000, ac=40, base_ac=40, xp=5_800_000)
@@ -1253,24 +1316,156 @@ class BalrogQueueTest(unittest.TestCase):
         self.assertEqual((item["start"]["run"], item["start"]["xp"]), ("b3-clvl39-ac040-xp05800000", 5_800_000))
 
     def test_a_run_that_hands_over_keeps_any_gain(self) -> None:
-        """C64 Balrog, 2026-11-22: six builds in a day ended runs an hour in,
-        and a clvl 39 Elf Priest's 184,000 since its 5,764,000 start, short of
-        5%, was thrown away. A run that ended handing over (rotate) keeps it;
-        one that did not still needs checkpoint_xp more."""
+        """A handover keeps even one XP gained; a normal checkpoint still
+        requires checkpoint_xp more."""
         service = self.service(4, 2)
         item = self.c128_graduate(service)
         self.checkpoint_run(service, "b1", 39, 350_000, xp=5_764_000)
         self.assertTrue(service.balrog_checkpoint(self.balrog_record("b1"), {"build": "b0", "resume": item["start"]}))
         level = dict(item["start"])
-        self.checkpoint_run(service, "b2", 39, 360_000, ac=40, base_ac=40, xp=5_948_000)
+        self.checkpoint_run(service, "b2", 39, 360_000, ac=40, base_ac=40, xp=5_764_001)
         self.assertFalse(service.balrog_checkpoint(self.balrog_record("b2", outcome="budget"),
                                                    {"build": "b0", "resume": level}))   # not handed over
-        self.checkpoint_run(service, "b3", 39, 370_000, ac=40, base_ac=40, xp=5_948_000)
+        self.checkpoint_run(service, "b3", 39, 370_000, ac=40, base_ac=40, xp=5_764_001)
         (service.home / "runs" / "b3" / "events.jsonl").write_text(
             '{"t": 1, "kind": "rotate", "seed": 1, "step": 370000, "build": "b9"}\\n')
         self.assertTrue(service.balrog_checkpoint(self.balrog_record("b3", outcome="budget"),
                                                   {"build": "b0", "resume": level}))
-        self.assertEqual(item["start"]["xp"], 5_948_000)
+        self.assertEqual(item["start"]["xp"], 5_764_001)
+
+    def test_handover_keeps_latest_supplies_without_more_experience(self) -> None:
+        from moria_playtest.brain import Brain, HEALING
+        from moria_playtest.goals import GOALS, for_character
+        from moria_playtest.session import load_brain, save_brain
+        service = self.service(4, 2)
+        item = self.c128_graduate(service)
+        self.checkpoint_run(service, "b1", 40, 350_000, ac=60, xp=6_000_000)
+        self.assertTrue(service.balrog_checkpoint(self.balrog_record("b1"),
+                                                  {"build": "b0", "resume": item["start"]}))
+        original = dict(item["start"])
+        self.checkpoint_run(service, "b2", 40, 360_000, ac=60, base_ac=60, xp=6_000_000)
+        self.assertFalse(service.balrog_checkpoint(self.balrog_record("b2", outcome="budget"),
+                                                   {"build": "b0", "resume": original}))
+        # Town shopping gained supplies; a gear swap lowered AC by one. The
+        # latest handover state must win over an older checkpoint's higher AC.
+        self.checkpoint_run(service, "b3", 40, 360_000, ac=60, base_ac=60, xp=6_000_000)
+        self.checkpoint_run(service, "b3", 40, 370_000, ac=59, base_ac=60, xp=6_000_000)
+        ckpt = service.home / "runs" / "b3" / queue.CHECKPOINTS / queue.checkpoint_name(40, 40, 59, 6_000_000)
+        goal = for_character(GOALS["balrog"], "elf-priest")
+        brain = Brain(goal)
+        brain.strong[HEALING] = 9
+        save_brain(brain, ckpt / "graduate.vsf")
+        (service.home / "runs" / "b3" / "events.jsonl").write_text(
+            json.dumps({"kind": "rotate", "step": 370_000, "build": "b9"}) + "\n")
+        self.assertTrue(service.balrog_checkpoint(self.balrog_record("b3", outcome="budget"),
+                                                  {"build": "b0", "resume": original}))
+        start = item["start"]
+        self.assertEqual((start["xp"], start["ac"], start["step"]), (6_000_000, 59, 370_000))
+        self.assertEqual(load_brain(Path(start["save"]) / "graduate.vsf", goal).strong[HEALING], 9)
+        self.checkpoint_run(service, "b4", 40, 380_000, ac=60, base_ac=59, xp=5_999_999)
+        (service.home / "runs" / "b4" / "events.jsonl").write_text('{"kind": "rotate"}\n')
+        self.assertFalse(service.balrog_checkpoint(self.balrog_record("b4", outcome="budget"),
+                                                   {"build": "b0", "resume": start}))
+
+    def stocked_handover(self, service, run_id, xp, step, healing):
+        from moria_playtest.brain import Brain, HEALING
+        from moria_playtest.goals import GOALS, for_character
+        from moria_playtest.session import save_brain
+        self.checkpoint_run(service, run_id, 40, step, ac=60, base_ac=60, xp=xp)
+        ckpt = service.home / "runs" / run_id / queue.CHECKPOINTS / queue.checkpoint_name(40, 40, 60, xp)
+        state = queue.read_json(ckpt / "checkpoint.json")
+        state["dlvl"] = 0
+        queue.write_json(ckpt / "checkpoint.json", state)
+        brain = Brain(for_character(GOALS["balrog"], "elf-priest"))
+        brain.strong[HEALING] = healing
+        save_brain(brain, ckpt / "graduate.vsf")
+        (service.home / "runs" / run_id / "events.jsonl").write_text(
+            json.dumps({"kind": "rotate", "step": step, "build": "b9"}) + "\n")
+
+    def test_parallel_handover_keeps_own_supplies_below_another_copys_xp(self) -> None:
+        from moria_playtest.brain import HEALING
+        from moria_playtest.goals import GOALS, for_character
+        from moria_playtest.session import load_brain
+        service = self.service(4, 2)
+        item = self.c128_graduate(service)
+        self.checkpoint_run(service, "best", 40, 350_000, ac=60, xp=7_800_000)
+        self.assertTrue(service.balrog_checkpoint(self.balrog_record("best"), {"build": "b0", "resume": item["start"]}))
+        best = dict(item["start"])
+        own = {**best, "run": "own-earlier", "xp": 7_797_000}
+        self.stocked_handover(service, "stocked", 7_799_000, 400_000, 38)
+        self.assertTrue(service.balrog_checkpoint(self.balrog_record("stocked", outcome="budget"),
+                                                  {"build": "b0", "resume": own}))
+        self.assertEqual(item["start"], best)  # preserve the global recovery checkpoint
+        self.assertTrue(service.start_balrog())
+        job = next(iter(service.running.values()))
+        self.assertEqual(job["resume"]["xp"], 7_799_000)
+        goal = for_character(GOALS["balrog"], "elf-priest")
+        self.assertEqual(load_brain(Path(job["resume"]["save"]) / "graduate.vsf", goal).strong[HEALING], 38)
+        service.running.clear()
+        self.assertTrue(service.start_balrog())
+        self.assertEqual(next(iter(service.running.values()))["resume"]["run"], best["run"])  # used exactly once
+
+    def test_two_copy_handovers_survive_service_reload_and_each_resume_once(self) -> None:
+        service = self.service(4, 2)
+        item = self.c128_graduate(service)
+        self.checkpoint_run(service, "best", 40, 350_000, ac=60, xp=7_800_000)
+        self.assertTrue(service.balrog_checkpoint(self.balrog_record("best"), {"build": "b0", "resume": item["start"]}))
+        own = {**item["start"], "run": "own-earlier", "xp": 7_797_000}
+        for rid, xp, step in (("copy-a", 7_798_000, 400_000), ("copy-b", 7_799_000, 500_000)):
+            self.stocked_handover(service, rid, xp, step, 38)
+            self.assertTrue(service.balrog_checkpoint(self.balrog_record(rid, outcome="budget"),
+                                                      {"build": "b0", "resume": own}))
+        service.balrog.save()
+        service.balrog = queue.Balrog(service.home)
+        resumed = []
+        for _ in range(3):
+            self.assertTrue(service.start_balrog())
+            resumed.append(next(iter(service.running.values()))["resume"]["xp"])
+            service.running.clear()
+        self.assertEqual(resumed, [7_798_000, 7_799_000, 7_800_000])
+
+    def test_incompatible_copy_handover_falls_back_without_retiring_best_start(self) -> None:
+        service = self.service(4, 2)
+        item = self.c128_graduate(service)
+        best = dict(item["start"])
+        item["handover_starts"] = [{**best, "run": "obsolete-copy", "build": "missing-build"}]
+        self.assertTrue(service.start_balrog())
+        self.assertEqual(next(iter(service.running.values()))["resume"]["run"], best["run"])
+        self.assertEqual(item["start"], best)
+        self.assertFalse(item.get("retired_starts"))
+
+    def test_handover_does_not_queue_a_town_save_from_before_the_rotation(self) -> None:
+        service = self.service(4, 2)
+        item = self.c128_graduate(service)
+        self.checkpoint_run(service, "best", 40, 350_000, ac=60, xp=7_800_000)
+        self.assertTrue(service.balrog_checkpoint(self.balrog_record("best"), {"build": "b0", "resume": item["start"]}))
+        best = dict(item["start"])
+        self.stocked_handover(service, "stale-town", 7_799_000, 400_000, 38)
+        (service.home / "runs" / "stale-town" / "events.jsonl").write_text(
+            json.dumps({"kind": "rotate", "step": 500_000}) + "\n")
+        self.assertFalse(service.balrog_checkpoint(self.balrog_record("stale-town", outcome="budget"),
+                                                   {"build": "b0", "resume": {**best, "xp": 7_797_000}}))
+        self.assertTrue(service.start_balrog())
+        self.assertEqual(next(iter(service.running.values()))["resume"]["run"], best["run"])
+
+    def test_handover_rejects_a_checkpoint_that_regressed_from_its_own_start(self) -> None:
+        service = self.service(4, 2)
+        item = self.c128_graduate(service)
+        self.checkpoint_run(service, "best", 40, 350_000, ac=60, xp=7_810_000)
+        self.assertTrue(service.balrog_checkpoint(self.balrog_record("best"), {"build": "b0", "resume": item["start"]}))
+        best = dict(item["start"])
+        self.stocked_handover(service, "regressed", 7_799_000, 400_000, 38)
+        self.assertFalse(service.balrog_checkpoint(self.balrog_record("regressed", outcome="budget"),
+                                                   {"build": "b0", "resume": {**best, "xp": 7_800_000}}))
+        self.assertTrue(service.start_balrog())
+        self.assertEqual(next(iter(service.running.values()))["resume"]["run"], best["run"])
+
+    def test_handover_requests_equal_xp_checkpoint_only_in_town_without_regression(self) -> None:
+        wanted = functools.partial(queue.checkpoint_wanted, handed_over=True)
+        self.assertTrue(wanted(40, 59, 40, 60, 6_000_000, 6_000_000, dlvl=0))
+        self.assertFalse(wanted(40, 60, 40, 60, 5_999_999, 6_000_000, dlvl=0))
+        self.assertFalse(wanted(39, 60, 40, 60, 6_000_000, 6_000_000, dlvl=0))
+        self.assertFalse(wanted(40, 60, 40, 60, 6_000_000, 6_000_000, dlvl=1))
 
     def test_a_run_short_of_a_flat_250000_still_moves_a_mid_level_start(self) -> None:
         """C64 Balrog, 2026-11-21: a clvl 36 Half-Orc Priest's runs reached
@@ -3020,6 +3215,49 @@ class BalrogEncounterTest(unittest.TestCase):
         view.creatures[(3, 3)] = Creature("B", 100)
         self.assertTrue(queue.balrog_in_view(view))
 
+    def test_sighting_on_level_arrival_preserves_the_recovery_snapshot(self) -> None:
+        from types import SimpleNamespace
+        from moria_playtest import launch, session, worker
+        from moria_playtest.view import Creature
+        with tempfile.TemporaryDirectory() as tmp:
+            run = Path(tmp) / "runs/r1"
+            run.mkdir(parents=True)
+            snaps = run / "snapshots"
+            snaps.mkdir()
+            queue.write_json(run / "job.json", {
+                "id": "r1", "queue": "balrog", "platform": "c64", "character": "human-warrior",
+                "goal": "balrog", "seed": 7, "step_budget": 200, "build": "b", "commit": "c",
+                "dirty": False, "started": 1,
+            })
+            def snapshot(name, state):
+                snap = worker.Snapshot(snaps / (name + ".vsf"), state)
+                snap.path.write_bytes(b"recovery")
+                snap.save_brain()
+                return snap
+            emulator = mock.Mock(worker_id=0, snapshot=mock.Mock(side_effect=snapshot))
+            def play(character):
+                character.result.steps = 100
+                character.snapshot = snapshot("balrog-7-s100-dl50", {"step": 100})
+                obs = SimpleNamespace(dlvl=50, clvl=40, hp=300, mhp=400)
+                view = SimpleNamespace(pos=(10, 10), creatures={(11, 10): Creature("B", 100, "Balrog")})
+                try:
+                    character.noticed(obs, view)
+                    return character.result
+                finally:
+                    character.log.close()
+            port = dataclasses.replace(queue.PORTS["c64"], graduate_save=False)
+            with (mock.patch.dict(queue.PORTS, {"c64": port}),
+                  mock.patch.object(launch.Build, "shipping"), mock.patch.object(launch, "check_disk"),
+                  mock.patch.object(launch, "build_identity", return_value={}),
+                  mock.patch.object(worker, "Worker", return_value=emulator),
+                  mock.patch.object(session.Character, "play", play)):
+                self.assertEqual(queue.run_one(run), 0)
+            result = json.loads((run / "result.json").read_text())
+            self.assertEqual(result["outcome"], "budget", result.get("findings"))
+            self.assertEqual((snaps / "balrog-7-s100-dl50.vsf").read_bytes(), b"recovery")
+            encounter = json.loads((Path(tmp) / "encounters/r1-s100/encounter.json").read_text())
+            self.assertNotEqual(encounter["snapshot"], "balrog-7-s100-dl50.vsf")
+
     def test_an_encounter_keeps_the_snapshot_its_brain_and_the_facts(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             home = Path(tmp)
@@ -3203,4 +3441,128 @@ class BotSnapshotTest(unittest.TestCase):
             out = home / "bots" / bot_id
             self.assertTrue((out / "playtest" / "moria_playtest" / "brain.py").is_file())
             self.assertFalse(any(p.suffix == ".pyc" or "__pycache__" in p.parts for p in out.rglob("*")))
+
+
+class QueueDiagnosticsTest(unittest.TestCase):
+    def test_spell_evidence_excludes_inherited_casts_and_old_messages(self) -> None:
+        from types import SimpleNamespace
+        from moria_playtest.session import Character
+        character = Character.__new__(Character)
+        character.cast_baseline = {"Orb": {"cast": 100, "failed": 10, "effect": 90, "evidence": "old"},
+                                   "Portal": {"cast": 10, "effect": 10, "evidence": "old"}}
+        character.brain = SimpleNamespace(magic=SimpleNamespace(ledger={
+            "Orb": {"cast": 103, "failed": 11, "effect": 92, "evidence": "old"},
+            "Portal": {"cast": 10, "effect": 10, "evidence": "old"},
+            "Frost Ball": {"cast": 1, "effect": 1, "evidence": "new hit"},
+        }))
+        got = character.casts_this_run()
+        self.assertEqual(got["Orb"], {"cast": 3, "failed": 1, "effect": 2})
+        self.assertNotIn("Portal", got)
+        self.assertEqual(got["Frost Ball"]["evidence"], "new hit")
+
+    @staticmethod
+    def observation(step: int):
+        from types import SimpleNamespace
+        from moria_playtest.game import Mode
+        return SimpleNamespace(step=step, mode=Mode.COMMAND, stage="command", dlvl=5,
+                               pos=(10, 10), hp=100, rows=[""] * 25,
+                               summary=lambda: {"step": step})
+
+    def test_resumed_throughput_counts_only_this_runs_steps(self) -> None:
+        from types import SimpleNamespace
+        from moria_playtest.recorder import CharacterLog, SessionLog
+        with tempfile.TemporaryDirectory() as tmp:
+            home = Path(tmp)
+            with mock.patch("moria_playtest.recorder.time.monotonic", return_value=0):
+                log = CharacterLog(SessionLog(home, {}), 0, 7, "balrog")
+                log.decision(self.observation(15_000_000), {"layer": "explore"})
+            try:
+                game = SimpleNamespace(colors=lambda: b"", port=SimpleNamespace(name="c64"))
+                with mock.patch("moria_playtest.recorder.time.monotonic", return_value=5):
+                    log.status(game, self.observation(15_000_100), 15_000_100, {})
+                status = json.loads((home / "status-w0.json").read_text())
+                self.assertEqual(status["steps"], 15_000_100)
+                self.assertEqual(status["run_steps"], 100)
+                self.assertEqual(status["steps_per_s"], 20)
+            finally:
+                log.close()
+
+    def test_live_trace_becomes_readable_without_closing_it(self) -> None:
+        import zlib
+        from moria_playtest.recorder import CharacterLog, SessionLog
+        with tempfile.TemporaryDirectory() as tmp:
+            with mock.patch("moria_playtest.recorder.time.monotonic", return_value=0):
+                log = CharacterLog(SessionLog(Path(tmp), {}), 0, 7, "balrog")
+            try:
+                with mock.patch("moria_playtest.recorder.time.monotonic", return_value=2):
+                    log.decision(self.observation(1), {"layer": "explore"})
+                partial = zlib.decompressobj(31).decompress((log.dir / "trace.jsonl.gz").read_bytes())
+                self.assertIn(b'"step": 1', partial)
+            finally:
+                log.close()
+
+    def test_queue_sigterm_closes_trace_and_stops_worker(self) -> None:
+        import gzip
+        import subprocess
+        import sys
+        import textwrap
+        script = textwrap.dedent('''
+            import os, signal, sys
+            from pathlib import Path
+            from types import SimpleNamespace
+            from moria_playtest import queue
+            from moria_playtest.game import Mode
+            from moria_playtest.recorder import CharacterLog, SessionLog
+            from moria_playtest.session import Character
+            home = Path(sys.argv[1])
+            character = Character.__new__(Character)
+            character.log = CharacterLog(SessionLog(home, {}), 0, 7, "balrog")
+            character.keep_worker = False
+            character.worker = SimpleNamespace(stop=lambda: (home / "stopped").touch())
+            def start():
+                obs = SimpleNamespace(step=15000000, mode=Mode.COMMAND, stage="command",
+                                      dlvl=5, pos=(10,10), hp=100, rows=[""]*25)
+                character.log.decision(obs, {"layer": "explore"})
+                os.kill(os.getpid(), signal.SIGTERM)
+            character.start = start
+            queue.run_one = lambda _: character.play()
+            queue.main(["run", str(home)])
+        ''')
+        with tempfile.TemporaryDirectory() as tmp:
+            done = subprocess.run([sys.executable, "-c", script, tmp], capture_output=True,
+                                  text=True, timeout=5)
+            self.assertEqual(done.returncode, 143, done.stderr)
+            self.assertTrue((Path(tmp) / "stopped").exists())
+            with gzip.open(Path(tmp) / "w0/balrog/7/trace.jsonl.gz", "rt") as trace:
+                self.assertEqual(json.loads(trace.readline())["step"], 15_000_000)
+
+    def test_interrupted_disk_save_worker_closes_its_retained_emulator_and_monitor(self) -> None:
+        from moria_playtest import graduate, launch, session, worker
+        with tempfile.TemporaryDirectory() as tmp:
+            run = Path(tmp) / "runs/r1"
+            run.mkdir(parents=True)
+            queue.write_json(run / "job.json", {
+                "id": "r1", "queue": "balrog", "platform": "c64", "character": "human-warrior",
+                "goal": "balrog", "seed": 7, "step_budget": 100, "build": "b", "commit": "c",
+                "dirty": False, "started": 1,
+            })
+            emulator = mock.Mock(worker_id=0)
+            monitor = mock.Mock()
+            def interrupted(character):
+                character.log.close()
+                raise SystemExit(143)
+            with (mock.patch.object(launch.Build, "shipping"),
+                  mock.patch.object(launch, "check_disk"), mock.patch.object(launch, "build_identity", return_value={}),
+                  mock.patch.object(graduate, "fresh_disk", return_value=run / "save.d64"),
+                  mock.patch.object(graduate, "TextMonitor", return_value=monitor),
+                  mock.patch.object(launch, "allocate_port", return_value=12345),
+                  mock.patch.object(worker, "Worker", return_value=emulator),
+                  mock.patch.object(session.Character, "play", interrupted)):
+                with self.assertRaises(SystemExit):
+                    queue.run_one(run)
+            emulator.stop.assert_called_once()
+            monitor.close.assert_called_once()
+            evidence = json.loads((run / "item-coverage.json").read_text())
+            self.assertEqual(evidence["items"], {})
+            self.assertEqual(evidence["build"], "b")
 
