@@ -407,7 +407,13 @@
     footer .links {
       display: flex;
       flex-wrap: wrap;
+      align-items: center;
       gap: 0.9rem;
+    }
+
+    footer .stats-toggle {
+      padding: 0.12rem 0.45rem;
+      font-size: 0.72rem;
     }
 
     @media (pointer: coarse), (max-width: 720px) {
@@ -436,6 +442,7 @@
       </div>
       <nav aria-label="Play navigation">
         <a href="https://moria8.org/">Home</a>
+        <a href="stats.html">Stats</a>
         <a href="https://moria8.org/monsters.html">Compendium</a>
         <a class="nav-live" href="https://playtest.moria8.org/"><span class="live-dot" aria-hidden="true"></span>Live</a>
       </nav>
@@ -533,8 +540,11 @@
     <div>
       Moria8 __MORIA8_VERSION__ · Powered by Commander X16 (<code>x16emu</code>).
       Saves stay locally in your browser; use Export/Import to move characters to another device or real hardware.
+      Anonymous session &amp; aggregate gameplay stats (no cookies, IPs, or names) are collected unless disabled.
     </div>
     <div class="links">
+      <button id="btn-stats" class="stats-toggle" type="button" aria-pressed="true">Stats: On</button>
+      <a href="stats.html">Stats</a>
       <a href="LICENSE">License (GPLv3)</a>
       <a href="SOURCE-OFFER">Source Offer</a>
       <a href="https://github.com/dcgibbons/moria8">GitHub</a>
@@ -547,6 +557,9 @@
     const STORE_NAME = "files";
     const SAVE_DIR = "/saves";
     const CRT_URL = "moria8-cx16.crt?v=__MORIA8_CRT_HASH__";
+    const MORIA8_VERSION = "__MORIA8_VERSION__";
+    const STATS_ENDPOINT = "/api/stats";
+    const STATS_OPTOUT_KEY = "moria8_stats_optout";
 
     const canvas = document.getElementById("canvas");
     const mobileKbd = document.getElementById("mobile-kbd");
@@ -561,6 +574,7 @@
     const btnKeys = document.getElementById("btn-keys");
     const btnKbd = document.getElementById("btn-kbd");
     const btnPad = document.getElementById("btn-pad");
+    const btnStats = document.getElementById("btn-stats");
     const keysDrawer = document.getElementById("keys-drawer");
     const importInput = document.getElementById("import-input");
 
@@ -570,6 +584,230 @@
     let lastSnapshotDigest = "";
     let ctrlArmed = false;
     let runArmed = false;
+
+    const sessionId = (() => {
+      if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") {
+        return crypto.randomUUID();
+      }
+      const buf = new Uint8Array(16);
+      if (typeof crypto !== "undefined" && crypto.getRandomValues) {
+        crypto.getRandomValues(buf);
+      } else {
+        for (let i = 0; i < buf.length; i++) buf[i] = Math.floor(Math.random() * 256);
+      }
+      return Array.from(buf, b => b.toString(16).padStart(2, "0")).join("");
+    })();
+
+    const uiUsage = {
+      audio: false,
+      fullscreen: false,
+      keys: false,
+      keypad: false,
+      export: false,
+      import: false,
+      clear: false,
+      reset: false,
+    };
+    let activeSec = 0;
+    let keyCount = 0;
+    let lastActivityAt = Date.now();
+    let lastSentActiveSec = -1;
+    let sessionStarted = false;
+    let hofBaseline = new Map();
+    let saveDigests = new Map();
+
+    function isStatsEnabled() {
+      try {
+        return localStorage.getItem(STATS_OPTOUT_KEY) !== "1";
+      } catch {
+        return true;
+      }
+    }
+
+    function renderStatsToggle() {
+      const enabled = isStatsEnabled();
+      btnStats.textContent = enabled ? "Stats: On" : "Stats: Off";
+      btnStats.setAttribute("aria-pressed", String(enabled));
+      btnStats.classList.toggle("active", enabled);
+    }
+
+    function noteUserActivity(isKey = false) {
+      lastActivityAt = Date.now();
+      if (isKey) keyCount++;
+    }
+
+    function hashBytes64(bytes) {
+      let h1 = 0x811c9dc5;
+      let h2 = 0x050c5d1f;
+      for (let i = 0; i < bytes.length; i++) {
+        h1 ^= bytes[i];
+        h1 = Math.imul(h1, 0x01000193);
+        h2 ^= bytes[i] ^ (i & 0xff);
+        h2 = Math.imul(h2, 0x01000193);
+      }
+      return (h1 >>> 0).toString(16).padStart(8, "0") + (h2 >>> 0).toString(16).padStart(8, "0");
+    }
+
+    function parseHallOfFame(bytes) {
+      if (!bytes || bytes.length < 4) return [];
+      if (bytes[0] !== 0x4d || bytes[1] !== 0x48 || bytes[2] !== 0x01) return [];
+      const count = bytes[3];
+      if (count > 10) return [];
+      const entries = [];
+      for (let i = 0; i < count; i++) {
+        const off = 4 + i * 23;
+        if (off + 23 > bytes.length) break;
+        const rec = bytes.subarray(off, off + 23);
+        const score = rec[16] | (rec[17] << 8) | (rec[18] << 16);
+        const level = rec[19];
+        const maxDlvl = rec[20];
+        const race = rec[21];
+        const classByte = rec[22];
+        const classId = classByte & 0x7f;
+        const winner = (classByte & 0x80) !== 0;
+        if (race > 7 || classId > 5 || level < 1 || level > 40 || maxDlvl > 99) continue;
+        entries.push({
+          entry_hash: hashBytes64(rec),
+          score,
+          level,
+          max_dlvl: maxDlvl,
+          race,
+          class_id: classId,
+          winner,
+        });
+      }
+      return entries;
+    }
+
+    function parseSaveV3(bytes) {
+      if (!bytes || bytes.length < 314) return null;
+      if (bytes[0] !== 0x4d || bytes[1] !== 0x38 || bytes[2] !== 0x53 || bytes[3] !== 0x56) return null;
+      if (bytes[7] !== 0x23) return null;
+      const pl = 8;
+      const zp = 282;
+      const race = bytes[pl + 17];
+      const classId = bytes[pl + 18];
+      const level = bytes[pl + 19];
+      const dlvl = bytes[pl + 20];
+      const gold = bytes[pl + 43] | (bytes[pl + 44] << 8) | (bytes[pl + 45] << 16);
+      const xp = bytes[pl + 46] | (bytes[pl + 47] << 8) | (bytes[pl + 48] << 16);
+      const maxDlvl = bytes[pl + 56];
+      const turns = bytes[zp] | (bytes[zp + 1] << 8);
+      const flags = bytes[zp + 3];
+      const wizard = (flags & 0x02) !== 0;
+      const winner = (flags & 0x04) !== 0;
+      if (race > 7 || classId > 5 || level < 1 || level > 40 || dlvl > 99 || maxDlvl > 99) return null;
+      return {
+        race,
+        class_id: classId,
+        level,
+        dlvl,
+        max_dlvl: maxDlvl,
+        gold,
+        xp,
+        turns,
+        wizard,
+        winner,
+      };
+    }
+
+    function countEntries(entries) {
+      const m = new Map();
+      for (const e of entries) {
+        m.set(e.entry_hash, (m.get(e.entry_hash) || 0) + 1);
+      }
+      return m;
+    }
+
+    function refreshStatsBaselines(records) {
+      hofBaseline = new Map();
+      saveDigests = new Map();
+      for (const rec of records) {
+        const up = rec.name.toUpperCase();
+        if (up === "HALL.OF.FAME") {
+          hofBaseline = countEntries(parseHallOfFame(rec.data));
+        } else if (/^THE\.GAME[2-4]?$/.test(up)) {
+          saveDigests.set(up, hashBytes64(rec.data));
+        }
+      }
+    }
+
+    function sendStats(payload, useBeacon = false) {
+      if (!isStatsEnabled()) return;
+      const body = JSON.stringify({
+        session_id: sessionId,
+        version: MORIA8_VERSION,
+        ...payload,
+      });
+      try {
+        if (useBeacon && typeof navigator.sendBeacon === "function") {
+          navigator.sendBeacon(STATS_ENDPOINT, new Blob([body], { type: "text/plain" }));
+          return;
+        }
+        fetch(STATS_ENDPOINT, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body,
+          keepalive: true,
+        }).catch(() => {});
+      } catch {}
+    }
+
+    function buildSessionPayload(type) {
+      return {
+        type,
+        device: isCoarsePointer() ? "mobile" : "desktop",
+        active_sec: activeSec,
+        key_count: keyCount,
+        ui: { ...uiUsage },
+      };
+    }
+
+    function reportMemfsStatsDiff(records) {
+      let sawHof = false;
+      const nextSaves = new Map();
+      for (const rec of records) {
+        const up = rec.name.toUpperCase();
+        if (up === "HALL.OF.FAME") {
+          sawHof = true;
+          const entries = parseHallOfFame(rec.data);
+          const remaining = new Map(hofBaseline);
+          for (const e of entries) {
+            const left = remaining.get(e.entry_hash) || 0;
+            if (left > 0) {
+              remaining.set(e.entry_hash, left - 1);
+            } else {
+              sendStats({ type: "run_finish", ...e });
+            }
+          }
+          hofBaseline = countEntries(entries);
+        } else if (/^THE\.GAME[2-4]?$/.test(up)) {
+          const dig = hashBytes64(rec.data);
+          nextSaves.set(up, dig);
+          if (saveDigests.get(up) !== dig) {
+            const parsed = parseSaveV3(rec.data);
+            if (parsed) {
+              sendStats({ type: "save_snapshot", slot: up, ...parsed, digest: dig });
+            }
+          }
+        }
+      }
+      if (!sawHof) hofBaseline = new Map();
+      saveDigests = nextSaves;
+    }
+
+    renderStatsToggle();
+    btnStats.addEventListener("click", () => {
+      const nextEnabled = !isStatsEnabled();
+      try {
+        if (nextEnabled) localStorage.removeItem(STATS_OPTOUT_KEY);
+        else localStorage.setItem(STATS_OPTOUT_KEY, "1");
+      } catch {}
+      renderStatsToggle();
+      if (nextEnabled && sessionStarted) {
+        sendStats(buildSessionPayload("session_start"));
+      }
+    });
 
     const KBD_SENTINEL = " ";
     const SPECIAL_KEYS = {
@@ -845,13 +1083,16 @@
       }
     }
 
-    async function syncSavesToDb(force = false) {
+    async function syncSavesToDb(force = false, emitStats = true) {
       const records = readMemfsSaves();
       const digest = digestRecords(records);
       if (!force && digest === lastSnapshotDigest) return;
       lastSnapshotDigest = digest;
       await replaceSavesInDb(records);
       renderSaveBadge(records);
+      if (emitStats && sessionStarted) {
+        reportMemfsStatsDiff(records);
+      }
     }
 
     function toggleAudio() {
@@ -884,9 +1125,10 @@
       focusCanvas();
     }
 
-    btnAudio.addEventListener("click", toggleAudio);
+    btnAudio.addEventListener("click", () => { uiUsage.audio = true; toggleAudio(); });
 
     btnKeys.addEventListener("click", () => {
+      uiUsage.keys = true;
       const opening = keysDrawer.hidden;
       keysDrawer.hidden = !opening;
       btnKeys.setAttribute("aria-expanded", String(opening));
@@ -910,6 +1152,7 @@
     const keypadMediaQuery = window.matchMedia?.("(pointer: coarse), (max-width: 720px)");
 
     btnPad.addEventListener("click", () => {
+      uiUsage.keypad = true;
       const currentlyShown = getComputedStyle(mobileControls).display !== "none";
       const nextShown = !currentlyShown;
       const defaultShown = Boolean(keypadMediaQuery?.matches);
@@ -954,16 +1197,21 @@
       const btn = e.target.closest("button");
       if (!btn) return;
       e.preventDefault();
+      uiUsage.keypad = true;
+      noteUserActivity(true);
       handleTouchControl(btn);
     });
     mobileControls.addEventListener("click", (e) => {
       if (e.detail !== 0) return;
       const btn = e.target.closest("button");
       if (!btn) return;
+      uiUsage.keypad = true;
+      noteUserActivity(true);
       handleTouchControl(btn);
     });
 
     document.getElementById("btn-fs").addEventListener("click", () => {
+      uiUsage.fullscreen = true;
       if (document.fullscreenElement) {
         document.exitFullscreen();
       } else {
@@ -980,6 +1228,7 @@
     });
 
     document.getElementById("btn-reset").addEventListener("click", () => {
+      uiUsage.reset = true;
       if (typeof Module !== "undefined" && Module.ccall) {
         Module.ccall("j2c_reset", "void", []);
       }
@@ -987,6 +1236,7 @@
     });
 
     document.getElementById("btn-export").addEventListener("click", async () => {
+      uiUsage.export = true;
       await syncSavesToDb(true);
       const records = readMemfsSaves();
       if (!records.length) {
@@ -1036,7 +1286,9 @@
             count++;
           }
         }
-        await syncSavesToDb(true);
+        uiUsage.import = true;
+        refreshStatsBaselines(readMemfsSaves());
+        await syncSavesToDb(true, false);
         if (count > 0 && confirm(`Imported ${count} save file(s). Reset the Commander X16 so Title L)oad sees them?`)) {
           if (typeof Module !== "undefined" && Module.ccall) {
             Module.ccall("j2c_reset", "void", []);
@@ -1053,11 +1305,13 @@
         focusCanvas();
         return;
       }
+      uiUsage.clear = true;
       for (const rec of readMemfsSaves()) {
         try { FS.unlink(SAVE_DIR + "/" + rec.name); } catch {}
       }
       await replaceSavesInDb([]);
       lastSnapshotDigest = "";
+      refreshStatsBaselines([]);
       renderSaveBadge([]);
       focusCanvas();
     });
@@ -1093,6 +1347,7 @@
     });
     mobileKbd.addEventListener("blur", updateFocusPill);
     mobileKbd.addEventListener("keydown", (e) => {
+      noteUserActivity(true);
       if (e.isComposing || e.keyCode === 229 || e.key === "Unidentified") return;
       if (SPECIAL_KEYS[e.key]) {
         e.preventDefault();
@@ -1117,6 +1372,7 @@
     });
 
     canvas.addEventListener("keydown", (e) => {
+      noteUserActivity(true);
       if (["Space", "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "Tab", "Slash", "Quote"].includes(e.code) || e.key === "/" || e.key === "'") {
         e.preventDefault();
       }
@@ -1124,6 +1380,7 @@
     canvas.addEventListener("focus", updateFocusPill);
     canvas.addEventListener("blur", updateFocusPill);
     canvas.addEventListener("pointerdown", (e) => {
+      noteUserActivity(false);
       if (e.pointerType === "touch") {
         e.preventDefault();
         openMobileKeyboard();
@@ -1136,9 +1393,27 @@
     syncKeypadExpanded();
     window.addEventListener("resize", syncKeypadExpanded);
 
-    window.addEventListener("pagehide", () => { syncSavesToDb(false); });
+    setInterval(() => {
+      if (sessionStarted && document.visibilityState === "visible" && (Date.now() - lastActivityAt) < 60000) {
+        activeSec++;
+      }
+    }, 1000);
+
+    window.addEventListener("pagehide", () => {
+      syncSavesToDb(false);
+      if (sessionStarted) {
+        sendStats(buildSessionPayload("session_end"), true);
+        lastSentActiveSec = activeSec;
+      }
+    });
     document.addEventListener("visibilitychange", () => {
-      if (document.visibilityState === "hidden") syncSavesToDb(false);
+      if (document.visibilityState === "hidden") {
+        syncSavesToDb(false);
+        if (sessionStarted) {
+          sendStats(buildSessionPayload("session_end"), true);
+          lastSentActiveSec = activeSec;
+        }
+      }
     });
 
     var Module = {
@@ -1156,9 +1431,11 @@
               FS.writeFile(SAVE_DIR + "/" + rec.name, rec.data);
             }
             lastSnapshotDigest = digestRecords(records);
+            refreshStatsBaselines(records);
             renderSaveBadge(records);
           }).catch((err) => {
             console.warn("IndexedDB restore skipped:", err);
+            refreshStatsBaselines([]);
             renderSaveBadge([]);
           }).finally(() => {
             removeRunDependency("load-indexeddb-saves");
@@ -1170,7 +1447,17 @@
           overlayStatus.classList.add("hidden");
           if (!isCoarsePointer()) focusCanvas();
           updateFocusPill();
+          sessionStarted = true;
+          lastActivityAt = Date.now();
+          sendStats(buildSessionPayload("session_start"));
+          lastSentActiveSec = 0;
           setInterval(() => { syncSavesToDb(false); }, 1000);
+          setInterval(() => {
+            if (activeSec > lastSentActiveSec) {
+              sendStats(buildSessionPayload("session_heartbeat"));
+              lastSentActiveSec = activeSec;
+            }
+          }, 60000);
         }
       ],
       canvas: (function () {
