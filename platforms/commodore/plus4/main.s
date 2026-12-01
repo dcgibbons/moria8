@@ -148,6 +148,20 @@
 .macro ResidentPlaySegment() {
     .segment Default
 }
+#define REPEAT_PARSE_SEGMENT_CUSTOM
+.macro RepeatParseSegment() {
+    .segment StartupOverlay
+}
+.macro RepeatParseRestoreSegment() {
+    .segment Default
+}
+#define REPEAT_ARM_SEGMENT_CUSTOM
+.macro RepeatArmSegment() {
+    .segment Default
+}
+.macro RepeatArmRestoreSegment() {
+    .segment StartupOverlay
+}
 
 .const TED_BG      = $ff15
 .const TED_BORDER  = $ff19
@@ -526,7 +540,16 @@ plus4_storage_marker_present:
 #import "../../../core/6502/monster.s"
 #if HAL_PLATFORM_MONSTER_CATALOG
 #import "monster_catalog4.s"
+#define CATALOG_RECALL_EXTERNAL
+#define CATALOG_RECALL_SEGMENT_CUSTOM
+.macro CatalogRecallSegment() {
+    .segment DungeonGenOverlay
+}
+.macro CatalogRecallRestoreSegment() {
+    .segment Default
+}
 #import "../../../core/6502/monster_catalog.s"
+#undef CATALOG_RECALL_SEGMENT_CUSTOM
 .const PLUS4_CATALOG_HIDDEN_TAIL_BASE = cat_hidden_end
 .const PLUS4_CATALOG_HIDDEN_TAIL_FREE = CATALOG_HIDDEN_END + 1 - cat_hidden_end
 .assert "Catalog hidden span starts at CATALOG_HIDDEN_BASE", cat_level_raw, CATALOG_HIDDEN_BASE
@@ -578,6 +601,11 @@ ol_target:        .byte 0
 .const ITEM_CAT_BUF_BASE = PLUS4_HIGH_BSS_BASE
 #define ITEM_CAT_IDX_EXTERNAL
 #endif
+#define MONSTER_BREATH_OVERLAY
+#define MONSTER_BREATH_SPLIT
+#define MONSTER_BREATH_TWO_STEP
+#define BREATH_FLOOR_VULN_TRAMPOLINE
+#define MONSTER_BREATH_INVEN_USES_VULN_TRAMP
 #import "../../../core/6502/monster_magic.s"
 .macro ChestSummonsSegment() {
     .segment Default
@@ -1312,6 +1340,21 @@ tramp_item_quaff:
     ldx #OVL_ITEMS
     jmp plus4_ovl_caller_dispatch
 
+plus4_disp_ui:
+    ldx #OVL_UI
+    .byte $2c
+plus4_disp_spell:
+    ldx #OVL_SPELL
+    .byte $2c
+plus4_disp_start:
+    ldx #OVL_STARTUP
+    .byte $2c
+plus4_disp_death:
+    ldx #OVL_DEATH
+    .byte $2c
+plus4_disp_town:
+    ldx #OVL_TOWN
+    .byte $2c
 plus4_disp_items:
     ldx #OVL_ITEMS
     .byte $2c
@@ -1336,6 +1379,42 @@ plus4_osd_jsr:
     jsr $0000
 !posd_done:
     jmp tramp_sr_epilogue
+
+tramp_mbb_vuln_floor:
+    lda #<mbb_item_vulnerable_floor
+    ldy #>mbb_item_vulnerable_floor
+    bne !ptmv_go+
+tramp_mbb_vuln_inv:
+    lda #<mbb_item_vulnerable_inv
+    ldy #>mbb_item_vulnerable_inv
+!ptmv_go:
+    sta !ptmv_jsr+ + 1
+    sty !ptmv_jsr+ + 2
+    lda current_overlay
+    pha
+    lda #OVL_ITEMS
+    jsr overlay_load_no_kernal
+    bcs !ptmv_fail+
+!ptmv_jsr:
+    jsr $0000
+    php
+    tsx
+    lda $0102,x
+    beq !ptmv_done+
+    jsr overlay_load_no_kernal
+    bcs !ptmv_fatal+
+!ptmv_done:
+    plp
+    pla
+    rts
+!ptmv_fail:
+    pla
+    clc
+    rts
+!ptmv_fatal:
+    pla
+    pla
+    jmp entry_main
 
 tramp_item_drop:
     lda #<item_drop
@@ -1676,6 +1755,16 @@ tramp_ui_recall:
     ldx #OVL_DEATH
     jmp plus4_ovl_sr_dispatch
 
+tramp_catalog_recall_match_and_fill:
+    lda #OVL_DUNGEON_GEN
+    jsr overlay_load_no_kernal
+    bcs !tcrmf_fail+
+    jsr catalog_recall_match_and_fill
+    jmp tramp_sr_epilogue
+!tcrmf_fail:
+    clc
+    jmp tramp_sr_epilogue
+
 // Chest routing (docs/CHEST_DESIGN.md). tramp_chest_open (generated) is called
 // from the resident cmd_open pre-dispatch and owns the epilogue. chest_dispatch
 // is tail-called (A/Y = handler) from bash_command/disarm_command inside the
@@ -1931,6 +2020,43 @@ tramp_player_create:
 // ============================================================
 game_over_prompt:
     jmp restart_entry
+
+#define BREATH_BALL_SEGMENT_CUSTOM
+#define BREATH_BALL_TABLE_CUSTOM
+#define BREATH_PLAYER_SEGMENT_CUSTOM
+#define BREATH_PACK_SEGMENT_CUSTOM
+#define BREATH_INVEN_SEGMENT_CUSTOM
+.macro BreathBallSegment() {
+    .segment ChestOverlay
+}
+.macro BreathBallRestoreSegment() {
+    .segment Default
+}
+.macro BreathBallTableSegment() {
+    .segment Default
+}
+.macro BreathBallTableRestoreSegment() {
+    .segment ChestOverlay
+}
+.macro BreathPlayerSegment() {
+    .segment DeathOverlay
+}
+.macro BreathPlayerRestoreSegment() {
+    .segment ChestOverlay
+}
+.macro BreathPackSegment() {
+    .segment ItemActionsOverlay
+}
+.macro BreathPackRestoreSegment() {
+    .segment Default
+}
+.macro BreathInvenSegment() {
+    .segment TownOverlay
+}
+.macro BreathInvenRestoreSegment() {
+    .segment Default
+}
+#import "../../../core/6502/monster_breath_ball.s"
 
 // Safety: ensure runtime code doesn't overlap runtime data areas
 program_end:

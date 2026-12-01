@@ -75,27 +75,23 @@ Acceptance target:
   timing. Otherwise the current `(hits/blows)` summary is the documented Moria8
   approximation.
 
-### Implement numeric repeat prefixes
+### Implement numeric repeat prefixes — **Completed (`2026-11-30`)**
 
-The C64 and Plus/4 input parsers explicitly leave numeric repeat prefixes
-deferred, and `zp_input_count` is currently always 1. Classic Moria supports
-repeat counts for commands where repeating is safe and meaningful.
+Implemented across all 7 6502 ports (+ 5 cartridges) and CP/M 2.2 Z80 (`TRN-020`):
 
-Required work:
-
-- Define which commands accept numeric repeat prefixes on each Commodore
-  keyboard layout.
-- Parse multi-digit prefixes without conflicting with movement, inventory
-  letters, `SHIFT` commands, or C128 keypad input.
-- Route accepted counts through one shared repeat path and reject or ignore
-  unsafe repeats consistently.
-- Add tests for one-turn commands, movement/run interactions, prompt
-  cancellation, and non-repeatable commands.
-
-Acceptance target:
-
-- Numeric prefixes work for supported repeatable commands without changing
-  single-key command behavior or prompt input semantics.
+- Pressing `'0'` (`CMD_REPEAT = $39`; also `KEY_KP0` on C128) prompts `"Count: N"`
+  on Row 0 (without polluting `msg_history`), supporting `1..99` digits, `DEL`/`BS`
+  editing, `SPACE`/`RETURN` separator, `ESC`/zero-count cancel, and `. <dir>`
+  cancel-to-run.
+- Repeats movement (`h/j/k/l/y/u/b/n`, arrows, numpad), `'5'`, active search (`'s'`,
+  suppressing `"You found nothing."` on intermediate iterations `zp_input_count >= 2`),
+  timed `CTRL+R` rest (`auto_rest_turns` even at full HP/MP), and prompt-once
+  directional actions (`o`/`c`/`D`/`CTRL+B`/`+`/`CTRL+D`, caching `repeat_dir_idx`
+  and `repeat_target_tile` until disturbance, movement, tile change, or keypress);
+  non-repeatable commands execute once and discard the count.
+- Covered by `platforms/commodore/c64/tests/test_repeat_prefix.s` (`8/8`) and CP/M
+  `harness_smoke.py` (`turn_regen_poison_repeat` #7), plus `docs/TURN_RENDER_CONTRACT.md`
+  (`TRN-020`) and `docs/FEATURE_MAP.md`.
 
 ### Raise `MAX_MONSTERS` on the large-map ports, up to VMS's limit
 
@@ -174,25 +170,18 @@ Removing it:
   `docs/AI_PLAYTEST_DESIGN.md` §22.
 - `docs/FEATURE_MAP.md`: say SHIFT+Q quits without confirmation.
 
-### Boot / non-Commodore failure-injection tests for required-load prompts
+### Boot / non-Commodore failure-injection tests for required-load prompts (Completed 2026-11-30)
 
-Required-load prompts (`asset_load_required` / `asset_load_ask_for_disk`) now
-cover Atari 8-bit `ATARI.BNK` (`init_load_banked` via resident
-`asset_load_prompt.s` + `runtime_ui_strings.s`), C128 runtime boot payloads
-(`c128_load_runtime_required`, including early-boot `asset_load_dismiss_key`),
-and Commander X16 (bundle loads prompt `"Missing program file"` rather than a
-floppy disk name).
+Completed (`playtest-disk` `boot_load_fail` and `load_retry_town`/`load_fail_town`):
 
-Remaining gap:
-
-- Only the Commodore ports run a failure-injection test (`playtest-disk`
-  `load_fail_town`). Early-boot failure paths on C128 (`c128_load_runtime_required`
-  across `128.RUNTIME`/`ITEM.CAT`/`128.HUFF`/`128.CAT`), Atari 8-bit
-  (`ATARI.BNK`), Apple IIe, BBC Master, and Commander X16 still have only
-  happy-path boot verification.
-- Headroom on tight 8-bit targets remains narrow (`Atari 8-bit` disk `Default`
-  has `38 B` free and `RuntimeBanked` has `14 B` free; `Plus/4` `Plus4HighBss`
-  has `27 B` free after moving scratch out of `Default`).
+- `playtest/moria_playtest/disk.py` (`boot_load_fail`) injects missing/corrupted
+  boot-critical payloads across C128 (`128.runtime`, `item.cat`, `128.huff`,
+  `128.cat` — exercising `c128_load_runtime_required` and `asset_load_dismiss_key`),
+  Atari 8-bit (`ATARI.BNK` and `OVL.GEN` via `mame_bridge.lua` write-tap injection),
+  Apple IIe (`OVL.TITLE` and `OVL.GEN` via `mame_bridge.lua` `spaces.main` write-tap),
+  BBC Master (`OVLSTA` via `mame_bridge.lua` and `OVL.HELP`), and Commander X16
+  (`LEGALUI` via HostFS).
+- Headroom on tight 8-bit targets remains narrow (tracked during gameplay/UI work).
 
 ### Plus/4: why did the 1541 miss a LOAD handshake?
 
@@ -381,15 +370,28 @@ Acceptance target:
 
 - The block reads are in a released `x16emu`.
 
-### Playtester: disk scenarios on the MAME ports and the X16
+### Faithful breath (`MON-049` — Completed 2026-11-30)
 
-`make playtest-disk` (`playtest/moria_playtest/disk.py`,
-`docs/AI_PLAYTEST_DESIGN.md` §22) covers C64, Plus/4 and C128 through
-VICE's monitor. The Apple IIe, Atari 8-bit and BBC Master (MAME) and the X16
-need their own media swapping (MAME Lua image load/unload; the X16 host
-filesystem) and fault injection at their `hal_asset_load_prg_header`, with
-each port's save-disk flow. Also missing on every port: the hall of fame
-written on death or retirement.
+Implemented radius-2 5x5 (minus corners) LOS-checked breath ball + downward elemental `inven_damage` across all 8 ports (`core/6502/monster_breath_ball.s`, `platforms/z80/cpm/ovl_mon_ext.asm`): distance falloff (`dam / (dist + 1)`), `cr_cdefense` 2x weakness, matching/multi-hued breather `/4` resistance, waking bystanders, immediate treasure drops (`chest_fulfill_loot`), Balrog win check without player XP, viewport `*` flash, Fire/Acid open+closed door destruction (`door_state_clear_at`), and floor/pack item destruction (Lightning 3%, Gas 0%, Acid 2%, Frost 4%, Fire 2%). Documented Hold Person texts (per `MON-011`), Recall spell bit 0 (`Spl: Yes / None`), and intentional melee elemental touch `inven_damage` omission as accepted 8-bit contracts (`docs/MONSTER_STATE_CONTRACT.md` `MON-049`).
+
+### Playtester: disk scenarios on the MAME ports and the X16 (Completed 2026-11-30)
+
+Completed across all 7 disk/HostFS ports (`c64`, `plus4`, `c128`, `apple2`,
+`atari8`, `bbcmaster`, `cx16`):
+
+- `playtest/moria_playtest/disk_media.py`, `playtest/moria_playtest/disk.py`,
+  `playtest/moria_playtest/mame.py`, `playtest/moria_playtest/mame_bridge.lua`,
+  and `playtest/moria_playtest/x16.py` add ProDOS (`.po`), Atari DOS 2.5
+  (`.atr` with `$0303` SIO writeback tap), Acorn DFS (`.ssd`), and X16 HostFS
+  media swapping plus header fault injection.
+- Added `hof_death` and `hof_retire` (`MH\x01` Hall of Fame verification on
+  death and winner retirement) across all 7 ports, which uncovered and fixed two
+  shipping Hall of Fame bugs: Atari 8-bit `platforms/atari8/save_stream.s`
+  `cmp #'@'` under `.encoding "screencode_mixed"` (assembled as `$00` instead of
+  `$40`, breaking `@0:` write-prefix stripping) and BBC Master 128
+  `platforms/bbcmaster/save_stream.s` dispatching `disk_require_save_media`
+  through `StorageOverlay` (clobbering `OVL.DEATH`'s `hiscore_count` before
+  `hiscore_save` and writing empty `MH\x01\x00` files).
 
 ## Rendering Performance (Px)
 

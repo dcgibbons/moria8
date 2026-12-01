@@ -349,7 +349,7 @@ hal_storage_open:
     sta stream_dir
 !chk_at:
     lda (atari_io_src),y
-    cmp #'@'
+    cmp #$40                    // '@' in ASCII/PETSCII (screencode_mixed encodes '@' as $00)
     bne !chk_prefix+
     lda #STREAM_DIR_WRITE
     sta stream_dir

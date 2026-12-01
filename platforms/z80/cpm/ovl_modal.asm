@@ -1302,6 +1302,24 @@ ovl_modal_exchange_weapon:
 ; Preserves: IX, IY
 ; ============================================================================
 ovl_modal_direction_prompt:
+    LD   A, (repeat_cmd)
+    OR   A
+    JR   Z, .prompt_user
+    LD   A, (repeat_dir_idx)
+    CP   0xFF
+    JR   Z, .prompt_user
+    LD   (df_dir_idx), A
+    CALL ovl_modal_dir_delta    ; B = target_y, C = target_x
+    LD   A, C
+    LD   (df_target_x), A
+    LD   A, B
+    LD   (df_target_y), A
+    LD   A, (df_dir_idx)
+    LD   D, A
+    SCF
+    RET
+
+.prompt_user:
     CALL msg_clear
     LD   A, HSTR_DF_DIRECTION
     CALL msg_print_huff
@@ -1328,6 +1346,17 @@ ovl_modal_direction_prompt:
     LD   (df_target_x), A
     LD   A, B
     LD   (df_target_y), A
+    LD   A, (repeat_cmd)
+    OR   A
+    JR   Z, .done_ok
+    LD   A, (df_dir_idx)
+    LD   (repeat_dir_idx), A
+    CALL map_get_tile
+    JR   NC, .tile_ok
+    LD   A, 0xFF
+.tile_ok:
+    LD   (repeat_target_tile), A
+.done_ok:
     LD   A, (df_dir_idx)
     LD   D, A
     SCF

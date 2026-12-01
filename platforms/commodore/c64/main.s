@@ -154,6 +154,13 @@
 .macro ResidentPlaySegment() {
     .segment Default
 }
+#define REPEAT_PARSE_SEGMENT_CUSTOM
+.macro RepeatParseSegment() {
+    .segment HelpOverlay
+}
+.macro RepeatParseRestoreSegment() {
+    .segment Default
+}
 
 .pc = $0801 "BASIC Stub"
 :BasicUpstart2(entry)
@@ -747,7 +754,16 @@ hal_huff_index_word:
 #if HAL_PLATFORM_MONSTER_CATALOG
 #import "../../../core/6502/recall_defs.s"
 #import "monster_catalog64.s"
+#define CATALOG_RECALL_EXTERNAL
+#define CATALOG_RECALL_SEGMENT_CUSTOM
+.macro CatalogRecallSegment() {
+    .segment DeathOverlay
+}
+.macro CatalogRecallRestoreSegment() {
+    .segment Default
+}
 #import "../../../core/6502/monster_catalog.s"
+#undef CATALOG_RECALL_SEGMENT_CUSTOM
 #endif
 #import "../../../core/6502/tier_manager.s"
 
@@ -857,6 +873,10 @@ hal_recall_write_byte:
     sta hal_memory_cpu_port
     plp
     rts
+#define MONSTER_BREATH_OVERLAY
+#define MONSTER_BREATH_SPLIT
+#define BREATH_FLOOR_VULN_TRAMPOLINE
+#define MONSTER_BREATH_INVEN_USES_VULN_TRAMP
 #import "../../../core/6502/monster_magic.s"
 .macro ChestSummonsSegment() {
     .segment Default
@@ -1779,14 +1799,53 @@ run_initialize:
     jsr run_initialize_impl
     jmp c64_banked_ret
 
+c64_disp_items:
+    ldx #OVL_ITEMS
+    bne c64_ovl_sr_dispatch
+c64_disp_title:
+    ldx #OVL_TITLE
+    bne c64_ovl_sr_dispatch
+c64_disp_ui:
+    ldx #OVL_UI
+    bne c64_ovl_sr_dispatch
+c64_disp_help:
+    ldx #OVL_HELP
+    bne c64_ovl_sr_dispatch
+c64_disp_chest:
+    ldx #OVL_CHEST
+    bne c64_ovl_sr_dispatch
+c64_disp_spell:
+    ldx #OVL_SPELL
+    bne c64_ovl_sr_dispatch
+c64_disp_death:
+    ldx #OVL_DEATH
+    bne c64_ovl_sr_dispatch
+c64_disp_modal:
+    ldx #OVL_MODAL_MISC
+    bne c64_ovl_sr_dispatch
+c64_disp_town:
+    ldx #OVL_TOWN
+c64_ovl_sr_dispatch:
+    sta !cosd_jsr+ + 1
+    sty !cosd_jsr+ + 2
+    txa
+    jsr overlay_load_no_kernal
+    bcs !cosd_done+
+!cosd_jsr:
+    jsr $ffff
+!cosd_done:
+    jmp tramp_sr_epilogue
+
 #import "../../../build/trampolines/c64_trampolines.inc"
 
-tramp_ui_recall:
+tramp_catalog_recall_match_and_fill:
     lda #OVL_DEATH
     jsr overlay_load_no_kernal
-    bcs !done+
-    jsr ui_recall_display
-!done:
+    bcs !tcrmf_fail+
+    jsr catalog_recall_match_and_fill
+    jmp tramp_sr_epilogue
+!tcrmf_fail:
+    clc
     jmp tramp_sr_epilogue
 
 tramp_eff_earthquake:
@@ -1801,14 +1860,41 @@ tramp_eff_earthquake:
     jsr c64u_turbo_normal
     jmp c64_banked_ret
 
-// item_exchange lives in OVL_ITEMS; a failed load returns carry set.
-tramp_item_exchange:
-    lda #OVL_ITEMS
+tramp_mbb_vuln_floor:
+    lda #<mbb_item_vulnerable_floor
+    ldy #>mbb_item_vulnerable_floor
+    bne !tmv_go+
+tramp_mbb_vuln_inv:
+    lda #<mbb_item_vulnerable_inv
+    ldy #>mbb_item_vulnerable_inv
+!tmv_go:
+    sta !tmv_jsr+ + 1
+    sty !tmv_jsr+ + 2
+    lda current_overlay
+    pha
+    lda #OVL_CHEST
     jsr overlay_load_no_kernal
-    bcs !tie_done+
-    jsr item_exchange
-!tie_done:
-    jmp tramp_sr_epilogue
+    bcs !tmv_fail+
+!tmv_jsr:
+    jsr $0000
+    php
+    tsx
+    lda $0102,x
+    beq !tmv_done+
+    jsr overlay_load_no_kernal
+    bcs !tmv_fatal+
+!tmv_done:
+    plp
+    pla
+    rts
+!tmv_fail:
+    pla
+    clc
+    rts
+!tmv_fatal:
+    pla
+    pla
+    jmp entry_main
 
 // door_pick_roll and player_disarm_get_effective_chance live in the $F000 RAM
 // runtime (64.bank); preserves caller $01, I, and Carry with zero disk loads.
@@ -2391,6 +2477,35 @@ eq_mon_slot: .byte 0
 eq_mon_alive: .byte 0
 eq_saved_tile: .byte 0
 eq_saved_flags: .byte 0
+#define BREATH_BALL_SEGMENT_CUSTOM
+#define BREATH_BALL_TABLE_CUSTOM
+#define BREATH_PACK_SEGMENT_CUSTOM
+#define BREATH_INVEN_SEGMENT_CUSTOM
+.macro BreathBallSegment() {
+    .segment ModalMiscOverlay
+}
+.macro BreathBallRestoreSegment() {
+    .segment Default
+}
+.macro BreathBallTableSegment() {
+    .segment Default
+}
+.macro BreathBallTableRestoreSegment() {
+    .segment ModalMiscOverlay
+}
+.macro BreathPackSegment() {
+    .segment ChestOverlay
+}
+.macro BreathPackRestoreSegment() {
+    .segment Default
+}
+.macro BreathInvenSegment() {
+    .segment TownOverlay
+}
+.macro BreathInvenRestoreSegment() {
+    .segment Default
+}
+#import "../../../core/6502/monster_breath_ball.s"
 program_end:
 .assert "Program fits below MAP_BASE", program_end <= MAP_BASE, true
 .assert "Map and earthquake scratch stay resident below MAP_BASE", pm_map_min_x < program_end && eq_saved_flags < program_end, true

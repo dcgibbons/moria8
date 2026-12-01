@@ -48,8 +48,8 @@ overlap assertions are the executable authority; never edit this table alone.
 | `$7400-$7a5f` | DB/data region (`Bank1DB`, `1,632 B`, `C128M-013`/`C128M-015`): `recall[279]` (`1,116 B` at `$7400-$785b`) + `zp_save_buf` (`142 B` at `$785c-$78e9`, `bank1_db_end = $78ea`, `374 B` free to `$7a5f`), accessed through `mmu_safe_db_read/write_ptr0/1`. Replaces the retired `128.names` payload (`ITEM.CAT` serves all `361` VMS item templates and `55` ego names directly from 16 KB VDC RAM on disk builds or MD128 cartridge ROM on `.crt` builds; C128 does not use REU, `reu_present = 0`) |
 | `$7a60-$9567` | the monster catalog (C128M-007): `$7a60-$7e5f` the name pool, 32 species slots x 32 B written at species fetch; `$7e60-$9542` `128.cat`, the catalog's 21 fields x 279 creatures, loaded at boot; 37 B spare. Until 2026-11-02 the tier cache, 6920 bytes |
 | `$9568-$97ff` | title marker/data cache (663 data bytes; the title art needs 593-624) |
-| `$9800-$9cff` | Reserved (`BANK1_OVERLAY_MODAL`, `5` pages = `1,280 B`; `ModalMiscOverlay` `ovl.modal` ID `9` is cold/uncached with `C128_OVERLAY_MODAL_CACHE_PAGES = 0` since Wave 4 moved `ui_equipment.s` and `ui_wizard.s` into it, growing `ovl.modal` to `2,884 B`) |
-| `$9d00-$9fff` | DISARM small-overlay cache |
+| `$9800-$9aff` | Reserved (`BANK1_OVERLAY_MODAL`, `3` pages = `768 B`; `ModalMiscOverlay` `ovl.modal` ID `9` is cold/uncached with `C128_OVERLAY_MODAL_CACHE_PAGES = 0` since Wave 4 moved `ui_equipment.s` and `ui_wizard.s` into it, growing `ovl.modal` to `2,884 B`) |
+| `$9b00-$9fff` | DISARM small-overlay cache (`BANK1_OVERLAY_DISARM`, `5` pages = `1,280 B`; hosts `DisarmOverlay` + overlaid `repeat_prefix_cold.s` zero-swap `'0'` parser) |
 | `$a000-$afff` | `128.cnm`, the catalog's Huffman-coded names (tree, pointers, bitstreams; 3380 B), loaded at boot (C128M-007). Until 2026-11-02 the STARTUP overlay cache: STARTUP now loads from disk |
 | `$b000-$bfff` | TOWN overlay cache |
 | `$c000-$cfff` | DEATH overlay cache (`OVL_DEATH` remains cached in Bank 1) |
@@ -1755,3 +1755,11 @@ runtime test: `item_desc128`, `vdc_scroll_delta128`, `c128_vdc16k_smoke`, `c128_
   - `c128_load_runtime_required` / `c128_load_runtime_table_x_req` wrap required boot disk loads (`128.RUNTIME`, `128.INPUT`, `128.PROJ`, `128.FDISK`, `128.BANK`, `ITEM.CAT`, `128.HUFF`, `128.HVEC`, `128.CAT`, `128.CNM`, `128.CEX`, and boot `128.PLAY`), prompting via `asset_load_ask_for_disk` and retrying via `crl_retry_saved` while preserving `crl_req_sa`. During early boot (`c128_kernal_irq_tail_runtime_owned == 0`), `asset_load_dismiss_key` uses resident `input_poll_key_event` so `c128_restore_runtime_vectors` never switches away from the KERNAL interrupt regime before boot preload completes.
   - Relocated `title_clear_below_menu`, `title_draw_menu_persist`, and `title_draw_save_disk_indicator` from `Default` into `C128ResidentPersist` (`128.persist`, strictly before `c128_resident_persist_end` and within `BANK2_PERSIST_PAGES`), keeping `winner_save_blocked_str` and `at_surface_str` in `Default`, `Default` clear of `test_cartridge.py`'s `$AEDF` and `main_vic40probe`'s `$AF00` bounds, and `128.play` (`C128ResidentPlay`) clear of `$D000` across all test variants (`death_overlay_smoke`, `overlay_partial_failure_smoke`); `tramp_winner_royal` sets `current_overlay = 9` (`OVL_MODAL_MISC`) across both cached and uncached/cartridge paths before jumping to `royal_screen`.
 - **Verification:** `make build128 cartridge128`, `test128` (`test128-legal`, `test128-cartridge` PAL & NTSC, `vdc_scroll_delta128`, and full `run_tests128.sh`).
+
+---
+
+## C128 Repeat Prefix Overlay & Shared Compute Dispatcher (`2026-11-30`)
+
+- **Bank 1 Small-Overlay Cache (`platforms/commodore/c128/memory128.s`, `main.s`, `run_tests128.sh`, `tools/c128_cache_survival_check.py`):**
+  - Expanded `BANK1_OVERLAY_DISARM_BASE..END` from `3` pages (`$9d00-$9fff`) to `5` pages (`$9b00-$9fff`, `1,280 B`, `C128_OVERLAY_DISARM_CACHE_PAGES = 5`), claiming 2 of the 5 unused pages from `BANK1_OVERLAY_MODAL` (`$9800-$9aff`) so `DisarmOverlay` (`128.disarm`, cached in Bank 1) hosts `repeat_prefix_cold.s` (`TRN-020`) with zero disk swaps on `'0'` / `KP0`.
+  - Refactored `C128OverlayComputeTrampoline` in `platforms/commodore/c128/main.s` through shared `c128_ovl_compute_dispatch` below `$AF00` so `Default` (`< $AF00`) and `128.play` (`$AF00-$CFFF`) stay within their bounds on both disk and cartridge builds.

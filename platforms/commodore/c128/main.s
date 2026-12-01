@@ -127,6 +127,20 @@
 .macro ChestRouteRestoreSegment() {
     .segment C128ResidentPlay
 }
+#define REPEAT_LOOP_SEGMENT_CUSTOM
+.macro RepeatLoopSegment() {
+    .segment Default
+}
+.macro RepeatLoopRestoreSegment() {
+    .segment C128ResidentPlay
+}
+#define REPEAT_PARSE_SEGMENT_CUSTOM
+.macro RepeatParseSegment() {
+    .segment DisarmOverlay
+}
+.macro RepeatParseRestoreSegment() {
+    .segment C128ResidentPlay
+}
 .const C128_MEDIA_UNKNOWN = 0
 .const C128_MEDIA_PROGRAM = 1
 .const C128_MEDIA_SAVE    = 2
@@ -1521,23 +1535,31 @@ c128_call_ovl_preserve_common:
     rts
 
 .macro C128OverlayComputeTrampoline(overlay_id, target) {
+    ldx #<target
+    ldy #>target
     lda #overlay_id
+    jmp c128_ovl_compute_dispatch
+}
+
+c128_ovl_compute_dispatch:
+    stx !cocd_jsr+ + 1
+    sty !cocd_jsr+ + 2
     jsr overlay_load
-    bcs !done+
+    bcs !cocd_done+
     jsr c128_restore_runtime_guards
     sei
     lda $01
     pha
     :BankOutKernal()
-    jsr target
+!cocd_jsr:
+    jsr $ffff
     pla
     sta $01
     lda #MMU_ALL_RAM
     sta $ff00
     cli
-!done:
+!cocd_done:
     rts
-}
 
 .macro C128BankedComputeTrampoline(target) {
     sei
@@ -1606,7 +1628,22 @@ tramp_ego_get_ac_bonus:
 
 // title_show_sysinfo — trampoline to TownOverlay routine at $E000+.
 title_show_sysinfo:
-    :C128OverlayComputeTrampoline(2, title_show_sysinfo_banked)
+    lda #2
+    jsr overlay_load
+    bcs !tss_done+
+    jsr c128_restore_runtime_guards
+    sei
+    lda $01
+    pha
+    :BankOutKernal()
+    jsr title_show_sysinfo_banked
+    pla
+    sta $01
+    lda #MMU_ALL_RAM
+    sta $ff00
+    cli
+!tss_done:
+    rts
 
 tsi_krev_cached: .byte 0
 .const TITLE_MENU_ROW_C128 = 18
@@ -4123,10 +4160,57 @@ hal_storage_game_over_disk_prompt_game:
 #import "../../../core/6502/player_adjust_equipment_stat.s"
 recall_prompt_str:
     .text "Recall which? " ; .byte 0
+tramp_mbb_vuln_inv:
+    ldx #<mbb_item_vulnerable_inv_a
+    ldy #>mbb_item_vulnerable_inv_a
+    lda #C128_MODAL_OVERLAY_ID
+    jsr c128_call_ovl_preserve_common
+    lsr
+    rts
 .segment C128ResidentPlay
 #define EFF_FEAR_TIMER_EXTERNAL
 #import "../../../core/6502/turn.s"
 #undef EFF_FEAR_TIMER_EXTERNAL
+#define MONSTER_BREATH_OVERLAY
+#define MONSTER_BREATH_SPLIT
+#define MONSTER_BREATH_INVEN_USES_VULN_TRAMP
+#define BREATH_BALL_SEGMENT_CUSTOM
+#define BREATH_BALL_TABLE_CUSTOM
+#define BREATH_INVEN_SEGMENT_CUSTOM
+#define BREATH_PACK_STRINGS_CUSTOM
+#define BREATH_FROST_STRING_CUSTOM
+#define MONSTER_BREATH_VULN_A_HELPER
+.macro BreathBallSegment() {
+    .segment ModalMiscOverlay
+}
+.macro BreathBallRestoreSegment() {
+    .segment C128ResidentPlay
+}
+.macro BreathBallTableSegment() {
+    .segment RuntimeBankedCode
+}
+.macro BreathBallTableRestoreSegment() {
+    .segment ModalMiscOverlay
+}
+.macro BreathInvenSegment() {
+    .segment ItemActionsOverlay
+}
+.macro BreathInvenRestoreSegment() {
+    .segment C128ResidentPlay
+}
+.macro BreathPackStringsSegment() {
+    .segment RuntimeBankedCode
+}
+.macro BreathPackStringsRestoreSegment() {
+    .segment ItemActionsOverlay
+}
+.macro BreathFrostStringSegment() {
+    .segment Default
+}
+.macro BreathFrostStringRestoreSegment() {
+    .segment ItemActionsOverlay
+}
+    #import "../../../core/6502/monster_breath_ball.s"
 c128_resident_play_end:
 
 .segment Default
@@ -4593,6 +4677,9 @@ first_banked_function:
     // in the main image (2026-11-11): the items payload's own copy went to make
     // room for the rings of Lordly Protection; the main image is visible here.
     #import "../../../core/6502/player_recalc_equipment.s"
+    #define MONSTER_BREATH_OVERLAY
+    #define MONSTER_BREATH_SPLIT
+    #define MONSTER_BREATH_INVEN_USES_VULN_TRAMP
     #import "../../../core/6502/monster_magic.s"
     #import "../../../core/6502/monster_death.s"
     #import "../../../core/6502/inv_add.s"

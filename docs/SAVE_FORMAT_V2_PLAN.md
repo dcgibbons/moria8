@@ -1,6 +1,6 @@
 # Save Format V2 Plan
 
-**Status:** Implemented (`2026-11-15`, Phase 4 atomic Save Format V2 cutover; part of `docs/MEMORY_REDESIGN_PLAN.md`). Supersedes the incremental V1..V19 compatibility regime documented in `docs/SAVE_FILE_MIGRATION.md`.
+**Status:** Implemented (`2026-11-15`, Phase 4 atomic Save Format V2 `$22` cutover); **Extended to active Save Schema V3 (`SAVE_VERSION = $23`, `"M8SV"`, `2026-11-28`, `MON-046` & `TRN-018`)** across all 8 ports (`7,858 B` on `80x48` / `32` monsters; `17,356 B` / `136` CP/M records on `198x66` / `48` monsters; legacy V2 `$22` saves load and upgrade seamlessly on save; `zp_eff_speed` slow migration in `TRN-018`; authoritative schema in `data/save_schema.json`). The V2 design sections below are preserved as historical baseline reference.
 
 ---
 

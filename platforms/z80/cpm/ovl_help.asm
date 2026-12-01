@@ -4,6 +4,9 @@
 ; Fixed vector jump table at OVL_WINDOW_BASE (0x5600):
 ;   +0: JP ovl_help_screen
 ;   +3: JP ovl_help_wizard
+;   +6: JP ovl_help_toggle_mono
+;   +9: JP ovl_help_repeat_prompt
+;   +12: JP ovl_help_cold
 ;
 ; Assembled with sjasmplus v1.24.0 (pure 0xNN hex syntax, DEVICE NOSLOT64K).
 ; All public entry vectors preserve IX and IY.
@@ -27,6 +30,9 @@
 ovl_start:
     JP   ovl_help_screen
     JP   ovl_help_wizard
+    JP   ovl_help_toggle_mono
+    JP   ovl_help_repeat_prompt
+    JP   ovl_help_cold
 
 ; Inline markup tokens for compact 2-column 80x24 Help pages
 HELP_TOK_END        EQU 0x00
@@ -1087,7 +1093,7 @@ ovl_help_page1_data:
     DB HELP_TOK_KEY, "W", HELP_TOK_DESC, " Wear/Wield", HELP_TOK_TAB2, HELP_TOK_KEY, "CTRL+B", HELP_TOK_DESC, " Bash", HELP_TOK_NL
     DB HELP_TOK_KEY, "T", HELP_TOK_DESC, " Take Off", HELP_TOK_TAB2, HELP_TOK_KEY, "+", HELP_TOK_DESC, " Tunnel", HELP_TOK_NL
     DB HELP_TOK_KEY, "Q", HELP_TOK_DESC, " Quaff Potion", HELP_TOK_TAB2, HELP_TOK_KEY, "SHIFT+X", HELP_TOK_DESC, " Exchange Weapons", HELP_TOK_NL
-    DB HELP_TOK_KEY, "R", HELP_TOK_DESC, " Read Scroll", HELP_TOK_NL
+    DB HELP_TOK_KEY, "R", HELP_TOK_DESC, " Read Scroll", HELP_TOK_TAB2, HELP_TOK_KEY, "0", HELP_TOK_DESC, " Repeat Count (1-99)", HELP_TOK_NL
     DB HELP_TOK_KEY, "A", HELP_TOK_DESC, " Aim Wand", HELP_TOK_NL
     DB HELP_TOK_KEY, "Z", HELP_TOK_DESC, " Use Staff", HELP_TOK_END
 
@@ -1104,7 +1110,7 @@ ovl_help_page2_data:
     DB HELP_TOK_DESC, "    4   5   6", HELP_TOK_TAB2, "    H       L", HELP_TOK_NL
     DB HELP_TOK_DESC, "    1   2   3", HELP_TOK_TAB2, "    B   J   N", HELP_TOK_NL
     DB HELP_TOK_NL
-    DB HELP_TOK_DESC, "    5 = Rest", HELP_TOK_NL
+    DB HELP_TOK_DESC, "    5 = Rest   0 = Repeat", HELP_TOK_NL
     DB HELP_TOK_DESC, "   7=NW    9=NE", HELP_TOK_TAB2, "   Y=NW    U=NE", HELP_TOK_NL
     DB HELP_TOK_DESC, "   1=SW    3=SE", HELP_TOK_TAB2, "   B=SW    N=SE", HELP_TOK_NL
     DB HELP_TOK_NL
@@ -1158,6 +1164,338 @@ ovl_help_xp_early:
     DW 6800, 8400, 10200, 12500, 17500, 25000, 35000, 50000
 ovl_help_xp_late:
     DW 750, 1000, 1500, 2000, 3000, 4000, 5000, 7500, 15000, 25000, 50000
+
+; ============================================================
+; +6: ovl_help_toggle_mono — '=' terminal / color toggle
+; ============================================================
+ovl_help_toggle_mono:
+    LD   A, (abi_term_mode)
+    OR   A
+    JR   Z, .to_color
+    LD   HL, abi_monochrome
+    LD   A, (HL)
+    OR   A
+    JR   Z, .to_mono
+    XOR  A
+    LD   (abi_term_mode), A
+    LD   (HL), 1
+    LD   HL, _ovl_str_adm3a_on
+    JR   .apply
+.to_color:
+    LD   A, 1
+    LD   (abi_term_mode), A
+    XOR  A
+    LD   (abi_monochrome), A
+    LD   HL, _ovl_str_color_on
+    JR   .apply
+.to_mono:
+    LD   (HL), 1
+    LD   HL, _ovl_str_mono_on
+.apply:
+    PUSH HL
+    CALL game_loop_redraw_fresh
+    POP  HL
+    CALL msg_print_str
+    JP   game_loop_flush_at_player
+
+; ============================================================
+; +9: ovl_help_repeat_prompt — Numeric repeat prefix parser ('0')
+; Out: CF=1 A=command key (repeat_cmd/auto_rest_turns armed if >= 2)
+;      CF=0 cancelled
+; ============================================================
+ovl_help_repeat_prompt:
+    CALL msg_clear
+    XOR  A
+    LD   (zp_input_count), A
+
+.draw_loop:
+    CALL .draw_prompt
+    CALL input_get_key
+    CP   KEY_ESC
+    JP   Z, .cancel
+    CP   KEY_BS
+    JR   Z, .del
+    CP   KEY_DEL
+    JR   Z, .del
+    CP   '0'
+    JR   C, .non_digit
+    CP   '9' + 1
+    JR   NC, .non_digit
+
+    SUB  '0'
+    LD   C, A
+    LD   A, (zp_input_count)
+    CP   10
+    JR   C, .mul10
+    LD   A, 99
+    JR   .store_cnt
+.mul10:
+    LD   B, A
+    ADD  A, A
+    ADD  A, A
+    ADD  A, B
+    ADD  A, A
+    ADD  A, C
+.store_cnt:
+    LD   (zp_input_count), A
+    JR   .draw_loop
+
+.del:
+    LD   A, (zp_input_count)
+    OR   A
+    JP   Z, .cancel
+    CALL .div10
+    LD   A, B
+    LD   (zp_input_count), A
+    JR   .draw_loop
+
+.non_digit:
+    LD   B, A
+    LD   A, (zp_input_count)
+    OR   A
+    JP   Z, .cancel
+    LD   A, B
+    CP   KEY_SPACE
+    JR   Z, .read_term
+    CP   KEY_CR
+    JR   Z, .read_term
+    CP   KEY_LF
+    JR   NZ, .have_cmd
+.read_term:
+    CALL input_get_key
+    CP   KEY_ESC
+    JR   Z, .cancel
+
+.have_cmd:
+    CP   '0'
+    JR   Z, .cancel
+    PUSH AF
+    CALL msg_clear
+    POP  AF
+
+    LD   C, A
+    LD   A, 0xFF
+    LD   (repeat_dir_idx), A
+    XOR  A
+    LD   (repeat_cmd), A
+    LD   (repeat_flags), A
+
+    LD   A, C
+    CP   KEY_WAIT
+    JR   Z, .ret_single
+
+    LD   A, (zp_input_count)
+    CP   2
+    JR   C, .ret_single
+
+    LD   A, C
+    CP   KEY_CTRL_R
+    JR   NZ, .chk_quiet
+    LD   A, (zp_input_count)
+    LD   (auto_rest_turns), A
+.ret_single:
+    LD   A, 1
+    LD   (zp_input_count), A
+    LD   A, C
+    SCF
+    RET
+
+.chk_quiet:
+    CP   KEY_UP
+    JR   C, .chk_quiet_tbl
+    CP   KEY_RIGHT + 1
+    JR   NC, .chk_quiet_tbl
+.arm_quiet:
+    LD   D, 0
+.arm_cmd:
+    LD   A, D
+    LD   (repeat_flags), A
+    LD   A, C
+    LD   (repeat_cmd), A
+    XOR  A
+    LD   (zp_disturb), A
+    LD   A, C
+    SCF
+    RET
+
+.chk_quiet_tbl:
+    LD   HL, _ovl_rep_quiet_tbl
+.q_lp:
+    LD   A, (HL)
+    INC  HL
+    OR   A
+    JR   Z, .chk_dir_tbl
+    CP   C
+    JR   Z, .arm_quiet
+    JR   .q_lp
+
+.chk_dir_tbl:
+    LD   A, C
+    CP   KEY_CTRL_D
+    JR   NZ, .d_scan
+    LD   D, 0xC0
+    JR   .arm_cmd
+.d_scan:
+    LD   HL, _ovl_rep_dir_tbl
+.d_lp:
+    LD   A, (HL)
+    INC  HL
+    OR   A
+    JR   Z, .ret_single
+    CP   C
+    JR   NZ, .d_lp
+    LD   D, 0x80
+    JR   .arm_cmd
+
+.cancel:
+    CALL msg_clear
+    XOR  A
+    LD   (repeat_cmd), A
+    LD   (repeat_flags), A
+    LD   A, 0xFF
+    LD   (repeat_dir_idx), A
+    LD   A, 1
+    LD   (zp_input_count), A
+    OR   A
+    RET
+
+.div10:
+    LD   B, 0xFF
+.d10_lp:
+    INC  B
+    SUB  10
+    JR   NC, .d10_lp
+    ADD  A, 10
+    RET
+
+.draw_prompt:
+    LD   B, MSG_ROW0
+    CALL screen_clear_row
+    LD   B, MSG_ROW0
+    LD   C, 0
+    LD   E, COL_MSG_TEXT
+    LD   HL, _ovl_str_count
+    CALL screen_put_str
+    LD   C, 7
+    LD   A, (zp_input_count)
+    OR   A
+    JR   Z, .dp_flush
+    CALL .div10
+    LD   D, A
+    LD   A, B
+    OR   A
+    JR   Z, .dp_ones
+    ADD  A, '0'
+    LD   B, MSG_ROW0
+    LD   E, COL_MSG_TEXT
+    PUSH BC
+    PUSH DE
+    CALL screen_put_char
+    POP  DE
+    POP  BC
+    INC  C
+.dp_ones:
+    LD   A, D
+    ADD  A, '0'
+    LD   B, MSG_ROW0
+    LD   E, COL_MSG_TEXT
+    PUSH BC
+    CALL screen_put_char
+    POP  BC
+    INC  C
+.dp_flush:
+    LD   B, MSG_ROW0
+    CALL screen_set_cursor
+    JP   screen_flush
+
+_ovl_str_mono_on:
+    DB   "Monochrome mode.", 0
+_ovl_str_color_on:
+    DB   "Color mode.", 0
+_ovl_str_adm3a_on:
+    DB   "ADM-3A mode.", 0
+_ovl_str_welcome:
+    DB   "Welcome to Moria! ?=help. Shift+Q=quit.", 0
+_ovl_str_winner_save:
+    DB   "Winner: Shift+Q to claim victory.", 0
+_ovl_str_search_on:
+    DB   "Search mode on.", 0
+_ovl_str_search_off:
+    DB   "Search mode off.", 0
+_ovl_str_no_stairs:
+    DB   "You see no stairs here.", 0
+_ovl_str_already_surface:
+    DB   "You are already at the surface.", 0
+_ovl_str_descend:
+    DB   "You descend the staircase.", 0
+_ovl_str_ascend:
+    DB   "You ascend the staircase.", 0
+_ovl_str_slain:
+    DB   "You have been slain.", 0
+_ovl_str_bless_end:
+    DB   "The prayer has expired.", 0
+
+_ovl_cold_msg_tbl:
+    DW   _ovl_str_welcome
+    DW   _ovl_str_winner_save
+    DW   0
+    DW   _ovl_str_search_on
+    DW   _ovl_str_search_off
+    DW   _ovl_str_no_stairs
+    DW   _ovl_str_already_surface
+    DW   _ovl_str_descend
+    DW   _ovl_str_ascend
+    DW   _ovl_str_slain
+    DW   _ovl_str_bless_end
+
+; ============================================================
+; +12: ovl_help_cold — Evicted one-shot UI prompts from MORIA8.COM
+; In: A = 0 (welcome), 1 (winner save + flush), 2 (quit confirm -> CF=1 if Y),
+;     3..9 (search/stairs/slain messages via msg_print_str)
+; ============================================================
+ovl_help_cold:
+    CP   2
+    JR   Z, .quit_confirm
+    PUSH AF
+    LD   E, A
+    LD   D, 0
+    LD   HL, _ovl_cold_msg_tbl
+    ADD  HL, DE
+    ADD  HL, DE
+    LD   E, (HL)
+    INC  HL
+    LD   D, (HL)
+    EX   DE, HL
+    POP  AF
+    DEC  A
+    JR   Z, .winner_save
+    JP   msg_print_str
+.winner_save:
+    CALL msg_print_str
+    JP   game_loop_flush_at_player
+.quit_confirm:
+    LD   A, HSTR_QUIT_CONFIRM
+    CALL msg_print_huff
+    CALL game_loop_flush_at_player
+    CALL input_get_key
+    PUSH AF
+    CALL msg_clear
+    POP  AF
+    AND  0xDF
+    CP   'Y'
+    JR   Z, .yes
+    OR   A
+    RET
+.yes:
+    SCF
+    RET
+
+_ovl_str_count:
+    DB   "Count: ", 0
+_ovl_rep_quiet_tbl:
+    DB   "kjhlyubn824679135s", 0
+_ovl_rep_dir_tbl:
+    DB   'o', 'c', 'D', KEY_CTRL_B, '+', 0
 
 ovl_end:
     ASSERT_OVL_FIT ovl_start, ovl_end

@@ -411,17 +411,45 @@ mm_effect_zp:    .byte zp_eff_blind, zp_eff_confuse, 0, zp_eff_paralyze   // fea
 .assert "mm_effect_zp holds zero-page timers", zp_eff_blind < $100 && zp_eff_confuse < $100 && zp_eff_paralyze < $100, true
 
 // ============================================================
-// Spell handler 2: monster_cast_breath (VMS spells 20-24, MON-025)
+// Spell handler 2: monster_cast_breath (VMS spells 20-24, MON-025 / MON-049)
 // "The <name> breathes lightning." (gas, acid, frost, fire), then the
-// element's damage to the player from dam_hp = the breather's HP / 4 for
-// lightning, / 3 otherwise, 16-bit and uncapped (VMS moria.inc light_dam,
-// poison_gas, acid_dam, cold_dam, fire_dam). Acid: a worn armour piece takes
-// it first (minus_ac) and halves it. Frost and fire: div 3 for the Resist
-// Cold / Fire ring, div 3 again for the potion's timer. Gas: poisoned +
-// 12 + randint(dam). One divide: trunc(trunc(a / b) / c) = trunc(a / bc).
-// Moria8 leaves out the ball's effect on monsters, floor items and doors,
-// and the pack damage (docs/BACKLOG.md, docs/FEATURE_MAP.md).
+// element's damage to the player, 5x5 ball, and elemental pack damage.
+// Product ports define MONSTER_BREATH_OVERLAY and run the body from an
+// overlay behind tramp_monster_breath; focused ball tests define
+// MONSTER_BREATH_BALL_INLINE; legacy C64 unit tests retain the compact
+// inline single-target form.
 // ============================================================
+#if MONSTER_BREATH_OVERLAY || MONSTER_BREATH_BALL_INLINE
+monster_cast_breath:
+#if MONSTER_BREATH_TWO_STEP
+    jsr tramp_monster_breath_player
+    jsr tramp_monster_breath
+#elif MONSTER_BREATH_BALL_INLINE || MONSTER_BREATH_PLAYER_IN_DEFAULT
+    jsr monster_cast_breath_ovl
+#else
+    jsr tramp_monster_breath
+#endif
+#if MONSTER_BREATH_SPLIT
+    lda zp_game_flags
+    and #GAME_FLAG_OVER
+    bne !mcb_chk_drop+
+    lda mm_kind
+    cmp #MS_BREATH_GAS
+    beq !mcb_chk_drop+
+    jsr tramp_monster_pack_damage
+!mcb_chk_drop:
+#endif
+    lda md_count
+    beq !mcb_chk_win+
+    jsr chest_fulfill_loot
+!mcb_chk_win:
+    jmp combat_print_winner_message
+
+#if MONSTER_BREATH_BALL_INLINE
+#import "monster_breath_ball.s"
+#endif
+
+#else
 monster_cast_breath:
     ldx zp_mon_type
     lda cr_spell_chance,x
@@ -514,6 +542,7 @@ mm_breath_msg:
     .byte HSTR_MM_BREATH_FROST, HSTR_MM_BREATH_FIRE
 mm_breath_div:   .byte 4, 3, 3, 3, 3
 .assert "Breath tables follow the elements", MS_BREATH_LIGHTNING == 1 && MS_BREATH_GAS == 2 && MS_BREATH_ACID == 3 && MS_BREATH_FROST == 4 && MS_BREATH_FIRE == 5, true
+#endif
 
 // mm_apply_spell_damage — A = damage; mm_apply_spell_damage_16: A = lo, X = hi
 mm_apply_spell_damage:

@@ -88,7 +88,7 @@ REQUIRED_LOW_SYMBOLS = (
 )
 
 OVERLAY_FILES = (
-    "OVL.STA",
+    "OVL.STO",
     "OVL.TWN",
     "OVL.DTH",
     "OVL.MDL",
@@ -112,7 +112,7 @@ CATALOG_MAX_SECTORS = 5 * 32
 ITEM_CATALOG_FILE = "ITEM.CAT"
 ITEM_CATALOG_MAX_BYTES = 7800
 
-XE_SLOT_COUNT = 18
+XE_SLOT_COUNT = 17
 XE_WIN_BASE_HI = 0x40
 XE_WIN_LIMIT_HI = 0x80
 XE_BANK_PORTB_TO_ID = {
@@ -122,7 +122,7 @@ XE_BANK_PORTB_TO_ID = {
     0xEE: 3,
 }
 XE_OVERLAY_SLOT_FILES = {
-    0: "OVL.STA",
+    0: "OVL.STO",
     1: "OVL.TWN",
     2: "OVL.DTH",
     3: "OVL.GEN",
@@ -133,7 +133,6 @@ XE_OVERLAY_SLOT_FILES = {
     8: "OVL.MDL",
     9: "OVL.CHS",
     16: "OVL.HOM",
-    17: "OVL.STO",
 }
 XE_CATALOG_FULL_SLOTS = (10, 11, 12, 13)
 XE_CATALOG_TAIL_SLOT = 15
@@ -497,20 +496,20 @@ def run_selftest() -> int:
 
         base_portb = [
             0xE2, 0xEA, 0xEE, 0xEA,
-            0xEE, 0xE2, 0xEE, 0xEA,
+            0xEA, 0xE2, 0xEE, 0xEA,
             0xEE, 0xE2, 0xE2, 0xE6,
             0xE6, 0xE6, 0xEA, 0xEE,
-            0xE6, 0xEA,
+            0xE6,
         ]
         base_win_hi = [
             0x40, 0x40, 0x40, 0x4F,
-            0x4E, 0x50, 0x5D, 0x5E,
-            0x6C, 0x60, 0x70, 0x40,
-            0x50, 0x60, 0x7D, 0x7A,
-            0x70, 0x6D,
+            0x6E, 0x50, 0x50, 0x5E,
+            0x60, 0x60, 0x70, 0x40,
+            0x50, 0x60, 0x7D, 0x70,
+            0x70,
         ]
-        base_ram_hi = [0xE0] * 14 + [0xC1, 0xE0, 0xE0, 0xE0]
-        base_pages = [16, 15, 14, 15, 15, 16, 15, 15, 14, 16, 16, 16, 16, 16, 3, 6, 16, 16]
+        base_ram_hi = [0xE0] * 14 + [0xC1, 0xE0, 0xE0]
+        base_pages = [16, 15, 16, 15, 15, 16, 16, 16, 16, 16, 16, 16, 16, 16, 3, 6, 16]
 
         res_path = bdir / "MORIA8.RES"
         write_synthetic_prg(res_path, 0x0C00, 0xB100)
@@ -574,7 +573,7 @@ def run_selftest() -> int:
 
         # Negative test 7: 130XE slot overlap within the same bank must fail
         bad_win = list(base_win_hi)
-        bad_win[4] = 0x45  # overlaps slot 2 ($40..$4D) in Bank 3
+        bad_win[6] = 0x45  # overlaps slot 2 ($40..$4F) in Bank 3
         patch_synthetic_xe_tables(res_path, sym_addrs["xe_slot_portb"], base_portb, bad_win, base_ram_hi, base_pages)
         if not validate_build(bdir):
             print("FAIL: failed to catch 130XE bank overlap", file=sys.stderr)
@@ -621,12 +620,12 @@ def run_selftest() -> int:
             return 1
         patch_synthetic_xe_tables(res_path, sym_addrs["xe_slot_portb"], base_portb, base_win_hi, base_ram_hi, base_pages)
 
-        # Negative test 13: OVL.STO exceeding xe_slot_pages[17] must fail
-        write_synthetic_prg(bdir / "OVL.STO", 0xE000, base_pages[17] * 256 + 1)
+        # Negative test 13: OVL.STO exceeding xe_slot_pages[0] must fail
+        write_synthetic_prg(bdir / "OVL.STO", 0xE000, base_pages[0] * 256 + 1)
         if not validate_build(bdir):
-            print("FAIL: failed to catch OVL.STO exceeding xe_slot_pages[17]", file=sys.stderr)
+            print("FAIL: failed to catch OVL.STO exceeding xe_slot_pages[0]", file=sys.stderr)
             return 1
-        write_synthetic_prg(bdir / "OVL.STO", 0xE000, base_pages[17] * 256 - 2)
+        write_synthetic_prg(bdir / "OVL.STO", 0xE000, base_pages[0] * 256 - 2)
 
         # Negative test 14: ITEM.CAT exceeding cap or corrupt header must fail
         (bdir / ITEM_CATALOG_FILE).write_bytes(b"ITM2" + struct.pack("<H", 7801) + bytes(7801 - 6))

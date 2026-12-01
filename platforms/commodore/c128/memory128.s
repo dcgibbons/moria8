@@ -162,8 +162,8 @@
 // Title-art cache uses reserved gap 0 ($9568-$9cff); ModalMiscOverlay is
 // cold on C128 so ui_wizard.s and ui_equipment.s fit below $F000 without Bank 1 cache pressure.
 .const BANK1_OVERLAY_MODAL_BASE  = $9800
-.const BANK1_OVERLAY_MODAL_END   = $9cff
-.const BANK1_OVERLAY_DISARM_BASE  = $9d00
+.const BANK1_OVERLAY_MODAL_END   = $9aff
+.const BANK1_OVERLAY_DISARM_BASE  = $9b00
 .const BANK1_OVERLAY_DISARM_END   = $9fff
 .const BANK1_OVERLAY_STARTUP_BASE = $a000
 .const BANK1_OVERLAY_STARTUP_END  = $afff
@@ -303,7 +303,7 @@
 .const OVERLAY_CACHE_GEN_END    = BANK1_OVERLAY_DUNGEON_END
 .const OVERLAY_CACHE_DISARM_BASE = BANK1_OVERLAY_DISARM_BASE
 .const OVERLAY_CACHE_DISARM_END  = BANK1_OVERLAY_DISARM_END
-.const C128_OVERLAY_DISARM_CACHE_PAGES = 3
+.const C128_OVERLAY_DISARM_CACHE_PAGES = 5
 .const C128_OVERLAY_MODAL_CACHE_PAGES = 0
 .const FLOOR_ITEM_BASE  = $1a00 // Floor item table (Bank 0)
 .const FLOOR_ITEM_END   = $1aff

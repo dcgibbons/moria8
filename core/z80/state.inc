@@ -737,6 +737,18 @@ run_prev_dir:           DS 1
     EXPORT run_count
 run_count:              DS 1
     ASSERT (run_count + 1 - turn_scene_dirty) == 11
+    EXPORT repeat_cmd
+repeat_cmd:             DS 1
+    EXPORT repeat_dir_idx
+repeat_dir_idx:         DS 1
+    EXPORT repeat_target_tile
+repeat_target_tile:     DS 1
+    EXPORT repeat_flags
+repeat_flags:           DS 1
+    EXPORT repeat_old_x
+repeat_old_x:           DS 1
+    EXPORT repeat_old_y
+repeat_old_y:           DS 1
     EXPORT look_cursor_x
 look_cursor_x:          DS 1
     EXPORT look_cursor_y

@@ -229,8 +229,8 @@ playtest-gate: $(PLAYTEST_GATE_DEPS)
 playtest-m0-report: disk64
 	$(PLAYTEST_RUN) -m moria_playtest.m0
 
-# Disk save/load edge cases through the real UI, on the VICE ports
-# (playtest/moria_playtest/disk.py); SCENARIOS=save_resume,full_disk picks some.
+# Disk, save/load, Hall of Fame, and required-load edge cases through the real
+# UI (VICE, MAME Apple IIe/Atari8/BBC Master, CX16 HostFS); SCENARIOS=a,b filters.
 playtest-disk: $(PLAYTEST_DISK)
 	$(PLAYTEST_RUN) -m moria_playtest.disk $(PLAYTEST_PORT) $(if $(SCENARIOS),--scenarios $(SCENARIOS)) $(PLAYTEST_ARGS)
 

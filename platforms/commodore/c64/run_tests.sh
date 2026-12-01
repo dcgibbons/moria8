@@ -3344,6 +3344,7 @@ run_test "rng"    "tests/test_rng.s"    "0400 0409" 10
 run_test "memory" "tests/test_memory.s" "0400 0406" 7
 run_test "config" "tests/test_config.s" "0400 0400" 1
 run_test "input"  "tests/test_input.s"  "0400 040e" 15
+run_test "repeat_prefix" "tests/test_repeat_prefix.s" "0400 0407" 8 500000000
 run_test "main_loop" "tests/test_main_loop.s" "0400 043a" 59 500000000
 run_test "run_visibility_bank" "tests/test_run_visibility_bank.s" "0400 0400" 1 500000000
 run_test "turn" "tests/test_turn.s" "0400 0426" 39 500000000
@@ -3452,6 +3453,7 @@ run_test "wands_staves" "tests/test_wands_staves.s" "0400 0407" 8 100000000
 run_test "monster_magic" "tests/test_monster_magic.s" "0400 0429" 22 500000000
 run_test "monster_magic2" "tests/test_monster_magic2.s" "0400 0429" 20 500000000
 run_test "monster_magic3" "tests/test_monster_magic3.s" "0400 041E" 31 50000000
+run_test "breath_ball" "tests/test_breath_ball.s" "0400 0409" 10 50000000
 run_test "tier" "tests/test_tier.s" "0400 0410" 17 500000000
 run_test "disk_swap" "tests/test_disk_swap.s" "0400 040e" 15 500000000
 run_test "render" "tests/test_render.s" "0400 0418" 25 500000000

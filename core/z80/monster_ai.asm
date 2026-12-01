@@ -226,6 +226,9 @@ _mai_process_one:
     CALL _mai_can_cast
     JR   NC, .no_cast
     CALL tramp_mon_ext_cast
+    LD   A, (md_queue_count)
+    OR   A
+    CALL NZ, tramp_chest_fulfill_loot
     LD   A, 0x03
     JR   .set_act_wb
 .no_cast:

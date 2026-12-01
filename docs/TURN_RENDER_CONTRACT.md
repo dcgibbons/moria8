@@ -134,6 +134,7 @@ work16 behavior review; this ledger is their durable approval provenance.
 | TRN-017 | Accepted | Project maintainer, 2026-11-27 (Wave 4 UI QoL & cross-port parity) | Non-turn modal & status/UI additions across all 8 ports: (1) Chargen displays race stat/HD/XP%/Infra modifiers (`create_draw_race_cols` 80-col table & 40-col live preview; CP/M `ovl_start_draw_race_cols`) and sets `PL_AGE` (`rng_range(race_age_var)+1+race_age_base`) + race `PL_HEIGHT`/`PL_WEIGHT`. (2) `CTRL+P` (`$10`, `CMD_MSG_HISTORY` -> `ui_msg_history_draw` on 6502, `ovl_ui_msg_history` on CP/M Z80) opens the non-turn 8-slot `msg_history` modal and redraws gameplay viewport/status on dismiss. (3) Help (`?`) expands to 3 pages (Page 3 Symbol Legend), while expanded Character Sheet (`C`, 40-col 2-page & 80-col 1-page) and `Burden: X/Y lb` / per-item weights (`ui_weight_helpers.s`, `ui_inventory.s`, `ui_equipment.s`, `ui_home.s`, CP/M `ovl_ui.asm`, `ovl_home.asm`) render read-only without advancing game turns. | `docs/CROSS_PLATFORM_UI_QOL_DESIGN.md`; C64 `test_ui_views.s`, `test_background.s`, `test_input.s`; C128 `test_input128.s`; CP/M `harness_smoke.py`; `tools/bpe_text.py --check` | 2-page help; unpopulated `PL_AGE`/`PL_HEIGHT`/`PL_WEIGHT`; compact char sheet without skills/age/ht/wt |
 | TRN-018 | Accepted | Project maintainer, 2026-11-29 (Backlog #4: Split haste/slow saved timers) | Player haste and slow run as separate unsigned `0..127` saved counters across all 8 ports (`core/6502/` and `core/z80/`): `zp_eff_speed` (`$54`) holds haste (`0..127`) and `zp_eff_slow` (`$5B`, reusing retired `TRN-016` slot `zp_eff_regen`) holds slow (`0..127`) inside Save V3 (`$23`) `$40-$5F` with no format bump. `turn_tick_effects` / `_turn_tick_effects` decrement both independently each turn and emit `HSTR_EFF_HASTE_END` / `HSTR_EFF_SLOW_END` on `1 -> 0`. `monster_ai_tick` nets `+1` if `zp_eff_speed != 0` and `-1` if `zp_eff_slow != 0`. Legacy V2/V3 saves carrying negative `zp_eff_speed` (`$80..$FF`, `$5B == 0`) migrate on load (`save.s` / `ovl_storage.asm`) to `zp_eff_slow = min(-zp_eff_speed, 127)` and `zp_eff_speed = 0`. | `core/6502/{zeropage,turn,monster_ai,player_item_commands,player_magic_feedback,eff_item_extended,eff_item_p1,monster_magic,ui_wizard}.s`, `platforms/shared/save.s`, `core/z80/{state.inc,turn.asm,monster_ai.asm}`, `platforms/z80/cpm/{ovl_items,ovl_items_eff,ovl_mon_ext,ovl_spell_eff,ovl_help,ovl_storage}.asm`; C64 `test_turn.s`, `test_monster_ai.s`, `test_haste_self.s`, `test_timed_buffs.s`, `test_monster_magic3.s`, `test_save.s`; C128 `test_haste_self128.s`; CP/M `harness_smoke.py` | Single signed `zp_eff_speed` (`>0` haste, `<0` slow) cancelling turn for turn |
 | TRN-019 | Accepted | Project maintainer, 2026-11-29 (Silent trap-door descent UX & post-generation message clear) | Surviving a trap door (`TRAP_TRAP_DOOR`) across all 8 ports pauses on `msg_show_more` -> key wait (with `hal_input_wait_release` when `HAL_INPUT_MORE_WAITS_RELEASE` is set) BEFORE regenerating the destination dungeon level (`scroll_teleport_level_exec` / `level_force_regen`) so `"A trap door opens!"` + damage/unaffected feedback is readable before the generation clear (lethal falls skip this pause and use `player_died` / `_gl_handle_death`'s own `-more-`). On every 6502 level regeneration (`level_change_generate_current`, after `hal_screen_clear`) and `!show_more:` wrap (`ui_messages.s`), and in Z80 `_gl_clr_level_latches`, both `zp_msg_flags` and `msg_row1_col` reset to `0` to match the cleared rows 0–1 (fixing stale post-generation message flags across trap doors, Scroll of Teleport Level, and Wizard level jump). | `core/6502/{trap_trigger_cold,ui_messages,game_loop}.s`, `core/z80/game_loop.asm`, `platforms/z80/cpm/ovl_actions.asm`; C64 `test_trap_door_destruction.s` t6, `test_msg_long.s`, `test_main_loop.s` t14; C128 `test_main_loop128.s` t12, `run_tests128.sh` `trap_door_more_release_wait`; CP/M `harness_smoke.py` | Regenerating dungeon immediately after trap-door message without `-more-`; leaving `zp_msg_flags`/`msg_row1_col` nonzero after screen-clearing level transitions and `!show_more:` |
+| TRN-020 | Accepted | Project maintainer, 2026-11-30 (Backlog #4: Numeric repeat prefixes across all 8 ports) | Pressing `'0'` (`CMD_REPEAT = $39`, plus C128 `KEY_KP0`) parses a `1..99` count on Row 0 (`"Count: N"`, editable via `DEL`/`BS`, terminated by `SPACE`/`RETURN` or command key, cancelled on `ESC`/zero count/`'0'`, cancelled-to-run on `. <dir>`). Movement, rest (`'5'`), active search (`'s'`), timed auto-rest (`CTRL+R`, `auto_rest_turns` / `auto_rest_active = 2` even at full HP/MP), and prompt-once directional actions (`o`/`c`/`D`/`CTRL+B`/`+`/`CTRL+D`, caching `repeat_dir_idx` & `repeat_target_tile` so iter 1 prompts once) repeat via `repeat_continue_check` / `_gl_repeat_step`, while non-repeatable commands execute once and discard the count. Repeated `'s'` suppresses `"You found nothing."` while `zp_input_count >= 2` (printing it once on final turn 1 if nothing was found) so searches run full counts unless a discovery or disturbance interrupts. Stops immediately on `zp_disturb`, `zp_eff_paralyze`/`zp_eff_confuse`, `zp_msg_flags` (quiet commands), player move / tile change (directional commands except `jam`), melee, wall block, trap, store entry, cancelled action, or keypress. | `core/6502/{input_contract,input_tables,repeat_prefix_cold,game_loop,game_loop_helpers,dungeon_features,load_resume_reset_cold}.s`, all 7 6502 `platforms/*/main.s` + `input128.s`, `core/z80/{state.inc,game_loop.asm,turn.asm}`, `platforms/z80/cpm/{ovl_help,ovl_modal,ovl_storage,trampolines}.asm`; C64 `test_repeat_prefix.s`; CP/M `harness_smoke.py` `turn_regen_poison_repeat` | Fixed `zp_input_count = 1`; re-prompting direction on every repeated directional action; stopping `0 N s` on turn 1 `"You found nothing."` |
 
 ## Executable Enforcement
 
@@ -161,6 +162,7 @@ work16 behavior review; this ledger is their durable approval provenance.
 | CP/M 2.2 (Z80) turn regen/poison/repeat, LOS/stairs exploration, and dirty-cell ADM-3A/ANSI diff flush (`core/z80/{game_loop,turn,los,viewport}.asm`, `screen_ansi.asm`) | `platforms/z80/cpm/harness_smoke.py` scenarios `turn_regen_poison_repeat`, `los_stairs_and_exploration`, `legal_viewer_nested_trampoline` | `make testcpm` |
 | Regeneration equipment (`PFLAG2_REGEN`) `x1.5` HP/MP scaling, `+3` food digestion with `0` clamp & `PFLAG2_SLOW_DIGEST` interaction, and retired `zp_eff_regen` non-decrement/ignore (TRN-016) | C64 `test_effects.s` t5 (`16-bit` & `24-bit` `x1.5` HP), t7 (`+3` hunger, 256-borrow, `0` clamp, `PFLAG2_SLOW_DIGEST`), t20 (`zp_eff_regen` ignored/preserved & `3/4` MP regen); `test_turn.s` t8, t10, t39; CP/M `harness_smoke.py` `turn_regen_poison_repeat` | `TEST_FILTER='^(effects\|turn)$' make test64`; `make testcpm` |
 | Surviving trap-door `-more-` pause before level regeneration, lethal trap-door skip, and `zp_msg_flags`/`msg_row1_col` clear across level regeneration and `!show_more:` (TRN-019) | C64 `test_trap_door_destruction.s` t6 (6a normal fall, 6b Feather Falling, 6c lethal fall; patched `msg_show_more`/`input_get_key`/`scroll_teleport_level_exec` hooks), `test_msg_long.s`, `test_main_loop.s` t14; C128 `test_main_loop128.s` t12, `run_tests128.sh` `c128_prompt_irq_guard` (`trap_door_more_release_wait`); CP/M `harness_smoke.py` (unstubbed `'D'` bad-fail on `TRAP_TRAP_DOOR`) | `TEST_FILTER='^(trap_door_destruction\|msg_long\|main_loop)$' make test64`; `TEST_FILTER='^(c128_prompt_irq_guard\|main_loop128)$' make test128`; `make testcpm` |
+| Numeric repeat prefixes (`'0'` / `KP0`, `1..99`, `DEL`, `SPACE`/`RETURN`, `ESC`, `. <dir>`), timed `^R`, silent-intermediate `s`, and prompt-once directional actions (`o`/`c`/`D`/`^B`/`+`/`^D`) (TRN-020) | C64 `test_repeat_prefix.s` (8/8 real `input_get_command` -> `repeat_parse_prefix` -> `main_loop`); CP/M `harness_smoke.py` `turn_regen_poison_repeat` #7 | `TEST_FILTER='^repeat_prefix$' make test64`; `make testcpm` |
 
 ## License/source modal repair verification (2026-11-11)
 
@@ -728,6 +730,41 @@ Unresolved uncertainty and risk:
   `REQUIRE_ALL_ROMS=1 make -C platforms/bbcmaster test-runtime` (`21/21`),
   `REQUIRE_ALL_ROMS=1 make testcx16` (`27/27` + cart), `make playtest-smoke`, and
   `make playtest-tour PORT=c128`.
+```
+
+## Numeric Repeat Prefixes (`TRN-020`, 2026-11-30)
+
+```
+Change: Add '0' (and C128 KEY_KP0) numeric repeat prefixes (1..99) for movement,
+  '5', 's', timed CTRL+R, and prompt-once directional actions (o/c/D/^B/+/^D)
+  across all 7 6502 ports + 5 cartridges and CP/M 2.2 Z80.
+Contract clause(s): TRN-020, TRN-001, TRN-006, TRN-014.
+Affected files:
+  - core/6502/{input_contract,input_tables,repeat_prefix_cold,game_loop,
+    game_loop_helpers,dungeon_features,load_resume_reset_cold}.s
+  - platforms/commodore/{c64,c128,plus4}/main.s, c128/{input128,memory128}.s,
+    platforms/{apple2,atari8,bbcmaster,cx16}/main.s,
+    tools/{trampoline_manifest,c128_cache_survival_check}.py
+  - core/z80/{state.inc,game_loop.asm,turn.asm},
+    platforms/z80/cpm/{ovl_help,ovl_modal,ovl_storage,trampolines}.asm
+  - platforms/commodore/c64/{tests/test_repeat_prefix.s,run_tests.sh},
+    platforms/z80/cpm/harness_smoke.py
+Initialization, reset and persistence points:
+  Transient repeat state (repeat_cmd, repeat_flags, repeat_dir_idx,
+  repeat_target_tile, auto_rest_turns, zp_input_count=1) is cleared on new game,
+  load resume, level transition, stop/cancel, and disturbance; unsaved in V3.
+Contract decision:
+  TRN-020 above (1..99 clamp, DEL edit, SPACE/RETURN separator, ESC cancel,
+  . <dir> cancel-to-run, silent-intermediate 's' while zp_input_count >= 2).
+Platforms & memory owners:
+  All 7 6502 ports (C64 DeathOverlay + c64_ovl_sr_dispatch; C128 BANK1_OVERLAY_DISARM
+  5 pages $9b00-$9fff + c128_ovl_compute_dispatch; Plus4 StartupOverlay/DungeonGenOverlay;
+  Apple2 HelpOverlay; Atari8/BBCMaster StorageOverlay; CX16 ModalMiscOverlay) +
+  CP/M Z80 (OVL_HELP vectors +6/+9/+12, evicted cold game_loop/turn strings).
+Verification:
+  C64 test_repeat_prefix.s (8 cases) + test64/test128 filtered suites; CP/M
+  harness_smoke.py (27/27) + testcpm-memory-contract; check-hal-boundaries;
+  check_overlay_calls.py --check-sym (12/12); 8-port playtest-tour & playtest-check-only.
 ```
 
 

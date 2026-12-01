@@ -251,7 +251,7 @@ The Atari 8-bit port lives under `platforms/atari8/` (design & execution plan:
   (`$E459`) 10-bit sector-link reads (`$7D` byte count, `$7E` `(file_index << 2) | link_hi`,
   `$7F` `link_lo`) for PackBits-compressed `MORIA8.PKB`, `MONSTER.CAT`, and
   `ITEM.CAT`, with contiguous pre-allocated `68`-sector (`8,500` B) save slots
-  (`SAVE0.SAV`..`SAVE3.SAV` for `SAVE_VERSION = $22` `7,858` B stream),
+  (`SAVE0.SAV`..`SAVE3.SAV` for `SAVE_VERSION = $23` `7,858` B stream; V2 `$22` upgrades on load),
   `MORIA8.ID`, `HISCORE.DAT`, `LICENSE.TXT`, and `SRCOFFER.TXT` on `D1:`.
 * Testing uses headless MAME (`a800xl` `17` scenarios + `a130xe` `5` scenarios
   = `22` scenarios) driven by `platforms/atari8/harness_smoke.py`, plus a
@@ -315,7 +315,7 @@ execution plan: `docs/BBCMASTER_PORT_PLAN.md`; memory authority:
   and 2-drive (`:0`..`:3`) modes, rejects the Program Disk (`TITLE` check), and
   initializes a separate Save Disk with `MORIAID` (`"M8SAVE"`), `HISCORE`, and 4
   pre-allocated contiguous `68`-sector (`17,408` B) save slots (`SAVE0`..`SAVE3`
-  for `SAVE_VERSION = $22` `17,164` B stream) updated in place via `OSFIND A=$C0`.
+  for `SAVE_VERSION = $23` `17,356` B stream, `48` active monsters; V2 `$22` upgrades on load) updated in place via `OSFIND A=$C0`.
 * Testing uses `20` headless MAME (`bbcm`) scenarios driven by
   `platforms/bbcmaster/harness_smoke.py` + `make testbbcmaster-memory-contract`
   (gated by `BBCMROMS`).
@@ -341,7 +341,7 @@ The CP/M 2.2 Z80 port is the **8th active port** (`core/z80/` +
   defaulting to ADM-3A (`/A` monochrome), with VT100/ANSI `/V` 16-color SGR and
   `/M` mono modes (runtime toggle via Title `M` or in-game `=`) and ASCII `BEL`
   (`0x07`) alerts, polls raw console I/O (`BDOS 6 E=0xFF`) with CSI/SS3 arrow
-  decoding, and writes `Save Format V2` (`0x22`) `SAVE0.SAV`–`SAVE3.SAV` and
+  decoding, and writes `Save Schema V3` (`0x23`, `17,356 B` = `136` recs; upgrades V2 `0x22` on load) `SAVE0.SAV`–`SAVE3.SAV` and
   `HISCORE.DAT` across CP/M drives `A:`–`P:` via `BDOS 33/34` using atomic
   `.TMP` -> `bdos_rename`.
 * **Packaging (`tools/make_cpm_disk.py`, `tools/ensure_ctools.sh`):** `make diskcpm`

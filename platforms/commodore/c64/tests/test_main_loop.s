@@ -377,6 +377,7 @@ mad_dmg_hi: .byte 0
 }
 .macro ChestRouteRestoreSegment() {
 }
+#define REPEAT_PREFIX_INLINE
 #import "../../../../core/6502/game_loop.s"
 
 save_welcome_str:
@@ -2266,7 +2267,7 @@ test_start:
     jsr reset_state
     lda #29
     sta test_case_idx
-    lda #$30
+    lda #$3b                // ';' (unmapped)
     sta test_key_script + 0
     lda #$66
     sta test_key_script + 1

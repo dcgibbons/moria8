@@ -43,7 +43,9 @@ Leave earlier than you think. If you are out of healing, low on light, hungry,
 or carrying unknown dangerous items, return to town. Stairs are a tool.
 
 Search dead ends. Secret doors and traps are a major part of Moria. Use `S` for
-one search turn or `#` to toggle search mode when you want repeated searching.
+one search turn, `0` + count + `S` for a fixed number of searches (stopping early
+if you find something or are disturbed), or `#` to toggle search mode when you
+want continuous searching.
 
 Do not run while unsure. `SHIFT` + direction is useful for explored corridors,
 but it is not a substitute for paying attention.

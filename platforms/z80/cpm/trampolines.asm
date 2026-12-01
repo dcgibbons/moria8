@@ -77,6 +77,9 @@ OVL_ENTRY_VEC_11        EQU OVL_WINDOW_BASE + 33
     EXPORT tramp_ui_msg_history
     EXPORT tramp_help_screen
     EXPORT tramp_help_wizard
+    EXPORT tramp_help_toggle_mono
+    EXPORT tramp_help_repeat_prompt
+    EXPORT tramp_help_cold
     EXPORT tramp_death_screen
     EXPORT tramp_death_hiscores
     EXPORT tramp_death_recall
@@ -563,6 +566,24 @@ tramp_help_wizard:
     DB   OVL_HELP
     DW   OVL_ENTRY_VEC_1
     ASSERT ($ - tramp_help_wizard) == 6
+
+tramp_help_toggle_mono:
+    CALL overlay_trampoline
+    DB   OVL_HELP
+    DW   OVL_ENTRY_VEC_2
+    ASSERT ($ - tramp_help_toggle_mono) == 6
+
+tramp_help_repeat_prompt:
+    CALL overlay_trampoline
+    DB   OVL_HELP
+    DW   OVL_ENTRY_VEC_3
+    ASSERT ($ - tramp_help_repeat_prompt) == 6
+
+tramp_help_cold:
+    CALL overlay_trampoline
+    DB   OVL_HELP
+    DW   OVL_ENTRY_VEC_4
+    ASSERT ($ - tramp_help_cold) == 6
 
 tramp_death_screen:
     CALL overlay_trampoline

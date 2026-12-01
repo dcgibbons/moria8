@@ -128,6 +128,13 @@
 .macro ResidentPlaySegment() {
     .segment Default
 }
+#define REPEAT_PARSE_SEGMENT_CUSTOM
+.macro RepeatParseSegment() {
+    .segment StorageOverlay
+}
+.macro RepeatParseRestoreSegment() {
+    .segment Default
+}
 
 // ============================================================
 // Low Resident (< $4000) — Boot Entry, Font, Interrupts, Storage, & 130XE Cache
@@ -445,7 +452,16 @@ high_resident_end:
 #undef DISARM_COMMAND_EXTERNAL
 #import "../../core/6502/monster.s"
 #import "../../core/6502/recall_defs.s"
+#define CATALOG_RECALL_EXTERNAL
+#define CATALOG_RECALL_SEGMENT_CUSTOM
+.macro CatalogRecallSegment() {
+    .segment TownOverlay
+}
+.macro CatalogRecallRestoreSegment() {
+    .segment Default
+}
 #import "../../core/6502/monster_catalog.s"
+#undef CATALOG_RECALL_SEGMENT_CUSTOM
 #import "../../core/6502/tier_manager.s"
 #import "../commodore/common/overlay.s"
 #import "../../core/6502/monster_ai.s"
@@ -462,6 +478,9 @@ high_resident_end:
 .macro UndeadPickRestoreSegment() {
     .segment Default
 }
+#define MONSTER_BREATH_OVERLAY
+#define MONSTER_BREATH_SPLIT
+#define BREATH_FLOOR_VULN_TRAMPOLINE
 #import "../../core/6502/monster_magic.s"
 .macro ChestSummonsSegment() {
     .segment Default
@@ -727,10 +746,10 @@ init_xe_preload:
     // Preload the monster catalog's records (130XE slots 10..13 and 15)
     jsr a8_catalog_xe_preload
 
-    // Preload all 12 cached gameplay overlays (OVL_STARTUP..OVL_STORAGE,
-    // populates 130XE slots 0..9, 16..17; cold OVL.TTL is uncached;
+    // Preload the 11 cached gameplay overlays (OVL_TOWN..OVL_STORAGE,
+    // populates 130XE slots 1..9, 16, 0; cold OVL.STA & OVL.TTL are uncached;
     // TITLE.DAT populates slot 14 on title draw)
-    ldx #1
+    ldx #2
 !ovl_loop:
     stx xe_preload_idx
     jsr xe_show_progress
@@ -762,7 +781,7 @@ xe_show_progress:
     jsr screen_put_decimal
     lda #$2f
     jsr hal_screen_put_char
-    lda #A8_CATALOG_SLOT_COUNT + hal_platform_overlay_count - 1
+    lda #A8_CATALOG_SLOT_COUNT + hal_platform_overlay_count - 2
     jsr screen_put_decimal
     lda #<xe_loading_suffix
     ldy #>xe_loading_suffix
@@ -1003,6 +1022,9 @@ a8_swap_ui:
 a8_swap_hlp:
     ldx #OVL_HELP
     bne a8_ovl_swap_restore
+a8_swap_itm:
+    ldx #OVL_ITEMS
+    bne a8_ovl_swap_restore
 a8_swap_spl:
     ldx #OVL_SPELL
     bne a8_ovl_swap_restore
@@ -1087,42 +1109,40 @@ tramp_help_cmd_body:
 tramp_eff_ext_eat:
     lda #<eff_ext_eat_piw
     ldy #>eff_ext_eat_piw
-    jmp !teeg_go+
+    ldx #OVL_MODAL_MISC
+    bne a8_swap_preserve_c
 tramp_eff_ext_quaff:
     lda #<eff_ext_quaff_piw
     ldy #>eff_ext_quaff_piw
-!teeg_go:
-    sta !teeg_jsr+ + 1
-    sty !teeg_jsr+ + 2
-    lda current_overlay
-    pha
-    lda #OVL_MODAL_MISC
-    jsr overlay_load_no_kernal
-    bcs !teeg_fail+
-!teeg_jsr:
-    jsr $ffff
-!teeg_fail:
-    pla
-    beq !teeg_done+
-    jmp overlay_load_no_kernal
-!teeg_done:
-    rts
-
+    ldx #OVL_MODAL_MISC
+    bne a8_swap_preserve_c
+tramp_catalog_recall_match_and_fill:
+    lda #<catalog_recall_match_and_fill
+    ldy #>catalog_recall_match_and_fill
+    ldx #OVL_TOWN
+    bne a8_swap_preserve_c
 tramp_door_pick_roll:
+    lda #<door_pick_roll
+    ldy #>door_pick_roll
+    ldx #OVL_CHEST
+a8_swap_preserve_c:
+    sta !aspc_jsr+ + 1
+    sty !aspc_jsr+ + 2
     lda current_overlay
     pha
-    lda #OVL_CHEST
+    txa
     jsr overlay_load_no_kernal
-    bcs !load_failed+
-    jsr door_pick_roll
+    bcs !aspc_fail+
+!aspc_jsr:
+    jsr $0000
     pla
-    beq !tdpr_done+
+    beq !aspc_done+
     php
     jsr overlay_load_no_kernal
     plp
-!tdpr_done:
+!aspc_done:
     rts
-!load_failed:
+!aspc_fail:
     pla
     clc
     rts
@@ -1389,6 +1409,21 @@ tramp_game_over_run:
     #import "../../core/6502/load_resume_reset_cold.s"
     #import "../../core/6502/item_exchange.s"
     #import "../../core/6502/item_refresh_known_cold.s"
+#define BREATH_PACK_SEGMENT_CUSTOM
+#define BREATH_INVEN_SEGMENT_CUSTOM
+.macro BreathPackSegment() {
+    .segment ItemActionsOverlay
+}
+.macro BreathPackRestoreSegment() {
+    .segment DeathOverlay
+}
+.macro BreathInvenSegment() {
+    .segment ItemActionsOverlay
+}
+.macro BreathInvenRestoreSegment() {
+    .segment DeathOverlay
+}
+    #import "../../core/6502/monster_breath_ball.s"
 ovl_death_end:
 .assert "Game-over tail runs in OVL.DTH", tramp_game_over_run >= $e000 && tramp_game_over_run < ovl_death_end, true
 .print "Death overlay: " + (ovl_death_end - $e000) + " bytes at $E000-$" + toHexString(ovl_death_end)
@@ -1640,7 +1675,7 @@ legal_code_end:
 .segment Default
 .assert "Atari 8-bit cast/pray shell stays resident (< MAP_BASE) while spell failure and inventory '?' co-locate in OVL.SPL / OVL.UI", player_cast_spell < MAP_BASE && player_pray < MAP_BASE && pm_build_known_list_from_book < MAP_BASE && calc_spell_failure >= $e000 && calc_spell_failure < ovl_spell_end && ui_inv_select_display >= $e000 && ui_inv_select_display < ovl_ui_end && ui_char_display >= $e000 && ui_char_display < ovl_title_end, true
 #if !ATARI8_CARTRIDGE
-.assert "130XE Slot 0 covers OVL.STA", (ovl_start_end - $e000) <= XE_SLOT0_PAGES * 256, true
+.assert "130XE Slot 0 covers OVL.STO", (ovl_storage_end - $e000) <= XE_SLOT0_PAGES * 256, true
 .assert "130XE Slot 1 covers OVL.TWN", (ovl_town_end - $e000) <= XE_SLOT1_PAGES * 256, true
 .assert "130XE Slot 2 covers OVL.DTH", (ovl_death_end - $e000) <= XE_SLOT2_PAGES * 256, true
 .assert "130XE Slot 3 covers OVL.GEN", (ovl_gen_end - $e000) <= XE_SLOT3_PAGES * 256, true
@@ -1651,6 +1686,5 @@ legal_code_end:
 .assert "130XE Slot 8 covers OVL.MDL", (ovl_modal_misc_end - $e000) <= XE_SLOT8_PAGES * 256, true
 .assert "130XE Slot 9 covers OVL.CHS", (ovl_chest_end - $e000) <= XE_SLOT9_PAGES * 256, true
 .assert "130XE Slot 16 covers OVL.HOM", (ovl_home_end - $e000) <= XE_SLOT16_PAGES * 256, true
-.assert "130XE Slot 17 covers OVL.STO", (ovl_storage_end - $e000) <= XE_SLOT17_PAGES * 256, true
-.print "Atari 130XE extended RAM: " + XE_TOTAL_USED_PAGES + "/" + XE_TOTAL_PAGES + " pages used, " + XE_TOTAL_FREE_PAGES + " free (" + (XE_TOTAL_FREE_PAGES * 256) + " B at Bank 3 $" + toHexString(XE_BANK3_FREE_HI) + "00-$7FFF)"
+.print "Atari 130XE extended RAM: " + XE_TOTAL_USED_PAGES + "/" + XE_TOTAL_PAGES + " pages used, " + XE_TOTAL_FREE_PAGES + " free (" + (XE_TOTAL_FREE_PAGES * 256) + " B at Bank 2 $" + toHexString(XE_BANK2_FREE_HI) + "00-$7FFF)"
 #endif

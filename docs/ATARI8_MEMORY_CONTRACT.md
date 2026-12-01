@@ -199,35 +199,34 @@ instead of fixed 16-page (`4 KB`) slots.
 Each slot (`0..17`) is sized to its payload's exact page-ceiled page count,
 packed contiguously inside one 16 KB bank without crossing `$7FFF`, and
 tracked in low RAM by `xe_slot_populated` (`$00` = cold [bit 7 = `0`];
-`$E2`/`$E6`/`$EA`/`$EE` = populated `PORTB` byte [bit 7 = `1`]); cold `OVL.TTL`
-(`atari_ovl_xe_slot[12] = $FF`) loads on demand at title/new-game so 100% of
+`$E2`/`$E6`/`$EA`/`$EE` = populated `PORTB` byte [bit 7 = `1`]); cold one-shot `OVL.STA` (`atari_ovl_xe_slot[0] = $FF`) and cold `OVL.TTL`
+(`atari_ovl_xe_slot[12] = $FF`) load on demand so 100% of active
 gameplay overlays, `57 B/record` `MONSTER.CAT`, and `TITLE.DAT` stay RAM-cached:
 
-### Bank-Order Packed Layout (`256/256` Pages Used, `0` Pages Free, Slots `0..17`)
+### Bank-Order Packed Layout (`246/256` Pages Used, `10` Pages Free, Slots `0..16`)
 
 | 130XE Bank | `PORTB` | Slot ID | Window Range | Pages (Bytes) | Cached Payload | Copy Span / Dest | Boot Policy |
 | --- | --- | ---: | --- | ---: | --- | --- | --- |
-| Bank 0 (`64/64` p, `0` free) | `$E2` | `0` | `$4000-$4FFF` | `16` (`4,096` B max; `3,853` B) | `OVL.STA` (`OVL_STARTUP = 1`) | `16` pages -> `$E000` | Preloaded |
+| Bank 0 (`64/64` p, `0` free) | `$E2` | `0` | `$4000-$4FFF` | `16` (`4,096` B max; `3,533` B disk / `3,529` B cart) | `OVL.STO` (`OVL_STORAGE = 12`) | `16` pages -> `$E000` | Preloaded |
 | Bank 0 | `$E2` | `5` | `$5000-$5FFF` | `16` (`4,096` B max; `4,055` B; `41` B free) | `OVL.UI` (`OVL_UI = 6`, owns `ui_inventory.s` + spell names/list/study) | `16` pages -> `$E000` | Preloaded |
 | Bank 0 | `$E2` | `9` | `$6000-$6FFF` | `16` (`4,096` B max; `3,990` B) | `OVL.CHS` (`OVL_CHEST = 10`) | `16` pages -> `$E000` | Preloaded |
 | Bank 0 | `$E2` | `10` | `$7000-$7FFF` | `16` (`4,096` B) | `MONSTER.CAT` secs 0–31 (cat slot 0) | `32 × 128` B secs, **57 B** -> `cat_record` | Preloaded |
 | Bank 1 (`64/64` p, `0` free) | `$E6` | `11` | `$4000-$4FFF` | `16` (`4,096` B) | `MONSTER.CAT` secs 32–63 (cat slot 1) | `32 × 128` B secs, **57 B** -> `cat_record` | Preloaded |
 | Bank 1 | `$E6` | `12` | `$5000-$5FFF` | `16` (`4,096` B) | `MONSTER.CAT` secs 64–95 (cat slot 2) | `32 × 128` B secs, **57 B** -> `cat_record` | Preloaded |
 | Bank 1 | `$E6` | `13` | `$6000-$6FFF` | `16` (`4,096` B) | `MONSTER.CAT` secs 96–127 (cat slot 3) | `32 × 128` B secs, **57 B** -> `cat_record` | Preloaded |
-| Bank 1 | `$E6` | `16` | `$7000-$7FFF` | `16` (`4,096` B max; `3,936` B; `160` B free) | `OVL.HOM` (`OVL_HOME = 11`) | `16` pages -> `$E000` | Preloaded |
-| Bank 2 (`64/64` p, `0` free) | `$EA` | `1` | `$4000-$4EFF` | `15` (`3,840` B max; `3,779` B) | `OVL.TWN` (`OVL_TOWN = 2`) | `15` pages -> `$E000` | Preloaded |
-| Bank 2 | `$EA` | `3` | `$4F00-$5DFF` | `15` (`3,840` B max; `3,838` B) | `OVL.GEN` (`OVL_DUNGEON_GEN = 4`) | `15` pages -> `$E000` | Preloaded |
-| Bank 2 | `$EA` | `7` | `$5E00-$6DFF` | `16` (`4,096` B max; `3,955` B) | `OVL.SPL` (`OVL_SPELL = 8`, owns `calc_spell_failure` + `spell_execute_selected`) | `16` pages -> `$E000` | Preloaded |
-| Bank 2 | `$EA` | `4` | `$6E00-$7CFF` | `15` (`3,840` B max; `3,802` B) | `OVL.HLP` (`OVL_HELP = 5`, owns `player_magic_map.s`) | `15` pages -> `$E000` | Preloaded |
-| Bank 2 | `$EA` | `14` | `$7D00-$7FFF` | `3` (`768` B max; `625` B) | `TITLE.DAT` (Title Artwork) | **3 pages (`768` B) -> `MAP_BASE` (`$C100`)** | Cached on title draw |
-| Bank 3 (`64/64` p, `0` free) | `$EE` | `2` | `$4000-$4DFF` | `14` (`3,584` B max; `3,430` B) | `OVL.DTH` (`OVL_DEATH = 3`, owns `ui_recall.s` + `item_exchange.s`) | `14` pages -> `$E000` | Preloaded |
-| Bank 3 | `$EE` | `17` | `$4E00-$5BFF` | `14` (`3,584` B max; `3,575` B disk / `3,571` B cart) | `OVL.STO` (`OVL_STORAGE = 12`) | `14` pages -> `$E000` | Preloaded |
-| Bank 3 | `$EE` | `6` | `$5C00-$69FF` | `14` (`3,584` B max; `3,575` B) | `OVL.ITM` (`OVL_ITEMS = 7`, owns `door_open_close_cold.s`) | `14` pages -> `$E000` | Preloaded |
-| Bank 3 | `$EE` | `8` | `$6A00-$79FF` | `16` (`4,096` B max; `4,013` B) | `OVL.MDL` (`OVL_MODAL_MISC = 9`, owns `eff_item_extended.s`) | `16` pages -> `$E000` | Preloaded |
-| Bank 3 | `$EE` | `15` | `$7A00-$7FFF` | `6` (`1,536` B) | `MONSTER.CAT` secs 128–139 (cat slot 4) | `12 × 128` B secs, **57 B** -> `cat_record` | Preloaded |
+| Bank 1 | `$E6` | `16` | `$7000-$7FFF` | `16` (`4,096` B max; `3,928` B) | `OVL.HOM` (`OVL_HOME = 11`) | `16` pages -> `$E000` | Preloaded |
+| Bank 2 (`55/64` p, `9` free) | `$EA` | `15` | `$4000-$45FF` | `6` (`1,536` B) | `MONSTER.CAT` secs 128–139 (cat slot 4) | `12 × 128` B secs, **57 B** -> `cat_record` | Preloaded |
+| Bank 2 | `$EA` | `3` | `$4600-$54FF` | `15` (`3,840` B max; `3,815` B) | `OVL.GEN` (`OVL_DUNGEON_GEN = 4`) | `15` pages -> `$E000` | Preloaded |
+| Bank 2 | `$EA` | `7` | `$5500-$64FF` | `16` (`4,096` B max; `3,957` B) | `OVL.SPL` (`OVL_SPELL = 8`, owns `calc_spell_failure` + `spell_execute_selected`) | `16` pages -> `$E000` | Preloaded |
+| Bank 2 | `$EA` | `4` | `$6500-$73FF` | `15` (`3,840` B max; `3,804` B) | `OVL.HLP` (`OVL_HELP = 5`, owns `player_magic_map.s`) | `15` pages -> `$E000` | Preloaded |
+| Bank 2 | `$EA` | `14` | `$7400-$76FF` | `3` (`768` B max; `625` B) | `TITLE.DAT` (Title Artwork) | **3 pages (`768` B) -> `MAP_BASE` (`$C100`)** | Cached on title draw |
+| Bank 3 (`64/64` p, `0` free) | `$EE` | `2` | `$4000-$4FFF` | `16` (`4,096` B max; `4,029` B) | `OVL.DTH` (`OVL_DEATH = 3`, owns `ui_recall.s` + `item_exchange.s` + breath ball) | `16` pages -> `$E000` | Preloaded |
+| Bank 3 | `$EE` | `6` | `$5000-$5FFF` | `16` (`4,096` B max; `4,062` B) | `OVL.ITM` (`OVL_ITEMS = 7`, owns `door_open_close_cold.s` + breath inven) | `16` pages -> `$E000` | Preloaded |
+| Bank 3 | `$EE` | `8` | `$6000-$6FFF` | `16` (`4,096` B max; `4,010` B) | `OVL.MDL` (`OVL_MODAL_MISC = 9`, owns `eff_item_extended.s`) | `16` pages -> `$E000` | Preloaded |
+| Bank 3 | `$EE` | `1` | `$7000-$7FFF` | `16` (`4,096` B max; `4,040` B) | `OVL.TWN` (`OVL_TOWN = 2`, owns `catalog_recall_match_and_fill`) | `16` pages -> `$E000` | Preloaded |
 
-- **Slot-ID Reference Order:** `0..9` remain `OVL.STA`..`OVL.CHS`, `10..13` and `15` hold `MONSTER.CAT` (`a8_cat_xe_slots = [10, 11, 12, 13, 15]`, `140` sectors @ `57 B/record`), `14` holds `TITLE.DAT`, and `16..17` hold `OVL.HOM` and `OVL.STO` (`atari_ovl_xe_slot = [0..9, 16, 17, $FF]` in `platforms/atari8/storage.s`; cold `OVL.TTL` is `$FF` uncached).
-- **Boundary Constants:** `platforms/atari8/storage.s` exports `XE_BANK0..3_USED_PAGES` (`64` each), `XE_BANK0..3_FREE_HI` (`$80`), `XE_BANK0..3_FREE_PAGES` (`0`), `XE_TOTAL_USED_PAGES` (`256`), and `XE_TOTAL_FREE_PAGES` (`0`).
+- **Slot-ID Reference Order:** `1..9` remain `OVL.TWN`..`OVL.CHS`, `0` holds `OVL.STO`, `10..13` and `15` hold `MONSTER.CAT` (`a8_cat_xe_slots = [10, 11, 12, 13, 15]`, `140` sectors @ `57 B/record`), `14` holds `TITLE.DAT`, and `16` holds `OVL.HOM` (`atari_ovl_xe_slot = [$FF, 1..9, 16, 0, $FF]` in `platforms/atari8/storage.s`; cold `OVL.STA` & `OVL.TTL` are `$FF` uncached).
+- **Boundary Constants:** `platforms/atari8/storage.s` exports `XE_BANK0`/`1`/`3_USED_PAGES` (`64`), `XE_BANK2_USED_PAGES` (`55`), `XE_BANK2_FREE_HI` (`$77`), `XE_BANK2_FREE_PAGES` (`9`), `XE_TOTAL_USED_PAGES` (`247`), and `XE_TOTAL_FREE_PAGES` (`9`).
 
 ### 130XE Cache Execution Rules
 

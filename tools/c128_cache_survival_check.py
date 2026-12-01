@@ -20,7 +20,7 @@ BANK1_PROBES = (
     ("bank1_overlay_town", 0xB000),
     ("bank1_overlay_death", 0xC000),
     ("bank1_overlay_dungeon", 0xE000),
-    ("bank1_overlay_disarm", 0x9D00),
+    ("bank1_overlay_disarm", 0x9B00),
 )
 
 REQUIRED_SYMBOLS = (

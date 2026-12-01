@@ -67,6 +67,7 @@
 #define HAL_INPUT_SELECTABLE_OVERLAY_PREPARE_FOLLOWUP
 #define HAL_INPUT_HELP_FOOTER_USES_ESC_STOP
 #define HAL_INPUT_MORE_WAITS_RELEASE
+#define HAL_INPUT_HAS_KEYPAD_ZERO
 
 // C128 runtime MMU mode used by game loop (all RAM, I/O visible)
 .const INPUT_MMU_ALL_RAM  = $3e
@@ -916,11 +917,13 @@ key_map_petscii:
     :EmitBasePetsciiKeyMap()
     // C128 extended keys not covered by shared PETSCII mappings.
     .byte KEY_ESC      // ESC — quit shortcut
+    .byte KEY_KP0      // Keypad 0 — numeric repeat count prefix
 
 key_map_cmd:
     :EmitBaseCommandKeyMap()
     // C128 extended key command mappings
     .byte CMD_QUIT
+    .byte CMD_REPEAT
 
 key_map_end:
 .label key_map_count = key_map_cmd - key_map_petscii

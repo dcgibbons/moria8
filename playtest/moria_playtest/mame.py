@@ -53,6 +53,8 @@ class MameProcess:
     target: Port
     hang_emulated_seconds: float = 300.0
     cartridge: Path | None = None   # the port's cartridge image: -cart1, the disk in the port's drive for saves
+    extra_args: tuple[str, ...] = ()
+    extra_env: dict[str, str] = field(default_factory=dict)
     proc: subprocess.Popen[bytes] | None = None
     args: list[str] = field(default_factory=list)
     log_path: Path | None = None
@@ -72,12 +74,13 @@ class MameProcess:
                      *(arg for kind in ("cfg", "nvram", "state", "snapshot", "diff", "comment", "input")
                        for arg in (f"-{kind}_directory", str(cfg))),
                      *(("-cart1", str(self.cartridge)) if self.cartridge is not None else ()),
-                     port.mame_media, str(self.disk), "-video", "none", "-sound", "none", "-nothrottle",
+                     port.mame_media, str(self.disk), *self.extra_args, "-video", "none", "-sound", "none", "-nothrottle",
                      "-autoboot_script", str(BRIDGE), "-autoboot_delay", "0"]
         env = dict(os.environ, SDL_VIDEODRIVER="dummy", SDL_AUDIODRIVER="dummy",
                    MORIA8_BRIDGE_IN=str(fifo_in), MORIA8_BRIDGE_OUT=str(fifo_out),
                    MORIA8_BRIDGE_ITEMS=port.mame_items, MORIA8_BRIDGE_TAPS=tap_spec,
-                   MORIA8_BRIDGE_HANG=str(self.hang_emulated_seconds), MORIA8_BRIDGE_BOOT=port.mame_boot)
+                   MORIA8_BRIDGE_HANG=str(self.hang_emulated_seconds), MORIA8_BRIDGE_BOOT=port.mame_boot,
+                   **self.extra_env)
         self.log_path = self.workdir / "mame.log"
         log = self.log_path.open("ab")
         self.proc = subprocess.Popen(self.args, cwd=self.workdir, stdin=subprocess.DEVNULL, stdout=log,
@@ -195,6 +198,44 @@ class MameMonitor:
 
     def recv_mem_get(self, request_id: int, length: int) -> bytes:
         return self.pending.pop(request_id)
+
+    def _bridge_cmd(self, cmd: str) -> str:
+        self.process.send(cmd)
+        reply = self.process.receive(self.response_timeout)
+        if reply.startswith("E "):
+            raise BridgeClosed(reply[2:])
+        return reply
+
+    def media_unload(self, slot: str) -> None:
+        if self._bridge_cmd(f"M {slot} unload") != "O":
+            raise BridgeClosed(f"media unload {slot} failed")
+
+    def media_load(self, slot: str, path: Path) -> None:
+        if self._bridge_cmd(f"M {slot} load {path}") != "O":
+            raise BridgeClosed(f"media load {slot} {path} failed")
+
+    def atari_flush_sio(self, path: Path) -> int:
+        reply = self._bridge_cmd(f"A {path}")
+        if not reply.startswith("O "):
+            raise BridgeClosed(f"unexpected SIO flush reply {reply!r}")
+        return int(reply[2:])
+
+    def arm_fail_loads(self, alr_left: int, alr_len: int, alr_lo: int, alr_hi: int,
+                       count: int, substr: str = "", patch_addr: int = 0) -> None:
+        cmd = f"F {alr_left:X} {alr_len:X} {alr_lo:X} {alr_hi:X} {count} {patch_addr:X}"
+        if substr:
+            cmd += f" {substr}"
+        if self._bridge_cmd(cmd) != "O":
+            raise BridgeClosed("arm_fail_loads failed")
+
+    def query_fail_loads(self) -> list[str]:
+        reply = self._bridge_cmd("Q")
+        if not reply.startswith("C "):
+            raise BridgeClosed(f"unexpected Q reply {reply!r}")
+        parts = reply.split(" ", 2)
+        if len(parts) < 3 or not parts[2]:
+            return []
+        return parts[2].split(",")
 
 
 def apple2_keys(key: int) -> int:

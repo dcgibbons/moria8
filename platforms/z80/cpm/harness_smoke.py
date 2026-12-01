@@ -962,6 +962,7 @@ def scenario_core_hal_unit_probe(
             f"""    DEVICE NOSLOT64K
     INCLUDE "memory.inc"
     INCLUDE "defs.inc"
+    INCLUDE "item_ids_z80.inc"
     INCLUDE "dat_toc.inc"
     DEFINE HUFF_CONSTS_ONLY 1
     INCLUDE "huff_ascii.inc"
@@ -1634,6 +1635,7 @@ def _probe_town_overlay_math(runner: Path, sjasmplus: Path, build_dir: Path) -> 
             f"""    DEVICE NOSLOT64K
     INCLUDE "memory.inc"
     INCLUDE "defs.inc"
+    INCLUDE "item_ids_z80.inc"
     INCLUDE "dat_toc.inc"
     INCLUDE "item_ids_z80.inc"
     INCLUDE "main_exp.inc"
@@ -2742,6 +2744,7 @@ def scenario_hiscore_io_roundtrip(
             f"""    DEVICE NOSLOT64K
     INCLUDE "memory.inc"
     INCLUDE "defs.inc"
+    INCLUDE "item_ids_z80.inc"
     INCLUDE "dat_toc.inc"
     INCLUDE "item_ids_z80.inc"
     INCLUDE "main_exp.inc"
@@ -3172,6 +3175,7 @@ def scenario_dungeon_gen_topology_soak(
             f"""    DEVICE NOSLOT64K
     INCLUDE "memory.inc"
     INCLUDE "defs.inc"
+    INCLUDE "item_ids_z80.inc"
     INCLUDE "dat_toc.inc"
     INCLUDE "main_exp.inc"
 
@@ -4189,6 +4193,91 @@ def scenario_turn_regen_poison_repeat(
             "'X' must swap EQUIP_WEAPON <-> EQUIP_SECONDARY"
         )
         assert cli.read_mem(syms["inv_item_id"] + 33, 1)[0] == item_ids.ITEM_SLOT_RAPIER
+
+        # 7. TRN-020 Numeric Repeat Prefixes ('0') across movement, rest, search, ESC, cancel & prompt-once
+        _clear_all_monsters(cli, syms)
+        _write_mem(cli, syms["zp_mon_count"], [42])
+        _write_mem(cli, pl + 33, [44, 1, 44, 1])  # Full HP = 300/300
+        _write_mem(cli, pl + 51, [0x88, 0x13, 0])  # FOOD=5000, FULL
+        for rx in range(18, 25):
+            _set_map_tile(cli, rx, 18, 0x08 | 0x04)
+        _set_map_tile(cli, 25, 18, 0x10 | 0x08 | 0x04)  # Wall at (25, 18)
+        _set_map_tile(cli, 17, 18, 0x10 | 0x08 | 0x04)  # Wall at (17, 18) for '+' tunnel
+        _write_mem(cli, syms["abi_player_x"], [18, 18])
+        _write_mem(cli, pl + 49, [18, 18])
+
+        # (a) '0' + '4' draws prompt "Count: 4", then 'l' moves exact 4 turns East -> (22, 18)
+        t0 = cli.read_z80_state()["turn"]
+        cli.send_keys("04")
+        cli.run_idle()
+        row0 = cli.screen_lines()[0][0]
+        assert "Count: 4" in row0, f"expected 'Count: 4' prompt on row 0, got {row0!r}"
+        cli.send_keys("l")
+        cli.run_idle()
+        st = cli.read_z80_state()
+        assert (st["player_x"], st["player_y"]) == (22, 18) and st["turn"] == t0 + 4, (
+            f"04l expected (22,18) turn+4, got {st} from t0={t0}"
+        )
+
+        # (b) '0' '8' 'l' stops at wall (25,18) after exact 2 moves -> (24, 18)
+        t0 = cli.read_z80_state()["turn"]
+        cli.send_keys("08l")
+        cli.run_idle()
+        st = cli.read_z80_state()
+        assert (st["player_x"], st["player_y"]) == (24, 18) and st["turn"] == t0 + 2, (
+            f"08l expected wall stop at (24,18) turn+2, got {st} from t0={t0}"
+        )
+
+        # (c) '0' '5' ' ' '5' repeats '5' (rest turn) exact 5 times even at full HP/MP
+        t0 = cli.read_z80_state()["turn"]
+        cli.send_keys("05 5")
+        cli.run_idle()
+        assert cli.read_z80_state()["turn"] == t0 + 5, "05<SPACE>5 must execute 5 turns"
+
+        # (d) '0' '5' ^R executes timed auto-rest 5 turns even at full HP/MP
+        t0 = cli.read_z80_state()["turn"]
+        cli.send_keys("05\x12")
+        cli.run_idle()
+        assert cli.read_z80_state()["turn"] == t0 + 5, "05^R must execute 5 timed rest turns"
+        assert cli.read_mem(syms["auto_rest_active"], 1)[0] == 0
+
+        # (e) DEL edit ('0' '1' '2' DEL '3' 's' -> 13 search turns) & '0' ESC cancel (0 turns)
+        t0 = cli.read_z80_state()["turn"]
+        cli.send_keys("012\x7f3s")
+        cli.run_idle()
+        assert cli.read_z80_state()["turn"] == t0 + 13, (
+            f"012<DEL>3s must execute 13 search turns: st={cli.read_z80_state()} t0={t0} row0={cli.screen_lines()[0][0]!r}"
+        )
+        t0 = cli.read_z80_state()["turn"]
+        cli.send_keys("05\x1b")
+        cli.run_idle()
+        assert cli.read_z80_state()["turn"] == t0, "05<ESC> must consume 0 turns"
+
+        # (f) Non-repeatable command 'i' runs once and discards repeat prefix
+        t0 = cli.read_z80_state()["turn"]
+        cli.send_keys("05i\x1b")
+        cli.run_idle()
+        assert cli.read_z80_state()["turn"] == t0 and cli.read_mem(syms["repeat_cmd"], 1)[0] == 0
+
+        # (g) Prompt-once directional repeat: '0' '3' '+' 'h' at (18,18) against granite wall (17,18)
+        _write_mem(cli, syms["abi_player_x"], [18, 18])
+        _write_mem(cli, pl + 49, [18, 18])
+        t0 = cli.read_z80_state()["turn"]
+        cli.send_keys("03+h")
+        cli.run_idle()
+        _dismiss_more(cli)
+        st = cli.read_z80_state()
+        assert st["turn"] == t0 + 3 and cli.read_mem(syms["repeat_cmd"], 1)[0] == 0, (
+            f"03+h must tunnel 3 turns prompting direction only once: {st}"
+        )
+
+        # (h) Directional 'o' stops immediately once closed door opens on turn 1
+        _set_map_tile(cli, 17, 18, 0x80 | 0x08 | 0x04)  # TILE_DOOR_CLOSED
+        t0 = cli.read_z80_state()["turn"]
+        cli.send_keys("05oh")
+        cli.run_idle()
+        assert cli.read_z80_state()["turn"] == t0 + 1, "05oh must open closed door and stop after 1 turn"
+        assert cli.read_mem(syms["repeat_cmd"], 1)[0] == 0
         _quit_game_and_title(cli)
 
 
@@ -5257,6 +5346,7 @@ def scenario_monster_attacks_and_magic(
             f"""    DEVICE NOSLOT64K
     INCLUDE "memory.inc"
     INCLUDE "defs.inc"
+    INCLUDE "item_ids_z80.inc"
     INCLUDE "dat_toc.inc"
     DEFINE MONSTER_IDX_CONSTS_ONLY 1
     INCLUDE "monster_idx_z80.inc"
@@ -6520,6 +6610,165 @@ me_probe_start:
     CP   16
     JR   C, .m48_vein_chk
 
+    ; Backlog #3 / MON-049: Faithful 5x5 breath ball, closed door destruction,
+    ; floor item destruction vs ego protection, bystander damage, & no XP award.
+    LD   HL, monster_table + MX_TYPE
+    LD   DE, MONSTER_ENTRY_SIZE
+    LD   B, MAX_MONSTERS
+.br_mclr:
+    LD   (HL), EMPTY_SLOT
+    ADD  HL, DE
+    DJNZ .br_mclr
+
+    ; Carve 7x7 floor around player (50, 50)
+    LD   B, 47
+.br_map_y:
+    LD   C, 47
+.br_map_x:
+    LD   A, TILE_FLOOR
+    CALL map_set_tile
+    INC  C
+    LD   A, C
+    CP   54
+    JR   C, .br_map_x
+    INC  B
+    LD   A, B
+    CP   54
+    JR   C, .br_map_y
+
+    LD   HL, 0x3232                 ; (50, 50)
+    LD   (abi_player_x), HL
+    LD   HL, 500
+    LD   (player_data + PL_HP_LO), HL
+    LD   (abi_player_hp), HL
+    XOR  A
+    LD   (eff_invuln_timer), A
+    LD   (player_pflags), A
+    LD   (zp_eff_resist), A
+    LD   (player_data + PL_XP_0), A
+    LD   (player_data + PL_XP_1), A
+    LD   (door_state_count), A
+    LD   (md_queue_count), A
+
+    ; Place closed door at (51, 50) + door_state entry
+    LD   B, 50
+    LD   C, 51
+    LD   A, TILE_DOOR_CLOSED
+    CALL map_set_tile
+    LD   A, 1
+    LD   (door_state_count), A
+    LD   A, 51
+    LD   (door_state_x), A
+    LD   A, 50
+    LD   (door_state_y), A
+    LD   A, 5
+    LD   (door_state_val), A
+
+    ; Place wooden torch at (51, 50) and ego resist-fire dagger at (52, 50)
+    LD   HL, fi_item_id
+    LD   DE, fi_item_id + 1
+    LD   BC, MAX_FLOOR_ITEMS - 1
+    LD   (HL), FI_EMPTY
+    LDIR
+    LD   A, ITEM_SLOT_WOODEN_TORCH
+    LD   (fi_item_id + 0), A
+    XOR  A
+    LD   (fi_meta_hi + 0), A
+    LD   A, 51
+    LD   (fi_x + 0), A
+    LD   A, 50
+    LD   (fi_y + 0), A
+
+    LD   A, ITEM_SLOT_DAGGER
+    LD   (fi_item_id + 1), A
+    LD   A, ITEM_PAGE_DAGGER | EGO_RESIST_FIRE
+    LD   (fi_meta_hi + 1), A
+    LD   A, 52
+    LD   (fi_x + 1), A
+    LD   A, 50
+    LD   (fi_y + 1), A
+
+    ; Breather slot 0 at (48, 50), type 0, Fire breath HP=270 (base=90)
+    ; Bystander slot 1 at (51, 50), type 1, CD_FIRE -> takes 90/2 * 2 = 90 (200->110)
+    ; Corner slot 2 at (52, 52), type 1, HP=200 (untouched)
+    XOR  A
+    LD   (cr_spell_flags2 + 0), A
+    LD   (cr_cdefense + 0), A
+    LD   (cr_spell_flags + 1), A
+    LD   (cr_spell_chance + 1), A
+    LD   A, MSF_BREATH
+    LD   (cr_spell_flags + 0), A
+    LD   A, (MS_BREATH_FIRE << 4) | 1
+    LD   (cr_spell_chance + 0), A
+    LD   A, CD_FIRE
+    LD   (cr_cdefense + 1), A
+
+    LD   HL, monster_table
+    LD   (HL), 48
+    INC  HL
+    LD   (HL), 50
+    INC  HL
+    LD   (HL), 0
+    INC  HL
+    LD   (HL), LOW 270
+    INC  HL
+    LD   (HL), HIGH 270
+    INC  HL
+    LD   (HL), MF_AWAKE
+
+    LD   HL, monster_table + MONSTER_ENTRY_SIZE
+    LD   (HL), 51
+    INC  HL
+    LD   (HL), 50
+    INC  HL
+    LD   (HL), 1
+    INC  HL
+    LD   (HL), 200
+    INC  HL
+    LD   (HL), 0
+    INC  HL
+    LD   (HL), 0
+
+    LD   HL, monster_table + MONSTER_ENTRY_SIZE * 2
+    LD   (HL), 52
+    INC  HL
+    LD   (HL), 52
+    INC  HL
+    LD   (HL), 1
+    INC  HL
+    LD   (HL), 200
+    INC  HL
+    LD   (HL), 0
+    INC  HL
+    LD   (HL), 0
+
+    XOR  A
+    LD   (zp_mon_idx), A
+    LD   (zp_mon_type), A
+    LD   A, 48
+    LD   (zp_mon_x), A
+    LD   A, 50
+    LD   (zp_mon_y), A
+    LD   A, 3
+    LD   (zp_mon_count), A
+    CALL tramp_mon_ext_cast
+
+    LD   B, 50
+    LD   C, 51
+    CALL map_get_tile
+    AND  TILE_TYPE_MASK
+    LD   (res_bb_door), A
+    LD   A, (door_state_count)
+    LD   (res_bb_dstate), A
+    LD   A, (fi_item_id + 0)
+    LD   (res_bb_torch), A
+    LD   A, (fi_item_id + 1)
+    LD   (res_bb_dagger), A
+    LD   A, (monster_table + MONSTER_ENTRY_SIZE + MX_HP_LO)
+    LD   (res_bb_mon1_hp), A
+    LD   A, (monster_table + MONSTER_ENTRY_SIZE * 2 + MX_HP_LO)
+    LD   (res_bb_corner_hp), A
+
     LD   A, 0xAA
     LD   (res_me_ok), A
     JR   me_exit
@@ -6628,6 +6877,12 @@ res_poly_out:      DB 0
 res_nest_max_gold: DW 0
 res_vein_max_gold: DW 0
 res_vein_odd_ok:   DB 0
+res_bb_door:       DB 0xFF
+res_bb_dstate:     DB 0xFF
+res_bb_torch:      DB 0
+res_bb_dagger:     DB 0
+res_bb_mon1_hp:    DB 0
+res_bb_corner_hp:  DB 0
 
     SAVEBIN "{probe_com}", RESIDENT_BASE, $ - RESIDENT_BASE
 """,
@@ -6738,6 +6993,13 @@ res_vein_odd_ok:   DB 0
             vein_max = _read_u16_sym(cli, psyms, "res_vein_max_gold")
             assert 255 < vein_max <= 519, f"dlvl 85 vein gold max {vein_max} expected in (255..519]"
             assert cli.read_mem(psyms["res_vein_odd_ok"], 1)[0] == 1, "vein gold produced even quantity"
+            # MON-049 Z80 faithful breath assertions
+            assert cli.read_mem(psyms["res_bb_door"], 1)[0] == 0, f"Fire breath failed to destroy closed door: {cli.read_mem(psyms['res_bb_door'], 1)[0]}"
+            assert cli.read_mem(psyms["res_bb_dstate"], 1)[0] == 0, "Fire breath failed to clear door_state"
+            assert cli.read_mem(psyms["res_bb_torch"], 1)[0] == 0xFF, "Fire breath failed to destroy floor torch"
+            assert cli.read_mem(psyms["res_bb_dagger"], 1)[0] != 0xFF, "EGO_RESIST_FIRE dagger destroyed by fire breath"
+            assert cli.read_mem(psyms["res_bb_mon1_hp"], 1)[0] == 110, f"Expected ring-1 CD_FIRE HP 110, got {cli.read_mem(psyms['res_bb_mon1_hp'], 1)[0]}"
+            assert cli.read_mem(psyms["res_bb_corner_hp"], 1)[0] == 200, "Corner tile (dx=+2, dy=+2) hit by radius-2 breath"
             assert cli.read_stack_canary() == STACK_CANARY_BYTES
             assert cli.close() == 0
         finally:

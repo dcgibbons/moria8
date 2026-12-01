@@ -24,7 +24,8 @@ Choose the cartridge or disk/archive release for your machine:
   REU caching automatically when an REU is present.
 - **Commodore 128:** `moria8-c128.crt` (Magic Desk 128 cartridge) or
   `moria8-c128.d64`, `moria8-c128.d71`, or `moria8-c128.d81` (boots in native
-  80-column VDC mode; caches code/data in Bank 1 and VDC RAM).
+  80-column VDC mode; caches code/data in Bank 1 and VDC RAM, and auto-detects
+  64 KB VDC upgrades and 256 KB MMU RAM for expanded asset/overlay caching).
 - **Commodore Plus/4:** `moria8-plus4.crt` (Magic Cart cartridge) or
   `moria8-plus4.d64` (1541-compatible disk).
 - **Apple IIe (128K, ProDOS):** `moria8-apple2.po` (also runs on Apple IIc and
@@ -64,7 +65,7 @@ On the title screen, choose:
 - *(CP/M 2.2 Z80 only)* `M` cycles terminal output mode (`[ADM-3A]` → `[Color]`
   → `[Mono]`), and `Q` / `ESC` exits cleanly to CP/M.
 
-### Save Media, Save Format V2 (`$22`), And Compatibility
+### Save Media, Save Format V3 (`$23`), And Compatibility
 
 On the floppy-swap 6502 ports (Commodore, Apple IIe, Atari 8-bit, BBC Master
 128), program media and save media are deliberately separated and Moria8 refuses
@@ -89,26 +90,31 @@ storage configured through `D)isk Setup`:
   drive` or CLI `[A-P]:`; no `MORIA8.ID` marker required), writing
   `SAVE0.SAV`–`SAVE3.SAV` and `HISCORE.DAT` via safe `.TMP` atomic rename.
 
-Current builds use **Save Format V2** (`SAVE_VERSION = $22`) across all eight
-active platforms:
+Current builds use **Save Format V3** (`SAVE_VERSION = $23`, `"M8SV"` header
+encoding platform, geometry, and active monster cap) across all eight active
+platforms:
 
-- **Pre-V2 saves are rejected:** Older saves (`< $22`) and incompatible future
-  versions (`> $22`) are rejected cleanly with `Unsupported save.` without
-  modifying your session or disk. Start a new character on a fresh or
-  reinitialized save slot.
+- **Automatic Save V2 (`$22`) upgrade on load:** Existing Save Format V2
+  (`$22`, `"MORIA01"` / Plus/4 `"MORIA+4"`) files load seamlessly across all
+  eight ports (expanding `198x66` monster tables from `32` to `48` slots and
+  migrating legacy speed timers) and rewrite as Save Format V3 (`$23`) the next
+  time you save. Older saves (`< $22`) and incompatible future versions
+  (`> $23`) are rejected cleanly with `Unsupported save.` without modifying your
+  session or disk.
 - **Disk and cartridge saves are interchangeable within a platform:** For
   example, saves created on `moria8-c64.d64` load on `moria8-c64.crt` (and vice
   versa); the same applies to C128, Plus/4, Commander X16, and Atari 8-bit.
-- **Cross-geometry saves (`80x48` vs. `198x66`) are incompatible:** Saves from
-  40-column `80x48` ports (**C64, Plus/4, Atari 8-bit**, `7,858` bytes) cannot
-  be loaded on 80-column `198x66` ports (**C128, Apple IIe, Commander X16, BBC
-  Master 128, CP/M 2.2 Z80**, `17,164` bytes; `135` CP/M 128 B records) — or
-  vice versa. In particular, C64 and C128
-  share the `"MORIA01"` Save V2 header and Commodore filenames, so attempting to
-  load a C64 save on a C128 (or a C128 save on a C64) will pass the header check
-  and fail mid-stream with `Save file corrupt!`. Always keep separate save disks
-  for 40-column and 80-column machines. (Plus/4 uses its own `"MORIA+4"` header
-  and rejects other ports immediately with `Unsupported save.`.)
+- **Cross-geometry and cross-platform saves (`80x48` vs. `198x66`) are incompatible:**
+  Save Format V3 writes `7,858` bytes (`32` active monsters) on 40-column
+  `80x48` ports (**C64, Plus/4, Atari 8-bit**) and `17,356` bytes (`48` active
+  monsters; `136` CP/M 128 B records) on 80-column `198x66` ports (**C128,
+  Apple IIe, Commander X16, BBC Master 128, CP/M 2.2 Z80**). Save V3 (`"M8SV"`)
+  checks platform, geometry, and monster-slot capacity up front and rejects
+  mismatches immediately with `Unsupported save.`. (For legacy Save V2 `$22`
+  disks only, C64 and C128 shared the `"MORIA01"` V2 header and Commodore
+  filenames, so loading a legacy V2 C64 save on a C128 — or vice versa —
+  passes the header check and fails mid-stream with `Save file corrupt!`.) Always
+  keep separate save disks for 40-column and 80-column machines.
 
 On first start, create a character by choosing race, class, sex, and rolled
 stats. The game then generates a social background, starting gold, hit points,
@@ -162,14 +168,15 @@ License and Source Offer).
 | `B` / `1` | Move southwest. |
 | `N` / `3` | Move southeast. |
 | `5` | Rest or stay for one turn. |
-| `CTRL+R` | Rest until HP and mana are recovered (or disturbed). |
+| `CTRL+R` | Rest until HP and mana are recovered (or disturbed); prefix with `0` + count (`1`–`99`) to rest a fixed number of turns even at full HP/MP. |
+| `0` | Repeat count prefix (`1`–`99`): prompts `Count: N`, then repeats movement, `5`, `S`, `CTRL+R` (timed rest), or directional actions (`O`, `C`, `SHIFT+D`, `CTRL+B`, `+`, `CTRL+D`) until completed, changed, or disturbed. |
 | `.` then direction, or `SHIFT` + direction | Run in that direction. |
 | `<` | Go up stairs. |
 | `>` | Go down stairs. |
 
 Platform movement notes:
 
-- The C128 numeric keypad (`7 8 9 / 4 5 6 / 1 2 3`) also moves and rests (`5`).
+- The C128 numeric keypad (`7 8 9 / 4 5 6 / 1 2 3`) also moves and rests (`5`), and keypad `0` starts a repeat count.
 - On Atari 8-bit, `Ctrl` + `+` / `*` / `-` / `=` serve as directional arrows.
 - On pre-shifted ASCII keyboards (Apple IIe, Atari 8-bit, BBC Master 128, CP/M 2.2
   Z80), uppercase `H J K L Y U B N` act as `SHIFT` + direction to run.
@@ -209,7 +216,7 @@ Platform movement notes:
 | `SHIFT+T` | Throw an item. |
 | `SHIFT+E` | Eat food. |
 | `SHIFT+R` | Refuel lantern with oil. |
-| `V` or `SHIFT+V` | Version and System Info (build version, Save V2 `$22`, geometry, drives, session info). |
+| `V` or `SHIFT+V` | Version and System Info (build version, Save V3 `$23`, geometry, drives, session info). |
 | `=` | *(CP/M 2.2 Z80 only)* Cycle terminal mode (`ADM-3A` / `ANSI Color` / `ANSI Mono`). |
 | `CTRL+P` | Message history (last 8 messages). |
 | `?` | Help command reference (`L` inside Help opens License / Source Offer). |
@@ -219,7 +226,10 @@ Platform movement notes:
 
 At prompts, `ESC`, `RUN/STOP` (`STOP`), or `Q` usually cancels (`Break` maps to
 backspace on Atari 8-bit). `SPACE` or `RETURN` continues through messages.
-Inventory letters act directly in most item lists.
+Inventory letters act directly in most item lists. At the `Count:` prompt,
+`DEL`/`BS` edits digits, `SPACE` or `RETURN` separates a count from a numeric
+movement key (e.g., `0 1 0 SPACE 6`), `ESC` cancels, and `.` + direction cancels
+the count and runs instead.
 
 ## The Town
 
@@ -312,8 +322,10 @@ Armor class reduces your chance of being hit. Weapon bonuses, strength,
 dexterity, class, ego slays/brands, and level affect your offense. Monsters
 use up to four attacks, 19 attack descriptions, 24 special effects (stat drains,
 theft, corrosion, disenchantment, charge/food/light draining, status effects),
-and 18 spells/breaths. If a new monster is hurting you faster than you can hurt
-it, leave.
+and 18 spells/breaths. Elemental dragon breaths expand as radius-2
+line-of-sight balls that can also strike nearby creatures, break doors (fire
+and acid), and destroy vulnerable floor and unresisted pack items. If a new
+monster is hurting you faster than you can hurt it, leave.
 
 Some weapons and stat combinations give more than one melee blow in a single
 attack command. When a melee message ends with a count such as `(2/3)`, the
@@ -321,7 +333,7 @@ first number is successful hits and the second number is total blows attempted.
 
 Moria8 ships all **279 classic monsters** across all eight platforms with
 **persistent Monster Recall** (`/` followed by a monster symbol), saved across
-sessions in Save Format V2. See [MONSTERS.md](MONSTERS.md) for the full
+sessions in Save Format V3. See [MONSTERS.md](MONSTERS.md) for the full
 279-species roster and threat notes.
 
 ## Magic
@@ -337,9 +349,9 @@ chance, drains mana to zero, can knock you unconscious, and can damage CON. See
 [SPELLS.md](SPELLS.md) for levels, mana costs, fail rates, book placement, and
 effect notes.
 
-*(Audio note: six 6502 platforms synthesize all 10 game sound effects; CP/M
-2.2 Z80 emits terminal ASCII `BEL` (`0x07`) alerts on key events; Commodore
-Plus/4 sound is currently silent.)*
+*(Audio note: all seven 6502 platforms synthesize all 10 game sound effects —
+including raster-paced TED audio on Commodore Plus/4 — and CP/M 2.2 Z80 emits
+terminal ASCII `BEL` (`0x07`) alerts on key events.)*
 
 ## Winning And Death
 

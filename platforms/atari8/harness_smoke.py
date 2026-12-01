@@ -455,17 +455,17 @@ function run()
     local xe = prog:read_u8(XE_PRESENT)
     assert_line("xe_detect_{machine}", xe == {expected_xe})
     if {expected_xe} == 1 then
-        -- All 18 cached slots (0..9 and 16..17 gameplay overlays, 10..13 and 15
-        -- the monster catalog's records, 14 TITLE.DAT; cold OVL.TTL is uncached)
+        -- All 17 cached slots (1..9 and 16, 0 gameplay overlays, 10..13 and 15
+        -- the monster catalog's records, 14 TITLE.DAT; cold OVL.STA & OVL.TTL are uncached)
         -- must have bit 7 set
         local all_slots_hot = true
-        for slot = 0, 17 do
+        for slot = 0, 16 do
             if (prog:read_u8(XE_SLOT_POP + slot) & 0x80) == 0 then
                 all_slots_hot = false
                 break
             end
         end
-        assert_line("xe_all_18_slots_preloaded", all_slots_hot)
+        assert_line("xe_all_17_slots_preloaded", all_slots_hot)
     end
     manager.machine:exit()
 end

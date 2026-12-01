@@ -1,7 +1,9 @@
+import tempfile
 import unittest
+from pathlib import Path
 from types import SimpleNamespace
 
-from moria_playtest import disk
+from moria_playtest import disk, disk_media
 from moria_playtest.session import Character
 
 # c1541 -list of a save disk with another program's file (VICE 3.10).
@@ -163,6 +165,64 @@ class TextMonitorTest(unittest.TestCase):
         finally:
             monitor.close()
             server.close()
+
+
+class DiskMediaTest(unittest.TestCase):
+    def test_parse_hiscore_valid_and_invalid(self) -> None:
+        entry = b"hero".ljust(16, b" ") + bytes([0x39, 0x05, 0x00, 3, 2, 1, 0])
+        blob = b"MH\x01\x01" + entry
+        parsed = disk_media.parse_hiscore(blob)
+        self.assertEqual(len(parsed), 1)
+        self.assertEqual(parsed[0]["raw_name"][:4], b"hero")
+        self.assertEqual(parsed[0]["score"], 0x0539)
+        self.assertEqual((parsed[0]["level"], parsed[0]["max_dlvl"], parsed[0]["race"], parsed[0]["cls"]), (3, 2, 1, 0))
+        with self.assertRaises(ValueError):
+            disk_media.parse_hiscore(b"BAD!")
+        with self.assertRaises(ValueError):
+            disk_media.parse_hiscore(b"MH\x01\x02" + entry)
+
+    def test_atari_dos25_atr_helpers(self) -> None:
+        import sys
+        tools_dir = str(Path(__file__).resolve().parents[2] / "tools")
+        if tools_dir not in sys.path:
+            sys.path.insert(0, tools_dir)
+        from make_atr import AtrBuilder
+
+        with tempfile.TemporaryDirectory() as tmp:
+            atr = Path(tmp) / "test.atr"
+            builder = AtrBuilder()
+            payload = bytes(range(140))
+            builder.add_file("HISCORE.DAT", payload)
+            builder.add_preallocated_empty_slot("SAVE0.SAV", 4)
+            atr.write_bytes(builder.to_bytes())
+
+            entries = disk_media.atr_list(atr)
+            self.assertIn("HISCORE.DAT", entries)
+            self.assertEqual(disk_media.atr_read(atr, "HISCORE.DAT"), payload)
+            self.assertEqual(disk_media.atr_read(atr, "SAVE0.SAV"), b"")
+
+            old_cnt = disk_media.atr_set_file_count(atr, "SAVE0.SAV", 2)
+            self.assertEqual(old_cnt, 4)
+            self.assertEqual(disk_media.atr_list(atr)["SAVE0.SAV"][1], 2)
+
+            disk_media.atr_delete_file(atr, "HISCORE.DAT")
+            self.assertNotIn("HISCORE.DAT", disk_media.atr_list(atr))
+
+    def test_bbc_dfs_ssd_helpers(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            ssd = Path(tmp) / "test.ssd"
+            payload = b"MH\x01\x00"
+            ssd.write_bytes(disk_media.ssd_make_image([
+                (0x24, "MORIAID", 6, 2, b"M8SAVE"),
+                (0x24, "HISCORE", len(payload), 4, payload),
+            ]))
+            files = disk_media.ssd_files(ssd)
+            self.assertIn("$.MORIAID", files)
+            self.assertEqual(disk_media.ssd_read(ssd, "$.HISCORE"), payload)
+            disk_media.ssd_lock_file(ssd, "$.HISCORE")
+            raw = ssd.read_bytes()
+            idx = files["$.HISCORE"][3]
+            self.assertEqual(raw[8 + idx * 8 + 7] & 0x80, 0x80)
 
 
 if __name__ == "__main__":

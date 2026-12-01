@@ -228,6 +228,13 @@ ovl_storage_load_menu:
     LD   (player_data + PL_FLAGS), A
     LD   A, 0xFF
     LD   (zp_run_dir), A
+    LD   (repeat_dir_idx), A
+    XOR  A
+    LD   (repeat_cmd), A
+    LD   (repeat_flags), A
+    LD   (auto_rest_turns), A
+    INC  A
+    LD   (zp_input_count), A
 
     ; Clamp loaded count fields safely
     LD   HL, room_count

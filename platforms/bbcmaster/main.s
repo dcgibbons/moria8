@@ -103,6 +103,20 @@
 .macro ResidentPlaySegment() {
     .segment BeebPlaySlot
 }
+#define REPEAT_LOOP_SEGMENT_CUSTOM
+.macro RepeatLoopSegment() {
+    .segment Default
+}
+.macro RepeatLoopRestoreSegment() {
+    .segment BeebPlaySlot
+}
+#define REPEAT_PARSE_SEGMENT_CUSTOM
+.macro RepeatParseSegment() {
+    .segment StorageOverlay
+}
+.macro RepeatParseRestoreSegment() {
+    .segment BeebPlaySlot
+}
 
 // Open BeebPlaySlot ($8000) with its 3-byte "M8P" signature so any early
 // BeebPlaySlot contributions land after the signature.
@@ -261,6 +275,7 @@ cmb_in_way_str:
 #import "../../core/6502/monster_ai.s"
 #import "../../core/6502/scene_dirty.s"
 #import "../../core/6502/scene_force.s"
+#define MONSTER_BREATH_OVERLAY
 #import "../../core/6502/monster_magic.s"
 .macro ChestSummonsSegment() {
     .segment BeebPlaySlot
@@ -1041,6 +1056,7 @@ ovl_modal_misc_end:
 
 // Relocated spell helpers (EFF_FIND_DOORS_EXTERNAL / EFF_DESTROY_TRAPS_DOORS_EXTERNAL)
 #import "../../core/6502/eff_doors_traps_cold.s"
+#import "../../core/6502/monster_breath_ball.s"
 
 ovl_help_end:
 .print "Help overlay: " + (ovl_help_end - $a800) + " bytes"

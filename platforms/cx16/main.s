@@ -90,6 +90,13 @@
 .macro ResidentPlaySegment() {
     .segment Default
 }
+#define REPEAT_PARSE_SEGMENT_CUSTOM
+.macro RepeatParseSegment() {
+    .segment ModalMiscOverlay
+}
+.macro RepeatParseRestoreSegment() {
+    .segment Default
+}
 
 #import "hal/storage_policy.s"
 #import "save_slot_policy.s"
@@ -251,11 +258,20 @@ combat_msg_monster_in_way:
 cmb_in_way_str:
     .text " is in your way!" ; .byte 0
 #import "monster_catalog_bank.s"
+#define CATALOG_RECALL_SEGMENT_CUSTOM
+.macro CatalogRecallSegment() {
+    .segment ModalMiscOverlay
+}
+.macro CatalogRecallRestoreSegment() {
+    .segment Default
+}
 #import "../../core/6502/monster_catalog.s"
+#undef CATALOG_RECALL_SEGMENT_CUSTOM
 #import "../../core/6502/tier_manager.s"
 #import "../../core/6502/monster_ai.s"
 #import "../../core/6502/scene_dirty.s"
 #import "../../core/6502/scene_force.s"
+#define MONSTER_BREATH_OVERLAY
 #import "../../core/6502/monster_magic.s"
 .macro ChestSummonsSegment() {
     .segment Default
@@ -1096,6 +1112,7 @@ ovl_title_end:
 .segment ChestOverlay
 #import "../../core/6502/chest.s"
 #import "../../core/6502/store_restock_overlay.s"
+#import "../../core/6502/monster_breath_ball.s"
 ovl_chest_end:
 .print "Chest overlay: " + (ovl_chest_end - $a000) + " bytes"
 .assert "Chest overlay fits 8KB bank", ovl_chest_end <= $c000, true

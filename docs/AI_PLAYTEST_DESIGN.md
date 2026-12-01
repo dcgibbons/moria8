@@ -2748,9 +2748,13 @@ latest full run from the `summary.json` every run writes as it goes.
 entry and files a `load_retry` finding (class `game`) when it moved, so a
 drive that needed a second try shows without ending the seed.
 
-**Not covered yet** (docs/BACKLOG.md): the MAME ports (Apple IIe, Atari
-8-bit, BBC Master) and the X16, which need their own media swapping and
-fault injection; the hall of fame on death or retirement.
+**Extended across MAME, X16, Hall of Fame, and required boot loads:**
+`make playtest-disk` also covers Apple IIe (`moria8-apple2.po` / `flop2` via ProDOS `ac`),
+Atari 8-bit (`moria8-atari8.atr` / `flop2` via SIO `$0303` writeback capture), BBC Master
+(`moria8-bbcmaster.ssd` / `flop2` via Acorn DFS catalog helpers), and Commander X16
+(HostFS `-fsroot`), plus `hof_death` / `hof_retire` (`MH\x01` binary verification across all
+7 disk/HostFS ports) and `boot_load_fail` (missing required-asset prompt + recovery on C128,
+Apple IIe, Atari 8-bit, BBC Master, and CX16).
 
 ## 23. M7: the continuous queue and the deep game (defined 2026-10-31)
 

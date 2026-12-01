@@ -2,29 +2,37 @@
 
 ## Save Format Compatibility
 
-Current builds use **Save Format V2** (`SAVE_VERSION = $22`) across all eight
-active platforms.
+Current builds use **Save Format V3** (`SAVE_VERSION = $23`, `"M8SV"` header
+encoding platform, geometry, and monster table size) across all eight active
+platforms, and seamlessly upgrade **Save Format V2** (`$22`) files on load.
 
-- **`Unsupported save.`:** Older saves from prior releases (`< $22`, including
-  Save Format V1) and saves from newer/incompatible builds (`> $22`) are
-  rejected cleanly without modifying your current session or disk. Start a new
-  character on a fresh or reinitialized save slot.
+- **`Unsupported save.`:** Older saves prior to V2 (`< $22`, including Save
+  Format V1), saves from newer/incompatible builds (`> $23`), and Save V3
+  files belonging to another platform or map geometry are rejected cleanly
+  without modifying your current session or disk. Start a new character on a
+  fresh or reinitialized save slot.
 - **`Save file corrupt!`:** The save stream failed its checksum or structural
   bounds check (for example, an interrupted write, truncated disk image, or a
-  cross-geometry save disk mismatch — see below).
+  legacy V2 cross-geometry save disk mismatch — see below).
 - **Cross-geometry saves (`80x48` vs. `198x66`) are NOT compatible:** Save Format
-  V2 (`$22`) writes the full active map (`80x48` = `3,840` bytes on **C64,
-  Plus/4, and Atari 8-bit** [`7,858` bytes total]; `198x66` = `13,068` bytes on
-  **C128, Apple IIe, Commander X16, BBC Master 128, and CP/M 2.2 Z80**
-  [`17,164` bytes total]). **Never share save disks between 40-column (`80x48`)
-  and 80-column (`198x66`) machines:**
-  - C64 (`80x48`) and C128 (`198x66`) share the `"MORIA01"` V2 header and
-    Commodore filenames (`MORIA8.ID`, `THE.GAME`–`THE.GAME4`). Loading a C64 save
-    in C128 (or a C128 save in C64) passes the version check and fails
-    mid-stream with **`Save file corrupt!`** — use separate save disks for C64
-    and C128.
-  - Plus/4 uses its own `"MORIA+4"` header and rejects saves from any other
-    platform immediately with **`Unsupported save.`**.
+  V3 (`$23`) writes the full active map and active monster table (`80x48` / `32`
+  monsters = `7,858` bytes total on **C64, Plus/4, and Atari 8-bit**;
+  `198x66` / `48` monsters = `17,356` bytes total on **C128, Apple IIe,
+  Commander X16, BBC Master 128, and CP/M 2.2 Z80**; legacy V2 was `17,164`
+  bytes). **Never share save disks between 40-column (`80x48`) and 80-column
+  (`198x66`) machines:**
+  - Save V3 (`"M8SV"`) encodes platform, layout, and `MAX_MONSTERS` in its
+    header, so cross-platform/cross-geometry V3 saves are rejected up front with
+    **`Unsupported save.`**.
+  - On legacy Save V2 (`$22`) disks only, C64 (`80x48`) and C128 (`198x66`)
+    shared the `"MORIA01"` V2 header and Commodore filenames (`MORIA8.ID`,
+    `THE.GAME`–`THE.GAME4`), so loading a legacy V2 C64 save in C128 (or vice
+    versa) passes the header check and fails mid-stream with
+    **`Save file corrupt!`**. Plus/4 V2 (`"MORIA+4"`) and V3 (`"M8SV"`) reject
+    other platforms immediately with **`Unsupported save.`**.
+  - Legacy Save V2 (`$22`) files from the same platform/geometry upgrade
+    automatically in memory when loaded and are written back in Save Format V3
+    (`$23`) on your next save.
   - Saves *are* bidirectionally compatible between each platform's own disk and
     cartridge editions (e.g. C64 `.d64` ↔ `.crt`, C128 `.d71`/`.d81`/`.d64` ↔
     `.crt`, Plus/4 `.d64` ↔ `.crt`, Commander X16 `.zip`/HostFS ↔ `.crt`, and
@@ -72,8 +80,11 @@ runtime disk reads occur only for save/load and high scores.
   `DOS"CD:MORIA8"` then `BOOT` (or `LOAD"MORIA8.PRG"` and `RUN`).
 - **CX16 WebEmulator:** Upload `moria8-cx16.zip` directly; it includes
   `manifest.json` (`512` KB RAM, `MORIA8.PRG`).
-- When launching `build/moria8-cx16.zip` in `x16emu`, extract the archive and
-  pass `-fsroot <extracted_dir>` so `MORIA8.PRG` can preload all companion files.
+- **`Missing program file` / launch setup:** When launching `build/moria8-cx16.zip`
+  in `x16emu` or on an SD card, ensure companion overlays and catalogs are on the
+  selected program device (`-fsroot <extracted_dir>` in `x16emu`); if a required
+  preload file is missing, Moria8 prompts to check the program drive and press
+  any key to retry instead of hanging silently.
 
 ## Atari 8-bit (`800XL` / `130XE`) Storage Errors
 
@@ -84,7 +95,9 @@ overlays, monster tiers, and title art in extended RAM (`PORTB`), while a
 
 - **`Program disk cannot hold saves.`:** Moria8 refuses to write saves or
   markers onto any disk containing `TITLE.DAT`. Use a separate `.atr` save disk
-  in `D2:`–`D4:` (or swap disks in `D1:` in 1-drive mode).
+  in `D2:`–`D4:` (or swap disks in `D1:` in 1-drive mode). If a required boot
+  or overlay asset such as `ATARI.BNK` cannot be read, Moria8 prompts you to
+  insert the program disk in `D1:` and retries cleanly.
 - **`No Save Disk marker found.` / `Initialize this disk? (Y/N)`:** The
   selected save disk lacks the `MORIA8.ID` (`M8SAVE`) DOS 2.5 marker; press `Y`
   to initialize it with `MORIA8.ID`, `HISCORE.DAT`, and `SAVE0..3.SAV`.
@@ -112,10 +125,9 @@ protected by `BRKV`.
 
 ## CP/M 2.2 (Z80) Boot, Terminal & Storage Errors
 
-The CP/M 2.2 (Z80) port *(in progress / source build)* runs inside a flat
-52 KB minimum TPA (`0x0100–0xD0FF`) using `MORIA8.COM` and `'M8CP'` container
-`MORIA8.DAT`, and saves via `BDOS 20/21/23` (`SAVE0.SAV`–`SAVE3.SAV` and
-`HISCORE.DAT` on `A:`–`P:`).
+The CP/M 2.2 (Z80) port runs inside a flat 52 KB minimum TPA (`0x0100–0xD0FF`)
+using `MORIA8.COM` and `'M8CP'` container `MORIA8.DAT`, and saves via `BDOS
+20/21/23` (`SAVE0.SAV`–`SAVE3.SAV` and `HISCORE.DAT` on `A:`–`P:`).
 
 - **`Insufficient TPA: requires 52K (0xD100+).`:** `LD HL, (0x0006)` reported a
   BDOS base below `0xD100`. Run on a CP/M 2.2 / CP/M Plus system with at least
@@ -133,9 +145,10 @@ The CP/M 2.2 (Z80) port *(in progress / source build)* runs inside a flat
 - **`Disk is full.`:** Directory or data extent exhaustion aborted the atomic
   `.TMP` save write before rename; your previous `SAVE<n>.SAV` remains intact.
 - **`Save file not found.` / `Unsupported save.` / `Save file corrupt!` /
-  `Disk error!`:** Save slot is empty (`not found`), pre-`$22` or wrong
-  header (`Unsupported`), checksum/bounds mismatch (`corrupt`, e.g. loading an
-  `80x48` 40-column save), or a BDOS read/write/rename failure (`Disk error!`).
+  `Disk error!`:** Save slot is empty (`not found`), pre-`$22`, `>$23`, or wrong
+  platform/geometry header (`Unsupported`), checksum/bounds mismatch (`corrupt`,
+  e.g. loading a legacy V2 `80x48` 40-column save), or a BDOS read/write/rename
+  failure (`Disk error!`).
 
 ## Commodore I/O Errors
 

@@ -15,9 +15,6 @@ poison_damage_tbl:
 _turn_hng_thresh:
     DW   150, 50, 10
 
-_str_bless_end:
-    DB   "T", 0x07, "prayer has expired.", 0
-
 eff_heal:
     PUSH DE
     EX   DE, HL
@@ -421,8 +418,8 @@ _turn_tick_effects:
     JR   NZ, .chk_hr
     PUSH HL
     PUSH BC
-    LD   HL, _str_bless_end
-    CALL _gl_msg_tok
+    LD   A, 10
+    CALL tramp_help_cold
     JR   .exp_pop
 .chk_hr:
     CP   5                      ; zp_eff_hero expiry (-10 MHP, clamp HP)

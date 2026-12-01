@@ -1333,6 +1333,7 @@ _me_exec_spell:
 
 .breath:
     AND  0x07                   ; 1..5
+    LD   (_me_br_kind), A
     LD   C, A                   ; C = MS_BREATH_1..5
     PUSH BC
     ADD  A, HSTR_MM_BREATH_LIGHTNING - 1
@@ -1353,46 +1354,48 @@ _me_exec_spell:
     LD   D, (HL)
     EX   DE, HL                 ; HL = monster HP (16-bit)
 
+    ; Save unresisted base_dmg = HP / (4 if lightning else 3) for 5x5 ball
     LD   A, C
+    CP   MS_BREATH_LIGHTNING
+    LD   B, 3
+    JR   NZ, .br_div_base
+    INC  B
+.br_div_base:
+    CALL _me_div_hl_b
+    LD   (_me_br_base), HL
+
+    ; Player resistance divisor -> B (Acid: 1,2,3,4; others: 1,3,9)
+    LD   A, (_me_br_kind)
+    LD   C, A
     CP   MS_BREATH_ACID
     JR   NZ, .br_not_acid
     CALL ovl_mon_ext_acid_armour
-    LD   A, 1
+    LD   B, 1
     JR   NC, .ba_res
-    INC  A
+    INC  B
 .ba_res:
-    LD   C, A
     LD   A, (player_pflags)
     AND  PFLAG_RESIST_ACID
-    JR   Z, .ba_x3
-    INC  C
-    INC  C
-.ba_x3:
-    LD   A, C
-    ADD  A, A
-    ADD  A, C                   ; 3 * (1 + armour + 2*resist) = 3, 6, 9, or 12
-    LD   B, A
-    CALL _me_div_hl_b
-    JP   _me_apply_damage
+    JR   Z, .br_res_div
+    INC  B
+    INC  B
+    JR   .br_res_div
 
 .br_not_acid:
-    ; One combined integer divide: HP / (base_div * resist_mult)
-    LD   A, C
-    CP   MS_BREATH_LIGHTNING    ; 1 -> base_div 4, else 3
-    LD   A, 3
-    JR   NZ, .br_div_ok
-    INC  A
-.br_div_ok:
     PUSH HL
+    LD   A, 1
     LD   B, C
     CALL element_resist_divisor
     POP  HL
     LD   B, A
-    CALL _me_div_hl_b           ; HL = final breath damage
+.br_res_div:
+    LD   A, B
+    CP   1
+    CALL NZ, _me_div_hl_b
 
-    LD   A, C
+    LD   A, (_me_br_kind)
     CP   MS_BREATH_GAS
-    JP   NZ, _me_apply_damage
+    JR   NZ, .br_take_dmg
 
     ; Gas: poison += 12 + randint(max(1, dam)) saturated at 255 (silent timer)
     PUSH HL
@@ -1416,7 +1419,11 @@ _me_exec_spell:
     LD   (zp_eff_poison), A
 .bg_dmg:
     POP  HL
-    JP   _me_apply_damage
+.br_take_dmg:
+    CALL _me_apply_damage
+    RET  C                      ; Player died — stop before ball/pack damage
+    CALL _me_breath_ball
+    JP   _me_inven_damage
 
 .wound_light:
     LD   B, HSTR_MM_CAST
@@ -2179,6 +2186,612 @@ _me_str_pack_light:   DB "Your backpack feels lighter.", 0
 _me_str_puff_smoke:   DB "There is a puff of smoke!", 0
 
 _me_dis_chg:          DB 0
+_me_br_kind:          DB 0
+_me_br_idx:           DB 0
+_me_br_slot:          DB 0
+_me_br_type:          DB 0
+_me_br_hit:           DB 0
+_me_br_base:          DW 0
+
+; ============================================================================
+; Faithful Breath 5x5 Ball + Door/Floor/Pack Damage (MON-049)
+; ============================================================================
+_me_mark_dirty:
+    LD   HL, zp_dirty_count
+    INC  (HL)
+    LD   A, 1
+    LD   (turn_scene_dirty), A
+    RET
+
+_me_clear_door_state_at:
+    LD   A, (door_state_count)
+    OR   A
+    RET  Z
+    LD   E, 0
+.lp:
+    LD   D, 0
+    LD   HL, door_state_x
+    ADD  HL, DE
+    LD   A, (HL)
+    CP   C
+    JR   NZ, .nx
+    LD   HL, door_state_y
+    ADD  HL, DE
+    LD   A, (HL)
+    CP   B
+    JR   Z, .del
+.nx:
+    INC  E
+    LD   A, (door_state_count)
+    CP   E
+    JR   NZ, .lp
+    RET
+.del:
+    LD   HL, door_state_count
+    DEC  (HL)
+    LD   A, (HL)
+    CP   E
+    RET  Z
+    PUSH BC
+    LD   C, A
+    LD   B, 0
+    LD   HL, door_state_x
+    ADD  HL, BC
+    LD   A, (HL)
+    LD   HL, door_state_x
+    ADD  HL, DE
+    LD   (HL), A
+    LD   HL, door_state_y
+    ADD  HL, BC
+    LD   A, (HL)
+    LD   HL, door_state_y
+    ADD  HL, DE
+    LD   (HL), A
+    LD   HL, door_state_val
+    ADD  HL, BC
+    LD   A, (HL)
+    LD   HL, door_state_val
+    ADD  HL, DE
+    LD   (HL), A
+    POP  BC
+    RET
+
+; Flash '*' in reverse video at (B=y, C=x) if inside viewport. Preserves BC.
+_me_flash_bc:
+    PUSH BC
+    LD   A, B
+    LD   HL, abi_view_y
+    SUB  (HL)
+    CP   VIEWPORT_H
+    JR   NC, .done
+    ADD  A, VIEWPORT_Y
+    LD   B, A
+    LD   A, C
+    LD   HL, abi_view_x
+    SUB  (HL)
+    CP   VIEWPORT_W
+    JR   NC, .done
+    ADD  A, VIEWPORT_X
+    LD   C, A
+
+    LD   L, B
+    LD   H, 0
+    ADD  HL, HL                 ; *2
+    ADD  HL, HL                 ; *4
+    ADD  HL, HL                 ; *8
+    ADD  HL, HL                 ; *16
+    LD   E, L
+    LD   D, H
+    ADD  HL, HL                 ; *32
+    ADD  HL, HL                 ; *64
+    ADD  HL, DE                 ; *80
+    LD   E, C
+    LD   D, 0
+    ADD  HL, DE
+
+    PUSH BC
+    LD   DE, CPM_CHAR_SHADOW_BASE
+    PUSH HL
+    ADD  HL, DE
+    LD   D, (HL)                ; saved char
+    POP  HL
+    LD   BC, CPM_COLOR_SHADOW_BASE
+    ADD  HL, BC
+    LD   A, (HL)
+    AND  0x7F
+    LD   E, A                   ; saved attr
+    POP  BC
+    PUSH BC
+    PUSH DE
+    XOR  CPM_ATTR_REVERSE
+    LD   E, A
+    LD   A, '*'
+    CALL screen_put_char
+    CALL screen_flush
+
+    LD   B, 4
+.w_o:
+    LD   DE, 0x0400
+.w_i:
+    DEC  DE
+    LD   A, D
+    OR   E
+    JR   NZ, .w_i
+    DJNZ .w_o
+
+    POP  DE
+    POP  BC
+    LD   A, D
+    CALL screen_put_char
+    CALL screen_flush
+.done:
+    POP  BC
+    RET
+
+_me_breath_ball:
+    LD   A, 20
+.lp:
+    LD   (_me_br_idx), A
+    LD   E, A
+    LD   D, 0
+    LD   HL, _me_ball_dx
+    ADD  HL, DE
+    LD   A, (abi_player_x)
+    ADD  A, (HL)
+    OR   A
+    JR   Z, .next
+    CP   MAP_COLS - 1
+    JR   NC, .next
+    LD   C, A
+
+    LD   HL, _me_ball_dy
+    ADD  HL, DE
+    LD   A, (abi_player_y)
+    ADD  A, (HL)
+    OR   A
+    JR   Z, .next
+    CP   MAP_ROWS - 1
+    JR   NC, .next
+    LD   B, A
+
+    ; Non-center tiles check LOS from player
+    LD   A, (_me_br_idx)
+    OR   A
+    JR   Z, .tile
+    LD   A, (abi_player_x)
+    LD   E, A
+    LD   A, (abi_player_y)
+    LD   D, A
+    CALL los_check
+    JR   NC, .next
+
+.tile:
+    CALL map_get_tile
+    JR   C, .next
+    LD   E, A
+    AND  TILE_TYPE_MASK
+    CP   TILE_DOOR_OPEN
+    JR   Z, .door
+    CP   TILE_DOOR_CLOSED
+    JR   Z, .door
+    LD   A, E
+    CALL tile_is_walkable_a
+    JR   C, .open
+.next:
+    LD   A, (_me_br_idx)
+    DEC  A
+    JP   P, .lp
+    RET
+
+.door:
+    LD   A, (_me_br_kind)
+    CP   MS_BREATH_FIRE
+    JR   Z, .destroy_door
+    CP   MS_BREATH_ACID
+    JR   Z, .destroy_door
+    LD   A, E
+    AND  TILE_TYPE_MASK
+    CP   TILE_DOOR_OPEN
+    JR   Z, .open
+    JR   .next
+
+.destroy_door:
+    LD   A, E
+    AND  TILE_FLAG_MASK             ; TILE_FLOOR == 0
+    CALL map_set_tile
+    CALL _me_clear_door_state_at
+    CALL _me_mark_dirty
+
+.open:
+    CALL _me_flash_bc
+
+    ; Floor item destruction (Gas skips)
+    LD   A, (_me_br_kind)
+    CP   MS_BREATH_GAS
+    JR   Z, .chk_mon
+    PUSH BC
+    CALL floor_item_find_at
+    POP  BC
+    JR   NC, .chk_mon
+    LD   (_me_br_slot), A
+    LD   E, A
+    LD   D, 0
+    LD   HL, fi_meta_hi
+    ADD  HL, DE
+    LD   A, (HL)
+    PUSH BC
+    LD   B, A
+    LD   HL, fi_item_id
+    ADD  HL, DE
+    LD   A, (HL)
+    CALL _me_vuln_item
+    POP  BC
+    JR   NC, .chk_mon
+    LD   A, (_me_br_slot)
+    CALL floor_item_remove
+    CALL _me_mark_dirty
+
+.chk_mon:
+    LD   A, (_me_br_idx)
+    OR   A
+    JR   Z, .next                   ; Center tile holds player
+    CALL monster_find_at
+    JR   NC, .next
+    LD   E, A
+    LD   A, (zp_mon_idx)
+    CP   E
+    JR   Z, .next                   ; Breather self-immune
+    LD   A, E
+    LD   (_me_br_slot), A
+    INC  HL
+    INC  HL
+    LD   A, (HL)                    ; MX_TYPE
+    LD   (_me_br_type), A
+
+    ; Distance damage = base / (dist + 1)
+    LD   HL, (_me_br_base)
+    LD   A, (_me_br_idx)
+    CP   9
+    LD   B, 2
+    JR   C, .div_dist
+    INC  B
+.div_dist:
+    CALL _me_div_hl_b
+
+    ; Scale by cr_cdefense (2x) or matching/all breather (/4)
+    LD   A, (_me_br_type)
+    LD   E, A
+    LD   D, 0
+    LD   A, (_me_br_kind)
+    DEC  A
+    PUSH HL
+    LD   HL, _me_cdef_mask
+    LD   C, A
+    LD   B, 0
+    ADD  HL, BC
+    LD   B, (HL)
+    LD   HL, cr_cdefense
+    ADD  HL, DE
+    LD   A, (HL)
+    POP  HL
+    AND  B
+    JR   Z, .chk_br_res
+    ADD  HL, HL
+    JR   .apply_mon
+
+.chk_br_res:
+    PUSH HL
+    LD   HL, cr_spell_flags
+    ADD  HL, DE
+    BIT  1, (HL)                    ; MSF_BREATH
+    JR   Z, .no_res
+    LD   HL, cr_spell_chance
+    ADD  HL, DE
+    LD   A, (HL)
+    POP  HL
+    RRCA
+    RRCA
+    RRCA
+    RRCA
+    AND  0x07
+    LD   B, A
+    LD   A, (_me_br_kind)
+    CP   B
+    JR   Z, .div4
+    LD   A, B
+    CP   MS_BREATH_ALL
+    JR   NZ, .apply_mon
+.div4:
+    SRL  H
+    RR   L
+    SRL  H
+    RR   L
+    JR   .apply_mon
+.no_res:
+    POP  HL
+
+.apply_mon:
+    PUSH HL
+    LD   A, (_me_br_slot)
+    CALL monster_wake
+    LD   A, (_me_br_slot)
+    CALL monster_get_ptr
+    POP  DE                         ; DE = scaled damage
+    JR   C, .mon_next
+    INC  HL
+    INC  HL
+    INC  HL                         ; MX_HP_LO
+    LD   A, (HL)
+    SUB  E
+    LD   (HL), A
+    INC  HL
+    LD   A, (HL)
+    SBC  A, D
+    LD   (HL), A
+    JR   C, .kill
+    OR   A
+    JR   NZ, .mon_next
+    DEC  HL
+    LD   A, (HL)
+    OR   A
+    JR   NZ, .mon_next
+.kill:
+    LD   A, (_me_br_slot)
+    CALL monster_remove
+    LD   A, (_me_br_type)
+    CALL monster_death_stage        ; no player XP on monster-vs-monster breath
+    CALL _me_mark_dirty
+    LD   A, (_me_br_type)
+    CALL monster_is_balrog_slot
+    JR   NZ, .mon_next
+    LD   A, (abi_game_flags)
+    AND  GAME_FLAG_WINNER
+    JR   NZ, .mon_next
+    LD   A, (abi_game_flags)
+    OR   GAME_FLAG_WINNER
+    LD   (abi_game_flags), A
+    LD   (zp_game_flags), A
+    LD   HL, _me_str_victory
+    CALL msg_print_str
+    CALL sound_bell
+.mon_next:
+    JP   .next
+
+; _me_vuln_item — Input: A = item_id, B = ego/page byte. Uses (_me_br_kind).
+; Output: CF = 1 if vulnerable
+_me_vuln_item:
+    CP   FI_EMPTY
+    JR   Z, .no
+    LD   D, A                       ; D = item_id
+    LD   E, B                       ; E = ego/page
+    LD   A, B
+    AND  ITEM_PAGE_BIT
+    LD   (item_cur_page), A
+    LD   A, D
+    CALL item_get_category_a        ; A = cat 0..20
+    LD   C, A                       ; C = cat
+    LD   B, 0
+    LD   HL, _me_icat_mask
+    ADD  HL, BC
+    LD   A, (HL)
+    OR   A
+    JR   Z, .no
+    BIT  7, A
+    JR   Z, .chk_ego
+
+    AND  0x7F
+    PUSH AF                         ; save base mask on stack
+    LD   A, C
+    CP   ICAT_LIGHT
+    JR   Z, .light
+    CP   ICAT_WEAPON
+    JR   Z, .weapon
+
+    ; ARMOR (3), SHIELD (4), HELM (5), GLOVES (6)
+    SUB  ICAT_ARMOR
+    LD   C, A
+    LD   B, 0
+    LD   HL, _me_mat_page
+    ADD  HL, BC
+    LD   A, E
+    AND  ITEM_PAGE_BIT
+    CP   (HL)
+    JR   NZ, .mat_done
+    LD   HL, _me_mat_max
+    ADD  HL, BC
+    LD   A, (HL)
+    CP   D
+    JR   C, .mat_done
+    POP  AF
+    OR   0x08                       ; add Fire
+    JR   .chk_ego
+.mat_done:
+    POP  AF
+    JR   .chk_ego
+
+.weapon:
+    POP  AF
+    LD   A, E
+    AND  ITEM_PAGE_BIT
+    JR   NZ, .no
+    LD   A, D
+    CP   ITEM_SLOT_BOLT + 1
+    JR   NC, .no
+    LD   A, 0x0A                    ; Acid | Fire
+    JR   .chk_ego
+
+.light:
+    POP  AF
+    LD   A, E
+    AND  ITEM_PAGE_BIT
+    JR   NZ, .no
+    LD   A, D
+    CP   ITEM_SLOT_WOODEN_TORCH
+    JR   NZ, .chk_oil
+    LD   A, 0x0A                    ; Acid | Fire
+    JR   .chk_ego
+.chk_oil:
+    CP   ITEM_SLOT_FLASK_OF_OIL
+    JR   NZ, .no
+    LD   A, 0x0C                    ; Frost | Fire
+    JR   .chk_ego
+
+.no:
+    OR   A
+    RET
+
+.chk_ego:
+    LD   B, A                       ; B = elem mask
+    LD   A, E
+    AND  EGO_ID_MASK
+    JR   Z, .test_elem
+    CP   EGO_DEFENDER
+    JR   Z, .no
+    CP   EGO_RESIST
+    JR   Z, .no
+    CP   EGO_MAGI
+    JR   NZ, .ego_single
+    LD   A, B
+    AND  0x01                       ; Magi protects Acid/Frost/Fire (not Lightning)
+    LD   B, A
+    JR   .test_elem
+.ego_single:
+    CP   EGO_RESIST_ACID
+    JR   C, .test_elem
+    CP   EGO_RESIST_LIGHT + 1
+    JR   NC, .test_elem
+    SUB  EGO_RESIST_ACID
+    LD   C, A
+    LD   A, B
+    LD   B, 0
+    LD   HL, _me_ego_imm_mask
+    ADD  HL, BC
+    AND  (HL)                       ; clear immune bit (table stores inverted mask)
+    LD   B, A
+
+.test_elem:
+    LD   A, (_me_br_kind)
+    DEC  A
+    LD   C, A
+    LD   A, B
+    LD   B, 0
+    LD   HL, _me_elem_mask
+    ADD  HL, BC
+    AND  (HL)
+    JR   Z, .no
+    SCF
+    RET
+
+_me_inven_damage:
+    LD   A, (_me_br_kind)
+    DEC  A
+    LD   E, A
+    LD   D, 0
+    LD   HL, _me_pack_pct
+    ADD  HL, DE
+    LD   A, (HL)
+    OR   A
+    RET  Z                          ; Gas: 0%
+
+    ; Skip if player resists this element
+    LD   B, A                       ; B = pct
+    LD   A, (_me_br_kind)
+    CP   MS_BREATH_ACID
+    JR   NZ, .chk_res
+    LD   A, (player_pflags)
+    AND  PFLAG_RESIST_ACID
+    RET  NZ
+    JR   .scan
+.chk_res:
+    PUSH BC
+    LD   B, A
+    LD   A, 1
+    CALL element_resist_divisor
+    POP  BC
+    CP   1
+    RET  NZ
+
+.scan:
+    LD   A, B
+    LD   (_me_br_type), A           ; pct
+    XOR  A
+    LD   (_me_br_hit), A
+    LD   A, MAX_INV_SLOTS - 1       ; Downward scan safe with inv_consume_one
+.lp:
+    LD   (_me_br_slot), A
+    LD   E, A
+    LD   D, 0
+    LD   HL, inv_ego
+    ADD  HL, DE
+    LD   B, (HL)
+    LD   HL, inv_item_id
+    ADD  HL, DE
+    LD   A, (HL)
+    CALL _me_vuln_item
+    JR   NC, .next
+    LD   A, 100
+    CALL rng_range
+    LD   HL, _me_br_type
+    CP   (HL)
+    JR   NC, .next
+    LD   A, (_me_br_slot)
+    CALL inv_consume_one
+    LD   A, 1
+    LD   (_me_br_hit), A
+.next:
+    LD   A, (_me_br_slot)
+    DEC  A
+    JP   P, .lp
+
+    LD   A, (_me_br_hit)
+    OR   A
+    RET  Z
+    LD   A, (_me_br_kind)
+    DEC  A
+    ADD  A, A
+    LD   E, A
+    LD   D, 0
+    LD   HL, _me_pack_msgs
+    ADD  HL, DE
+    LD   A, (HL)
+    INC  HL
+    LD   H, (HL)
+    LD   L, A
+    JP   msg_print_str
+
+_me_ball_dx:
+    DB   0x00
+    DB   0xFF, 0x00, 0x01, 0xFF, 0x01, 0xFF, 0x00, 0x01
+    DB   0xFF, 0x00, 0x01, 0xFE, 0x02, 0xFE, 0x02, 0xFE, 0x02, 0xFF, 0x00, 0x01
+_me_ball_dy:
+    DB   0x00
+    DB   0xFF, 0xFF, 0xFF, 0x00, 0x00, 0x01, 0x01, 0x01
+    DB   0xFE, 0xFE, 0xFE, 0xFF, 0xFF, 0x00, 0x00, 0x01, 0x01, 0x02, 0x02, 0x02
+
+_me_cdef_mask:
+    DB   CD_LIGHT, 0x00, CD_ACID, CD_FROST, CD_FIRE
+_me_elem_mask:
+    DB   0x01, 0x00, 0x02, 0x04, 0x08
+; Inverted masks (~elem) for EGO_RESIST_ACID..EGO_RESIST_LIGHT
+_me_ego_imm_mask:
+    DB   0xFD, 0xF7, 0xFB, 0xFE
+_me_mat_page:
+    DB   ITEM_PAGE_FILTHY_RAGS, ITEM_PAGE_LARGE_SHIELD, ITEM_PAGE_HARD_LEATHER_CAP, ITEM_PAGE_LEATHER_GLOVES
+_me_mat_max:
+    DB   ITEM_SLOT_FILTHY_RAGS, ITEM_SLOT_LARGE_SHIELD, ITEM_SLOT_HARD_LEATHER_CAP, ITEM_SLOT_LEATHER_GLOVES
+_me_icat_mask:
+    DB   0x00, 0x00, 0x80, 0x82, 0x82, 0x82, 0x82, 0x0A, 0x80, 0x0A
+    DB   0x0C, 0x0A, 0x01, 0x0A, 0x01, 0x0B, 0x00, 0x00, 0x00, 0x0A, 0x00
+_me_pack_pct:
+    DB   3, 0, 2, 4, 2
+_me_pack_msgs:
+    DW   _me_str_pk_light, 0, _me_str_pk_acid, _me_str_pk_frost, _me_str_pk_fire
+
+_me_str_pk_light:   DB "There are sparks coming from your pack!", 0
+_me_str_pk_acid:    DB "There is an acrid smell coming from your pack!", 0
+_me_str_pk_frost:   DB "Something shatters inside your pack!", 0
+_me_str_pk_fire:    DB "There is smoke coming from your pack!", 0
+_me_str_victory:    DB "You have won! Shift+Q to claim victory.", 0
 
 ovl_end:
     ASSERT_OVL_FIT ovl_start, ovl_end

@@ -10,44 +10,10 @@
     EXPORT _gl_enter_dungeon
     EXPORT game_loop_redraw_all
     EXPORT game_loop_redraw_fresh
+    EXPORT game_loop_flush_at_player
     EXPORT game_loop_advance_turn
     EXPORT dir_dx
     EXPORT dir_dy
-
-_tok_tbl:
-    DB   " staircas", 0x80 | 'e'
-    DB   "Search mode ", 0x80 | 'o'
-    DB   "You", 0x80 | ' '
-    DB   "scend th", 0x80 | 'e'
-    DB   " here", 0x80 | '.'
-    DB   " mode", 0x80 | '.'
-    DB   "he", 0x80 | ' '
-    DB   "ro", 0x80 | 'm'
-
-_str_search_on:
-    DB   0x02, "n.", 0
-_str_search_off:
-    DB   0x02, "ff.", 0
-_str_no_stairs:
-    DB   0x03, "see no stairs", 0x05, 0
-_str_already_surface:
-    DB   0x03, "are already at t", 0x07, "surface.", 0
-_str_descend:
-    DB   0x03, "de", 0x04, 0x01, ".", 0
-_str_ascend:
-    DB   0x03, "a", 0x04, 0x01, ".", 0
-_str_slain:
-    DB   0x03, "have been slain.", 0
-_str_winner_save:
-    DB   "Winner: Shift+Q to claim victory.", 0
-_str_mono_on:
-    DB   "Monoch", 0x08, "e", 0x06, 0
-_str_color_on:
-    DB   "Color", 0x06, 0
-_str_adm3a_on:
-    DB   "ADM-3A", 0x06, 0
-_str_welcome:
-    DB   "Welcome to Moria! ?=help. Shift+Q=quit.", 0
 
 ; Direction delta tables (0=N, 1=S, 2=W, 3=E, 4=NW, 5=NE, 6=SW, 7=SE)
 dir_dx:
@@ -111,8 +77,8 @@ game_loop_enter:
     CALL msg_print_huff
     JR   .gr_dn
 .new_g:
-    LD   HL, _str_welcome
-    CALL _gl_msg_tok
+    XOR  A
+    CALL tramp_help_cold
 .gr_dn:
     CALL game_loop_flush_at_player
 
@@ -139,9 +105,16 @@ game_loop_enter:
 .chk_run:
     LD   A, (zp_run_dir)
     INC  A
-    JR   Z, .chk_par
+    JR   Z, .chk_rep
     CALL _gl_run_step
     JR   .main_loop
+
+.chk_rep:
+    LD   A, (repeat_cmd)
+    OR   A
+    JR   Z, .chk_par
+    CALL _gl_repeat_step
+    JR   C, game_loop_cmd_ret.dispatch
 
 .chk_par:
     LD   A, (zp_eff_paralyze)
@@ -163,20 +136,37 @@ game_loop_enter:
     CALL game_loop_flush_at_player
     CALL input_get_key
 game_loop_cmd_ret:
+    CP   '0'
+    JR   NZ, .dispatch
+    CALL tramp_help_repeat_prompt
+    JR   NC, game_loop_enter.main_loop
+.dispatch:
     LD   B, A
+    LD   A, (repeat_cmd)
+    OR   A
+    JR   Z, .no_old_pos
+    LD   A, (repeat_flags)
+    BIT  7, A
+    JR   Z, .no_old_pos
+    LD   A, (abi_player_x)
+    LD   (repeat_old_x), A
+    LD   A, (abi_player_y)
+    LD   (repeat_old_y), A
+.no_old_pos:
+    LD   A, B
 
     CALL _gl_key_to_dir
     JR   NC, .not_mv
     CALL _gl_begin_cmd
     CALL _gl_cmd_move
-    JR   game_loop_enter.main_loop
+    JP   game_loop_enter.main_loop
 
 .not_mv:
     CALL _gl_shifted_to_dir
     JR   NC, .not_sh
     CALL _gl_begin_cmd
     CALL _gl_start_run
-    JR   game_loop_enter.main_loop
+    JP   game_loop_enter.main_loop
 
 .not_sh:
     LD   HL, game_loop_enter.main_loop
@@ -200,6 +190,7 @@ game_loop_cmd_ret:
     CALL _gl_call_de
     POP  BC
     JR   C, .act_ok
+    CALL _gl_stop_repeat
 .act_ok_chk_dirty:
     LD   A, (hal_layout_visibility_force_redraw)
     LD   HL, turn_scene_dirty
@@ -239,8 +230,8 @@ _gl_begin_cmd:
 _gl_handle_death:
     CALL _gl_update_vis
     CALL game_loop_redraw_all
-    LD   HL, _str_slain
-    CALL _gl_msg_tok
+    LD   A, 9
+    CALL tramp_help_cold
     CALL msg_show_more
     CALL game_loop_flush_at_player
     CALL input_get_key
@@ -313,7 +304,7 @@ _gl_cmd_tbl:
     DB   'X'        : DW _gl_cmd_exchange
     DB   KEY_CTRL_W : DW _gl_cmd_wizard
     DB   'S'        : DW _gl_cmd_save
-    DB   '='        : DW _gl_cmd_mono
+    DB   '='        : DW tramp_help_toggle_mono
     DB   'Q'        : DW _gl_cmd_quit
     DB   0
 
@@ -336,15 +327,20 @@ _gl_cmd_toggle_search:
     XOR  PLF_SEARCHING
     LD   (HL), A
     AND  PLF_SEARCHING
-    LD   HL, _str_search_on
+    LD   A, 3
     JR   NZ, .m
-    LD   HL, _str_search_off
+    INC  A
 .m:
-    CALL _gl_msg_tok
+    CALL tramp_help_cold
     JP   _gl_stat_flush
 
 _gl_cmd_search:
-    XOR  A
+    LD   A, (zp_input_count)
+    CP   2
+    LD   A, 0
+    JR   C, .act
+    DEC  A
+.act:
     CALL tramp_actions_search
     JP   _gl_search_turn_redraw
 
@@ -391,9 +387,8 @@ _gl_cmd_save:
     OR   (HL)
     AND  GAME_FLAG_WINNER
     JR   Z, .do_save
-    LD   HL, _str_winner_save
-    CALL msg_print_str
-    JP   game_loop_flush_at_player
+    LD   A, 1
+    JP   tramp_help_cold
 .do_save:
     CALL player_sync_to_abi
     CALL tramp_save_game
@@ -403,52 +398,15 @@ _gl_cmd_save:
 .cancel:
     JP   game_loop_redraw_fresh
 
-_gl_cmd_mono:
-    LD   A, (abi_term_mode)
-    OR   A
-    JR   Z, .to_color
-    LD   HL, abi_monochrome
-    LD   A, (HL)
-    OR   A
-    JR   Z, .to_mono
-    XOR  A
-    LD   (abi_term_mode), A
-    LD   (HL), 1
-    LD   HL, _str_adm3a_on
-    JR   .apply
-.to_color:
-    LD   A, 1
-    LD   (abi_term_mode), A
-    XOR  A
-    LD   (abi_monochrome), A
-    LD   HL, _str_color_on
-    JR   .apply
-.to_mono:
-    LD   (HL), 1
-    LD   HL, _str_mono_on
-.apply:
-    PUSH HL
-    CALL game_loop_redraw_fresh
-    POP  HL
-    CALL _gl_msg_tok
-    JP   game_loop_flush_at_player
-
 _gl_cmd_quit:
     LD   HL, zp_game_flags
     LD   A, (abi_game_flags)
     OR   (HL)
     AND  GAME_FLAG_WINNER
     JR   NZ, .winner_retire
-    LD   A, HSTR_QUIT_CONFIRM
-    CALL msg_print_huff
-    CALL game_loop_flush_at_player
-    CALL input_get_key
-    PUSH AF
-    CALL msg_clear
-    POP  AF
-    AND  0xDF
-    CP   'Y'
-    RET  NZ
+    LD   A, 2
+    CALL tramp_help_cold
+    RET  NC
     POP  HL
     JP   _gl_exit_game
 .winner_retire:
@@ -529,12 +487,13 @@ _gl_cmd_move:
     CALL rng_range
 .dr:
     CALL _gl_try_move
-    RET  NC
+    JP   NC, _gl_stop_repeat
 _gl_after_move_step:
     LD   A, (gl_move_relocated)
     OR   A
     JR   NZ, .reloc
     CALL _gl_stop_run
+    CALL _gl_stop_repeat
     JR   .turns
 .reloc:
     LD   A, (abi_player_dlvl)
@@ -627,6 +586,7 @@ _gl_step_post_move:
     RET
 .trig:
     CALL _gl_stop_run
+    CALL _gl_stop_repeat
     LD   A, (abi_player_dlvl)
     PUSH AF
     CALL tramp_actions_trigger_trap
@@ -779,6 +739,9 @@ _gl_check_town_door:
     JR   NZ, .nd
     CALL store_door_lookup
     RET  NC
+    PUSH AF
+    CALL _gl_stop_repeat
+    POP  AF
     CP   STORE_HOME
     JR   NZ, .st
     CALL tramp_home_enter
@@ -840,14 +803,21 @@ _gl_repeat_interrupted:
     RET
 
 ; ------------------------------------------------------------
-; Auto-Rest (TRN-014)
+; Auto-Rest (TRN-014) & Numeric Repeat (TRN-020)
 ; ------------------------------------------------------------
 _gl_cmd_autorest:
     CALL player_search_mode_off
     CALL _gl_stop_run
+    LD   A, (auto_rest_turns)
+    OR   A
+    JR   NZ, .timed
     CALL _gl_at_full_hp_mp
     JR   C, _gl_stat_flush
     LD   A, 1
+    JR   .arm
+.timed:
+    LD   A, 2
+.arm:
     LD   (auto_rest_active), A
     LD   HL, player_data + PL_FLAGS
     SET  5, (HL)
@@ -856,19 +826,96 @@ _gl_cmd_autorest:
 _gl_rest_step:
     CALL _gl_repeat_interrupted
     JR   NZ, _gl_stop_rest
+    LD   A, (auto_rest_active)
+    CP   2
+    JR   Z, .timed_step
     CALL _gl_at_full_hp_mp
     JR   C, _gl_stop_rest
+    JP   game_loop_advance_turn
+.timed_step:
+    LD   HL, auto_rest_turns
+    LD   A, (HL)
+    OR   A
+    JR   Z, _gl_stop_rest
+    DEC  (HL)
     JP   game_loop_advance_turn
 
 _gl_stop_rest:
     XOR  A
     LD   (auto_rest_active), A
+    LD   (auto_rest_turns), A
     LD   HL, player_data + PL_FLAGS
     RES  5, (HL)
 _gl_stat_flush:
     CALL status_mark_dirty
     CALL status_draw
     JP   game_loop_flush_at_player
+
+_gl_repeat_step:
+    LD   A, (zp_eff_paralyze)
+    LD   HL, zp_eff_confuse
+    OR   (HL)
+    LD   HL, zp_disturb
+    OR   (HL)
+    JR   NZ, _gl_stop_repeat
+    LD   HL, zp_input_count
+    DEC  (HL)
+    JR   Z, _gl_stop_repeat
+    LD   A, (repeat_flags)
+    BIT  7, A
+    JR   NZ, .dir_chk
+    LD   A, (zp_msg_flags)
+    OR   A
+    JR   NZ, _gl_stop_repeat
+    JR   .poll_key
+.dir_chk:
+    LD   A, (abi_player_x)
+    LD   HL, repeat_old_x
+    CP   (HL)
+    JR   NZ, _gl_stop_repeat
+    LD   A, (abi_player_y)
+    LD   HL, repeat_old_y
+    CP   (HL)
+    JR   NZ, _gl_stop_repeat
+    LD   A, (repeat_flags)
+    BIT  6, A
+    JR   NZ, .poll_key
+    LD   A, (repeat_dir_idx)
+    CP   0xFF
+    JR   Z, _gl_stop_repeat
+    LD   A, (df_target_y)
+    LD   B, A
+    LD   A, (df_target_x)
+    LD   C, A
+    CALL map_get_tile
+    JR   C, .tile_oob
+    LD   HL, repeat_target_tile
+    CP   (HL)
+    JR   NZ, _gl_stop_repeat
+    JR   .poll_key
+.tile_oob:
+    LD   A, (repeat_target_tile)
+    CP   0xFF
+    JR   NZ, _gl_stop_repeat
+.poll_key:
+    CALL input_poll_key
+    OR   A
+    JR   NZ, _gl_stop_repeat
+    LD   (zp_disturb), A
+    LD   A, (repeat_cmd)
+    SCF
+    RET
+
+_gl_stop_repeat:
+    XOR  A
+    LD   (repeat_cmd), A
+    LD   (repeat_flags), A
+    LD   A, 0xFF
+    LD   (repeat_dir_idx), A
+    LD   A, 1
+    LD   (zp_input_count), A
+    OR   A
+    RET
 
 _gl_at_full_hp_mp:
     LD   HL, (player_data + PL_HP_LO)
@@ -892,7 +939,6 @@ _gl_at_full_hp_mp:
 ; ------------------------------------------------------------
 _gl_cmd_stairs_dn:
     LD   D, TILE_STAIRS_DN
-    LD   HL, _str_no_stairs
     CALL _gl_require_tile
     RET  NC
     LD   HL, abi_player_dlvl
@@ -907,19 +953,20 @@ _gl_cmd_stairs_dn:
     XOR  A
     CALL _gl_finish_dng_stairs
     CALL msg_clear
-    LD   HL, _str_descend
-    CALL _gl_msg_tok
+    LD   A, 7
+    CALL tramp_help_cold
     JP   game_loop_flush_at_player
 
 _gl_cmd_stairs_up:
     LD   D, TILE_STAIRS_UP
-    LD   HL, _str_no_stairs
     CALL _gl_require_tile
     RET  NC
     LD   A, (abi_player_dlvl)
     OR   A
-    LD   HL, _str_already_surface
-    JP   Z, _gl_msg_tok
+    JR   NZ, .go_up
+    LD   A, 6
+    JP   tramp_help_cold
+.go_up:
     LD   HL, abi_player_dlvl
     DEC  (HL)
     LD   A, (HL)
@@ -934,8 +981,8 @@ _gl_cmd_stairs_up:
     CALL _gl_finish_dng_stairs
 .up_msg:
     CALL msg_clear
-    LD   HL, _str_ascend
-    CALL _gl_msg_tok
+    LD   A, 8
+    CALL tramp_help_cold
     JP   game_loop_flush_at_player
 _gl_finish_dng_stairs:
     CALL _gl_enter_dungeon
@@ -944,58 +991,17 @@ _gl_vis_fresh:
     JP   game_loop_redraw_fresh
 
 _gl_require_tile:
-    PUSH HL
     CALL _gl_get_player_tile
-    POP  HL
     JR   C, .fail
     AND  TILE_TYPE_MASK
     CP   D
     SCF
     RET  Z
 .fail:
-    CALL _gl_msg_tok
+    LD   A, 5
+    CALL tramp_help_cold
     OR   A
     RET
-
-; Expand phrase-tokenized string HL (0x01..0x0F -> _tok_tbl) into temp_str_buf & print
-_gl_msg_tok:
-    LD   DE, temp_str_buf
-.lp:
-    LD   A, (HL)
-    INC  HL
-    OR   A
-    JR   Z, .dn
-    CP   0x20
-    JR   NC, .lit
-    PUSH HL
-    LD   HL, _tok_tbl
-    LD   B, A
-    JR   .nt
-.skp:
-    BIT  7, (HL)
-    INC  HL
-    JR   Z, .skp
-.nt:
-    DJNZ .skp
-.cpy:
-    LD   A, (HL)
-    INC  HL
-    BIT  7, A
-    JR   NZ, .last
-    LD   (DE), A
-    INC  DE
-    JR   .cpy
-.last:
-    AND  0x7F
-    POP  HL
-.lit:
-    LD   (DE), A
-    INC  DE
-    JR   .lp
-.dn:
-    LD   (DE), A
-    LD   HL, temp_str_buf
-    JP   msg_print_str
 
 _gl_enter_dungeon:
     CALL _gl_clr_level_latches
@@ -1015,9 +1021,11 @@ _gl_enter_town:
 
 _gl_clr_level_latches:
     LD   (level_entry_dir), A
+    CALL _gl_stop_repeat
     XOR  A
     LD   (zp_disturb), A
     LD   (auto_rest_active), A
+    LD   (auto_rest_turns), A
     LD   (zp_msg_flags), A
     LD   (msg_row1_col), A
     LD   (md_queue_count), A

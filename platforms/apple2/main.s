@@ -96,6 +96,20 @@
 .macro ResidentPlaySegment() {
     .segment A2PlaySlot
 }
+#define REPEAT_LOOP_SEGMENT_CUSTOM
+.macro RepeatLoopSegment() {
+    .segment Default
+}
+.macro RepeatLoopRestoreSegment() {
+    .segment A2PlaySlot
+}
+#define REPEAT_PARSE_SEGMENT_CUSTOM
+.macro RepeatParseSegment() {
+    .segment HelpOverlay
+}
+.macro RepeatParseRestoreSegment() {
+    .segment A2PlaySlot
+}
 
 #import "hal/storage_policy.s"
 #import "save_slot_policy.s"
@@ -327,6 +341,7 @@ a2_play_body:
 #import "../../core/6502/scene_dirty.s"
 // scene_mat_tile lives in dungeon_render_a2.s (falls into render_single_tile).
 #import "../../core/6502/scene_force.s"
+#define MONSTER_BREATH_OVERLAY
 #import "../../core/6502/monster_magic.s"
 .macro ChestSummonsSegment() {
     .segment A2PlaySlot
@@ -1469,6 +1484,7 @@ ovl_chest_trap_dmg_mark:
 #import "../../core/6502/trap_damage_cold.s"
 ovl_chest_door_mark:
 #import "../../core/6502/door_open_close_cold.s"
+#import "../../core/6502/monster_breath_ball.s"
 ovl_chest_end:
 .print "Chest overlay: " + (ovl_chest_end - $a400) + " bytes"
 .assert "Chest overlay fits", ovl_chest_end <= $ba00, true

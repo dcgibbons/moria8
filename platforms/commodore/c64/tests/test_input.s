@@ -369,9 +369,13 @@ test_start:
 !t8_done:
 
     // ==========================================
-    // Test 9: unmapped key returns CMD_NONE
+    // Test 9: unmapped key returns CMD_NONE (and '0' maps to CMD_REPEAT)
     // ==========================================
-    lda #$30               // 0
+    lda #$30               // 0 -> CMD_REPEAT (TRN-020)
+    jsr petscii_to_command
+    cmp #CMD_REPEAT
+    bne !t9_fail+
+    lda #$3b               // ; (unmapped)
     jsr petscii_to_command
     cmp #CMD_NONE
     bne !t9_fail+

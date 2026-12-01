@@ -6128,7 +6128,7 @@ run_cache_survival_smoke() {
         echo "m b000 b007"
         echo "m c000 c007"
         echo "m e000 e007"
-        echo "m 9d00 9d07"
+        echo "m 9b00 9b07"
         echo "bank cpu"
         c128_key_feed_cmds $'NA\rABOT\rB'
         echo "break \$${sheet_begin}"
@@ -6147,7 +6147,7 @@ run_cache_survival_smoke() {
         echo "m b000 b007"
         echo "m c000 c007"
         echo "m e000 e007"
-        echo "m 9d00 9d07"
+        echo "m 9b00 9b07"
         echo "bank cpu"
         echo "> ${disarm_len_addr} 00"
         echo "> ${df_found_addr} 7f"
