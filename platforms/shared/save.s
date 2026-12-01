@@ -44,9 +44,13 @@
 // ============================================================
 // Constants
 // ============================================================
-.const SAVE_MAGIC_SIZE = 8
-.const SAVE_VERSION    = hal_storage_save_version
-.assert "Save Format V2 version is $22", SAVE_VERSION, $22
+.const SAVE_MAGIC_SIZE  = 8
+.const SAVE_VERSION     = hal_storage_save_version
+.const SAVE_VERSION_V2  = $22
+.const SAVE_V2_MAX_MONSTERS = 32
+.const SAVE_PLATFORM_ID = hal_storage_platform_id
+.const SAVE_LAYOUT_ID   = hal_storage_layout_id
+.assert "Save Format V3 version is $23", SAVE_VERSION, $23
 .const LOAD_RESULT_OK        = 0
 .const LOAD_RESULT_NOTFOUND  = 1
 .const LOAD_RESULT_CORRUPT   = 2
@@ -150,12 +154,6 @@ load_result:    .byte LOAD_RESULT_IOERR
 #if !SAVE_SLOT_INDEX_EXTERNAL
 save_slot_index: .byte $ff       // $ff until a slot is selected; then 0-3
 #endif
-#if PLUS4_TEST_SCRIPTED_LOAD_RESUME_PRODUCT || PLUS4_TEST_SCRIPTED_SAVE_WRITE_PRODUCT
-plus4_test_file_cksum_lo: .byte 0
-plus4_test_file_cksum_hi: .byte 0
-plus4_test_read_count_lo: .byte 0
-plus4_test_read_count_hi: .byte 0
-#endif
 #if HAL_STORAGE_STREAM_CHUNKED
 save_chunk_len: .byte 0
 save_chunk_idx: .byte 0
@@ -180,18 +178,61 @@ save_active_probe_name_len: .byte hal_storage_save_probe_name_len
 #endif
 
 save_magic:
-#if HAL_STORAGE_SAVE_MAGIC_ALT_SIGNATURE
-    .byte $4d, $4f, $52, $49, $41, $2b, $34  // "MORIA+4"
-#else
-    .byte $4d, $4f, $52, $49, $41, $30, $31  // "MORIA01"
-#endif
-    .byte SAVE_VERSION                          // Version byte
+    .byte $4d, $38, $53, $56                      // "M8SV"
+    .byte SAVE_PLATFORM_ID, SAVE_LAYOUT_ID
+    .byte MAX_MONSTERS
+    .byte SAVE_VERSION                          // Version byte ($23)
 .assert "Magic is 8 bytes", * - save_magic, SAVE_MAGIC_SIZE
 
 #import "storage_status.s"
 #if SAVE_IN_STORAGE_OVERLAY
     :SaveProbeRestoreSegment()
 #endif
+
+save_magic_v2:
+.if (SAVE_PLATFORM_ID == 3) {
+    .byte $4d, $4f, $52, $49, $41, $2b, $34, SAVE_VERSION_V2  // "MORIA+4" + $22
+} else {
+    .byte $4d, $4f, $52, $49, $41, $30, $31, SAVE_VERSION_V2  // "MORIA01" + $22
+}
+.assert "Legacy V2 magic is 8 bytes", * - save_magic_v2, SAVE_MAGIC_SIZE
+
+// save_check_header — Validate 8-byte header in save_magic_buf[0..7].
+// Accepts exact V3 ("M8SV" + platform + layout + max_monsters + $23) or
+// legacy V2 ("MORIA01" + $22, or "MORIA+4" + $22 on Plus/4).
+// Output: A = 0 (Z=1) OK; A = LOAD_RESULT_UNSUPPORTED or LOAD_RESULT_CORRUPT (Z=0).
+save_check_header:
+    ldx #0
+!sch_v3:
+    lda save_magic_buf,x
+    cmp save_magic,x
+    bne !sch_v3_diff+
+    inx
+    cpx #SAVE_MAGIC_SIZE
+    bcc !sch_v3-
+    lda #0
+    rts
+!sch_v3_diff:
+    cpx #4
+    bcs !sch_unsup+
+    ldx #0
+!sch_v2:
+    lda save_magic_buf,x
+    cmp save_magic_v2,x
+    bne !sch_v2_diff+
+    inx
+    cpx #SAVE_MAGIC_SIZE
+    bcc !sch_v2-
+    lda #0
+    rts
+!sch_v2_diff:
+    cpx #SAVE_MAGIC_SIZE - 1
+    bcs !sch_unsup+
+    lda #LOAD_RESULT_CORRUPT
+    rts
+!sch_unsup:
+    lda #LOAD_RESULT_UNSUPPORTED
+    rts
 
 #if HAL_STORAGE_STREAM_STATUS_HELPERS || STORAGE_STREAM_STATUS_HELPER
 // save_stream_status
@@ -380,6 +421,7 @@ save_block_table_post_known:
     :save_block_desc(room_count, 1)
     :save_block_desc(room_x, MAX_ROOMS * 6)
     :save_block_desc(trap_count, 1 + (MAX_TRAPS * 3))
+save_block_desc_monsters:
     :save_block_desc(monster_table, MAX_MONSTERS * MONSTER_ENTRY_SIZE)
 save_block_table_post_known_end:
 
@@ -408,6 +450,7 @@ save_block_table_floor_items_direct:
     :save_block_desc(fi_y, MAX_FLOOR_ITEMS)
     :save_block_desc(fi_qty, MAX_FLOOR_ITEMS)
     :save_block_desc(fi_meta_hi, MAX_FLOOR_ITEMS)
+    :save_block_desc(fi_meta, MAX_FLOOR_ITEMS)
     :save_block_desc(fi_to_hit, MAX_FLOOR_ITEMS)
     :save_block_desc(fi_to_dam, MAX_FLOOR_ITEMS)
     :save_block_desc(fi_to_ac, MAX_FLOOR_ITEMS)
@@ -419,10 +462,11 @@ save_block_table_floor_items_direct_end:
 .const SAVE_BLOCK_POST_FLOOR_COUNT = (save_block_table_post_floor_end - save_block_table_post_floor) / SAVE_BLOCK_DESC_SIZE
 .const SAVE_BLOCK_FLOOR_ITEMS_DIRECT_COUNT = (save_block_table_floor_items_direct_end - save_block_table_floor_items_direct) / SAVE_BLOCK_DESC_SIZE
 .const SAVE_BLOCK_FLOOR_ITEMS_HEAD_COUNT = 5
-.const SAVE_BLOCK_FLOOR_ITEMS_STAT_COUNT = 3
+.const SAVE_BLOCK_FLOOR_ITEMS_STAT_COUNT = 4
 .const SAVE_BLOCK_FLOOR_ITEMS_STAT_TABLE = save_block_table_floor_items_direct + (SAVE_BLOCK_FLOOR_ITEMS_HEAD_COUNT * SAVE_BLOCK_DESC_SIZE)
 .assert "Pre-inventory save block table entries are 4 bytes", SAVE_BLOCK_PRE_INVENTORY_COUNT * SAVE_BLOCK_DESC_SIZE, save_block_table_pre_inventory_end - save_block_table_pre_inventory
 .assert "Inventory descriptor is the last pre-inventory entry", save_block_table_pre_inventory_end - save_block_desc_inventory, SAVE_BLOCK_DESC_SIZE
+.assert "Monster descriptor is the last post-known entry", save_block_table_post_known_end - save_block_desc_monsters, SAVE_BLOCK_DESC_SIZE
 .assert "Inventory arrays contiguous in save stream order", inv_qty == inv_item_id + TOTAL_INV_SLOTS && inv_p1 == inv_item_id + 2 * TOTAL_INV_SLOTS && inv_to_hit == inv_item_id + 3 * TOTAL_INV_SLOTS && inv_to_dam == inv_item_id + 4 * TOTAL_INV_SLOTS && inv_to_ac == inv_item_id + 5 * TOTAL_INV_SLOTS && inv_flags == inv_item_id + 6 * TOTAL_INV_SLOTS && inv_ego == inv_item_id + 7 * TOTAL_INV_SLOTS, true
 .assert "Inventory array offsets fit the 8-bit load offset", 7 * TOTAL_INV_SLOTS < 256, true
 .assert "Post-known save block table entries are 4 bytes", SAVE_BLOCK_POST_KNOWN_COUNT * SAVE_BLOCK_DESC_SIZE, save_block_table_post_known_end - save_block_table_post_known
@@ -463,9 +507,6 @@ save_confirm_probe_len:
     bcc !save_confirm_done+
     ldx #HSTR_SAVE_OVERWRITE
     jsr huff_print_msg
-#if PLUS4_TEST_SCRIPTED_SAVE_WRITE_PRODUCT
-plus4_test_save_overwrite_prompt:
-#endif
 #if HAL_STORAGE_RETURN_DIRECT
     jsr input_prepare_followup_key
 #endif
@@ -581,12 +622,6 @@ save_game:
 !save_media_no_detail:
 #endif
 !save_media_after_print:
-#if C64_TEST_SCRIPTED_SAVE_MEDIA_FAIL_PRODUCT
-c64_test_after_save_media_fail:
-#endif
-#if PLUS4_TEST_SCRIPTED_SAVE_MEDIA_FAIL_PRODUCT
-plus4_test_after_save_media_fail:
-#endif
     jsr input_get_modal_dismiss_key
 save_return_fail:
 #if HAL_STORAGE_CPU_PORT_RESTORE_AFTER_IO
@@ -633,10 +668,6 @@ save_return_c64_with_carry:
     sta save_cksum_lo
     sta save_cksum_hi
     sta save_io_error
-#if PLUS4_TEST_SCRIPTED_LOAD_RESUME_PRODUCT || PLUS4_TEST_SCRIPTED_SAVE_WRITE_PRODUCT
-    sta plus4_test_read_count_lo
-    sta plus4_test_read_count_hi
-#endif
 #if HAL_STORAGE_APPEND_DISK_DETAIL
     jsr disk_error_clear
 #endif
@@ -874,9 +905,6 @@ load_game:
 #endif
     ldx #HSTR_SAVE_BAD_SAVE
 !load_media_fail:
-#if PLUS4_TEST_SCRIPTED_LOAD_WRONG_MEDIA_PRODUCT
-plus4_test_load_media_fail:
-#endif
     jsr huff_print_msg
 !load_media_after_print:
     clc
@@ -996,9 +1024,6 @@ load_open_read_len:
     // --- Read and verify magic header ---
     // Read 8 bytes to temp area and compare
     :load_block(save_magic_buf, SAVE_MAGIC_SIZE)
-#if PLUS4_TEST_SCRIPTED_LOAD_RESUME_PRODUCT || PLUS4_TEST_SCRIPTED_SAVE_WRITE_PRODUCT
-plus4_test_after_load_magic:
-#endif
     // Check STATUS after reading magic: file-not-found on 1541 causes OPEN to
     // succeed but first CHRINs return immediate EOF/timeout (STATUS = $42).
     // Any non-zero STATUS this early means the file doesn't exist or the drive
@@ -1014,20 +1039,12 @@ plus4_test_after_load_magic:
 #endif
     jmp !load_close_notfound+   // STATUS non-zero → classify missing file vs drive error
 !load_magic_check:
-    ldx #0
-!check_magic:
-    lda save_magic_buf,x
-    cmp save_magic,x
-    beq !magic_ok+
+    jsr save_check_header
+    beq !load_version_ok+
+    cmp #LOAD_RESULT_CORRUPT
+    bne !load_unsupported_hdr+
     jmp !load_corrupt+
-!magic_ok:
-    inx
-    cpx #SAVE_MAGIC_SIZE - 1
-    bcc !check_magic-
-
-    lda save_magic_buf + SAVE_MAGIC_SIZE - 1
-    jsr save_version_supported
-    bcs !load_version_ok+
+!load_unsupported_hdr:
     jmp !load_unsupported+
 !load_version_ok:
 
@@ -1040,6 +1057,21 @@ plus4_test_after_load_magic:
     sta zp_ptr1_hi
     lda #SAVE_BLOCK_PRE_INVENTORY_COUNT
     jsr load_read_block_table
+    // Legacy V2/V3 saves stored slow as negative zp_eff_speed ($80..$ff).
+    lda zp_eff_slow
+    bne !load_speed_ok+
+    lda zp_eff_speed
+    bpl !load_speed_ok+
+    eor #$ff
+    clc
+    adc #1
+    bpl !load_slow_store+
+    lda #$7f
+!load_slow_store:
+    sta zp_eff_slow
+    lda #0
+    sta zp_eff_speed
+!load_speed_ok:
     jsr save_sanitize_inv_ids
 
     // 3. Known-item bitset (ID_KNOWN_BYTES).
@@ -1050,8 +1082,22 @@ plus4_test_after_load_magic:
     sta zp_ptr1
     lda #>save_block_table_post_known
     sta zp_ptr1_hi
+.if (MAX_MONSTERS > SAVE_V2_MAX_MONSTERS) {
+    lda #SAVE_BLOCK_POST_KNOWN_COUNT - 1
+    jsr load_read_block_table
+    lda save_magic_buf + SAVE_MAGIC_SIZE - 1
+    cmp #SAVE_VERSION_V2
+    bne !load_mon_v3+
+    jsr monster_init_table      // Fill slots 32..MAX_MONSTERS-1 with EMPTY_SLOT ($FF)
+    :load_block(monster_table, SAVE_V2_MAX_MONSTERS * MONSTER_ENTRY_SIZE)
+    jmp !load_mon_done+
+!load_mon_v3:
+    :load_block(monster_table, MAX_MONSTERS * MONSTER_ENTRY_SIZE)
+!load_mon_done:
+} else {
     lda #SAVE_BLOCK_POST_KNOWN_COUNT
     jsr load_read_block_table
+}
 
     // 4b. Door-state and species table.
     jsr load_read_door_state
@@ -1107,9 +1153,6 @@ plus4_test_after_load_magic:
 !load_checksum_lo:
     jsr SAVE_CHRIN        // Stored checksum lo (not accumulated)
     sta zp_temp0
-#if PLUS4_TEST_SCRIPTED_LOAD_RESUME_PRODUCT || PLUS4_TEST_SCRIPTED_SAVE_WRITE_PRODUCT
-    sta plus4_test_file_cksum_lo
-#endif
     jsr SAVE_READST
 #if HAL_STORAGE_MASK_CHRIN_WRITE_TIMEOUT_STATUS
     sta disk_error_readst
@@ -1120,9 +1163,6 @@ plus4_test_after_load_magic:
 !load_checksum_hi:
     jsr SAVE_CHRIN        // Stored checksum hi (not accumulated)
     sta zp_temp1
-#if PLUS4_TEST_SCRIPTED_LOAD_RESUME_PRODUCT || PLUS4_TEST_SCRIPTED_SAVE_WRITE_PRODUCT
-    sta plus4_test_file_cksum_hi
-#endif
     jsr SAVE_READST
 #if HAL_STORAGE_MASK_CHRIN_WRITE_TIMEOUT_STATUS
     sta disk_error_readst
@@ -1151,12 +1191,6 @@ plus4_test_after_load_magic:
 !load_cksum_bad:
     jmp !load_corrupt_nocl+
 !load_cksum_ok:
-#if PLUS4_TEST_SCRIPTED_LOAD_RESUME_PRODUCT || PLUS4_TEST_SCRIPTED_SAVE_WRITE_PRODUCT
-plus4_test_load_success:
-#endif
-#if C128_TEST_SCRIPTED_SINGLE_DRIVE_LOAD_CORRUPT_PRODUCT
-c128_test_load_corrupt_unexpected_success:
-#endif
     // Close file after successful read
     jsr load_close_file_restore
 
@@ -1167,6 +1201,12 @@ c128_test_load_corrupt_unexpected_success:
     // Recount active entities from loaded tables
     jsr recount_monsters
     jsr recount_floor_items
+#if ITEM_REFRESH_SAVE_TRAMPOLINE
+    // Refresh fixed-known bits only after the save stream and sector buffer close,
+    // so overlay trampolines on uncached disk builds (e.g. Atari 800XL) cannot
+    // overwrite the open stream buffer mid-load.
+    jsr tramp_item_refresh_fixed_known
+#endif
 
     lda #LOAD_RESULT_OK
     sta load_result
@@ -1179,12 +1219,6 @@ c128_test_load_corrupt_unexpected_success:
 
 !load_corrupt:
 !load_corrupt_nocl:
-#if PLUS4_TEST_SCRIPTED_LOAD_RESUME_PRODUCT || PLUS4_TEST_SCRIPTED_SAVE_WRITE_PRODUCT
-plus4_test_load_corrupt:
-#endif
-#if C128_TEST_SCRIPTED_SINGLE_DRIVE_LOAD_CORRUPT_PRODUCT
-c128_test_load_corrupt_detected:
-#endif
     lda #LOAD_RESULT_CORRUPT
     sta load_result
     // Close file (may still be open if corruption detected mid-read)
@@ -1199,9 +1233,6 @@ c128_test_load_corrupt_detected:
 #endif
 
 !load_unsupported:
-#if PLUS4_TEST_SCRIPTED_LOAD_RESUME_PRODUCT || PLUS4_TEST_SCRIPTED_SAVE_WRITE_PRODUCT
-plus4_test_load_unsupported:
-#endif
     lda #LOAD_RESULT_UNSUPPORTED
     sta load_result
     jsr load_close_file_restore
@@ -1231,9 +1262,6 @@ plus4_test_load_unsupported:
     bcs !load_fail_status+      // Drive/device failure -> friendly I/O error
 #endif
 !load_notfound_msg:
-#if PLUS4_TEST_SCRIPTED_LOAD_RESUME_PRODUCT || PLUS4_TEST_SCRIPTED_LOAD_MISSING_SAVE_PRODUCT || PLUS4_TEST_SCRIPTED_SAVE_WRITE_PRODUCT
-plus4_test_load_notfound:
-#endif
     lda #LOAD_RESULT_NOTFOUND
     sta load_result
 #if HAL_STORAGE_STREAM_STATUS_HELPERS
@@ -1251,9 +1279,6 @@ plus4_test_load_notfound:
 #endif
 
 !load_fail:
-#if PLUS4_TEST_SCRIPTED_LOAD_RESUME_PRODUCT || PLUS4_TEST_SCRIPTED_SAVE_WRITE_PRODUCT
-plus4_test_load_ioerr:
-#endif
 #if HAL_STORAGE_FRIENDLY_STATUS_MESSAGES && HAL_STORAGE_SAVE_CHECKS_DOS_STATUS
     jsr save_query_drive_status // A = HAL_STORAGE_STATUS_*
 !load_fail_status:
@@ -1302,8 +1327,6 @@ save_write_block_table:
     sta zp_temp2
     ldy #0
 !swbt_loop:
-    lda zp_temp2
-    beq !swbt_done+
     lda (zp_ptr1),y
     sta save_block_lo
     iny
@@ -1322,16 +1345,13 @@ save_write_block_table:
     pla
     tay
     dec zp_temp2
-    jmp !swbt_loop-
-!swbt_done:
+    bne !swbt_loop-
     rts
 
 load_read_block_table:
     sta zp_temp2
     ldy #0
 !lrbt_loop:
-    lda zp_temp2
-    beq !lrbt_done+
     lda (zp_ptr1),y
     sta zp_ptr0
     iny
@@ -1350,8 +1370,7 @@ load_read_block_table:
     pla
     tay
     dec zp_temp2
-    jmp !lrbt_loop-
-!lrbt_done:
+    bne !lrbt_loop-
     rts
 
 // ============================================================
@@ -1617,7 +1636,11 @@ save_write_known_items:
 
 load_read_known_items:
     :load_block(id_known_bits, ID_KNOWN_BYTES)
+#if ITEM_REFRESH_SAVE_TRAMPOLINE
+    rts
+#else
     jmp item_refresh_fixed_known
+#endif
 
 // ============================================================
 // Door-state and species table (unconditional in V2)
@@ -1641,9 +1664,18 @@ load_read_door_state:
     jsr load_read_block_table
     lda door_state_count
     cmp #MAX_DOOR_STATES + 1
+    bcs !lrds_bad+
+    lda room_count
+    cmp #MAX_ROOMS + 1
+    bcs !lrds_bad+
+    lda trap_count
+    cmp #MAX_TRAPS + 1
     bcc !lrds_done+
+!lrds_bad:
     lda #0
     sta door_state_count         // Reject corrupt counts before runtime readers
+    sta room_count
+    sta trap_count
     inc save_io_error
 !lrds_done:
     rts
@@ -1663,32 +1695,19 @@ save_write_floor_items:
 
     ldx #0
 !swfi_qty_hi:
-    cpx #MAX_FLOOR_ITEMS
-    bcs !swfi_p1_start+
     jsr floor_item_get_qty_hi_x
     jsr save_write_byte
     inx
-    jmp !swfi_qty_hi-
+    cpx #MAX_FLOOR_ITEMS
+    bcc !swfi_qty_hi-
 
-!swfi_p1_start:
     ldx #0
 !swfi_p1:
-    cpx #MAX_FLOOR_ITEMS
-    bcs !swfi_flags_start+
     jsr floor_item_get_p1_x
     jsr save_write_byte
     inx
-    jmp !swfi_p1-
-
-!swfi_flags_start:
-    ldx #0
-!swfi_flags:
     cpx #MAX_FLOOR_ITEMS
-    bcs !swfi_to_hit_start+
-    lda fi_meta,x
-    jsr save_write_byte
-    inx
-    jmp !swfi_flags-
+    bcc !swfi_p1-
 
 !swfi_to_hit_start:
     lda #<SAVE_BLOCK_FLOOR_ITEMS_STAT_TABLE
@@ -1767,12 +1786,6 @@ load_read_byte:
 #endif
     jsr SAVE_CHRIN        // Read next byte from open sequential file
     pha
-#if PLUS4_TEST_SCRIPTED_LOAD_RESUME_PRODUCT || PLUS4_TEST_SCRIPTED_SAVE_WRITE_PRODUCT
-    inc plus4_test_read_count_lo
-    bne !lrby_count_ok+
-    inc plus4_test_read_count_hi
-!lrby_count_ok:
-#endif
     jsr SAVE_READST
 #if HAL_STORAGE_STREAM_CHUNKED
     beq !lrby_status_ok+
@@ -1889,8 +1902,6 @@ load_read_floor_items:
 
     ldx #0
 !lrfi_qty_hi:
-    cpx #MAX_FLOOR_ITEMS
-    bcs !lrfi_p1_start+
     jsr load_read_byte
     pha
     .assert "All 20 gold types occupy Page 0 0..19", ITEM_GOLD_SMALL == 0 && ITEM_GOLD_MITHRIL == 19 && ITEM_PAGE_GOLD_MITHRIL == 0, true
@@ -1902,18 +1913,16 @@ load_read_floor_items:
     bcs !lrfi_qty_hi_skip+
     pla
     sta fi_p1,x
-    jmp !lrfi_qty_hi_next+
+    bcc !lrfi_qty_hi_next+
 !lrfi_qty_hi_skip:
     pla
 !lrfi_qty_hi_next:
     inx
-    jmp !lrfi_qty_hi-
+    cpx #MAX_FLOOR_ITEMS
+    bcc !lrfi_qty_hi-
 
-!lrfi_p1_start:
     ldx #0
 !lrfi_p1:
-    cpx #MAX_FLOOR_ITEMS
-    bcs !lrfi_flags_start+
     jsr load_read_byte
     pha
     lda fi_meta_hi,x
@@ -1930,17 +1939,8 @@ load_read_floor_items:
     pla
 !lrfi_p1_next:
     inx
-    jmp !lrfi_p1-
-
-!lrfi_flags_start:
-    ldx #0
-!lrfi_flags:
     cpx #MAX_FLOOR_ITEMS
-    bcs !lrfi_stats+
-    jsr load_read_byte
-    sta fi_meta,x
-    inx
-    jmp !lrfi_flags-
+    bcc !lrfi_p1-
 
 !lrfi_stats:
     lda #<SAVE_BLOCK_FLOOR_ITEMS_STAT_TABLE
@@ -2005,8 +2005,8 @@ load_read_recall_custom:
 #endif
 
 // ============================================================
-// save_version_supported — Accept only SAVE_VERSION ($22); reject all
-// older and future save versions with carry clear (LOAD_RESULT_UNSUPPORTED).
+// save_version_supported — Accept SAVE_VERSION ($23) and legacy V2 ($22);
+// reject all older and future save versions with carry clear.
 // Input: A = save version byte
 // Output: carry set = supported, carry clear = unsupported
 // ============================================================
@@ -2015,8 +2015,11 @@ load_read_recall_custom:
 #endif
 save_version_supported:
     cmp #SAVE_VERSION
+    beq !svs_ok+
+    cmp #SAVE_VERSION_V2
     clc
     bne !svs_done+
+!svs_ok:
     sec
 !svs_done:
     rts

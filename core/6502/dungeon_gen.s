@@ -1,5 +1,9 @@
 #importonce
 #import "df_target_row.s"
+#import "mmu_macros.s"
+#if HAL_LAYOUT_DUNGEON_GEN_ROW_BATCHED_MAP && !HAL_MMU_SAW_ROW_BATCHED
+    .error "HAL_LAYOUT_DUNGEON_GEN_ROW_BATCHED_MAP must be defined before importing mmu_macros.s"
+#endif
 // dungeon_gen.s — Town and dungeon map generation (loaded as $E000 overlay)
 //
 // Populates the map at MAP_BASE..MAP_END (`MAP_COLS x MAP_ROWS`, 1 byte/tile).
@@ -30,7 +34,7 @@ map_bulk_fill_all:
 #if HAL_LAYOUT_DUNGEON_GEN_ROW_BATCHED_MAP
     ldy #0
 !mbf_cache:
-    sta SCREEN_RAM,y
+    :HalMapRowScratchWriteY()
     iny
     cpy #MAP_COLS
     bne !mbf_cache-
@@ -39,8 +43,7 @@ map_bulk_fill_all:
 !mbf_row:
     jsr dg_set_row_ptr
 #if HAL_LAYOUT_DUNGEON_GEN_ROW_BATCHED_MAP
-    lda #MAP_COLS
-    jsr mmu_common_store_map_row
+    :HalMapRowStoreFromScratch()
 #else
     ldy #0
 !mbf_col:
@@ -57,7 +60,7 @@ map_bulk_fill_all:
 
 // Input: A = AND mask applied to every map byte
 // Clobbers: A, X, Y, zp_ptr0/zp_ptr0_hi
-#if !HAL_LAYOUT_DUNGEON_GEN_ROW_BATCHED_MAP || C128_TEST_DUNGEON_OVERLAP
+#if DUNGEON_TEST_OVERLAP_HELPERS
 map_bulk_and_all:
     sta map_bulk_and_mask
     ldx #0
@@ -75,10 +78,11 @@ map_bulk_and_all:
     cpx #MAP_ROWS
     bne !mba_row-
     rts
+
+map_bulk_and_mask: .byte 0
 #endif
 
 map_bulk_fill_val: .byte 0
-map_bulk_and_mask: .byte 0
 
 // ============================================================
 // Subroutines
@@ -407,7 +411,7 @@ dungeon_generate:
     jsr place_stairs_dungeon
     jsr place_traps
     jsr place_secrets
-    jsr darken_rooms            // Strip FLAG_LIT from dark rooms (after all generation)
+    jsr darken_rooms            // Finalize per-room FLAG_LIT (clear dark, light lit openings)
     jmp position_player_dungeon              // tail call
 
 // ============================================================
@@ -481,29 +485,25 @@ place_traps:
     rts
 
 // ============================================================
-// darken_rooms — Strip FLAG_LIT from dark rooms
+// darken_rooms — Finalize per-room FLAG_LIT state across all rooms
 // Called after all generation so corridors can detect room walls during
 // carving (FLAG_LIT distinguishes room wall from rock). For each dark
 // room (room_lit[i]==0), clears FLAG_LIT from the full rectangle
 // including walls (room_x-1 to room_x+room_w, room_y-1 to room_y+room_h).
+// For each lit room (room_lit[i]!=0), sets FLAG_LIT across the same
+// rectangle so doorless corridor openings through lit room walls are lit.
 // ============================================================
 darken_rooms:
-#if HAL_LAYOUT_DUNGEON_GEN_ROW_BATCHED_MAP
-    lda #~FLAG_LIT & $ff
-    sta mmu_common_row_mask
-#endif
     lda #0
     sta dr_idx
 !dr_loop:
     lda dr_idx
     cmp room_count
-    bcs !dr_done+
-
+    bcc !dr_body+
+    rts
+!dr_body:
     tax
-    lda room_lit,x
-    bne !dr_next+               // Lit room → skip
-
-    // Dark room: clear FLAG_LIT from entire room rectangle
+    // Compute room rectangle including perimeter walls before branching on lit/dark.
     lda room_y,x
     sec
     sbc #1
@@ -521,37 +521,27 @@ darken_rooms:
     adc room_w,x
     sta dr_end_col              // End col (right wall, inclusive)
 
+    ldy #0
+    lda room_lit,x
+    beq !dr_mask+
+    ldy #FLAG_LIT
+!dr_mask:
+    sty dg_tile_scratch         // $00 = dark (clear FLAG_LIT), FLAG_LIT = lit (set FLAG_LIT)
+    :HalMapRowRoomLitInit(dg_tile_scratch)
+
 !dr_row_loop:
     ldx dg_scan_row_start
     jsr dg_set_row_ptr
 
-#if HAL_LAYOUT_DUNGEON_GEN_ROW_BATCHED_MAP
-    ldy dr_start_col
-    lda dr_end_col
-    jsr mmu_common_and_map_span
-#else
-    ldy dr_start_col
-!dr_col_loop:
-    :MapRead_ptr0_y()
-    and #~FLAG_LIT              // Clear FLAG_LIT
-    :MapWrite_ptr0_y()
-    cpy dr_end_col
-    beq !dr_row_done+
-    iny
-    jmp !dr_col_loop-
-#endif
-!dr_row_done:
+    :HalMapRowRoomLitSpan(dr_start_col, dr_end_col, dg_tile_scratch)
     inc dg_scan_row_start
     lda dg_scan_row_start
     cmp dg_scan_row_end
     beq !dr_row_loop-           // Process end row too
     bcc !dr_row_loop-
 
-!dr_next:
     inc dr_idx
     jmp !dr_loop-
-!dr_done:
-    rts
 
 dr_idx:            .byte 0
 // Phase-disjoint row bounds: darken_rooms current/end row, then staged-tunnel
@@ -585,17 +575,10 @@ fill_cave_granite:
     ldx #0
 !fcg_row:
     jsr dg_set_row_ptr
-#if HAL_LAYOUT_DUNGEON_GEN_ROW_BATCHED_MAP
-    lda #MAP_COLS
-    jsr mmu_common_copy_map_row
-#endif
+    :HalMapRowCopyToScratch()
     ldy #0
 !fcg_col:
-#if HAL_LAYOUT_DUNGEON_GEN_ROW_BATCHED_MAP
-    lda SCREEN_RAM,y
-#else
-    :MapRead_ptr0_y()
-#endif
+    :HalMapRowScratchReadY()
     sta dg_tile_scratch
     beq !fcg_rock+
     cmp #DGEN_CORR
@@ -608,43 +591,24 @@ fill_cave_granite:
     bne !fcg_next+
     lda dg_tile_scratch
     and #~FLAG_OCCUPIED & $ff
-#if HAL_LAYOUT_DUNGEON_GEN_ROW_BATCHED_MAP
-    sta SCREEN_RAM,y
-#else
-    :MapWrite_ptr0_y()
-#endif
+    :HalMapRowScratchWriteY()
     jmp !fcg_next+
 !fcg_rock:
     lda #TILE_WALL_H
-#if HAL_LAYOUT_DUNGEON_GEN_ROW_BATCHED_MAP
-    sta SCREEN_RAM,y
-#else
-    :MapWrite_ptr0_y()
-#endif
+    :HalMapRowScratchWriteY()
     jmp !fcg_next+
 !fcg_floor:
     lda #TILE_FLOOR
-#if HAL_LAYOUT_DUNGEON_GEN_ROW_BATCHED_MAP
-    sta SCREEN_RAM,y
-#else
-    :MapWrite_ptr0_y()
-#endif
+    :HalMapRowScratchWriteY()
     jmp !fcg_next+
 !fcg_keep_junction:
     lda #FLAG_HAS_ITEM
-#if HAL_LAYOUT_DUNGEON_GEN_ROW_BATCHED_MAP
-    sta SCREEN_RAM,y
-#else
-    :MapWrite_ptr0_y()
-#endif
+    :HalMapRowScratchWriteY()
 !fcg_next:
     iny
     cpy #MAP_COLS
     bne !fcg_col-
-#if HAL_LAYOUT_DUNGEON_GEN_ROW_BATCHED_MAP
-    lda #MAP_COLS
-    jsr mmu_common_store_map_row
-#endif
+    :HalMapRowStoreFromScratch()
     inx
     cpx #MAP_ROWS
     bne !fcg_row-
@@ -1378,18 +1342,10 @@ materialize_staged_tunnel:
     ldx dg_scan_row_start
 !mst_row:
     jsr dg_set_row_ptr
-#if HAL_LAYOUT_DUNGEON_GEN_ROW_BATCHED_MAP
-    // Copy Bank 1 once per staged row; preserve row-major scan and RNG order.
-    lda #MAP_COLS
-    jsr mmu_common_copy_map_row
-#endif
+    :HalMapRowCopyToScratch()
     ldy #0
 !mst_col:
-#if HAL_LAYOUT_DUNGEON_GEN_ROW_BATCHED_MAP
-    lda SCREEN_RAM,y
-#else
-    :MapRead_ptr0_y()
-#endif
+    :HalMapRowScratchReadY()
     sta dg_tile_scratch
     cmp #DGEN_TUNNEL
     beq !mst_tunnel+
@@ -1675,17 +1631,10 @@ place_junction_doors:
     ldx #0
 !pjd_row:
     jsr dg_set_row_ptr
-#if HAL_LAYOUT_DUNGEON_GEN_ROW_BATCHED_MAP
-    lda #MAP_COLS
-    jsr mmu_common_copy_map_row
-#endif
+    :HalMapRowCopyToScratch()
     ldy #0
 !pjd_col:
-#if HAL_LAYOUT_DUNGEON_GEN_ROW_BATCHED_MAP
-    lda SCREEN_RAM,y
-#else
-    :MapRead_ptr0_y()
-#endif
+    :HalMapRowScratchReadY()
     sta dg_tile_scratch
     and #TILE_TYPE_MASK
     bne !pjd_next+
@@ -1697,9 +1646,7 @@ place_junction_doors:
     stx dg_cy1
     lda #TILE_FLOOR
     :MapWrite_ptr0_y()
-#if HAL_LAYOUT_DUNGEON_GEN_ROW_BATCHED_MAP
-    sta SCREEN_RAM,y
-#endif
+    :HalMapRowScratchSyncY()
     lda #0
     sta dg_door_flag
 

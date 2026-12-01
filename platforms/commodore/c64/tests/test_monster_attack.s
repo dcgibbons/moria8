@@ -9,7 +9,7 @@
 //        attacks the shipped rows keep, no-spell casters, the Quylthulg,
 //        and full hit dice for CD_MAX_HP creatures (monster_spawn_one).
 //
-// Results at $0400-$0435: $01 = pass, $00 = fail per test
+// Results at $0400-$043D: $01 = pass, $00 = fail per test
 // NOTE: msg_print writes to screen row 0 ($0400+), so we store results
 // in tc_results[] and copy to $0400 at the very end.
 
@@ -23,7 +23,7 @@ test_bootstrap:
     :BankOutBasic()
     jmp test_start
 test_exit_trampoline:
-    ldx #54
+    ldx #61
 !tc_copy:
     lda tc_results,x
     sta $0400,x
@@ -190,7 +190,8 @@ press_key_str:
 // Test scratch
 tc_loop:    .byte 0
 tc_ok:      .byte 0
-tc_results: .fill 55, $ff      // Result buffer (copied to $0400 at end)
+tc_results: .fill 62, $ff      // Result buffer (copied to $0400 at end)
+tc_rng_save: .fill 4, 0         // Snapshot of zp_rng_0..3 for 0d0 RNG check
 tc_repels:  .byte 0             // " is repelled." summaries seen
 tc_hurt:    .byte 0             // Rounds that did damage or poisoned
 .const NA_BANSHEE = 11          // tier4.s index map: [196] DL24 Banshee
@@ -1637,8 +1638,173 @@ test_start:
     lda #0
     sta zp_eff_protect
 
+    // ==========================================
+    // Tests 56-61: mon_atk_ac_reduce AC >= 200 clamp (Backlog #1)
+    // For AC <= 199, floor(AC * dmg / 200) <= 253 fits in 8 bits.
+    // For effective AC >= 200, damage clamps straight to 0.
+    // ==========================================
+
+    // Test 56: AC=199 boundary (dmg=200 -> 1, dmg=255 -> 2)
+    lda #0
+    sta zp_eff_bless
+    lda #199
+    ldx #200
+    ldy #1
+    jsr ac_reduce_check
+    bne !t56_fail+
+    lda #199
+    ldx #255
+    ldy #2
+    jsr ac_reduce_check
+    beq !t56_ok+
+!t56_fail:
+    lda #$00
+    .byte $2c
+!t56_ok:
+    lda #$01
+    sta tc_results + 55
+
+    // Test 57: AC=200 -> 0 (dmg=200 and dmg=255)
+    lda #200
+    ldx #200
+    ldy #0
+    jsr ac_reduce_check
+    bne !t57_fail+
+    lda #200
+    ldx #255
+    ldy #0
+    jsr ac_reduce_check
+    beq !t57_ok+
+!t57_fail:
+    lda #$00
+    .byte $2c
+!t57_ok:
+    lda #$01
+    sta tc_results + 56
+
+    // Test 58: AC=201, dmg=200 -> 0
+    lda #201
+    ldx #200
+    ldy #0
+    jsr ac_reduce_check
+    beq !t58_ok+
+    lda #$00
+    .byte $2c
+!t58_ok:
+    lda #$01
+    sta tc_results + 57
+
+    // Test 59: AC=250, dmg=250 -> 0
+    lda #250
+    ldx #250
+    ldy #0
+    jsr ac_reduce_check
+    beq !t59_ok+
+    lda #$00
+    .byte $2c
+!t59_ok:
+    lda #$01
+    sta tc_results + 58
+
+    // Test 60: AC=255, dmg=255 -> 0
+    lda #255
+    ldx #255
+    ldy #0
+    jsr ac_reduce_check
+    beq !t60_ok+
+    lda #$00
+    .byte $2c
+!t60_ok:
+    lda #$01
+    sta tc_results + 59
+
+    // Test 61: blessed AC=199 (eff_ac = 201), dmg=200 -> 0
+    lda #1
+    sta zp_eff_bless
+    lda #199
+    ldx #200
+    ldy #0
+    jsr ac_reduce_check
+    php
+    lda #0
+    sta zp_eff_bless
+    plp
+    beq !t61_ok+
+    lda #$00
+    .byte $2c
+!t61_ok:
+    lda #$01
+    sta tc_results + 60
+
+    // ==========================================
+    // Test 62: Explicit 0d0 (and 0d5) in mon_atk_hit leaves zp_combat_dmg == 0,
+    // mad_dmg_hi == 0, and RNG state zp_rng_0..3 completely unchanged.
+    // ==========================================
+    lda #ATK_NORMAL
+    sta mat_atk_type
+    lda #0
+    sta zp_player_ac
+    sta zp_eff_bless
+    sta mat_cur_verb
+    sta mat_hit_verb
+    // Snapshot RNG state
+    ldx #3
+!t62_rng_snap:
+    lda zp_rng_0,x
+    sta tc_rng_save,x
+    dex
+    bpl !t62_rng_snap-
+    // Pre-pollute damage bytes to ensure mon_atk_hit explicitly zeroes both
+    lda #$aa
+    sta zp_combat_dmg
+    lda #$bb
+    sta mad_dmg_hi
+    lda #0                      // sides = 0
+    ldy #0                      // dice = 0
+    jsr mon_atk_hit
+    bcs !t62_fail+
+    lda zp_combat_dmg
+    ora mad_dmg_hi
+    bne !t62_fail+
+    // Also test 0d5 (dice = 0, sides = 5)
+    lda #$aa
+    sta zp_combat_dmg
+    lda #$bb
+    sta mad_dmg_hi
+    lda #5                      // sides = 5
+    ldy #0                      // dice = 0
+    jsr mon_atk_hit
+    bcs !t62_fail+
+    lda zp_combat_dmg
+    ora mad_dmg_hi
+    bne !t62_fail+
+    // Verify RNG state untouched across both 0-dice rolls
+    ldx #3
+!t62_rng_chk:
+    lda zp_rng_0,x
+    cmp tc_rng_save,x
+    bne !t62_fail+
+    dex
+    bpl !t62_rng_chk-
+    lda #$01
+    .byte $2c
+!t62_fail:
+    lda #$00
+    sta tc_results + 61
+
 !tests_done:
     jmp test_exit_trampoline
+
+// ac_reduce_check — Run mon_atk_ac_reduce with AC=A, dmg=X, expect Y.
+// Output: Z=1 if zp_combat_dmg == Y, else Z=0.
+ac_reduce_check:
+    sta zp_player_ac
+    stx zp_combat_dmg
+    sty tc_ok
+    jsr mon_atk_ac_reduce
+    lda zp_combat_dmg
+    cmp tc_ok
+    rts
 
 // na_row_check — A = $01 when tier4 creature X has the six attack bytes
 // and then the zero-terminated name at A/Y (lo/hi), else $00.

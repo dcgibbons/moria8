@@ -162,8 +162,8 @@
 // Title-art cache uses reserved gap 0 ($9568-$9cff); ModalMiscOverlay is
 // cold on C128 so ui_wizard.s and ui_equipment.s fit below $F000 without Bank 1 cache pressure.
 .const BANK1_OVERLAY_MODAL_BASE  = $9800
-.const BANK1_OVERLAY_MODAL_END   = $9cff
-.const BANK1_OVERLAY_DISARM_BASE  = $9d00
+.const BANK1_OVERLAY_MODAL_END   = $9aff
+.const BANK1_OVERLAY_DISARM_BASE  = $9b00
 .const BANK1_OVERLAY_DISARM_END   = $9fff
 .const BANK1_OVERLAY_STARTUP_BASE = $a000
 .const BANK1_OVERLAY_STARTUP_END  = $afff
@@ -250,6 +250,30 @@
 .const C128_BANK2_PERSIST_BIT     = $02
 .const C128_BANK2_LEGALUI_BIT     = $04
 
+// 64 KB VDC RAM extended cache layout ($4000-$FFFF, C128M-022, disk builds).
+// When vdc_64k_present = 1 and Bank 2 cache is absent/disabled, all cold
+// overlays + LEGALUI + 128.PLAY + 128.PERSIST map 1:1 from Bank 2 + $5000.
+.const VDC_64K_RAM_SIZE           = $10000
+.const VDC_64K_ITEM_CAT_BASE      = $4000
+.const VDC_64K_ITEM_CAT_END       = $5fff
+.const VDC_64K_BANK2_OFFSET_HI    = $50
+.const VDC_64K_OVERLAY_STARTUP_BASE = BANK2_OVERLAY_STARTUP_BASE + (VDC_64K_BANK2_OFFSET_HI * $100)
+.const VDC_64K_OVERLAY_STARTUP_END  = BANK2_OVERLAY_STARTUP_END  + (VDC_64K_BANK2_OFFSET_HI * $100)
+.const VDC_64K_OVERLAY_CHEST_BASE   = BANK2_OVERLAY_CHEST_BASE   + (VDC_64K_BANK2_OFFSET_HI * $100)
+.const VDC_64K_OVERLAY_CHEST_END    = BANK2_OVERLAY_CHEST_END    + (VDC_64K_BANK2_OFFSET_HI * $100)
+.const VDC_64K_OVERLAY_HOME_BASE    = BANK2_OVERLAY_HOME_BASE    + (VDC_64K_BANK2_OFFSET_HI * $100)
+.const VDC_64K_OVERLAY_HOME_END     = BANK2_OVERLAY_HOME_END     + (VDC_64K_BANK2_OFFSET_HI * $100)
+.const VDC_64K_OVERLAY_STORAGE_BASE = BANK2_OVERLAY_STORAGE_BASE + (VDC_64K_BANK2_OFFSET_HI * $100)
+.const VDC_64K_OVERLAY_STORAGE_END  = BANK2_OVERLAY_STORAGE_END  + (VDC_64K_BANK2_OFFSET_HI * $100)
+.const VDC_64K_LEGALUI_BASE         = BANK2_LEGALUI_BASE         + (VDC_64K_BANK2_OFFSET_HI * $100)
+.const VDC_64K_LEGALUI_END          = BANK2_LEGALUI_END          + (VDC_64K_BANK2_OFFSET_HI * $100)
+.const VDC_64K_PLAY_BASE            = BANK2_PLAY_BASE            + (VDC_64K_BANK2_OFFSET_HI * $100)
+.const VDC_64K_PLAY_END             = BANK2_PLAY_END             + (VDC_64K_BANK2_OFFSET_HI * $100)
+.const VDC_64K_PERSIST_BASE         = BANK2_PERSIST_BASE         + (VDC_64K_BANK2_OFFSET_HI * $100)
+.const VDC_64K_PERSIST_END          = BANK2_PERSIST_END          + (VDC_64K_BANK2_OFFSET_HI * $100)
+.const VDC_64K_OVERLAY_MODAL_BASE   = BANK2_OVERLAY_MODAL_BASE   + (VDC_64K_BANK2_OFFSET_HI * $100)
+.const VDC_64K_OVERLAY_MODAL_END    = BANK2_OVERLAY_MODAL_END    + (VDC_64K_BANK2_OFFSET_HI * $100)
+
 .const MMU_SAVE_01           = $0c00
 .const MMU_SAVE_FF00         = $0c01
 .const KERNAL_NESTING_DEPTH  = $0c02
@@ -279,7 +303,7 @@
 .const OVERLAY_CACHE_GEN_END    = BANK1_OVERLAY_DUNGEON_END
 .const OVERLAY_CACHE_DISARM_BASE = BANK1_OVERLAY_DISARM_BASE
 .const OVERLAY_CACHE_DISARM_END  = BANK1_OVERLAY_DISARM_END
-.const C128_OVERLAY_DISARM_CACHE_PAGES = 3
+.const C128_OVERLAY_DISARM_CACHE_PAGES = 5
 .const C128_OVERLAY_MODAL_CACHE_PAGES = 0
 .const FLOOR_ITEM_BASE  = $1a00 // Floor item table (Bank 0)
 .const FLOOR_ITEM_END   = $1aff
@@ -742,6 +766,7 @@ c128_ram_256k:    .byte 0
 .label hal_platform_256k_present = c128_ram_256k
 c128_xbank_cr:    .byte MMU_RAM_BANK1
 c128_bank2_flags: .byte 0
+c128_vdc_cache_flags: .byte 0
 
 c128_probe_mmu: .byte MMU_ALL_RAM, MMU_RAM_BANK1, MMU_RAM_BANK2, MMU_RAM_BANK3
 c128_probe_pat: .byte $a5, $5a, $c3, $3c
@@ -759,6 +784,7 @@ c128_detect_256k:
     sty zp_ptr1
     sty c128_ram_256k
     sty c128_bank2_flags
+    sty c128_vdc_cache_flags
     sty zp_temp0
     lda #$e0
     sta zp_ptr1_hi
@@ -1265,3 +1291,14 @@ mmu_common_cart_blob_end:
 :AssertRegionBefore("Bank2 PERSIST cache ends before MODAL cache", BANK2_PERSIST_END, BANK2_OVERLAY_MODAL_BASE)
 :AssertRegionBefore("Bank2 MODAL cache ends below I/O window", BANK2_OVERLAY_MODAL_END, BANK1_RESERVED_IO_BASE)
 .assert "Bank2 PLAY cache covers full $AF00-$CFFF window", BANK2_PLAY_PAGES * $100, $D000 - $AF00
+:AssertRegionBefore("16 KB VDC charset ends before 64 KB VDC ITEM.CAT", VDC_CHARSET_END, VDC_64K_ITEM_CAT_BASE)
+:AssertRegionBefore("64 KB VDC ITEM.CAT span ends before STARTUP cache", VDC_64K_ITEM_CAT_END, VDC_64K_OVERLAY_STARTUP_BASE)
+:AssertRegionBefore("64 KB VDC STARTUP cache ends before CHEST cache", VDC_64K_OVERLAY_STARTUP_END, VDC_64K_OVERLAY_CHEST_BASE)
+:AssertRegionBefore("64 KB VDC CHEST cache ends before HOME cache", VDC_64K_OVERLAY_CHEST_END, VDC_64K_OVERLAY_HOME_BASE)
+:AssertRegionBefore("64 KB VDC HOME cache ends before STORAGE cache", VDC_64K_OVERLAY_HOME_END, VDC_64K_OVERLAY_STORAGE_BASE)
+:AssertRegionBefore("64 KB VDC STORAGE cache ends before LEGALUI cache", VDC_64K_OVERLAY_STORAGE_END, VDC_64K_LEGALUI_BASE)
+:AssertRegionBefore("64 KB VDC LEGALUI cache ends before PLAY cache", VDC_64K_LEGALUI_END, VDC_64K_PLAY_BASE)
+:AssertRegionBefore("64 KB VDC PLAY cache ends before PERSIST cache", VDC_64K_PLAY_END, VDC_64K_PERSIST_BASE)
+:AssertRegionBefore("64 KB VDC PERSIST cache ends before MODAL cache", VDC_64K_PERSIST_END, VDC_64K_OVERLAY_MODAL_BASE)
+.assert "64 KB VDC MODAL cache ends inside 64 KB VDC RAM", VDC_64K_OVERLAY_MODAL_END < VDC_64K_RAM_SIZE, true
+.assert "64 KB VDC page-aligned slots align with Bank 2 + $5000", ((BANK2_OVERLAY_MODAL_BASE >> 8) + VDC_64K_BANK2_OFFSET_HI) == (VDC_64K_OVERLAY_MODAL_BASE >> 8) && ((BANK2_PLAY_BASE >> 8) + VDC_64K_BANK2_OFFSET_HI) == (VDC_64K_PLAY_BASE >> 8) && ((BANK2_PERSIST_BASE >> 8) + VDC_64K_BANK2_OFFSET_HI) == (VDC_64K_PERSIST_BASE >> 8) && ((BANK2_LEGALUI_BASE >> 8) + VDC_64K_BANK2_OFFSET_HI) == (VDC_64K_LEGALUI_BASE >> 8), true

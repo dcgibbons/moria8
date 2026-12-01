@@ -21,11 +21,13 @@ import os
 import re
 import subprocess
 import sys
+import threading
 from functools import lru_cache
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 CONFIG_DIR = REPO_ROOT / "build" / "vice"
+_CONFIG_LOCK = threading.Lock()
 
 
 @lru_cache(maxsize=None)
@@ -44,11 +46,12 @@ def vice_config(exe: str) -> str:
     version = vice_version(exe) or "unknown"
     path = CONFIG_DIR / f"vicerc-{version}"
     text = f"[Version]\nConfigVersion={version}\n" if version != "unknown" else "[Version]\n"
-    if not path.is_file() or path.read_text() != text:
-        CONFIG_DIR.mkdir(parents=True, exist_ok=True)
-        tmp = path.with_name(f"{path.name}.{os.getpid()}.tmp")
-        tmp.write_text(text)
-        os.replace(tmp, path)
+    with _CONFIG_LOCK:
+        if not path.is_file() or path.read_text() != text:
+            CONFIG_DIR.mkdir(parents=True, exist_ok=True)
+            tmp = path.with_name(f"{path.name}.{os.getpid()}.{threading.get_ident()}.tmp")
+            tmp.write_text(text)
+            os.replace(tmp, path)
     return str(path)
 
 

@@ -32,6 +32,7 @@ CPM_SRC_DIR = Path(__file__).resolve().parent
 ROOT = CPM_SRC_DIR.parents[2]
 if str(ROOT / "tools") not in sys.path:
     sys.path.insert(0, str(ROOT / "tools"))
+import check_save_schema  # noqa: E402
 import item_ids  # noqa: E402
 import version_info  # noqa: E402
 DEFAULT_BUILD_DIR = ROOT / "build" / "cpm"
@@ -74,9 +75,13 @@ OVL_ITEM_MGT = 19
 
 MAP_BASE_ADDR = 0x9D00
 MAP_SIZE_BYTES = 13068
-SAVE_VERSION_BYTE = 0x22
-SAVE_STREAM_BYTES = 17164
-SAVE_SLOT_RECORDS = 135
+SAVE_PLATFORM_ID = 0x08
+SAVE_LAYOUT_ID = 0x02
+MAX_MONSTERS_COUNT = 48
+SAVE_VERSION_BYTE = 0x23
+SAVE_HEADER_BYTES = bytes([0x4D, 0x38, 0x53, 0x56, SAVE_PLATFORM_ID, SAVE_LAYOUT_ID, MAX_MONSTERS_COUNT, SAVE_VERSION_BYTE])
+SAVE_STREAM_BYTES = 17356
+SAVE_SLOT_RECORDS = 136
 SAVE_RECORD_BYTES = 128
 
 SGR_RE = re.compile(r"\x1b\[([0-9;]*)m")
@@ -716,6 +721,7 @@ def scenario_legal_viewer_nested_trampoline(
             cli.run_idle()
             info_blob = "\n".join(cli.screen_lines()[0])
             assert "TPA $D100" in info_blob, f"missing TPA $D100 in SysInfo ({sys_key}):\n{info_blob}"
+            assert "Save V3 ($23)" in info_blob, f"missing Save V3 ($23) in SysInfo ({sys_key}):\n{info_blob}"
             assert "Program A:" in info_blob and "(ADM-3A)" in info_blob, (
                 f"missing drive/terminal mode in SysInfo ({sys_key}):\n{info_blob}"
             )
@@ -956,6 +962,7 @@ def scenario_core_hal_unit_probe(
             f"""    DEVICE NOSLOT64K
     INCLUDE "memory.inc"
     INCLUDE "defs.inc"
+    INCLUDE "item_ids_z80.inc"
     INCLUDE "dat_toc.inc"
     DEFINE HUFF_CONSTS_ONLY 1
     INCLUDE "huff_ascii.inc"
@@ -1628,6 +1635,7 @@ def _probe_town_overlay_math(runner: Path, sjasmplus: Path, build_dir: Path) -> 
             f"""    DEVICE NOSLOT64K
     INCLUDE "memory.inc"
     INCLUDE "defs.inc"
+    INCLUDE "item_ids_z80.inc"
     INCLUDE "dat_toc.inc"
     INCLUDE "item_ids_z80.inc"
     INCLUDE "main_exp.inc"
@@ -2250,18 +2258,18 @@ def scenario_save_v2_roundtrip_and_checksum(
             assert save_path.is_file(), "SAVE0.SAV was not created"
             valid_raw = save_path.read_bytes()
             assert len(valid_raw) == SAVE_SLOT_RECORDS * SAVE_RECORD_BYTES, (
-                f"expected {SAVE_SLOT_RECORDS * SAVE_RECORD_BYTES} B (135 CP/M recs), got {len(valid_raw)}"
+                f"expected {SAVE_SLOT_RECORDS * SAVE_RECORD_BYTES} B (136 CP/M recs), got {len(valid_raw)}"
             )
             payload = valid_raw[:SAVE_STREAM_BYTES]
             assert len(payload) == SAVE_STREAM_BYTES
             assert valid_raw[SAVE_STREAM_BYTES:] == b"\x00" * (
                 SAVE_SLOT_RECORDS * SAVE_RECORD_BYTES - SAVE_STREAM_BYTES
             ), "expected clean zero-padding in final CP/M record"
-            assert payload[:7] == b"MORIA01" and payload[7] == SAVE_VERSION_BYTE
+            assert payload[:8] == SAVE_HEADER_BYTES, f"bad Save V3 header: {payload[:8]!r}"
             expected_cksum = sum(payload[: SAVE_STREAM_BYTES - 2]) & 0xFFFF
             stored_cksum = struct.unpack_from("<H", payload, SAVE_STREAM_BYTES - 2)[0]
             assert stored_cksum == expected_cksum, (
-                f"Save V2 checksum mismatch: stored={stored_cksum:#06x} != calc={expected_cksum:#06x}"
+                f"Save V3 checksum mismatch: stored={stored_cksum:#06x} != calc={expected_cksum:#06x}"
             )
 
             # Reload slot 1 from Title to test atomic failure guard inside gameplay
@@ -2380,25 +2388,68 @@ def scenario_save_v2_roundtrip_and_checksum(
             cli1.run_idle()
             assert cli1.read_z80_state()["current_overlay"] == OVL_TITLE
 
-            # Craft valid-checksum save with door_state_count=17 (> MAX_DOOR_STATES=16): Pass-1 must reject before touching RAM
-            bad_doors = bytearray(valid_raw)
-            bad_doors[2403] = 17
-            new_ck = sum(bad_doors[: SAVE_STREAM_BYTES - 2]) & 0xFFFF
-            struct.pack_into("<H", bad_doors, SAVE_STREAM_BYTES - 2, new_ck)
-            save_path.write_bytes(bytes(bad_doors))
-            _write_mem(cli1, syms["door_state_count"], [3])
-            cli1.send_keys("L1")
-            cli1.run_idle()
-            err_doors, _ = cli1.screen_lines()
-            assert "Save file corrupt!" in "\n".join(err_doors), (
-                f"expected Pass-1 door_state_count overflow rejection:\n" + "\n".join(err_doors)
-            )
-            assert cli1.read_mem(syms["door_state_count"], 1)[0] == 3, (
-                "Pass-1 rejection leaked into live door_state_count RAM"
-            )
-            cli1.send_keys(" ")
-            cli1.run_idle()
-            assert cli1.read_z80_state()["current_overlay"] == OVL_TITLE
+            # Negative save tests: wrong-platform, wrong-layout, wrong-max_monsters,
+            # bad-version 0x22/0x24, bad-magic MORIA01, truncated, and malformed-but-checksummed counts.
+            def _recompute_ck(buf: bytearray) -> bytes:
+                new_ck = sum(buf[: SAVE_STREAM_BYTES - 2]) & 0xFFFF
+                struct.pack_into("<H", buf, SAVE_STREAM_BYTES - 2, new_ck)
+                return bytes(buf)
+
+            def _assert_rejected(mutated: bytes, expected_msg: str, label: str) -> None:
+                save_path.write_bytes(mutated)
+                cli1.send_keys("L1")
+                cli1.run_idle()
+                err_txt = "\n".join(cli1.screen_lines()[0])
+                assert expected_msg in err_txt, (
+                    f"{label}: expected {expected_msg!r}:\n{err_txt}"
+                )
+                cli1.send_keys(" ")
+                cli1.run_idle()
+                assert cli1.read_z80_state()["current_overlay"] == OVL_TITLE
+
+            # Wrong platform_id (0x01 != 0x08), layout_id (0x01 != 0x02), max_monsters (32 != 48), versions 0x22 / 0x24
+            for byte_idx, bad_val, label in (
+                (4, 0x01, "wrong_platform"),
+                (5, 0x01, "wrong_layout"),
+                (6, 32, "wrong_max_monsters"),
+                (7, 0x22, "bad_version_0x22"),
+                (7, 0x24, "bad_version_0x24"),
+            ):
+                bad_hdr = bytearray(valid_raw)
+                bad_hdr[byte_idx] = bad_val
+                _assert_rejected(_recompute_ck(bad_hdr), "Unsupported save.", label)
+
+            # Bad magic ("BADMAG!\x23") with valid checksum -> Save file corrupt!
+            bad_magic = bytearray(valid_raw)
+            bad_magic[:8] = b"BADMAG!\x23"
+            _assert_rejected(_recompute_ck(bad_magic), "Save file corrupt!", "bad_magic_BADMAG")
+
+            # Legacy MORIA01 with wrong version 0x21 -> Unsupported save.
+            bad_v21 = bytearray(valid_raw)
+            bad_v21[:8] = b"MORIA01\x21"
+            _assert_rejected(_recompute_ck(bad_v21), "Unsupported save.", "legacy_v21_MORIA01")
+
+            # Truncated mid-payload (valid V3 header, 2 CP/M records = 256 B) -> Save file corrupt!
+            _assert_rejected(valid_raw[:256], "Save file corrupt!", "truncated_mid_payload")
+
+            # Craft valid-checksum saves with out-of-range counts (room_count=22, trap_count=17, door_state_count=17):
+            # Pass-1 must reject before touching RAM.
+            for count_sym, count_off, bad_cnt, sentinel in (
+                ("room_count", 1843, 22, 5),
+                ("trap_count", 1970, 17, 4),
+                ("door_state_count", 2595, 17, 3),
+            ):
+                bad_cnt_buf = bytearray(valid_raw)
+                bad_cnt_buf[count_off] = bad_cnt
+                _write_mem(cli1, syms[count_sym], [sentinel])
+                _assert_rejected(
+                    _recompute_ck(bad_cnt_buf),
+                    "Save file corrupt!",
+                    f"pass1_{count_sym}_overflow",
+                )
+                assert cli1.read_mem(syms[count_sym], 1)[0] == sentinel, (
+                    f"Pass-1 rejection leaked into live {count_sym} RAM"
+                )
             cli1.send_keys("Q")
             assert cli1.run_until_exit()["exit_code"] == 0
             assert cli1.read_stack_canary() == STACK_CANARY_BYTES
@@ -2492,7 +2543,89 @@ def scenario_save_v2_roundtrip_and_checksum(
                 f"Removing cursed -2 STR ring left non-zero residual: {cli2.read_mem(syms['player_stat_res'], 1)[0]}"
             )
 
-            _quit_game_and_title(cli2)
+            cli2.send_keys("QY")
+            cli2.run_idle()
+            assert cli2.read_z80_state()["current_overlay"] == OVL_TITLE
+
+            # 3. Convert SAVE0.SAV to legacy Save V2 ("MORIA01\x22", 17,164 B = 135 recs, 32 monsters),
+            # including legacy negative zp_eff_speed (0xCE = -50 -> zp_eff_slow = 50, zp_eff_speed = 0),
+            # verify slot list peek + load + $FF padding of slots 32..47 + automatic V3 upgrade on save.
+            mon_off = 8 + 114 + 160 + 32 + 1 + 4 + (8 * 34) + 47 + 174 + (8 * 128) + 7 + 127 + 49
+            assert mon_off == 2019
+            zp_off = 8 + 114 + 160
+            zp_speed_off = zp_off + (syms["zp_eff_speed"] - syms["zp_state"])
+            zp_slow_off = zp_off + (syms["zp_eff_slow"] - syms["zp_state"])
+            v2_body = bytearray(
+                b"MORIA01\x22" + valid_raw[8 : mon_off + 384] + valid_raw[mon_off + 576 : SAVE_STREAM_BYTES - 2]
+            )
+            v2_body[zp_speed_off] = 0xCE
+            v2_body[zp_slow_off] = 0
+            v2_stream_len = 17164
+            assert len(v2_body) + 2 == v2_stream_len
+            v2_ck = sum(v2_body) & 0xFFFF
+            v2_padded = bytearray(bytes(v2_body) + struct.pack("<H", v2_ck))
+            v2_recs = (v2_stream_len + SAVE_RECORD_BYTES - 1) // SAVE_RECORD_BYTES
+            assert v2_recs == 135
+            v2_padded.extend(b"\x00" * (v2_recs * SAVE_RECORD_BYTES - len(v2_padded)))
+            (workdir / "SAVE0.SAV").write_bytes(bytes(v2_padded))
+
+            _write_mem(cli2, syms["monster_table"] + 384 + 2, [0x77])
+            cli2.send_keys("L")
+            cli2.run_idle()
+            v2_slot_lines, _ = cli2.screen_lines()
+            assert "Saver" in "\n".join(v2_slot_lines), f"legacy V2 peek missing Saver:\n" + "\n".join(v2_slot_lines)
+            cli2.send_keys("1")
+            cli2.run_idle()
+            assert "Welcome back to Moria8!" in "\n".join(cli2.screen_lines()[0])
+            assert cli2.read_mem(syms["inv_item_id"], 272) == pre_inv
+            assert cli2.read_mem(syms["monster_table"] + 384, 192) == b"\xff" * 192, (
+                "legacy V2 load did not pad monster slots 32..47 with 0xFF"
+            )
+            assert cli2.read_mem(syms["zp_eff_speed"], 1)[0] == 0, (
+                "legacy negative zp_eff_speed was not cleared by TRN-018 migration"
+            )
+            assert cli2.read_mem(syms["zp_eff_slow"], 1)[0] == 50, (
+                f"legacy zp_eff_speed=0xCE did not migrate to zp_eff_slow=50: {cli2.read_mem(syms['zp_eff_slow'], 1)[0]}"
+            )
+            cli2.send_keys("S1y")
+            cli2.run_idle()
+            assert cli2.read_z80_state()["current_overlay"] == OVL_TITLE
+            upgraded_raw = (workdir / "SAVE0.SAV").read_bytes()
+            assert len(upgraded_raw) == SAVE_SLOT_RECORDS * SAVE_RECORD_BYTES
+            assert upgraded_raw[:8] == SAVE_HEADER_BYTES
+            assert upgraded_raw[zp_speed_off] == 0 and upgraded_raw[zp_slow_off] == 50
+            assert struct.unpack_from("<H", upgraded_raw, SAVE_STREAM_BYTES - 2)[0] == (
+                sum(upgraded_raw[: SAVE_STREAM_BYTES - 2]) & 0xFFFF
+            )
+
+            # 4. Archived genuine V2 fixture from 1eaafb8c: stage SAVE0.SAV, cold-load,
+            # verify manifest invariants + monster slots 32..47 $FF padding, re-save as V3.
+            v2_exp, v2_fixture = check_save_schema.read_v2_fixture("cpm", ROOT)
+            assert len(v2_fixture) == v2_exp["byte_length"] == 17164
+            fixture_padded = bytearray(v2_fixture)
+            fixture_padded.extend(b"\x00" * (135 * SAVE_RECORD_BYTES - len(fixture_padded)))
+            (workdir / "SAVE0.SAV").write_bytes(bytes(fixture_padded))
+
+            _write_mem(cli2, syms["monster_table"] + 384 + 2, [0x77])
+            cli2.send_keys("L1")
+            cli2.run_idle()
+            assert "Welcome back to Moria8!" in "\n".join(cli2.screen_lines()[0])
+            pl_fix = cli2.read_mem(syms["player_data"], 114)
+            inv_fix = cli2.read_mem(syms["inv_item_id"], 8 * 34)
+            ram_errs = check_save_schema.check_loaded_ram_slices("cpm", pl_fix, inv_fix, ROOT)
+            assert not ram_errs, f"V2 fixture RAM invariants failed: {ram_errs}"
+            assert cli2.read_mem(syms["monster_table"] + 384, 192) == b"\xff" * 192, (
+                "archived V2 fixture load did not pad monster slots 32..47 with 0xFF"
+            )
+            cli2.send_keys("S1y")
+            cli2.run_idle()
+            assert cli2.read_z80_state()["current_overlay"] == OVL_TITLE
+            schema = json.loads((ROOT / "data" / "save_schema.json").read_text(encoding="utf-8"))
+            v3_errs = check_save_schema.verify_upgraded_v3_save("cpm", workdir / "SAVE0.SAV", schema, ROOT)
+            assert not v3_errs, f"archived V2 -> V3 upgrade failed: {v3_errs}"
+            cli2.send_keys("Q")
+            assert cli2.run_until_exit()["exit_code"] == 0
+            assert cli2.read_stack_canary() == STACK_CANARY_BYTES
         finally:
             cli2.force_cleanup()
 
@@ -2611,6 +2744,7 @@ def scenario_hiscore_io_roundtrip(
             f"""    DEVICE NOSLOT64K
     INCLUDE "memory.inc"
     INCLUDE "defs.inc"
+    INCLUDE "item_ids_z80.inc"
     INCLUDE "dat_toc.inc"
     INCLUDE "item_ids_z80.inc"
     INCLUDE "main_exp.inc"
@@ -2996,7 +3130,7 @@ def _clear_all_monsters(cli: ControlClient, syms: dict[str, int]) -> None:
         grid[i] &= ~0x01
     cli.write_mem(MAP_BASE_ADDR, bytes(grid))
     empty_row = bytes([0, 0, 0xFF] + [0] * 9)
-    cli.write_mem(syms["monster_table"], empty_row * 32)
+    cli.write_mem(syms["monster_table"], empty_row * MAX_MONSTERS_COUNT)
     _write_mem(cli, syms["zp_mon_count"], [0])
     _write_mem(cli, syms["abi_mon_count"], [0])
 
@@ -3041,6 +3175,7 @@ def scenario_dungeon_gen_topology_soak(
             f"""    DEVICE NOSLOT64K
     INCLUDE "memory.inc"
     INCLUDE "defs.inc"
+    INCLUDE "item_ids_z80.inc"
     INCLUDE "dat_toc.inc"
     INCLUDE "main_exp.inc"
 
@@ -3169,8 +3304,18 @@ dg_res_ok: DB 0
                 ry = cli.read_mem(syms["room_y"], rc)
                 rw = cli.read_mem(syms["room_w"], rc)
                 rh = cli.read_mem(syms["room_h"], rc)
+                rl = cli.read_mem(syms["room_lit"], rc)
                 rt = cli.read_mem(syms["room_type"], rc)
                 seen_room_types.update(rt)
+                for ri in range(rc):
+                    expect_lit = 0x08 if rl[ri] else 0x00
+                    for yy in range(ry[ri] - 1, ry[ri] + rh[ri] + 1):
+                        row_off = yy * 198
+                        for xx in range(rx[ri] - 1, rx[ri] + rw[ri] + 1):
+                            tile = grid[row_off + xx]
+                            assert (tile & 0x08) == expect_lit, (
+                                f"case {idx}: room {ri} (lit={rl[ri]}) tile at ({xx},{yy})=${tile:02x} bad FLAG_LIT"
+                            )
 
                 st_dn = sum(1 for b in grid if (b & 0xF0) == 0x90)
                 st_up = sum(1 for b in grid if (b & 0xF0) == 0xA0)
@@ -3676,6 +3821,7 @@ def scenario_features_doors_traps_chests(
         _write_mem(cli, pl_addr + 27, [16, 3, 3, 3, 18, 10])
         _write_mem(cli, syms["zp_eff_confuse"], [20])
         _write_mem(cli, syms["zp_eff_blind"], [20])
+        saw_trap_door_descend_more = False
         for _ in range(15):
             st_mid = cli.read_z80_state()
             if st_mid["player_dlvl"] == 2:
@@ -3689,10 +3835,30 @@ def scenario_features_doors_traps_chests(
             _write_mem(cli, syms["trap_type"], [8])  # TRAP_TRAP_DOOR
             cli.send_keys("Dl")
             cli.run_idle()
+            msg_hdr = "\n".join(cli.screen_lines()[0][:2])
+            if "-more-" in msg_hdr:
+                if "A trap door opens!" in msg_hdr:
+                    # 1st -more- clears before "You take N damage."; step once and
+                    # verify .descend pauses at a 2nd -more- while still on DL1.
+                    cli.send_keys(" ")
+                    cli.run_idle()
+                    msg_hdr2 = "\n".join(cli.screen_lines()[0][:2])
+                    st_pause = cli.read_z80_state()
+                    assert "-more-" in msg_hdr2 and "You take " in msg_hdr2, (
+                        f"expected second -more- after trap-door damage before DL2 regen, got {msg_hdr2!r}"
+                    )
+                    assert st_pause["player_dlvl"] == 1, (
+                        f"expected dlvl 1 while paused on trap-door -more-, got {st_pause}"
+                    )
+                    saw_trap_door_descend_more = True
+                _dismiss_more(cli)
         _write_mem(cli, syms["zp_eff_confuse"], [0])
         _write_mem(cli, syms["zp_eff_blind"], [0])
         st_d2 = cli.read_z80_state()
         assert st_d2["player_dlvl"] == 2, f"'D' bad-fail TRAP_TRAP_DOOR should drop & gen DL2, got {st_d2}"
+        assert saw_trap_door_descend_more, "expected TRAP_TRAP_DOOR to pause with -more- after damage before DL2 generation"
+        assert cli.read_mem(syms["zp_msg_flags"], 1)[0] == 0, "expected zp_msg_flags == 0 after trap-door transition to DL2"
+        assert cli.read_mem(syms["msg_row1_col"], 1)[0] == 0, "expected msg_row1_col == 0 after trap-door transition to DL2"
         lines_d2, _ = cli.screen_lines()
         _assert_status_bar(lines_d2, "Tink", dlvl=2, lvl=st_d2["player_lvl"])
 
@@ -3770,15 +3936,15 @@ def scenario_turn_regen_poison_repeat(
         assert cli.read_mem(syms["regen_frac_lo"], 1)[0] == 0xFC
         assert cli.read_mem(syms["zp_regen_frac"], 1)[0] == 0xD8
 
-        # 1b. TRN-016: retired zp_eff_regen ignored/preserved; PFLAG2_REGEN x1.5 HP/MP +3 food & 0-clamp
-        _write_mem(cli, syms["zp_mon_count"], [26])
+        # 1b. TRN-016/017: $5B (now zp_eff_slow) ignored for MP regen while ticking slow cleanly; PFLAG2_REGEN x1.5 HP/MP +3 food & 0-clamp
+        _write_mem(cli, syms["zp_mon_count"], [42])
         _write_mem(cli, pl + 33, [200, 0, 44, 1])   # HP=200, MHP=300
         _write_mem(cli, pl + 51, [0x88, 0x13, 0])   # FOOD=5000, FULL
         _write_mem(cli, pl + 60, [1])               # PL_SPELL_TYPE = SPELL_MAGE
         _write_mem(cli, pl + 37, [5, 20])           # PL_MANA=5, PL_MAX_MANA=20
         _write_mem(cli, syms["regen_frac_lo"], [0])
         _write_mem(cli, syms["zp_regen_frac"], [0])
-        _write_mem(cli, syms["zp_eff_regen"], [7])
+        _write_mem(cli, syms["zp_eff_slow"], [7])
         _write_mem(cli, syms["player_pflags2"], [0])
         _write_mem(cli, syms["abi_turn"], [1, 0])
         _write_mem(cli, syms["zp_turn_lo"], [1, 0])
@@ -3787,12 +3953,12 @@ def scenario_turn_regen_poison_repeat(
         assert cli.read_z80_state()["hp"] == 200
         assert cli.read_mem(syms["regen_frac_lo"], 1)[0] == 0x7E
         assert cli.read_mem(syms["zp_regen_frac"], 1)[0] == 0xEC
-        assert cli.read_mem(pl + 37, 1)[0] == 5, "retired zp_eff_regen must not regen MP on odd turn"
-        assert cli.read_mem(syms["zp_eff_regen"], 1)[0] == 7, "retired zp_eff_regen must not decrement"
+        assert cli.read_mem(pl + 37, 1)[0] == 5, "zp_eff_slow must not regen MP on odd turn"
+        assert cli.read_mem(syms["zp_eff_slow"], 1)[0] == 6, "zp_eff_slow must decrement normally (7->6)"
         assert list(cli.read_mem(pl + 51, 2)) == [0x87, 0x13], "normal food drain must stay -1 (5000->4999)"
 
         # PFLAG2_REGEN (0x02): 300*197*1.5 + 1442 = 90092 (0x015FEC) per turn; MP regens turns 0,1,2 of 4; food -4/turn
-        _write_mem(cli, syms["zp_eff_regen"], [0])
+        _write_mem(cli, syms["zp_eff_slow"], [0])
         _write_mem(cli, syms["player_pflags2"], [0x02])
         _write_mem(cli, pl + 33, [200, 0, 44, 1])
         _write_mem(cli, pl + 51, [0x88, 0x13, 0])
@@ -3905,7 +4071,7 @@ def scenario_turn_regen_poison_repeat(
 
         # 5. TRN-006 CJS Auto-Run in Town (West from (31,18) along open row y=18) + rendered '@' check!
         _clear_all_monsters(cli, syms)
-        _write_mem(cli, syms["zp_mon_count"], [26])  # >= MAX_MONSTERS - CAT_GEN_RESERVE: prevent 1-in-160 MON-039 wanderer interrupting deterministic auto-run
+        _write_mem(cli, syms["zp_mon_count"], [42])  # >= MAX_MONSTERS - CAT_GEN_RESERVE: prevent 1-in-160 MON-039 wanderer interrupting deterministic auto-run
         _write_mem(cli, syms["abi_rng_seed"], [0x11, 0x22, 0x33, 0x44])
         st_r0 = cli.read_z80_state()
         t_r0 = st_r0["turn"]
@@ -3923,7 +4089,7 @@ def scenario_turn_regen_poison_repeat(
 
         # 5b. TRN-006 Round 2 regressions: cardinal 45-deg side stop, diagonal NE flank break, & blind run
         _clear_all_monsters(cli, syms)
-        _write_mem(cli, syms["zp_mon_count"], [26])  # >= MAX_MONSTERS - CAT_GEN_RESERVE: prevent 1-in-160 MON-039 wanderer interrupting deterministic auto-run
+        _write_mem(cli, syms["zp_mon_count"], [42])  # >= MAX_MONSTERS - CAT_GEN_RESERVE: prevent 1-in-160 MON-039 wanderer interrupting deterministic auto-run
         _write_mem(cli, syms["abi_rng_seed"], [0x11, 0x22, 0x33, 0x44])
         # (a) Cardinal corridor at y=18 flanked by walls at y=17,19 with North side opening at (7,17): must stop at (6,18)
         for rx in range(2, 12):
@@ -3963,7 +4129,7 @@ def scenario_turn_regen_poison_repeat(
             f"diagonal NE open run must stop at exact (5,18) on -2 NW flank break: {cli.read_z80_state()}"
         )
         _clear_all_monsters(cli, syms)
-        _write_mem(cli, syms["zp_mon_count"], [26])  # >= MAX_MONSTERS - CAT_GEN_RESERVE: prevent 1-in-160 MON-039 wanderer interrupting NE auto-run
+        _write_mem(cli, syms["zp_mon_count"], [42])  # >= MAX_MONSTERS - CAT_GEN_RESERVE: prevent 1-in-160 MON-039 wanderer interrupting NE auto-run
         # Adding (4,17) wall extends NE run cleanly to (6,17) where NW=(5,16)/N=(6,16) open
         _set_map_tile(cli, 4, 17, 0x10 | 0x08 | 0x04)
         _write_mem(cli, syms["abi_player_x"], [4, 19])
@@ -3975,7 +4141,7 @@ def scenario_turn_regen_poison_repeat(
         )
         # Restore player at (20, 18) on clean floor for TRN-002 & 'X' swap checks
         _clear_all_monsters(cli, syms)
-        _write_mem(cli, syms["zp_mon_count"], [26])  # >= MAX_MONSTERS - CAT_GEN_RESERVE: prevent 1-in-160 MON-039 wanderer interrupting search mode
+        _write_mem(cli, syms["zp_mon_count"], [42])  # >= MAX_MONSTERS - CAT_GEN_RESERVE: prevent 1-in-160 MON-039 wanderer interrupting search mode
         _write_mem(cli, syms["abi_rng_seed"], [0x11, 0x22, 0x33, 0x44])
         _write_mem(cli, syms["abi_player_x"], [20, 18])
         _write_mem(cli, pl + 49, [20, 18])
@@ -4027,6 +4193,91 @@ def scenario_turn_regen_poison_repeat(
             "'X' must swap EQUIP_WEAPON <-> EQUIP_SECONDARY"
         )
         assert cli.read_mem(syms["inv_item_id"] + 33, 1)[0] == item_ids.ITEM_SLOT_RAPIER
+
+        # 7. TRN-020 Numeric Repeat Prefixes ('0') across movement, rest, search, ESC, cancel & prompt-once
+        _clear_all_monsters(cli, syms)
+        _write_mem(cli, syms["zp_mon_count"], [42])
+        _write_mem(cli, pl + 33, [44, 1, 44, 1])  # Full HP = 300/300
+        _write_mem(cli, pl + 51, [0x88, 0x13, 0])  # FOOD=5000, FULL
+        for rx in range(18, 25):
+            _set_map_tile(cli, rx, 18, 0x08 | 0x04)
+        _set_map_tile(cli, 25, 18, 0x10 | 0x08 | 0x04)  # Wall at (25, 18)
+        _set_map_tile(cli, 17, 18, 0x10 | 0x08 | 0x04)  # Wall at (17, 18) for '+' tunnel
+        _write_mem(cli, syms["abi_player_x"], [18, 18])
+        _write_mem(cli, pl + 49, [18, 18])
+
+        # (a) '0' + '4' draws prompt "Count: 4", then 'l' moves exact 4 turns East -> (22, 18)
+        t0 = cli.read_z80_state()["turn"]
+        cli.send_keys("04")
+        cli.run_idle()
+        row0 = cli.screen_lines()[0][0]
+        assert "Count: 4" in row0, f"expected 'Count: 4' prompt on row 0, got {row0!r}"
+        cli.send_keys("l")
+        cli.run_idle()
+        st = cli.read_z80_state()
+        assert (st["player_x"], st["player_y"]) == (22, 18) and st["turn"] == t0 + 4, (
+            f"04l expected (22,18) turn+4, got {st} from t0={t0}"
+        )
+
+        # (b) '0' '8' 'l' stops at wall (25,18) after exact 2 moves -> (24, 18)
+        t0 = cli.read_z80_state()["turn"]
+        cli.send_keys("08l")
+        cli.run_idle()
+        st = cli.read_z80_state()
+        assert (st["player_x"], st["player_y"]) == (24, 18) and st["turn"] == t0 + 2, (
+            f"08l expected wall stop at (24,18) turn+2, got {st} from t0={t0}"
+        )
+
+        # (c) '0' '5' ' ' '5' repeats '5' (rest turn) exact 5 times even at full HP/MP
+        t0 = cli.read_z80_state()["turn"]
+        cli.send_keys("05 5")
+        cli.run_idle()
+        assert cli.read_z80_state()["turn"] == t0 + 5, "05<SPACE>5 must execute 5 turns"
+
+        # (d) '0' '5' ^R executes timed auto-rest 5 turns even at full HP/MP
+        t0 = cli.read_z80_state()["turn"]
+        cli.send_keys("05\x12")
+        cli.run_idle()
+        assert cli.read_z80_state()["turn"] == t0 + 5, "05^R must execute 5 timed rest turns"
+        assert cli.read_mem(syms["auto_rest_active"], 1)[0] == 0
+
+        # (e) DEL edit ('0' '1' '2' DEL '3' 's' -> 13 search turns) & '0' ESC cancel (0 turns)
+        t0 = cli.read_z80_state()["turn"]
+        cli.send_keys("012\x7f3s")
+        cli.run_idle()
+        assert cli.read_z80_state()["turn"] == t0 + 13, (
+            f"012<DEL>3s must execute 13 search turns: st={cli.read_z80_state()} t0={t0} row0={cli.screen_lines()[0][0]!r}"
+        )
+        t0 = cli.read_z80_state()["turn"]
+        cli.send_keys("05\x1b")
+        cli.run_idle()
+        assert cli.read_z80_state()["turn"] == t0, "05<ESC> must consume 0 turns"
+
+        # (f) Non-repeatable command 'i' runs once and discards repeat prefix
+        t0 = cli.read_z80_state()["turn"]
+        cli.send_keys("05i\x1b")
+        cli.run_idle()
+        assert cli.read_z80_state()["turn"] == t0 and cli.read_mem(syms["repeat_cmd"], 1)[0] == 0
+
+        # (g) Prompt-once directional repeat: '0' '3' '+' 'h' at (18,18) against granite wall (17,18)
+        _write_mem(cli, syms["abi_player_x"], [18, 18])
+        _write_mem(cli, pl + 49, [18, 18])
+        t0 = cli.read_z80_state()["turn"]
+        cli.send_keys("03+h")
+        cli.run_idle()
+        _dismiss_more(cli)
+        st = cli.read_z80_state()
+        assert st["turn"] == t0 + 3 and cli.read_mem(syms["repeat_cmd"], 1)[0] == 0, (
+            f"03+h must tunnel 3 turns prompting direction only once: {st}"
+        )
+
+        # (h) Directional 'o' stops immediately once closed door opens on turn 1
+        _set_map_tile(cli, 17, 18, 0x80 | 0x08 | 0x04)  # TILE_DOOR_CLOSED
+        t0 = cli.read_z80_state()["turn"]
+        cli.send_keys("05oh")
+        cli.run_idle()
+        assert cli.read_z80_state()["turn"] == t0 + 1, "05oh must open closed door and stop after 1 turn"
+        assert cli.read_mem(syms["repeat_cmd"], 1)[0] == 0
         _quit_game_and_title(cli)
 
 
@@ -4630,9 +4881,9 @@ def _set_inv_item(
 
 
 def _read_monster_slots(cli: ControlClient, syms: dict[str, int]) -> list[tuple[int, int, int, int, int, int]]:
-    raw = cli.read_mem(syms["monster_table"], 32 * 12)
+    raw = cli.read_mem(syms["monster_table"], MAX_MONSTERS_COUNT * 12)
     out = []
-    for i in range(32):
+    for i in range(MAX_MONSTERS_COUNT):
         off = i * 12
         mx, my, mtype, hp_lo, hp_hi, mflags = raw[off], raw[off + 1], raw[off + 2], raw[off + 3], raw[off + 4], raw[off + 5]
         out.append((i, mx, my, mtype, hp_lo | (hp_hi << 8), mflags))
@@ -4739,6 +4990,62 @@ def scenario_monster_catalog_spawn_and_visibility(
             "floor_item_add overflowed into recall_data"
         )
         _write_mem(cli, syms["recall_data"], [0, 0, 0, 0])
+
+        # Regression: 48-monster / 32-species-slot parity + dlvl >= 50 win boss priority
+        _clear_all_monsters(cli, syms)
+        cli.write_mem(syms["fi_item_id"], bytes([0xFF] * 42))
+        _write_mem(cli, syms["zp_item_count"], [0])
+        _write_mem(cli, syms["abi_item_count"], [0])
+        _write_mem(cli, syms["door_state_count"], [0])
+        # Populate 48 active monsters across all 32 species slots (0..31); place slot 47 East of player
+        _set_map_tile(cli, dpx + 1, dpy, 0x0C | 0x01)
+        for slot_i in range(48):
+            sp_i = slot_i % 32
+            if slot_i == 47:
+                mx_i, my_i = dpx + 1, dpy
+                fl_i = 0x08
+            else:
+                mx_i, my_i = 1 + (slot_i % 40), 1 + (slot_i // 40)
+                fl_i = 0x00
+            _write_mem(
+                cli,
+                syms["monster_table"] + slot_i * 12,
+                [mx_i, my_i, sp_i, 10, 0, fl_i, 0, 0, 0, 0, 0, 0],
+            )
+            if slot_i < 32:
+                _write_mem(cli, syms["cat_slot_id_lo"] + slot_i, [8 + slot_i])
+                _write_mem(cli, syms["cat_slot_id_hi"] + slot_i, [0])
+                _write_mem(cli, syms["cr_speed"] + slot_i, [1])
+                _write_mem(cli, syms["cr_spell_chance"] + slot_i, [0])
+                _write_mem(cli, syms["cr_aaf"] + slot_i, [1])
+        _write_mem(cli, syms["cr_cdefense"] + (47 % 32), [0])
+        _write_mem(cli, syms["zp_mon_count"], [48])
+        _write_mem(cli, syms["abi_mon_count"], [48])
+        cli.send_keys("xl")
+        cli.run_idle()
+        assert "You see a " in cli.screen_lines()[0][0] and "You see a ." not in cli.screen_lines()[0][0], (
+            f"Look failed on monster_table slot 47: {cli.screen_lines()[0][0]!r}"
+        )
+        cli.send_keys("5")
+        cli.run_idle()
+        assert (cli.read_mem(syms["monster_table"] + 47 * 12 + 5, 1)[0] & 0x08) != 0, (
+            "monster_update_visibility_all missed slot 47"
+        )
+        assert cli.read_mem(syms["door_state_count"], 1)[0] == 0, (
+            "48-monster table ops overflowed into door_state_count"
+        )
+
+        # Descend to DL50 (!WINNER): win creature (277 Iggy or 278 Balrog) must claim cat_slot_id[0]
+        _clear_all_monsters(cli, syms)
+        _write_mem(cli, syms["abi_game_flags"], [0])
+        _write_mem(cli, syms["zp_game_flags"], [0])
+        _write_mem(cli, syms["abi_player_dlvl"], [49])
+        _write_mem(cli, syms["player_data"] + 20, [49])
+        _set_map_tile(cli, dpx + 1, dpy, 0x9C)
+        _walk_steps(cli, "l>")
+        assert cli.read_z80_state()["player_dlvl"] == 50
+        win_cat0 = cli.read_mem(syms["cat_slot_id_lo"], 1)[0] | (cli.read_mem(syms["cat_slot_id_hi"], 1)[0] << 8)
+        assert win_cat0 in (277, 278), f"DL50 win creature missing from cat_slot_id[0]: {win_cat0}"
         _quit_game_and_title(cli)
 
 
@@ -5020,9 +5327,12 @@ def scenario_monster_ai_combat_and_drops(
 def scenario_monster_attacks_and_magic(
     runner: Path, _runcpm: Path, sjasmplus: Path, build_dir: Path
 ) -> None:
-    """Test OVL_MON_EXT (MON-007/008/009/028..031): monster multi-attack, dragon breath, resist, recall bits, & player death."""
+    """Test OVL_MON_EXT (MON-007/008/009/028..031, MON-048): monster multi-attack, dragon breath, resist, recall bits, distance, 16-bit gold, & player death."""
     com_src = build_dir / "MORIA8.COM"
     dat_src = build_dir / "MORIA8.DAT"
+    se_syms = _parse_sym_addrs(build_dir / "ovl_spell_eff.sym")
+    ie_syms = _parse_sym_addrs(build_dir / "ovl_items_eff.sym")
+    act_syms = _parse_sym_addrs(build_dir / "ovl_actions.sym")
     with tempfile.TemporaryDirectory() as td:
         tmp = Path(td)
         drv_a = tmp / "drive_a"
@@ -5036,6 +5346,7 @@ def scenario_monster_attacks_and_magic(
             f"""    DEVICE NOSLOT64K
     INCLUDE "memory.inc"
     INCLUDE "defs.inc"
+    INCLUDE "item_ids_z80.inc"
     INCLUDE "dat_toc.inc"
     DEFINE MONSTER_IDX_CONSTS_ONLY 1
     INCLUDE "monster_idx_z80.inc"
@@ -5232,9 +5543,12 @@ me_probe_start:
     LD   (player_pflags), A
     XOR  A
     LD   (zp_eff_speed), A
+    LD   (zp_eff_slow), A
     CALL tramp_mon_ext_cast
     CALL msg_clear
-    LD   A, (zp_eff_speed)
+    LD   HL, (zp_eff_speed)     ; L=zp_eff_speed, H=0 (check slow too via OR)
+    LD   A, (zp_eff_slow)
+    OR   L
     LD   (res_free_slow), A
 
     LD   A, (zp_mon_type)
@@ -5839,6 +6153,622 @@ me_probe_start:
     LD   (res_m44_r1_res), A
 .r1_done:
 
+    ; 3m. Backlog #1: AC=199 vs AC>=200 clamp (unblessed 200, 255, and blessed 199)
+    XOR  A
+    LD   (abi_game_flags), A
+    LD   (eff_invuln_timer), A
+    LD   (zp_eff_protect), A
+    LD   (zp_mon_type), A
+    LD   (cr_mflags), A
+    LD   A, 60
+    LD   (cr_level), A
+    LD   A, ATK_NORMAL
+    LD   (cr_atk0_type), A
+    LD   A, 10
+    LD   (cr_atk0_dice), A
+    LD   (cr_atk0_sides), A
+    XOR  A
+    LD   (cr_atk1_type), A
+
+    ; AC=199, bless=0: 10d10 (<=100) reduces to 1 HP on first connecting hit
+    LD   HL, 500
+    LD   (player_data + PL_HP_LO), HL
+    LD   (abi_player_hp), HL
+    LD   A, 199
+    LD   (player_data + PL_AC), A
+    XOR  A
+    LD   (zp_eff_bless), A
+    LD   B, 100
+.ac199_lp:
+    PUSH BC
+    CALL tramp_mon_ext_attack
+    CALL msg_clear
+    POP  BC
+    LD   A, (me_any_hit)
+    OR   A
+    JR   NZ, .ac199_hit
+    DJNZ .ac199_lp
+.ac199_hit:
+    LD   (res_ac199_hit), A
+    LD   HL, (abi_player_hp)
+    LD   (res_ac199_hp), HL
+
+    ; AC=200, bless=0: connecting hits deal 0 HP
+    LD   HL, 500
+    LD   (player_data + PL_HP_LO), HL
+    LD   (abi_player_hp), HL
+    LD   A, 200
+    LD   (player_data + PL_AC), A
+    XOR  A
+    LD   (res_ac200_hit), A
+    LD   B, 120
+.ac200_lp:
+    PUSH BC
+    CALL tramp_mon_ext_attack
+    CALL msg_clear
+    POP  BC
+    LD   A, (me_any_hit)
+    OR   A
+    JR   Z, .ac200_nx
+    LD   (res_ac200_hit), A
+.ac200_nx:
+    DJNZ .ac200_lp
+    LD   HL, (abi_player_hp)
+    LD   (res_ac200_hp), HL
+
+    ; AC=255, bless=0: connecting hits deal 0 HP
+    LD   HL, 500
+    LD   (player_data + PL_HP_LO), HL
+    LD   (abi_player_hp), HL
+    LD   A, 255
+    LD   (player_data + PL_AC), A
+    XOR  A
+    LD   (res_ac255_hit), A
+    LD   B, 120
+.ac255_lp:
+    PUSH BC
+    CALL tramp_mon_ext_attack
+    CALL msg_clear
+    POP  BC
+    LD   A, (me_any_hit)
+    OR   A
+    JR   Z, .ac255_nx
+    LD   (res_ac255_hit), A
+.ac255_nx:
+    DJNZ .ac255_lp
+    LD   HL, (abi_player_hp)
+    LD   (res_ac255_hp), HL
+
+    ; AC=199, bless=1 (eff_ac=201): connecting hits deal 0 HP
+    LD   HL, 500
+    LD   (player_data + PL_HP_LO), HL
+    LD   (abi_player_hp), HL
+    LD   A, 199
+    LD   (player_data + PL_AC), A
+    LD   A, 1
+    LD   (zp_eff_bless), A
+    XOR  A
+    LD   (res_ac199b_hit), A
+    LD   B, 120
+.ac199b_lp:
+    PUSH BC
+    CALL tramp_mon_ext_attack
+    CALL msg_clear
+    POP  BC
+    LD   A, (me_any_hit)
+    OR   A
+    JR   Z, .ac199b_nx
+    LD   (res_ac199b_hit), A
+.ac199b_nx:
+    DJNZ .ac199b_lp
+    LD   HL, (abi_player_hp)
+    LD   (res_ac199b_hp), HL
+    XOR  A
+    LD   (zp_eff_bless), A
+
+    ; 3n. Backlog #2: explicit 0d0 skip (roll_dice_bc no-RNG + tramp_mon_ext_attack 0 dmg)
+    LD   HL, abi_rng_seed
+    LD   DE, res_0d0_rng_snap
+    LD   BC, 4
+    LDIR
+    LD   BC, 0x0000
+    CALL roll_dice_bc
+    LD   A, H
+    OR   L
+    JR   NZ, .z0d0_bad
+    LD   HL, abi_rng_seed
+    LD   DE, res_0d0_rng_snap
+    LD   B, 4
+.z0d0_cmp:
+    LD   A, (DE)
+    CP   (HL)
+    JR   NZ, .z0d0_bad
+    INC  HL
+    INC  DE
+    DJNZ .z0d0_cmp
+    LD   A, 1
+    JR   .z0d0_st
+.z0d0_bad:
+    XOR  A
+.z0d0_st:
+    LD   (res_0d0_rng_ok), A
+
+    XOR  A
+    LD   (player_data + PL_AC), A
+    LD   (cr_atk0_dice), A
+    LD   (cr_atk0_sides), A
+    LD   (res_0d0_hit), A
+    LD   HL, 500
+    LD   (player_data + PL_HP_LO), HL
+    LD   (abi_player_hp), HL
+    LD   B, 12
+.z0d0_lp:
+    PUSH BC
+    CALL tramp_mon_ext_attack
+    CALL msg_clear
+    POP  BC
+    LD   A, (me_any_hit)
+    OR   A
+    JR   Z, .z0d0_nx
+    LD   (res_0d0_hit), A
+.z0d0_nx:
+    DJNZ .z0d0_lp
+    LD   HL, (abi_player_hp)
+    LD   (res_0d0_hp), HL
+
+    ; 3n. MON-048: _mai_dist_to_player deterministic cases + C preservation
+    LD   HL, m48_cases
+    LD   DE, res_mai_dist
+    LD   B, 19
+    LD   A, 1
+    LD   (res_mai_c_ok), A
+.m48_lp:
+    LD   A, (HL)
+    INC  HL
+    LD   (abi_player_x), A
+    LD   A, (HL)
+    INC  HL
+    LD   (abi_player_y), A
+    LD   A, (HL)
+    INC  HL
+    LD   (zp_mon_x), A
+    LD   A, (HL)
+    INC  HL
+    LD   (zp_mon_y), A
+    PUSH BC
+    PUSH DE
+    PUSH HL
+    LD   C, 0x5A
+    CALL _mai_dist_to_player
+    LD   E, A
+    LD   A, C
+    CP   0x5A
+    JR   Z, .m48_c_ok
+    XOR  A
+    LD   (res_mai_c_ok), A
+.m48_c_ok:
+    LD   A, E
+    POP  HL
+    POP  DE
+    POP  BC
+    LD   (DE), A
+    INC  DE
+    DJNZ .m48_lp
+
+    ; Production monster_ai_tick wake boundary at cr_aaf=15: (10,10)->15 wakes vs (11,10)->16 stays asleep
+    LD   HL, monster_table + MX_TYPE
+    LD   DE, MONSTER_ENTRY_SIZE
+    LD   B, MAX_MONSTERS
+.m48_clr:
+    LD   (HL), EMPTY_SLOT
+    ADD  HL, DE
+    DJNZ .m48_clr
+    LD   HL, 0x3232                 ; player (50, 50)
+    LD   (abi_player_x), HL
+    XOR  A
+    LD   (auto_rest_active), A
+    LD   (player_pflags2), A
+    LD   (cr_mflags + 0), A
+    LD   (cr_spell_chance + 0), A
+    LD   A, 1
+    LD   (cr_speed + 0), A
+    LD   A, 15
+    LD   (cr_aaf + 0), A
+    LD   HL, monster_table
+    LD   (HL), 60                   ; slot 0: (60, 60) -> dist 15 <= 15
+    INC  HL
+    LD   (HL), 60
+    INC  HL
+    LD   (HL), 0
+    INC  HL
+    LD   (HL), 10
+    INC  HL
+    LD   (HL), 0
+    INC  HL
+    LD   (HL), 0                    ; MF_AWAKE=0, MF_VISIBLE=0
+    LD   HL, monster_table + MONSTER_ENTRY_SIZE
+    LD   (HL), 61                   ; slot 1: (61, 60) -> dist 16 > 15
+    INC  HL
+    LD   (HL), 60
+    INC  HL
+    LD   (HL), 0
+    INC  HL
+    LD   (HL), 10
+    INC  HL
+    LD   (HL), 0
+    INC  HL
+    LD   (HL), 0
+    LD   A, 2
+    LD   (zp_mon_count), A
+    CALL monster_ai_tick
+    LD   A, (monster_table + MX_FLAGS)
+    AND  MF_AWAKE
+    LD   (res_wake_in), A
+    LD   A, (monster_table + MONSTER_ENTRY_SIZE + MX_FLAGS)
+    AND  MF_AWAKE
+    LD   (res_wake_out), A
+
+    ; OVL_SPELL_EFF: ovl_spell_eff_dist_to_player, ovl_spell_eff_dist_de_player (Chebyshev), and production mass_polymorph
+    LD   A, OVL_SPELL_EFF
+    CALL overlay_load
+    LD   HL, m48_cases
+    LD   DE, res_se_dist
+    LD   B, 19
+.m48_se_lp:
+    LD   A, (HL)
+    INC  HL
+    LD   (abi_player_x), A
+    LD   A, (HL)
+    INC  HL
+    LD   (abi_player_y), A
+    LD   A, (HL)
+    INC  HL
+    LD   (monster_table + MX_X), A
+    LD   A, (HL)
+    INC  HL
+    LD   (monster_table + MX_Y), A
+    PUSH BC
+    PUSH DE
+    PUSH HL
+    LD   HL, monster_table
+    CALL {se_syms["ovl_spell_eff_dist_to_player"]}
+    POP  HL
+    POP  DE
+    POP  BC
+    LD   (DE), A
+    INC  DE
+    DJNZ .m48_se_lp
+
+    ; ovl_spell_eff_dist_de_player stays Chebyshev for Mass Genocide parity: (50,50) to (64,64) = 14
+    LD   HL, 0x3232
+    LD   (abi_player_x), HL
+    LD   D, 64
+    LD   E, 64
+    CALL {se_syms["ovl_spell_eff_dist_de_player"]}
+    LD   (res_de_cheb14), A
+
+    ; Production ovl_spell_eff_mass_polymorph via tramp_spell_eff_poly(A=1): (13,13)->19 < 20 vs (14,14)->21 >= 20
+    LD   HL, monster_table + MX_TYPE
+    LD   DE, MONSTER_ENTRY_SIZE
+    LD   B, MAX_MONSTERS
+.m48_pclr:
+    LD   (HL), EMPTY_SLOT
+    ADD  HL, DE
+    DJNZ .m48_pclr
+    LD   HL, 0x3232                 ; player (50, 50)
+    LD   (abi_player_x), HL
+    LD   A, 1
+    LD   (abi_player_dlvl), A
+    LD   A, 1
+    LD   (cr_level + 5), A
+    LD   HL, monster_table
+    LD   (HL), 63                   ; slot 0: (63, 63) -> 19 < 20
+    INC  HL
+    LD   (HL), 63
+    INC  HL
+    LD   (HL), 5
+    INC  HL
+    LD   (HL), 10
+    INC  HL
+    LD   (HL), 0
+    INC  HL
+    LD   (HL), 0
+    LD   HL, monster_table + MONSTER_ENTRY_SIZE
+    LD   (HL), 64                   ; slot 1: (64, 64) -> 21 >= 20
+    INC  HL
+    LD   (HL), 64
+    INC  HL
+    LD   (HL), 5
+    INC  HL
+    LD   (HL), 10
+    INC  HL
+    LD   (HL), 0
+    INC  HL
+    LD   (HL), 0
+    LD   A, 2
+    LD   (zp_mon_count), A
+    LD   A, 1
+    CALL tramp_spell_eff_poly
+    LD   A, (monster_table + MX_FLAGS)
+    AND  MF_AWAKE
+    LD   (res_poly_in), A
+    LD   A, (monster_table + MONSTER_ENTRY_SIZE + MX_FLAGS)
+    AND  MF_AWAKE
+    LD   (res_poly_out), A
+
+    ; 16-bit nest gold (OVL_ITEMS_EFF) & vein gold (OVL_ACTIONS) at deep dlvl
+    LD   A, OVL_ITEMS_EFF
+    CALL overlay_load
+    LD   A, 2
+    LD   (room_count), A
+    XOR  A
+    LD   (room_type + 0), A
+    LD   A, RT_NEST
+    LD   (room_type + 1), A
+    LD   A, 10
+    LD   (room_x + 1), A
+    LD   (room_y + 1), A
+    LD   A, 5
+    LD   (room_w + 1), A
+    LD   (room_h + 1), A
+    LD   A, 50
+    LD   (abi_player_dlvl), A
+    LD   HL, 0
+    LD   (res_nest_max_gold), HL
+    LD   B, 16
+.m48_nest_lp:
+    PUSH BC
+    LD   HL, fi_item_id
+    LD   DE, fi_item_id + 1
+    LD   BC, MAX_FLOOR_ITEMS - 1
+    LD   (HL), FI_EMPTY
+    LDIR
+    XOR  A
+    LD   (zp_item_count), A
+    CALL {ie_syms["_ie_spawn_nest_gold"]}
+    LD   B, 0
+    LD   A, (zp_item_count)
+    OR   A
+    JR   Z, .m48_nest_nx
+    LD   C, A
+.m48_nest_chk:
+    LD   E, B
+    LD   D, 0
+    LD   HL, fi_qty
+    ADD  HL, DE
+    LD   A, (HL)
+    LD   HL, fi_p1
+    ADD  HL, DE
+    LD   H, (HL)
+    LD   L, A
+    LD   DE, (res_nest_max_gold)
+    OR   A
+    PUSH HL
+    SBC  HL, DE
+    POP  HL
+    JR   C, .m48_nest_notmax
+    LD   (res_nest_max_gold), HL
+.m48_nest_notmax:
+    INC  B
+    DEC  C
+    JR   NZ, .m48_nest_chk
+.m48_nest_nx:
+    POP  BC
+    DJNZ .m48_nest_lp
+
+    LD   A, OVL_ACTIONS
+    CALL overlay_load
+    LD   A, 85
+    LD   (abi_player_dlvl), A
+    LD   A, 12
+    LD   (df_target_x), A
+    LD   (df_target_y), A
+    LD   HL, fi_item_id
+    LD   DE, fi_item_id + 1
+    LD   BC, MAX_FLOOR_ITEMS - 1
+    LD   (HL), FI_EMPTY
+    LDIR
+    XOR  A
+    LD   (zp_item_count), A
+    LD   B, 16
+.m48_vein_lp:
+    PUSH BC
+    CALL {act_syms["ovl_actions_spawn_vein_gold"]}
+    POP  BC
+    DJNZ .m48_vein_lp
+    LD   HL, 0
+    LD   (res_vein_max_gold), HL
+    LD   A, 1
+    LD   (res_vein_odd_ok), A
+    LD   B, 0
+.m48_vein_chk:
+    LD   E, B
+    LD   D, 0
+    LD   HL, fi_qty
+    ADD  HL, DE
+    LD   A, (HL)
+    AND  1
+    JR   NZ, .m48_vein_odd
+    XOR  A
+    LD   (res_vein_odd_ok), A
+.m48_vein_odd:
+    LD   A, (HL)
+    LD   HL, fi_p1
+    ADD  HL, DE
+    LD   H, (HL)
+    LD   L, A
+    LD   DE, (res_vein_max_gold)
+    OR   A
+    PUSH HL
+    SBC  HL, DE
+    POP  HL
+    JR   C, .m48_vein_nx
+    LD   (res_vein_max_gold), HL
+.m48_vein_nx:
+    INC  B
+    LD   A, B
+    CP   16
+    JR   C, .m48_vein_chk
+
+    ; Backlog #3 / MON-049: Faithful 5x5 breath ball, closed door destruction,
+    ; floor item destruction vs ego protection, bystander damage, & no XP award.
+    LD   HL, monster_table + MX_TYPE
+    LD   DE, MONSTER_ENTRY_SIZE
+    LD   B, MAX_MONSTERS
+.br_mclr:
+    LD   (HL), EMPTY_SLOT
+    ADD  HL, DE
+    DJNZ .br_mclr
+
+    ; Carve 7x7 floor around player (50, 50)
+    LD   B, 47
+.br_map_y:
+    LD   C, 47
+.br_map_x:
+    LD   A, TILE_FLOOR
+    CALL map_set_tile
+    INC  C
+    LD   A, C
+    CP   54
+    JR   C, .br_map_x
+    INC  B
+    LD   A, B
+    CP   54
+    JR   C, .br_map_y
+
+    LD   HL, 0x3232                 ; (50, 50)
+    LD   (abi_player_x), HL
+    LD   HL, 500
+    LD   (player_data + PL_HP_LO), HL
+    LD   (abi_player_hp), HL
+    XOR  A
+    LD   (eff_invuln_timer), A
+    LD   (player_pflags), A
+    LD   (zp_eff_resist), A
+    LD   (player_data + PL_XP_0), A
+    LD   (player_data + PL_XP_1), A
+    LD   (door_state_count), A
+    LD   (md_queue_count), A
+
+    ; Place closed door at (51, 50) + door_state entry
+    LD   B, 50
+    LD   C, 51
+    LD   A, TILE_DOOR_CLOSED
+    CALL map_set_tile
+    LD   A, 1
+    LD   (door_state_count), A
+    LD   A, 51
+    LD   (door_state_x), A
+    LD   A, 50
+    LD   (door_state_y), A
+    LD   A, 5
+    LD   (door_state_val), A
+
+    ; Place wooden torch at (51, 50) and ego resist-fire dagger at (52, 50)
+    LD   HL, fi_item_id
+    LD   DE, fi_item_id + 1
+    LD   BC, MAX_FLOOR_ITEMS - 1
+    LD   (HL), FI_EMPTY
+    LDIR
+    LD   A, ITEM_SLOT_WOODEN_TORCH
+    LD   (fi_item_id + 0), A
+    XOR  A
+    LD   (fi_meta_hi + 0), A
+    LD   A, 51
+    LD   (fi_x + 0), A
+    LD   A, 50
+    LD   (fi_y + 0), A
+
+    LD   A, ITEM_SLOT_DAGGER
+    LD   (fi_item_id + 1), A
+    LD   A, ITEM_PAGE_DAGGER | EGO_RESIST_FIRE
+    LD   (fi_meta_hi + 1), A
+    LD   A, 52
+    LD   (fi_x + 1), A
+    LD   A, 50
+    LD   (fi_y + 1), A
+
+    ; Breather slot 0 at (48, 50), type 0, Fire breath HP=270 (base=90)
+    ; Bystander slot 1 at (51, 50), type 1, CD_FIRE -> takes 90/2 * 2 = 90 (200->110)
+    ; Corner slot 2 at (52, 52), type 1, HP=200 (untouched)
+    XOR  A
+    LD   (cr_spell_flags2 + 0), A
+    LD   (cr_cdefense + 0), A
+    LD   (cr_spell_flags + 1), A
+    LD   (cr_spell_chance + 1), A
+    LD   A, MSF_BREATH
+    LD   (cr_spell_flags + 0), A
+    LD   A, (MS_BREATH_FIRE << 4) | 1
+    LD   (cr_spell_chance + 0), A
+    LD   A, CD_FIRE
+    LD   (cr_cdefense + 1), A
+
+    LD   HL, monster_table
+    LD   (HL), 48
+    INC  HL
+    LD   (HL), 50
+    INC  HL
+    LD   (HL), 0
+    INC  HL
+    LD   (HL), LOW 270
+    INC  HL
+    LD   (HL), HIGH 270
+    INC  HL
+    LD   (HL), MF_AWAKE
+
+    LD   HL, monster_table + MONSTER_ENTRY_SIZE
+    LD   (HL), 51
+    INC  HL
+    LD   (HL), 50
+    INC  HL
+    LD   (HL), 1
+    INC  HL
+    LD   (HL), 200
+    INC  HL
+    LD   (HL), 0
+    INC  HL
+    LD   (HL), 0
+
+    LD   HL, monster_table + MONSTER_ENTRY_SIZE * 2
+    LD   (HL), 52
+    INC  HL
+    LD   (HL), 52
+    INC  HL
+    LD   (HL), 1
+    INC  HL
+    LD   (HL), 200
+    INC  HL
+    LD   (HL), 0
+    INC  HL
+    LD   (HL), 0
+
+    XOR  A
+    LD   (zp_mon_idx), A
+    LD   (zp_mon_type), A
+    LD   A, 48
+    LD   (zp_mon_x), A
+    LD   A, 50
+    LD   (zp_mon_y), A
+    LD   A, 3
+    LD   (zp_mon_count), A
+    CALL tramp_mon_ext_cast
+
+    LD   B, 50
+    LD   C, 51
+    CALL map_get_tile
+    AND  TILE_TYPE_MASK
+    LD   (res_bb_door), A
+    LD   A, (door_state_count)
+    LD   (res_bb_dstate), A
+    LD   A, (fi_item_id + 0)
+    LD   (res_bb_torch), A
+    LD   A, (fi_item_id + 1)
+    LD   (res_bb_dagger), A
+    LD   A, (monster_table + MONSTER_ENTRY_SIZE + MX_HP_LO)
+    LD   (res_bb_mon1_hp), A
+    LD   A, (monster_table + MONSTER_ENTRY_SIZE * 2 + MX_HP_LO)
+    LD   (res_bb_corner_hp), A
+
     LD   A, 0xAA
     LD   (res_me_ok), A
     JR   me_exit
@@ -5904,6 +6834,55 @@ res_m44_r10_cur:  DB 0
 res_m44_r10_res:  DB 0
 res_m44_r1_cur:   DB 0
 res_m44_r1_res:   DB 0
+res_ac199_hit:    DB 0
+res_ac199_hp:     DW 0
+res_ac200_hit:    DB 0
+res_ac200_hp:     DW 0
+res_ac255_hit:    DB 0
+res_ac255_hp:     DW 0
+res_ac199b_hit:   DB 0
+res_ac199b_hp:    DW 0
+res_0d0_rng_snap: DS 4, 0
+res_0d0_rng_ok:   DB 0
+res_0d0_hit:      DB 0
+res_0d0_hp:       DW 0
+m48_cases:
+    DB 100, 100, 100, 100
+    DB 100, 100, 115, 100
+    DB 100, 100,  85, 100
+    DB 100, 100, 120, 100
+    DB 100, 100, 100, 115
+    DB 100, 100, 100,  85
+    DB 100, 100, 100, 120
+    DB 100, 100, 110, 110
+    DB 100, 100,  90,  90
+    DB 100, 100, 111, 108
+    DB 100, 100, 108, 111
+    DB 100, 100, 111, 110
+    DB 100, 100, 110, 111
+    DB 100, 100, 111, 111
+    DB 100, 100, 114, 114
+    DB   0,   0, 170, 170
+    DB   0,   0, 171, 170
+    DB   0,   0, 170, 171
+    DB   0,   0, 255, 255
+res_mai_dist:      DS 19, 0
+res_mai_c_ok:      DB 0
+res_wake_in:       DB 0
+res_wake_out:      DB 0
+res_se_dist:       DS 19, 0
+res_de_cheb14:     DB 0
+res_poly_in:       DB 0
+res_poly_out:      DB 0
+res_nest_max_gold: DW 0
+res_vein_max_gold: DW 0
+res_vein_odd_ok:   DB 0
+res_bb_door:       DB 0xFF
+res_bb_dstate:     DB 0xFF
+res_bb_torch:      DB 0
+res_bb_dagger:     DB 0
+res_bb_mon1_hp:    DB 0
+res_bb_corner_hp:  DB 0
 
     SAVEBIN "{probe_com}", RESIDENT_BASE, $ - RESIDENT_BASE
 """,
@@ -5981,6 +6960,46 @@ res_m44_r1_res:   DB 0
             assert cli.read_mem(psyms["res_m44_r10_cur"], 1)[0] == 118 and 7 <= cli.read_mem(psyms["res_m44_r10_res"], 1)[0] <= 9
             r1_cur = cli.read_mem(psyms["res_m44_r1_cur"], 1)[0]
             assert r1_cur in (116, 117) and cli.read_mem(psyms["res_m44_r1_res"], 1)[0] == 0, f"de_statp res=1 spill bad: cur={r1_cur}"
+            # Backlog #1 & #2 Z80 assertions
+            assert cli.read_mem(psyms["res_ac199_hit"], 1)[0] != 0, "AC=199 test never connected"
+            assert _read_u16_sym(cli, psyms, "res_ac199_hp") == 499, (
+                f"AC=199 expected 499 HP (1 dmg), got {_read_u16_sym(cli, psyms, 'res_ac199_hp')}"
+            )
+            assert cli.read_mem(psyms["res_ac200_hit"], 1)[0] != 0, "AC=200 test never connected"
+            assert _read_u16_sym(cli, psyms, "res_ac200_hp") == 500, "AC=200 dealt non-zero damage"
+            assert cli.read_mem(psyms["res_ac255_hit"], 1)[0] != 0, "AC=255 test never connected"
+            assert _read_u16_sym(cli, psyms, "res_ac255_hp") == 500, "AC=255 dealt non-zero damage"
+            assert cli.read_mem(psyms["res_ac199b_hit"], 1)[0] != 0, "blessed AC=199 test never connected"
+            assert _read_u16_sym(cli, psyms, "res_ac199b_hp") == 500, "blessed AC=199 (eff_ac=201) dealt non-zero damage"
+            assert cli.read_mem(psyms["res_0d0_rng_ok"], 1)[0] == 1, "roll_dice_bc(0,0) mutated RNG or returned non-zero"
+            assert cli.read_mem(psyms["res_0d0_hit"], 1)[0] != 0, "0d0 melee test never connected"
+            assert _read_u16_sym(cli, psyms, "res_0d0_hp") == 500, "0d0 melee dealt non-zero damage"
+            # MON-048 Z80 distance & 16-bit gold assertions
+            expected_dist = [0, 15, 15, 20, 15, 15, 20, 15, 15, 15, 15, 16, 16, 16, 21, 255, 255, 255, 255]
+            assert list(cli.read_mem(psyms["res_mai_dist"], 19)) == expected_dist, (
+                f"_mai_dist_to_player mismatch: {list(cli.read_mem(psyms['res_mai_dist'], 19))} != {expected_dist}"
+            )
+            assert cli.read_mem(psyms["res_mai_c_ok"], 1)[0] == 1, "_mai_dist_to_player clobbered C"
+            assert cli.read_mem(psyms["res_wake_in"], 1)[0] != 0, "monster_ai_tick failed to wake at (10,10)->15 <= 15"
+            assert cli.read_mem(psyms["res_wake_out"], 1)[0] == 0, "monster_ai_tick falsely woke at (11,10)->16 > 15"
+            assert list(cli.read_mem(psyms["res_se_dist"], 19)) == expected_dist, (
+                f"ovl_spell_eff_dist_to_player mismatch: {list(cli.read_mem(psyms['res_se_dist'], 19))} != {expected_dist}"
+            )
+            assert cli.read_mem(psyms["res_de_cheb14"], 1)[0] == 14, "ovl_spell_eff_dist_de_player must stay Chebyshev (14)"
+            assert cli.read_mem(psyms["res_poly_in"], 1)[0] != 0, "mass_polymorph missed (13,13)->19 < 20"
+            assert cli.read_mem(psyms["res_poly_out"], 1)[0] == 0, "mass_polymorph hit (14,14)->21 >= 20"
+            nest_max = _read_u16_sym(cli, psyms, "res_nest_max_gold")
+            assert 255 < nest_max <= 504, f"dlvl 50 nest gold max {nest_max} expected in (255..504]"
+            vein_max = _read_u16_sym(cli, psyms, "res_vein_max_gold")
+            assert 255 < vein_max <= 519, f"dlvl 85 vein gold max {vein_max} expected in (255..519]"
+            assert cli.read_mem(psyms["res_vein_odd_ok"], 1)[0] == 1, "vein gold produced even quantity"
+            # MON-049 Z80 faithful breath assertions
+            assert cli.read_mem(psyms["res_bb_door"], 1)[0] == 0, f"Fire breath failed to destroy closed door: {cli.read_mem(psyms['res_bb_door'], 1)[0]}"
+            assert cli.read_mem(psyms["res_bb_dstate"], 1)[0] == 0, "Fire breath failed to clear door_state"
+            assert cli.read_mem(psyms["res_bb_torch"], 1)[0] == 0xFF, "Fire breath failed to destroy floor torch"
+            assert cli.read_mem(psyms["res_bb_dagger"], 1)[0] != 0xFF, "EGO_RESIST_FIRE dagger destroyed by fire breath"
+            assert cli.read_mem(psyms["res_bb_mon1_hp"], 1)[0] == 110, f"Expected ring-1 CD_FIRE HP 110, got {cli.read_mem(psyms['res_bb_mon1_hp'], 1)[0]}"
+            assert cli.read_mem(psyms["res_bb_corner_hp"], 1)[0] == 200, "Corner tile (dx=+2, dy=+2) hit by radius-2 breath"
             assert cli.read_stack_canary() == STACK_CANARY_BYTES
             assert cli.close() == 0
         finally:
@@ -6868,18 +7887,22 @@ def scenario_items_potions_scrolls_wands_staves(
                     assert cli.read_mem(syms["level_entry_dir"], 1)[0] == 0, "Town->DL1 Teleport Level must set level_entry_dir=0"
                 _clear_all_monsters(cli, syms)
 
-        # 9. Regression: _st_speed signed overflow when slowed (-50), Magic Mapping floorplan+secret+msg, Genocide spares Balrog
+        # 9. Regression: _st_speed runs concurrently with active slow (zp_eff_slow = 50), Magic Mapping floorplan+secret+msg, Genocide spares Balrog
         _clear_all_monsters(cli, syms)
         px_mm, py_mm = cli.read_z80_state()["player_x"], cli.read_z80_state()["player_y"]
         cli.write_mem(syms["inv_item_id"], bytes([0xFF] * 22))
         _set_inv_item(cli, syms, 0, 177, qty=1, p1=3, flags=0x02)  # Staff of Speed
-        _write_mem(cli, syms["zp_eff_speed"], [0xCE])              # -50 signed
+        _write_mem(cli, syms["zp_eff_speed"], [0])
+        _write_mem(cli, syms["zp_eff_slow"], [50])
         cli.send_keys("za")
         cli.run_idle()
         _dismiss_more(cli)
         spd_raw = cli.read_mem(syms["zp_eff_speed"], 1)[0]
-        spd_s = spd_raw - 256 if spd_raw >= 128 else spd_raw
-        assert -34 <= spd_s <= -5, f"Staff of Speed while slowed (-50) clamped wrong: {spd_s}"
+        slw_raw = cli.read_mem(syms["zp_eff_slow"], 1)[0]
+        assert 16 <= spd_raw <= 45, f"Staff of Speed while slowed must set haste 16..45: {spd_raw}"
+        assert slw_raw == 49, f"Staff of Speed must not cancel zp_eff_slow (50 -> 49 after 1 turn): {slw_raw}"
+        _write_mem(cli, syms["zp_eff_speed"], [0])
+        _write_mem(cli, syms["zp_eff_slow"], [0])
 
         # Scroll of Magic Mapping (106): reveal distant unlit floor + secret door + "You feel your map grow clearer."
         mm_dx_flr, mm_dx_sec = (-5, -6) if px_mm + 6 >= 197 else (5, 6)

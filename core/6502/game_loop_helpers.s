@@ -102,7 +102,11 @@ recall_view_body:
 
 recall_show_matching_entry:
 #if HAL_PLATFORM_MONSTER_CATALOG
+#if CATALOG_RECALL_EXTERNAL
+    jsr tramp_catalog_recall_match_and_fill
+#else
     jsr catalog_recall_match_and_fill
+#endif
     bcc !recall_none+
     jsr tramp_ui_recall
     jsr input_prepare_modal_dismiss_key
@@ -186,19 +190,19 @@ command_result_main_or_redraw_full:
     jsr scene_force_full_redraw
     jmp post_turn_update_visibility_after_action
 !crrf_no_turn:
-    jmp main_loop
+    jmp repeat_stop_main_loop
 
 command_result_main_or_status_only:
     bcc !crso_no_turn+
     jmp post_turn_status_only_or_die
 !crso_no_turn:
-    jmp main_loop
+    jmp repeat_stop_main_loop
 
 command_result_main_or_update_visibility:
     bcc !cruv_no_turn+
     jmp post_turn_update_visibility_or_die
 !cruv_no_turn:
-    jmp main_loop
+    jmp repeat_stop_main_loop
 
 // ============================================================
 // Shared post-turn tails and gameplay-view restore

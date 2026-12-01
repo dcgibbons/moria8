@@ -52,7 +52,7 @@ input_noop:
     rts
 
 input_get_key:
-#if PLUS4_TEST_SCRIPTED_DISK_SETUP_PRODUCT || PLUS4_TEST_SCRIPTED_DISK_SETUP_SINGLE_DRIVE_RETURN_PRODUCT || PLUS4_TEST_SCRIPTED_LOAD_RESUME_PRODUCT || PLUS4_TEST_SCRIPTED_LOAD_MISSING_SAVE_PRODUCT || PLUS4_TEST_SCRIPTED_SAVE_WRITE_PRODUCT || PLUS4_TEST_SCRIPTED_SAVE_MEDIA_FAIL_PRODUCT || PLUS4_TEST_SCRIPTED_CHANGE_SAVE_DRIVE_PRODUCT || PLUS4_TEST_SCRIPTED_SINGLE_DRIVE_SAVE_RETURN_PRODUCT || PLUS4_TEST_SCRIPTED_SINGLE_DRIVE_SAVE_WRONG_MEDIA_PRODUCT || PLUS4_TEST_SCRIPTED_SINGLE_DRIVE_LOAD_WRONG_MEDIA_PRODUCT || PLUS4_TEST_SCRIPTED_SINGLE_DRIVE_FRESH_SAVE_PRODUCT || PLUS4_TEST_SCRIPTED_SINGLE_DRIVE_LOAD_RETURN_PRODUCT || PLUS4_TEST_SCRIPTED_LOAD_THEN_SAVE_NEW_EMPTY_PRODUCT || PLUS4_TEST_SCRIPTED_SINGLE_DRIVE_LOAD_CORRUPT_PRODUCT || PLUS4_TEST_SCRIPTED_LOAD_WRONG_MEDIA_PRODUCT || PLUS4_TEST_SCRIPTED_DEATH_RETURN_PRODUCT || PLUS4_TEST_SCRIPTED_NEW_GAME_PRODUCT || PLUS4_TEST_SCRIPTED_DUNGEON_ENTRY_PRODUCT || PLUS4_TEST_SCRIPTED_DUNGEON_ASCENT_PRODUCT || PLUS4_TEST_SCRIPTED_RETIREMENT_PRODUCT || PLUS4_TEST_SCRIPTED_WAND_SELECTOR_PRODUCT || PLUS4_TEST_SCRIPTED_DISARM_PRODUCT || PLUS4_TEST_SCRIPTED_CHEST_OPEN_PRODUCT || PLUS4_TEST_SCRIPTED_EXCHANGE_PRODUCT || PLUS4_TEST_SCRIPTED_BALROG_PRODUCT || PLUS4_TEST_SCRIPTED_HOT_RES_PRODUCT
+#if PLUS4_TEST_SCRIPTED_DISK_SETUP_PRODUCT || PLUS4_TEST_SCRIPTED_SINGLE_DRIVE_SAVE_RETURN_PRODUCT || PLUS4_TEST_SCRIPTED_DEATH_RETURN_PRODUCT || PLUS4_TEST_SCRIPTED_NEW_GAME_PRODUCT || PLUS4_TEST_SCRIPTED_DUNGEON_ENTRY_PRODUCT || PLUS4_TEST_SCRIPTED_DUNGEON_ASCENT_PRODUCT || PLUS4_TEST_SCRIPTED_RETIREMENT_PRODUCT || PLUS4_TEST_SCRIPTED_WAND_SELECTOR_PRODUCT || PLUS4_TEST_SCRIPTED_DISARM_PRODUCT || PLUS4_TEST_SCRIPTED_CHEST_OPEN_PRODUCT || PLUS4_TEST_SCRIPTED_EXCHANGE_PRODUCT || PLUS4_TEST_SCRIPTED_BALROG_PRODUCT || PLUS4_TEST_SCRIPTED_HOT_RES_PRODUCT
     ldx plus4_test_key_index
 #if PLUS4_TEST_SCRIPTED_HOT_RES_PRODUCT
     cpx #10
@@ -75,38 +75,8 @@ plus4_test_script_exhausted_wait:
     jmp plus4_test_script_exhausted_wait
 plus4_test_key_index: .byte 0
 plus4_test_key_script:
-#if PLUS4_TEST_SCRIPTED_LOAD_RESUME_PRODUCT
-    .byte $4c, 0                                 // L
-#elif PLUS4_TEST_SCRIPTED_DISK_SETUP_SINGLE_DRIVE_RETURN_PRODUCT
-    .byte $44, $33, $20, $20, 0                  // D, Done, save prompt, program prompt
-#elif PLUS4_TEST_SCRIPTED_LOAD_MISSING_SAVE_PRODUCT
-    .byte $4c, $20, $20, 0                       // L, dismiss missing-save, dismiss program prompt
-#elif PLUS4_TEST_SCRIPTED_SAVE_WRITE_PRODUCT
-    .byte $4c, $d3, $59, $20, 0                  // L, SHIFT+S, Y overwrite, dismiss saved message
-#elif PLUS4_TEST_SCRIPTED_SAVE_MEDIA_FAIL_PRODUCT
-    .byte $20, 0                                  // Dismiss forced save-media failure
-#elif PLUS4_TEST_SCRIPTED_CHANGE_SAVE_DRIVE_PRODUCT
-    .byte $20, 0                                  // Dismiss saved message if shown
-#elif PLUS4_TEST_SCRIPTED_SINGLE_DRIVE_SAVE_RETURN_PRODUCT
+#if PLUS4_TEST_SCRIPTED_SINGLE_DRIVE_SAVE_RETURN_PRODUCT
     .byte $59, $20, $20, $20, 0                   // Y overwrite, failed prompt, error, retry
-#elif PLUS4_TEST_SCRIPTED_SINGLE_DRIVE_SAVE_WRONG_MEDIA_PRODUCT
-    .byte $20, $20, $20, 0                        // Save prompt, setup insert prompt, program-disk warning
-#elif PLUS4_TEST_SCRIPTED_SINGLE_DRIVE_LOAD_WRONG_MEDIA_PRODUCT
-    .byte $20, $20, 0                              // Save prompt, setup insert prompt
-#elif PLUS4_TEST_SCRIPTED_SINGLE_DRIVE_FRESH_SAVE_PRODUCT
-#if PLUS4_TEST_SCRIPTED_SINGLE_DRIVE_FRESH_SAVE_NO_INIT
-    .byte $20, $20, $4e, 0                         // Save prompt, setup insert, do not initialize
-#else
-    .byte $20, $20, $59, $20, 0                    // Save prompt, setup insert, initialize, program prompt
-#endif
-#elif PLUS4_TEST_SCRIPTED_SINGLE_DRIVE_LOAD_RETURN_PRODUCT
-    .byte $20, 0                                  // Dismiss insert-program prompt
-#elif PLUS4_TEST_SCRIPTED_LOAD_THEN_SAVE_NEW_EMPTY_PRODUCT
-    .byte $20, $20, $20, $20, $59, $20, $20, 0         // Load save prompt, save prompt, program prompt, insert save prompt, initialize, saved, program prompt
-#elif PLUS4_TEST_SCRIPTED_SINGLE_DRIVE_LOAD_CORRUPT_PRODUCT
-    .byte $20, $20, $20, 0                        // Save prompt, corrupt prompt, program prompt
-#elif PLUS4_TEST_SCRIPTED_LOAD_WRONG_MEDIA_PRODUCT
-    .byte $4c, 0                                 // L
 #elif PLUS4_TEST_SCRIPTED_DEATH_RETURN_PRODUCT
     .byte $20, 0                                  // Dismiss insert-save prompt
 #elif PLUS4_TEST_SCRIPTED_NEW_GAME_PRODUCT
@@ -154,6 +124,7 @@ plus4_test_key_script:
 input_get_key_poll:
 !poll:
     inc zp_entropy
+    jsr input_sound_update
     sta PLUS4_ROM_ENABLE
     jsr KERNAL_SCNKEY
     jsr KERNAL_GETIN
@@ -169,6 +140,7 @@ input_get_key_poll:
     jsr input_wait_release
     plp
     lda igk_key
+igk_rts:
     rts
 
 igk_key: .byte 0
@@ -187,6 +159,7 @@ input_wait_release:
     sta PLUS4_RAM_ENABLE
     bne !drain-
 !wait_up:
+    jsr input_sound_update
     jsr plus4_any_key_held  // C= and CTRL count here (hal_input.s)
     bne !wait_up-
     jsr plus4_input_settle
@@ -195,6 +168,13 @@ input_wait_release:
     jsr plus4_display_resync
     plp
     rts
+
+input_sound_update:
+#if PLUS4_PRODUCT_SOUND_UPDATE_FROM_INPUT
+    jmp hal_sound_update
+#else
+    rts
+#endif
 
 // plus4_any_key_held — as below, but C= and CTRL count (release waits).
 // Not SHIFT: SHIFT LOCK latches its contact, and the waits have no bound.

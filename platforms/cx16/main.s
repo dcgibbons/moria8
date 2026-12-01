@@ -15,7 +15,6 @@
 #define PLATFORM_PRODUCT_OVERLAY_RUNTIME
 #define CX16_PRODUCT_IRQ_VECTOR_RUNTIME
 #define PLATFORM_PRODUCT_IRQ_VECTOR_RUNTIME
-#define HOME_OVERLAY_SEPARATE
 #define WALL_TO_MUD_SEGMENT_CUSTOM
 #define ITEM_SPAWN_IN_GEN_OVERLAY
 #define RE_EQUIP_SEGMENT_CUSTOM
@@ -91,6 +90,13 @@
 .macro ResidentPlaySegment() {
     .segment Default
 }
+#define REPEAT_PARSE_SEGMENT_CUSTOM
+.macro RepeatParseSegment() {
+    .segment ModalMiscOverlay
+}
+.macro RepeatParseRestoreSegment() {
+    .segment Default
+}
 
 #import "hal/storage_policy.s"
 #import "save_slot_policy.s"
@@ -154,7 +160,13 @@ save_slot_index:    .byte $ff
 .assert "CX16 $0642-$0699 scratch fits $0600-$06FF clear of door scan", PLATFORM_ITEM_NAME_DECODE_BUF_BASE >= DUNGEON_GEN_DOOR_SCAN_BASE + 65 && levelup_magic_pending < DUNGEON_GEN_DOOR_SCAN_LIMIT, true
 #import "bank_port_consts.s"
 #import "hal/lifecycle_policy.s"
+#if !CX16_CARTRIDGE
+#define ASSET_LOAD_PROMPT_EXTERNAL
+#endif
 #import "overlay.s"
+#if !CX16_CARTRIDGE
+#undef ASSET_LOAD_PROMPT_EXTERNAL
+#endif
 .const OVL_HOME    = 11
 .const OVL_STORAGE = 12
 .const OVL_TITLE   = 13
@@ -246,11 +258,20 @@ combat_msg_monster_in_way:
 cmb_in_way_str:
     .text " is in your way!" ; .byte 0
 #import "monster_catalog_bank.s"
+#define CATALOG_RECALL_SEGMENT_CUSTOM
+.macro CatalogRecallSegment() {
+    .segment ModalMiscOverlay
+}
+.macro CatalogRecallRestoreSegment() {
+    .segment Default
+}
 #import "../../core/6502/monster_catalog.s"
+#undef CATALOG_RECALL_SEGMENT_CUSTOM
 #import "../../core/6502/tier_manager.s"
 #import "../../core/6502/monster_ai.s"
 #import "../../core/6502/scene_dirty.s"
 #import "../../core/6502/scene_force.s"
+#define MONSTER_BREATH_OVERLAY
 #import "../../core/6502/monster_magic.s"
 .macro ChestSummonsSegment() {
     .segment Default
@@ -1091,6 +1112,7 @@ ovl_title_end:
 .segment ChestOverlay
 #import "../../core/6502/chest.s"
 #import "../../core/6502/store_restock_overlay.s"
+#import "../../core/6502/monster_breath_ball.s"
 ovl_chest_end:
 .print "Chest overlay: " + (ovl_chest_end - $a000) + " bytes"
 .assert "Chest overlay fits 8KB bank", ovl_chest_end <= $c000, true
@@ -1208,6 +1230,17 @@ hal_player_recalc_pflags:
     plx
     stx CX16_RAM_BANK_REG
     rts
+
+#if !CX16_CARTRIDGE
+// CX16 loads come from SD/bundle rather than a swappable floppy, so prompt
+// with "Missing program file" via the shared asset_load_prompt routine.
+#define ASSET_LOAD_PROMPT_CUSTOM_STR
+.const ASSET_LOAD_PROMPT_TEXT_LEN = 20
+.encoding "screencode_mixed"
+asset_load_prompt_str:
+    .text "Missing program file" ; .byte 0
+#import "../commodore/common/asset_load_prompt.s"
+#endif
 
 // ============================================================
 // Final boundary assertions

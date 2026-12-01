@@ -18,9 +18,10 @@
 --   MORIA8_BRIDGE_BOOT   text typed one emulated second after start (the BBC's *EXEC !BOOT)
 --
 -- Lines from MAME: "S|H pc sp a x y time" at a key wait (S) or a hang (H);
--- "D <hex>" and "O" answer reads and writes. Lines from the driver:
+-- "D <hex>", "O", "C <n> <names>", and "E <msg>" answer commands. Lines from driver:
 -- "R <space> <hex address> <length>", "W <space> <hex address> <hex>",
--- "K <hex key>" (feed and run), "X" (exit).
+-- "M <slot> <unload|load> [path]", "A <atr_path>",
+-- "F <left> <len> <lo> <hi> <count> <patch> [substr]", "Q", "K <hex key>", "X" (exit).
 
 local machine = manager.machine
 local cpu = machine.devices[":maincpu"]
@@ -60,6 +61,118 @@ local function unhex(text)
   return (text:gsub("..", function(h) return string.char(tonumber(h, 16)) end))
 end
 
+local bbc_fdc = os.getenv("MORIA8_BRIDGE_BBC_FDC") == "1"
+local dirty_sectors = {}
+
+local function find_image(slot)
+  for tag, img in pairs(manager.machine.images) do
+    if img.brief_instance_name == slot or tag:find(slot, 1, true) then
+      return img
+    end
+    if slot == "flop1" and tag:find("0:525", 1, true) then return img end
+    if slot == "flop2" and tag:find("1:525", 1, true) then return img end
+  end
+  return nil
+end
+
+local fault_tap = nil
+local fault_hi_tap = nil
+local fault_failed = {}
+local fault_patched_addr = nil
+local fault_patched_orig = nil
+
+local function fault_read(addr)
+  if spaces.main ~= nil then
+    return spaces.main.read(addr, 1):byte(1)
+  end
+  return program:read_u8(addr)
+end
+
+local function fault_write(addr, val)
+  if spaces.main ~= nil then
+    spaces.main.write(addr, string.char(val))
+    return
+  end
+  program:write_u8(addr, val)
+end
+
+local function restore_fault_patch()
+  if fault_patched_addr ~= nil then
+    fault_write(fault_patched_addr, fault_patched_orig)
+    fault_patched_addr, fault_patched_orig = nil, nil
+  end
+end
+
+local function install_fault(spec)
+  if fault_tap ~= nil then
+    fault_tap:remove()
+    fault_tap = nil
+  end
+  if fault_hi_tap ~= nil then
+    fault_hi_tap:remove()
+    fault_hi_tap = nil
+  end
+  restore_fault_patch()
+  fault_failed = {}
+  local left_s, len_s, lo_s, hi_s, cnt_s, patch_s, sub =
+    spec:match("^(%x+)%s+(%x+)%s+(%x+)%s+(%x+)%s+(%d+)%s+(%x+)%s*(.*)$")
+  if left_s == nil then return false end
+  local a_left = tonumber(left_s, 16)
+  local a_len = tonumber(len_s, 16)
+  local a_lo = tonumber(lo_s, 16)
+  local a_hi = tonumber(hi_s, 16)
+  local count = tonumber(cnt_s)
+  local a_patch = tonumber(patch_s, 16)
+  local sub_l = (sub or ""):lower()
+  local prev_left = -1
+  fault_hi_tap = program:install_write_tap(a_hi, a_hi, "moria8_fault_hi", function(offset, data, mask)
+    prev_left = -1
+  end)
+  fault_tap = program:install_write_tap(a_left, a_left, "moria8_fault", function(offset, data, mask)
+    if data == prev_left then return end
+    prev_left = data
+    restore_fault_patch()
+    if data > 0 and #fault_failed < count then
+      local flen = program:read_u8(a_len)
+      local faddr = program:read_u8(a_lo) + 256 * program:read_u8(a_hi)
+      local fname = program:read_range(faddr, faddr + math.max(flen, 1) - 1, 8)
+      if sub_l == "" or fname:lower():find(sub_l, 1, true) then
+        local target = (a_patch ~= 0) and a_patch or faddr
+        fault_failed[#fault_failed + 1] = fname
+        fault_patched_addr = target
+        fault_patched_orig = fault_read(target)
+        fault_write(target, 0x21)
+      end
+    end
+  end)
+  return true
+end
+
+local atari_sio = os.getenv("MORIA8_BRIDGE_ATARI_SIO") or ""
+if atari_sio ~= "" then
+  local exit_s, buf_s, drv_s = atari_sio:match("^(%x+),(%x+),(%d+)$")
+  if exit_s ~= nil then
+    local exit_addr, buf_addr, drv_num = tonumber(exit_s, 16), tonumber(buf_s, 16), tonumber(drv_s)
+    _G.moria8_sio_tap = program:install_read_tap(0x0303, 0x0303, "moria8_sio_writeback", function(offset, data, mask)
+      local pc = reg("PC")
+      if pc < exit_addr or pc >= exit_addr + 0x50 then return end
+      if data ~= 0x01 then return end
+      local dcomnd = program:read_u8(0x0302)
+      if dcomnd ~= 0x50 and dcomnd ~= 0x57 then return end
+      if program:read_u8(0x0300) ~= 0x31 or program:read_u8(0x0301) ~= drv_num then return end
+      local sec = program:read_u8(0x030A) + program:read_u8(0x030B) * 256
+      if sec >= 1 and sec <= 1040 then
+        dirty_sectors[sec] = program:read_range(buf_addr, buf_addr + 127, 8)
+      end
+    end)
+  end
+end
+
+local boot_fault = os.getenv("MORIA8_BRIDGE_FAULT") or ""
+if boot_fault ~= "" then
+  install_fault(boot_fault)
+end
+
 -- Report a stop and serve commands until a key is fed; nil on exit.
 local function serve(kind)
   stopped = true
@@ -69,15 +182,64 @@ local function serve(kind)
   while true do
     local line = fin:read("l")
     if line == nil then machine:exit() stopped = false return nil end
-    local op, a, b, c = line:match("^(%u)%s*(%S*)%s*(%S*)%s*(%S*)")
+    local op, rest = line:match("^(%u)%s*(.*)$")
     if op == "R" then
+      local a, b, c = rest:match("^(%S+)%s+(%S+)%s+(%S+)")
       fout:write("D " .. hex(spaces[a].read(tonumber(b, 16), tonumber(c))) .. "\n")
       fout:flush()
     elseif op == "W" then
+      local a, b, c = rest:match("^(%S+)%s+(%S+)%s+(%S+)")
       spaces[a].write(tonumber(b, 16), unhex(c))
       fout:write("O\n")
       fout:flush()
+    elseif op == "M" then
+      local slot, mop, mpath = rest:match("^(%S+)%s+(%S+)%s*(.*)$")
+      local img = find_image(slot)
+      if img == nil then
+        fout:write("E image not found: " .. tostring(slot) .. "\n")
+      else
+        if bbc_fdc then
+          for _ = 1, 600 do
+            if (program:read_u8(0xFE28) & 0x80) == 0 then break end
+          end
+        end
+        if slot == "flop2" then dirty_sectors = {} end
+        if mop == "unload" then
+          img:unload()
+          fout:write("O\n")
+        elseif mop == "load" then
+          local err = img:load(mpath)
+          if err == nil then fout:write("O\n") else fout:write("E " .. tostring(err) .. "\n") end
+        else
+          fout:write("E unknown media op: " .. tostring(mop) .. "\n")
+        end
+      end
+      fout:flush()
+    elseif op == "A" then
+      local count = 0
+      local f, ferr = io.open(rest, "r+b")
+      if f == nil then
+        fout:write("E " .. tostring(ferr) .. "\n")
+      else
+        for sec, payload in pairs(dirty_sectors) do
+          f:seek("set", 16 + (sec - 1) * 128)
+          f:write(payload)
+          count = count + 1
+        end
+        f:flush()
+        f:close()
+        dirty_sectors = {}
+        fout:write("O " .. tostring(count) .. "\n")
+      end
+      fout:flush()
+    elseif op == "F" then
+      if install_fault(rest) then fout:write("O\n") else fout:write("E bad fault spec\n") end
+      fout:flush()
+    elseif op == "Q" then
+      fout:write("C " .. tostring(#fault_failed) .. (#fault_failed > 0 and (" " .. table.concat(fault_failed, ",")) or "") .. "\n")
+      fout:flush()
     elseif op == "K" then
+      local a = rest:match("^(%S+)")
       last_key_time = machine.time:as_double()
       stopped = false
       return tonumber(a, 16)

@@ -1209,10 +1209,10 @@ test_start:
     lda #5
     sta (zp_ptr0),y
 
-    // Player far away (won't affect direction)
-    lda #5
+    // Player far away (10+5=15 <= cr_aaf=20 in VMS distance, won't affect direction)
+    lda #15
     sta zp_player_x
-    lda #5
+    lda #15
     sta zp_player_y
 
     // Run AI tick
@@ -3040,17 +3040,26 @@ test_start:
     }
 
     // ==========================================
-    // Test 39: slowed player (zp_eff_speed < 0) hastens a speed-1 monster
-    // to a double move.
+    // Test 39: slowed player (zp_eff_slow > 0) hastens a speed-1 monster
+    // to a double move, and concurrent haste + slow net to normal (1 move).
     // ==========================================
     lda #0
     sta player_pflags           // no ring
-    lda #$f6                    // -10: slowed
     sta zp_eff_speed
+    lda #10                     // slowed
+    sta zp_eff_slow
     lda #1
     jsr t69_kobold_turn
     cmp #22                     // double move: (20,15) -> (22,15)
     bne !t39_fail+
+    lda #10                     // concurrent haste + slow nets to 0
+    sta zp_eff_speed
+    lda #1
+    jsr t69_kobold_turn
+    cmp #21                     // normal single move: (20,15) -> (21,15)
+    bne !t39_fail+
+    lda #0
+    sta zp_eff_slow
     lda #$01
     .byte $2c
 !t39_fail:
@@ -4112,12 +4121,16 @@ test_start:
     bne !t71_fail+
 
     // Triple-move cap: speed-3 monster vs slowed player (s = 4) -> 3 moves/turn
-    lda #$f6                    // -10: slowed
+    lda #0
     sta zp_eff_speed
+    lda #10                     // slowed
+    sta zp_eff_slow
     lda #0
     jsr t71_speed_turn
     cmp #23
     bne !t71_fail+
+    lda #0
+    sta zp_eff_slow
 
     // Town cr_speed parity: all 8 resident bytes match tier0_cr_speed
     ldx #TOWN_CREATURE_COUNT - 1

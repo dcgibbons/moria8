@@ -434,14 +434,13 @@ ee_op_timed_misc:
     jsr rng_range
     sec
     adc #15
-    sta eff_ext_tmp
-    lda zp_eff_speed
-    sec
-    sbc eff_ext_tmp
-    bvc !eetm_slow_ok+
-    lda #$81
+    adc zp_eff_slow
+    bcs !eetm_slow_cap+
+    bpl !eetm_slow_ok+
+!eetm_slow_cap:
+    lda #$7f
 !eetm_slow_ok:
-    sta zp_eff_speed
+    sta zp_eff_slow
     lda #<ee_msg_slow
     ldy #>ee_msg_slow
     jmp msg_print_ay

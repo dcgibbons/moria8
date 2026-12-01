@@ -326,7 +326,7 @@ bootart128-charset-demo: $(C128_CHARSET_DEMO_PRG)
 test: test64 test64-cartridge test128-fast test128-fast-smoke test128-legal test128-gain-stat test128-cartridge testplus4 testplus4-cartridge
 
 test-disk: ensure-kickass
-	python3 -u disk_test_matrix.py \
+	python3 -B -u disk_test_matrix.py \
 		--exclude-adapter-mode deferred \
 		--kickass "$(KICKASS_RESOLVED)" \
 		--c1541 "$(C1541)" \
@@ -335,11 +335,12 @@ test-disk: ensure-kickass
 		--viceplus4 "$(VICEPLUS4)"
 
 test-disk-static:
-	python3 -u disk_test_matrix.py --check-only
-	python3 -u disk_test_matrix.py --exclude-adapter-mode deferred --fail-on-adapter-mode deferred --check-only
+	python3 -B -u disk_test_matrix.py --check-only
+	python3 -B -u disk_test_matrix.py --exclude-adapter-mode deferred --fail-on-adapter-mode deferred --check-only
+	python3 -B test_disk_matrix_runner.py
 
 test-disk-debt:
-	python3 -u disk_test_matrix.py --list-debt --list-platform-modes
+	python3 -B -u disk_test_matrix.py --list-debt --list-platform-modes
 
 test-scripted-smoke-harness:
 	python3 -B plus4/tests/test_product_scripted_smoke.py

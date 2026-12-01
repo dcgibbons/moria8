@@ -12,6 +12,11 @@
 #if !PLACE_SECRETS_EMITTED
 #define PLACE_SECRETS_EMITTED
 
+#import "mmu_macros.s"
+#if HAL_LAYOUT_DUNGEON_GEN_ROW_BATCHED_MAP && !HAL_MMU_SAW_ROW_BATCHED
+    .error "HAL_LAYOUT_DUNGEON_GEN_ROW_BATCHED_MAP must be defined before importing mmu_macros.s"
+#endif
+
 place_secrets:
     // Only caller is dungeon_generate (dungeon levels); town uses
     // town_generate and never reaches here.
@@ -25,20 +30,11 @@ place_secrets:
     jsr map_row_ptr0_x
     stx df_target_y         // Save row
 
-#if HAL_LAYOUT_DUNGEON_GEN_ROW_BATCHED_MAP
-    // The C128 map lives in Bank 1. Copy once per row instead of switching
-    // banks for every tile in this full-map generation scan.
-    lda #MAP_COLS
-    jsr mmu_common_copy_map_row
-#endif
+    :HalMapRowCopyToScratch()
 
     ldy #1                  // Start at col 1
 !ps_col:
-#if HAL_LAYOUT_DUNGEON_GEN_ROW_BATCHED_MAP
-    lda SCREEN_RAM,y
-#else
-    :MapRead_ptr0_y()
-#endif
+    :HalMapRowScratchReadY()
     and #TILE_TYPE_MASK
     cmp #TILE_DOOR_CLOSED
     bne !ps_next+
@@ -134,17 +130,10 @@ place_secrets:
 !pss_row:
     jsr map_row_ptr0_x
     stx df_target_y
-#if HAL_LAYOUT_DUNGEON_GEN_ROW_BATCHED_MAP
-    lda #MAP_COLS
-    jsr mmu_common_copy_map_row
-#endif
+    :HalMapRowCopyToScratch()
     ldy #1
 !pss_col:
-#if HAL_LAYOUT_DUNGEON_GEN_ROW_BATCHED_MAP
-    lda SCREEN_RAM,y
-#else
-    :MapRead_ptr0_y()
-#endif
+    :HalMapRowScratchReadY()
     and #TILE_TYPE_MASK
     cmp #TILE_DOOR_CLOSED
     bne !pss_next+

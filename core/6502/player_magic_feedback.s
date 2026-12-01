@@ -13,13 +13,13 @@ pmx_feedback_dir_idx:    .byte 0
 pmx_feedback_mon_slot:   .byte 0
 
 // pmx_add_speed_msg — Haste for A more turns (A = 1-127). zp_eff_speed is
-// one signed timer (> 0 haste, < 0 slow): a signed add, so haste while slowed
-// cancels slow turn for turn, and stacking haste stops at +127 instead of
-// wrapping into slow.
+// an unsigned timer (0-127) that runs concurrently with zp_eff_slow.
 pmx_add_speed_msg:
     clc
     adc zp_eff_speed
-    bvc !pasm_store+
+    bcs !pasm_cap+
+    bpl !pasm_store+
+!pasm_cap:
     lda #$7f
 !pasm_store:
     sta zp_eff_speed

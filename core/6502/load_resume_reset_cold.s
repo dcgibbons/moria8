@@ -16,12 +16,14 @@ load_resume_reset:
     jsr wizard_reset_session_state
     jsr player_search_clear_transient_state
 
-    // Stop any running and clear unsaved transient session latches
+    // Stop any running/repeat and clear unsaved transient session latches
     lda #$ff
     sta zp_run_dir
     lda #0
     sta auto_rest_active
+    sta auto_rest_turns
     sta zp_disturb
+    jsr repeat_stop
     sta regen_frac_lo           // not saved (zp_regen_frac, the high byte, is)
     sta md_count                // no drop staged before the load
 #if HAL_PLATFORM_LEVELUP_MAGIC_USES_TRAMPOLINE

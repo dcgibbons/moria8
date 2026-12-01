@@ -275,20 +275,17 @@ save_slot_read_name_len:            // save_slot_apply_name patches the length
     ldx #hal_storage_check_file_num
     jsr SAVE_CHKIN
     bcs !empty-
-    lda #0
-    sta save_slot_name_idx
+    ldx #0
 !magic_loop:
+    stx save_slot_name_idx
     jsr SAVE_CHRIN
     ldx save_slot_name_idx
-    cmp save_magic,x
-    bne !empty-
-    inc save_slot_name_idx
-    lda save_slot_name_idx
-    cmp #SAVE_MAGIC_SIZE - 1
+    sta save_magic_buf,x
+    inx
+    cpx #SAVE_MAGIC_SIZE
     bcc !magic_loop-
-    jsr SAVE_CHRIN
-    jsr save_version_supported
-    bcc !empty-
+    jsr save_check_header
+    bne !empty-
     jsr SAVE_READST
 #if HAL_STORAGE_MASK_CHRIN_WRITE_TIMEOUT_STATUS
     and #$fe

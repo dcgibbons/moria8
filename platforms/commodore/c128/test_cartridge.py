@@ -73,6 +73,7 @@ def build_vice_command(
     drive9: Path | None = None,
     autostart: Path | None = None,
     fullbanks: bool = False,
+    vdc64k: bool = False,
 ) -> list[str]:
     media: list[str] = []
     if fullbanks:
@@ -98,7 +99,7 @@ def build_vice_command(
         vice_config(vice),
         "-default",
         "+saveres",
-        "-VDC16KB",   # a stock C128's VDC; VICE defaults to 64 KB (maintainer, 2026-11-16)
+        "-VDC64KB" if vdc64k else "-VDC16KB",   # a stock C128's VDC; VICE defaults to 64 KB (maintainer, 2026-11-16)
         "+autostart-delay-random",
         "-console",
         "-nativemonitor",
@@ -128,6 +129,7 @@ class Experiment:
         drive9: Path | None = None,
         disk_build: bool = False,
         fullbanks: bool = False,
+        vdc64k: bool = False,
     ) -> None:
         self.args = args
         self.disk_build = disk_build
@@ -192,6 +194,7 @@ class Experiment:
             drive9=drive9,
             autostart=autostart_path,
             fullbanks=fullbanks,
+            vdc64k=vdc64k,
         )
         self.event(
             "launch",
@@ -635,7 +638,7 @@ def run_cartridge_boot_and_assets(args: argparse.Namespace) -> int:
         exp.until(exp.sym["legal_menu_wait"])
         exp.key("3")
         exp.until(exp.sym["legal_sysinfo_wait"])
-        for text in ("Moria 8 - System Info", "Save V2 ($22)", "Cartridge", "Drives:"):
+        for text in ("Moria 8 - System Info", "Save V3 ($23)", "Cartridge", "Drives:"):
             exp.vdc_has(text)
         exp.key(" ")
         exp.until(exp.sym["legal_menu_wait"])
@@ -850,17 +853,17 @@ def run_persistence_and_interchange(args: argparse.Namespace) -> int:
     finally:
         exp2.close()
 
-    # Verify negative save rejection on MD128 cartridge: wrong-version ($21) and corrupt checksum
+    # Verify negative save rejection on MD128 cartridge: wrong-version ($22) and corrupt checksum
     def set_old_version(blob: bytearray) -> None:
-        assert blob[7] == 0x22, f"Unexpected save version {blob[7]:#x}"
-        blob[7] = 0x21
+        assert blob[:8] == b"M8SV\x02\x02\x30\x23", f"Unexpected save header {blob[:8]!r}"
+        blob[7] = 0x22
 
     def corrupt_payload(blob: bytearray) -> None:
         assert len(blob) > 100
         blob[100] ^= 0x55
 
     for neg_name, mutator, want_result in (
-        ("wrong-v21", set_old_version, 4),
+        ("wrong-v22", set_old_version, 4),
         ("corrupt-checksum", corrupt_payload, 2),
     ):
         neg_disk = args.output.resolve() / f"{neg_name}.d71"
@@ -940,6 +943,9 @@ def run_selftest() -> None:
     assert cmd_crt.index("-VDC16KB") > cmd_crt.index("-default")   # -default would reset it
     cmd_full = build_vice_command("x128", 6510, crt=Path("build/moria8-c128.crt"), fullbanks=True)
     assert "-c128fullbanks" in cmd_full and cmd_full.index("-c128fullbanks") > cmd_full.index("-default")
+    cmd_vdc64 = build_vice_command("x128", 6510, crt=Path("build/moria8-c128.crt"), vdc64k=True)
+    assert "-VDC64KB" in cmd_vdc64 and "-VDC16KB" not in cmd_vdc64
+    assert cmd_vdc64.index("-VDC64KB") > cmd_vdc64.index("-default")
     cmd_bin = build_vice_command(
         "x128", 6510, ntsc=True, raw_bin=Path("build/c128-cart/moria8-c128.bin"), drive8=Path("save.d71")
     )

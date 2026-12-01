@@ -375,7 +375,7 @@ press_key_str:
     lda #resting
     sta turn_resting
     lda #extra
-    sta zp_eff_regen
+    sta zp_eff_slow
     jsr turn_tick_regen
     lda #$00
     sta tc_results + idx
@@ -548,7 +548,7 @@ test_start:
     sta zp_eff_blind
     sta zp_eff_confuse
     sta zp_eff_paralyze
-    sta zp_eff_regen
+    sta zp_eff_slow
     sta player_pflags2
     sta zp_game_flags
 
@@ -572,7 +572,7 @@ test_start:
     :RegenCase(2, 20, 20, $1234, 1000, HUNGER_FULL, 0, 0, 0, 20, $1234)
     // 4: poison suppresses regeneration
     :RegenCase(3, 10, 20, $1234, 1000, HUNGER_FULL, 5, 0, 0, 10, $1234)
-    // 5: zp_eff_regen no longer changes HP regen; PFLAG2_REGEN scales rate x1.5
+    // 5: zp_eff_slow does not change HP regen; PFLAG2_REGEN scales rate x1.5
     :RegenCase(4, 10, 20, $0000, 1000, HUNGER_FULL, 0, 0, 10, 10, $1506)
     lda tc_results + 4
     bne !+
@@ -958,7 +958,7 @@ test_start:
     sta zp_eff_infra
     sta zp_eff_bless
     sta zp_eff_hero
-    sta zp_eff_regen
+    sta zp_eff_slow
     sta zp_eff_word_recall
 
     lda #1
@@ -970,7 +970,7 @@ test_start:
     sta zp_player_mmp
     lda #0
     sta zp_turn_lo                   // Even turn
-    sta zp_eff_regen                 // No extra regen
+    sta zp_eff_slow                  // Not slowed
 
     jsr turn_tick_effects
 
@@ -1001,7 +1001,7 @@ test_start:
     sta zp_eff_infra
     sta zp_eff_bless
     sta zp_eff_hero
-    sta zp_eff_regen
+    sta zp_eff_slow
     sta zp_eff_word_recall
 
     lda #0
@@ -1077,7 +1077,7 @@ test_start:
     sta zp_eff_infra
     sta zp_eff_bless
     sta zp_eff_hero
-    sta zp_eff_regen
+    sta zp_eff_slow
     sta zp_game_flags
 
     // Set recall timer to 1 (will fire this tick)
@@ -1161,7 +1161,7 @@ test_start:
     sta zp_eff_infra
     sta zp_eff_bless
     sta zp_eff_hero
-    sta zp_eff_regen
+    sta zp_eff_slow
     sta zp_game_flags
 
     // Set recall timer to 1 (will fire this tick)
@@ -1194,8 +1194,8 @@ test_start:
     sta tc_results + 13
 
     // ==========================================
-    // Test 20: Retired zp_eff_regen is ignored/not decremented;
-    // PFLAG2_REGEN regenerates MP on 3 of every 4 turns ((turn & 3) != 3).
+    // Test 20: Retired $5B (now zp_eff_slow) is ignored for MP regen while
+    // decrementing normally as slow timer; PFLAG2_REGEN regens MP 3 of 4 turns.
     // ==========================================
 !t20:
     // Clear all effects
@@ -1219,7 +1219,7 @@ test_start:
     lda #5
     sta zp_player_mp
     sta player_data + PL_MANA
-    sta zp_eff_regen                 // Retired timer must be ignored & preserved
+    sta zp_eff_slow                  // Active slow must not grant MP regen
     lda #20
     sta zp_player_mmp
     lda #1
@@ -1230,13 +1230,13 @@ test_start:
     lda zp_player_mp
     cmp #5
     bne !t20_fail+
-    lda zp_eff_regen
-    cmp #5
+    lda zp_eff_slow
+    cmp #4                           // Slow timer ticked cleanly
     bne !t20_fail+
 
     // With PFLAG2_REGEN: turns 0, 1, 2 of 4 regen; turn 3 skips
     lda #0
-    sta zp_eff_regen
+    sta zp_eff_slow
     lda #PFLAG2_REGEN
     sta player_pflags2
     lda #0
@@ -1305,7 +1305,7 @@ test_start:
     sta zp_eff_infra
     sta zp_eff_bless
     sta zp_eff_hero
-    sta zp_eff_regen
+    sta zp_eff_slow
     sta zp_game_flags
 
     // Set player in town, never been to dungeon

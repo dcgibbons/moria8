@@ -77,12 +77,12 @@ monster_ai_tick:
     dex
 !mat_timer:
     lda zp_eff_speed
-    beq !mat_fast_done+
-    bpl !mat_hasted+
-    dex
-    dex                         // slowed: one back, after the inx
-!mat_hasted:
+    beq !mat_chk_slow+
     inx
+!mat_chk_slow:
+    lda zp_eff_slow
+    beq !mat_fast_done+
+    dex
 !mat_fast_done:
     stx mat_fast
     // The turn mod 2..5 (Umoria monsterMovementRate: a monster at speed
@@ -153,8 +153,6 @@ monster_ai_tick:
     lda cr_speed,x
     and #CR_SPEED_MASK
     sta zp_mon_speed
-    ldx zp_mon_idx
-    jsr monster_get_ptr
     ldy #MX_SPEED_CNT
     lda (zp_ptr0),y
     beq !mat_apply_base+
@@ -552,9 +550,9 @@ mat_mark_tile_dirty_if_nonlocal:
 
 // ============================================================
 // monster_wake_check — Check if monster should wake up
-// Chebyshev distance to player <= cr_aaf[type], then tick the compact live
-// sleep counter toward zero using a scaled approximation of VMS Moria's 75/d
-// wake pressure. Wake immediately when the live counter is already zero.
+// Monster distance (max(dx,dy) + floor(min(dx,dy)/2)) <= cr_aaf[type], then
+// tick the compact live sleep counter toward zero using a scaled approximation
+// of VMS Moria's 75/d wake pressure. Wake immediately when already zero.
 // Sets MF_AWAKE in zp_mon_flags if waking up.
 // Clobbers: A, X, Y, zp_temp0-4, zp_math_a/b/tmp0/tmp1
 // ============================================================
@@ -703,7 +701,7 @@ wake_group_nearby:
     jsr monster_wake
 !wgn_next:
     inx
-    jmp !wgn_loop-
+    bne !wgn_loop-
 !wgn_done:
     rts
 wgn_dist: .byte 0
@@ -1086,18 +1084,12 @@ monster_try_step:
     lda zp_mon_scratch1
     and #TILE_TYPE_MASK
     cmp #TILE_SECRET
-    bne !mts_check_closed+
-    jmp !mts_secret+
-!mts_check_closed:
+    beq !mts_secret+
     cmp #TILE_DOOR_CLOSED
-    beq !mts_closed+
-    jmp !mts_blocked+           // Not a door — blocked
-!mts_closed:
+    bne !mts_blocked+           // Not a door — blocked
     lda zp_mon_scratch1
     lsr                         // FLAG_OCCUPIED is bit 0
-    bcc !mts_unoccupied+
-    jmp !mts_blocked+           // Occupied doors cannot be opened/bashed
-!mts_unoccupied:
+    bcs !mts_blocked+           // Occupied doors cannot be opened/bashed
     ldx zp_mon_type
     lda cr_aaf,x
     bpl !mts_bash+              // Bit 7 clear: bash fallback
@@ -1113,25 +1105,24 @@ monster_try_step:
     bcc !mts_blocked+
     lda #0
     jsr mts_set_door_state
-    jmp !mts_blocked+
+    clc
+    rts
 !mts_open_plain:
     ldy mat_target_x            // door_state_get took Y; write needs the col
     jsr mts_write_open          // Door-capable: silent open
-    jmp !mts_blocked+
+    clc
+    rts
 !mts_stuck:
     // Stuck doors burst open on success (50% break, message)
     jsr mts_burst_roll
     bcc !mts_blocked+
-    jsr mts_write_open
-    lda #2
-    jsr rng_range               // 1 - randomNumber(2): 50% break
-    beq !mts_bash_break+
-    bne !mts_bash_unbroken+     // always (rng_range(2) returned 1)
+    bcs !mts_burst_open+        // always (roll succeeded)
 !mts_bash:
     jsr mts_bash_roll           // Carry set = door bursts open
     bcc !mts_blocked+
+!mts_burst_open:
     jsr mts_write_open          // zp_ptr0/y preserved by the roll
-    // 50% break (Umoria non-opener bash)
+    // 50% break (Umoria non-opener bash & stuck door burst)
     lda #2
     jsr rng_range
     bne !mts_bash_unbroken+
@@ -1152,7 +1143,8 @@ monster_try_step:
     ldx #HSTR_MAT_DOOR_BURST
     jsr huff_print_msg
     inc zp_disturb
-    jmp !mts_blocked+
+    clc
+    rts
 !mts_secret:
     ldx zp_mon_type
     lda cr_aaf,x
@@ -1267,7 +1259,7 @@ mts_state_roll:
     sbc mbr_k_hi
     bcc !msr_win+               // roll < K: success
     clc
-    jmp !msr_out+
+    bcc !msr_out+
 !msr_win:
     sec
 !msr_out:

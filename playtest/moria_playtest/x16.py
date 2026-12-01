@@ -54,9 +54,12 @@ LOCAL_KEYS = frozenset(b"HJKLYUBN5S#XGOCWD \r\x1b\x03\x02\x12") | {0xC4, 0xD4, 0
 class X16Process(MameProcess):
     """One owned ``x16emu -testbench`` and its stdin/stdout."""
 
+    fsroot: Path | None = None
+
     def start_x16(self, emulator: str, rom: str, connect_timeout: float = 60.0) -> "X16Process":
         self.args = [emulator, "-testbench", "-warp", "-zeroram", "-rom", rom]
         if self.cartridge is None:
+            self.fsroot = self.disk
             self.args += ["-fsroot", str(self.disk), "-prg", str(self.disk / self.target.program)]
         else:
             image = bytearray(self.cartridge.read_bytes())
@@ -67,6 +70,7 @@ class X16Process(MameProcess):
             media.write_bytes(image)
             fsroot = self.workdir / "fsroot"   # saves only: the program is the cartridge's
             fsroot.mkdir(exist_ok=True)
+            self.fsroot = fsroot
             stub = self.workdir / "stub.prg"
             stub.write_bytes(bytes((0x01, 0x08, 0x60)))   # $0801: RTS
             self.args += ["-cart", str(media), "-fsroot", str(fsroot), "-prg", str(stub)]

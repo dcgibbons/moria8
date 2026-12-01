@@ -8,7 +8,9 @@ import sys
 # EQUIP_SECONDARY = 33), 47-byte known-item bitset, 174-byte flavour shuffles,
 # 8 store arrays (including si_meta_hi), 11 floor-item blocks (including
 # fi_meta_hi), and 279 creature rows of persistent recall (1,116 B).
-SAVE_VERSION = 0x22
+SAVE_VERSION = 0x23
+PLATFORM_ID = 2
+LAYOUT_ID = 2
 ID_KNOWN_BYTES = 47
 FLAVOUR_COUNT = 174
 MAX_DOOR_STATES = 16
@@ -18,7 +20,7 @@ PL_STRUCT_SIZE = 114
 STORE_TOTAL_SLOTS = 128
 MAX_ROOMS = 21
 MAX_TRAPS = 16
-MAX_MONSTERS = 32
+MAX_MONSTERS = 48
 MONSTER_ENTRY_SIZE = 12
 MAX_FLOOR_ITEMS = 42
 RECALL_DATA_SIZE = 1116          # 279 creature rows x 4 (core/6502/recall_defs.s)
@@ -57,7 +59,7 @@ def main() -> int:
     player[PL_MAX_DLVL] = 1
 
     payload = bytearray()
-    payload.extend(b"MORIA01" + bytes([SAVE_VERSION]))
+    payload.extend(b"M8SV" + bytes([PLATFORM_ID, LAYOUT_ID, MAX_MONSTERS, SAVE_VERSION]))
     payload.extend(player)
     payload.extend(block(160))  # player_background
     payload.extend(block(32))   # zp $40-$5f

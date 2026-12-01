@@ -33,7 +33,8 @@
 //                          (496 B used -> 16 B tail $DEF0-$DEFF free)
 //   $DF00-$DFFF   (256 B): PLUS4_HIGH_BSS — high BSS under $FF3F (disk 64 B
 //                          item.cat window + 63 B item.idx table at
-//                          $DF00-$DF7E -> 129 B free; recall[279] lives in Default RAM)
+//                          $DF00-$DF7E + 102 B core scratch at $DF7F-$DFE4 ->
+//                          27 B free at $DFE5-$DFFF; recall[279] stays in Default RAM)
 .const CATALOG_NAME_POOL_BASE = PLATFORM_TIER_NAME_POOL_BASE
 .const CATALOG_NAME_POOL_END  = $dbff
 .const CATALOG_HIDDEN_BASE    = CATALOG_NAME_POOL_END + 1

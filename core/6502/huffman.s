@@ -14,6 +14,9 @@
 // ============================================================
 hd_cur_byte:   .byte 0        // Current byte being read
 hd_bit_mask:   .byte 0        // Bits remaining in current byte (counter)
+#if HAL_PLATFORM_HUFFMAN_TREE_MIRROR
+hd_use_mirror: .byte 0        // Non-zero when walking the Bank 0 corpus tree mirror
+#endif
 #if HAL_PLATFORM_MONSTER_CATALOG && !HAL_PLATFORM_CATALOG_RECORDS
 #if !HAL_PLATFORM_HUFFMAN_DATA_AUX
 .error "The monster catalog's names tree is read through the banked Huffman reads"
@@ -194,6 +197,29 @@ huff_decode_from_ptr:
     // Initialize bit reader
     lda #0
     sta hd_bit_mask            // Force load of first byte
+#if HAL_PLATFORM_HUFFMAN_TREE_MIRROR
+    // Only bypass banked tree reads when decoding the corpus tree (never when
+    // monster_catalog.s swaps hd_tree_*_ptr to Bank 1 catn_tree_* names).
+    sta hd_use_mirror
+    lda hal_huff_tree_mirror_ready
+    beq !mirror_chk_done+
+#if HAL_PLATFORM_MONSTER_CATALOG && !HAL_PLATFORM_CATALOG_RECORDS
+    lda hd_tree_left_ptr + 1
+    cmp #>huff_tree_left
+    bne !mirror_chk_done+
+    lda hd_tree_left_ptr
+    cmp #<huff_tree_left
+    bne !mirror_chk_done+
+    lda hd_tree_right_ptr + 1
+    cmp #>huff_tree_right
+    bne !mirror_chk_done+
+    lda hd_tree_right_ptr
+    cmp #<huff_tree_right
+    bne !mirror_chk_done+
+#endif
+    inc hd_use_mirror
+!mirror_chk_done:
+#endif
     ldx #0                     // Output buffer index
 
 !decode_loop:
@@ -230,6 +256,13 @@ hd_cur_node_smc:
     lda #0                     // Self-modified: current node index
     tay
     bcs !go_right+
+#if HAL_PLATFORM_HUFFMAN_TREE_MIRROR
+    lda hd_use_mirror
+    beq !banked_left+
+    lda hal_huff_tree_left_mirror,y
+    jmp !check_leaf+
+!banked_left:
+#endif
 #if HAL_PLATFORM_HUFFMAN_DATA_AUX
     :HuffRead_tree_left_y()
 #else
@@ -237,6 +270,13 @@ hd_cur_node_smc:
 #endif
     jmp !check_leaf+
 !go_right:
+#if HAL_PLATFORM_HUFFMAN_TREE_MIRROR
+    lda hd_use_mirror
+    beq !banked_right+
+    lda hal_huff_tree_right_mirror,y
+    jmp !check_leaf+
+!banked_right:
+#endif
 #if HAL_PLATFORM_HUFFMAN_DATA_AUX
     :HuffRead_tree_right_y()
 #else

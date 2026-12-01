@@ -42,9 +42,8 @@ asset_load_retry:
 // without (an overlay, a tier, the recall strings, a payload): when every
 // attempt fails, ask for the program disk by the file's name, wait for a
 // key and try again, rather than hand the caller a failure it can only meet
-// with a restart, a crash or a stale overlay window. The C128's cache
-// preloads (a miss loads from disk later) and the Atari's ATARI.BNK (it
-// brings the prompt) keep asset_load_retry.
+// with a restart, a crash or a stale overlay window. The C128's optional cache
+// preloads (where misses load on demand later) keep asset_load_retry.
 // Input: as asset_load_retry. Output: C = 0.
 // Clobbers: A, X, Y; after a prompt, as disk_prompt_game: the screen (no
 // redraw), zp_ptr0, the cursor and zp_text_color

@@ -132,7 +132,7 @@
 // so title-time save-disk setup is callable regardless of C128 banking state.
 :C128AuditBelowIo("tramp_disk_setup", tramp_disk_setup)
 :C128AuditBelowIo("title_require_disk_setup", title_require_disk_setup)
-:C128AuditBelowIo("title_draw_save_disk_indicator", title_draw_save_disk_indicator)
+:C128AuditBelowIo("ui_clear_full_screen_safe", ui_clear_full_screen_safe)
 :C128AuditBelowIo("disk_marker_init", disk_marker_init)
 :C128AuditBelowIo("disk_setup_run", disk_setup_run)
 

@@ -399,7 +399,7 @@ ovl_legal_sysinfo:
     LD   HL, ovl_legal_sys_ver
     CALL screen_put_str
 
-    ; Row 3: Format ("Save V2 ($02)  279m/361i")
+    ; Row 3: Format ("Save V3 ($23)  279m/361i")
     LD   B, 3
     LD   HL, ovl_legal_lbl_fmt
     CALL ovl_legal_begin_row
@@ -726,7 +726,7 @@ ovl_legal_sys_ver:
     EmitTitleVersion
     DB   0
 ovl_legal_sys_fmt:
-    DB   "Save V2 ($22)  279m/361i", 0
+    DB   "Save V3 ($23)  279m/361i", 0
 ovl_legal_sys_disp:
     DB   "80x24  Map: 198x66 ", 0
 ovl_legal_mode_adm3a:

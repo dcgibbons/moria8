@@ -44,6 +44,11 @@ door_state_val:   .fill MAX_DOOR_STATES, 0
 df_target_x: .byte 0   // Target tile X for door commands
 df_target_y: .byte 0   // Target tile Y for door commands
 df_dir_idx:  .byte 0   // Direction index from get_direction_target
+repeat_cmd:         .byte 0    // Active repeated CMD_* (0 = idle)
+repeat_flags:       .byte 0    // Bit 7 = directional action, Bit 6 = CMD_JAM
+repeat_dir_idx:     .byte $ff  // Cached direction 0-7 for repeat ($ff = prompt)
+repeat_target_tile: .byte 0    // Initial tile byte at target during repeat
+auto_rest_turns:    .byte 0    // Timed auto-rest remaining turns (0 = until recovered)
 df_found:    .byte 0   // Search found-something flag
 df_search_chance: .byte 0
 df_death_source: .byte 0 // Trap death source for lethal trap damage
@@ -423,6 +428,10 @@ df_set_target_tile:
 //         carry clear = invalid key (ESC, non-direction)
 // ============================================================
 get_direction_target:
+    ldx repeat_dir_idx
+    cpx #$ff
+    bne !gdt_apply_dir+
+
     // Print "DIRECTION?" on message line
     ldx #HSTR_DF_DIRECTION
     jsr huff_print_msg
@@ -447,7 +456,19 @@ get_direction_target:
     sec
     sbc #CMD_MOVE_N         // Direction index 0-7
     tax
+    lda repeat_cmd
+    beq !gdt_apply_dir+
+    stx repeat_dir_idx
+    stx zp_temp0
+    jsr !gdt_apply_dir+
+    jsr df_target_row_ptr
+    :MapRead_ptr0_y()
+    sta repeat_target_tile
+    ldx zp_temp0
+    sec
+    rts
 
+!gdt_apply_dir:
     lda zp_player_x
     clc
     adc dir_dx,x
@@ -874,6 +895,9 @@ df_roll_search_chance:
 // ============================================================
 do_search:
     jsr search_scan_effective_silent
+    bcs !ds_exit+
+    lda zp_input_count
+    cmp #2
     bcs !ds_exit+
     ldx #HSTR_DF_FOUND_NOTHING
     jsr huff_print_msg

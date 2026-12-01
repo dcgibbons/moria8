@@ -1,0 +1,127 @@
+{
+  "schema_version": 3,
+  "version_byte": 35,
+  "version_hex": "$23",
+  "magic": "M8SV",
+  "magic_bytes": [77, 56, 83, 86],
+  "header_size": 8,
+  "header_fields": [
+    {"offset": 0, "size": 4, "name": "magic", "value": "M8SV"},
+    {"offset": 4, "size": 1, "name": "platform_id"},
+    {"offset": 5, "size": 1, "name": "layout_id"},
+    {"offset": 6, "size": 1, "name": "max_monsters"},
+    {"offset": 7, "size": 1, "name": "version", "value": 35}
+  ],
+  "shared_limits": {
+    "cat_slots": 32,
+    "monster_entry_bytes": 12,
+    "room_record_bytes": 6,
+    "max_door_states": 48,
+    "max_traps": 48,
+    "fixed_stream_bytes": 3586
+  },
+  "legacy_v2_read_compat": {
+    "version_byte": 34,
+    "version_hex": "$22",
+    "max_monsters": 32,
+    "compact_stream_bytes": 7858,
+    "large_stream_bytes": 17164,
+    "default_magic": "MORIA01",
+    "alt_magic_ports": {"plus4": "MORIA+4"},
+    "upgrade_policy": "Read-only load compatibility (padding monster slots 32..47 with $FF); saving writes Save V3 ($23)."
+  },
+  "layouts": {
+    "1": {
+      "name": "compact_80x48",
+      "layout_id": 1,
+      "map_cols": 80,
+      "map_rows": 48,
+      "map_bytes": 3840,
+      "max_rooms": 8,
+      "max_monsters": 32,
+      "stream_bytes": 7858
+    },
+    "2": {
+      "name": "large_198x66",
+      "layout_id": 2,
+      "map_cols": 198,
+      "map_rows": 66,
+      "map_bytes": 13068,
+      "max_rooms": 21,
+      "max_monsters": 48,
+      "stream_bytes": 17356
+    }
+  },
+  "ports": {
+    "c64": {
+      "platform_id": 1,
+      "layout_id": 1,
+      "max_monsters": 32,
+      "stream_bytes": 7858,
+      "arch": "6502",
+      "layout_hal": "platforms/commodore/c64/hal/layout.s",
+      "storage_hal": "platforms/commodore/c64/hal/storage_policy.s"
+    },
+    "c128": {
+      "platform_id": 2,
+      "layout_id": 2,
+      "max_monsters": 48,
+      "stream_bytes": 17356,
+      "arch": "6502",
+      "layout_hal": "platforms/commodore/c128/hal/layout.s",
+      "storage_hal": "platforms/commodore/c128/hal/storage_policy.s"
+    },
+    "plus4": {
+      "platform_id": 3,
+      "layout_id": 1,
+      "max_monsters": 32,
+      "stream_bytes": 7858,
+      "arch": "6502",
+      "layout_hal": "platforms/commodore/plus4/hal/layout.s",
+      "storage_hal": "platforms/commodore/plus4/hal/storage_policy.s"
+    },
+    "apple2": {
+      "platform_id": 4,
+      "layout_id": 2,
+      "max_monsters": 48,
+      "stream_bytes": 17356,
+      "arch": "6502",
+      "layout_hal": "platforms/apple2/hal/layout.s",
+      "storage_hal": "platforms/apple2/hal/storage_policy.s"
+    },
+    "cx16": {
+      "platform_id": 5,
+      "layout_id": 2,
+      "max_monsters": 48,
+      "stream_bytes": 17356,
+      "arch": "6502",
+      "layout_hal": "platforms/cx16/hal/layout.s",
+      "storage_hal": "platforms/cx16/hal/storage_policy.s"
+    },
+    "atari8": {
+      "platform_id": 6,
+      "layout_id": 1,
+      "max_monsters": 32,
+      "stream_bytes": 7858,
+      "arch": "6502",
+      "layout_hal": "platforms/atari8/hal/layout.s",
+      "storage_hal": "platforms/atari8/hal/storage_policy.s"
+    },
+    "bbcmaster": {
+      "platform_id": 7,
+      "layout_id": 2,
+      "max_monsters": 48,
+      "stream_bytes": 17356,
+      "arch": "6502",
+      "layout_hal": "platforms/bbcmaster/hal/layout.s",
+      "storage_hal": "platforms/bbcmaster/hal/storage_policy.s"
+    },
+    "cpm": {
+      "platform_id": 8,
+      "layout_id": 2,
+      "max_monsters": 48,
+      "stream_bytes": 17356,
+      "arch": "z80"
+    }
+  }
+}

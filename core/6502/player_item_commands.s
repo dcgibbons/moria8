@@ -677,17 +677,17 @@ iq_effect_cure:
 
 iq_effect_speed:
     // Potion of Speed: fast += randint(25) + 15 (VMS Moria potions.inc;
-    // Umoria player_quaff.cpp), 16-40 turns. zp_eff_speed is one signed
-    // timer (> 0 haste, < 0 slow): a signed add, so haste while slowed
-    // cancels slow turn for turn, and stacking stops at +127 instead of
-    // wrapping into slow (as pmx_add_speed_msg).
+    // Umoria player_quaff.cpp), 16-40 turns. Unsigned 0-127 timer in
+    // zp_eff_speed (concurrent with zp_eff_slow).
     lda #25
     jsr rng_range                   // [0, 24]
     sec
     adc #15                         // [16, 40]; carry clear
     adc zp_eff_speed
-    bvc !iq_speed_ok+
-    lda #$7f                        // Cap at +127
+    bcs !iq_speed_cap+
+    bpl !iq_speed_ok+
+!iq_speed_cap:
+    lda #$7f                        // Cap at 127
 !iq_speed_ok:
     sta zp_eff_speed
 

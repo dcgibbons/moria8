@@ -387,6 +387,7 @@ def run_check() -> int:
         "[ <FF>Ammo",
         "\\ <FF>Bow",
         "a-z/A-Z <FF>Monsters",
+        "0      <FF>Repeat count (1-99)",
     )
     h40_size, h40_depth = check_help_streams(
         [
@@ -405,6 +406,8 @@ def run_check() -> int:
         "Z<FF> Use Staff",
         "] / [ \\<FF> Helm",
         "a-z/A-Z<FF> Monsters",
+        "0<FF> Repeat Count (1-99)",
+        "5 = Rest   0 = Repeat",
     )
     h80_size, h80_depth = check_help_streams(
         [ROOT / "platforms/commodore/c128/ui_help_data_80.s"],

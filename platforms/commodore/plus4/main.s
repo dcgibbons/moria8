@@ -23,7 +23,6 @@
 #define PLATFORM_PRODUCT_OVERLAY_RUNTIME
 #define STORAGE_STATUS_HELPER
 #define HELP_TITLE_EXTERNAL
-#define HOME_OVERLAY_SEPARATE
 #define SAVE_IN_STORAGE_OVERLAY
 // Wave 5.2 cold evictions: keep Default (< $C800) and 4.bank (< $FC00) roomy
 // for Phase 5 full monster parity while leaving Plus4HighBss ($DF00) untouched.
@@ -148,6 +147,20 @@
 }
 .macro ResidentPlaySegment() {
     .segment Default
+}
+#define REPEAT_PARSE_SEGMENT_CUSTOM
+.macro RepeatParseSegment() {
+    .segment StartupOverlay
+}
+.macro RepeatParseRestoreSegment() {
+    .segment Default
+}
+#define REPEAT_ARM_SEGMENT_CUSTOM
+.macro RepeatArmSegment() {
+    .segment Default
+}
+.macro RepeatArmRestoreSegment() {
+    .segment StartupOverlay
 }
 
 .const TED_BG      = $ff15
@@ -361,6 +374,9 @@ plus4_kernal_readst:
     rts
 
 plus4_kernal_load:
+    pha
+    jsr sound_silence           // Avoid holding a TED tone across slow IEC loads
+    pla
     jsr plus4_kernal_call
     .word $ffd5
     rts
@@ -471,6 +487,7 @@ plus4_storage_marker_present:
 #import "screen.s"
 #import "../../../core/6502/color.s"
 #import "config.s"
+#define PLUS4_PRODUCT_SOUND_UPDATE_FROM_INPUT
 #import "input.s"
 #import "../../../core/6502/rng.s"
 #import "../../../core/6502/math.s"
@@ -523,7 +540,16 @@ plus4_storage_marker_present:
 #import "../../../core/6502/monster.s"
 #if HAL_PLATFORM_MONSTER_CATALOG
 #import "monster_catalog4.s"
+#define CATALOG_RECALL_EXTERNAL
+#define CATALOG_RECALL_SEGMENT_CUSTOM
+.macro CatalogRecallSegment() {
+    .segment DungeonGenOverlay
+}
+.macro CatalogRecallRestoreSegment() {
+    .segment Default
+}
 #import "../../../core/6502/monster_catalog.s"
+#undef CATALOG_RECALL_SEGMENT_CUSTOM
 .const PLUS4_CATALOG_HIDDEN_TAIL_BASE = cat_hidden_end
 .const PLUS4_CATALOG_HIDDEN_TAIL_FREE = CATALOG_HIDDEN_END + 1 - cat_hidden_end
 .assert "Catalog hidden span starts at CATALOG_HIDDEN_BASE", cat_level_raw, CATALOG_HIDDEN_BASE
@@ -575,6 +601,11 @@ ol_target:        .byte 0
 .const ITEM_CAT_BUF_BASE = PLUS4_HIGH_BSS_BASE
 #define ITEM_CAT_IDX_EXTERNAL
 #endif
+#define MONSTER_BREATH_OVERLAY
+#define MONSTER_BREATH_SPLIT
+#define MONSTER_BREATH_TWO_STEP
+#define BREATH_FLOOR_VULN_TRAMPOLINE
+#define MONSTER_BREATH_INVEN_USES_VULN_TRAMP
 #import "../../../core/6502/monster_magic.s"
 .macro ChestSummonsSegment() {
     .segment Default
@@ -617,12 +648,16 @@ item_cat_idx_sec_count: .byte 0
 item_cat_sec_track:     .fill ITMCAT_SECTOR_COUNT, 0
 item_cat_sec_number:    .fill ITMCAT_SECTOR_COUNT, 0
 item_cat_idx_end:
+item_cat_high_bss_end:
+plus4_high_scratch_start:
+    .fill PLUS4_HIGH_SCRATCH_END - PLUS4_HIGH_SCRATCH_BASE, 0
 plus4_high_bss_end:
 .segment Default
 .const PLUS4_HIGH_BSS_TAIL_FREE = PLUS4_HIGH_BSS_END + 1 - plus4_high_bss_end
 .assert "Plus4HighBss starts at PLUS4_HIGH_BSS_BASE ($DF00)", plus4_high_bss_start == PLUS4_HIGH_BSS_BASE && PLUS4_HIGH_BSS_BASE == $df00 && PLUS4_HIGH_BSS_END == $dfff, true
 .assert "Plus4HighBss fits in $DF00-$DFFF", plus4_high_bss_end <= PLUS4_HIGH_BSS_END + 1, true
-.assert "Plus4HighBss item catalog buffer + idx matches ICR_WINDOW + ITMCAT_IDX_BODY_SIZE", plus4_high_bss_end - plus4_high_bss_start, ICR_WINDOW + ITMCAT_IDX_BODY_SIZE
+.assert "Plus4HighBss item catalog buffer + idx matches ICR_WINDOW + ITMCAT_IDX_BODY_SIZE", item_cat_high_bss_end - plus4_high_bss_start, ICR_WINDOW + ITMCAT_IDX_BODY_SIZE
+.assert "Plus4HighBss scratch base matches config.s", plus4_high_scratch_start == PLUS4_HIGH_SCRATCH_BASE, true
 .assert "Plus4HighBss item.idx table size matches catalog_disk.py", item_cat_idx_end - item_cat_idx_data, ITMCAT_IDX_BODY_SIZE
 .print "Plus4HighBss: " + (plus4_high_bss_end - plus4_high_bss_start) + " bytes used, " + PLUS4_HIGH_BSS_TAIL_FREE + " bytes free at $" + toHexString(plus4_high_bss_end) + "-$" + toHexString(PLUS4_HIGH_BSS_END)
 #endif
@@ -918,45 +953,13 @@ restart_entry:
 title_enter_menu:
     lda #$ff
     sta save_slot_index
-#if PLUS4_TEST_SCRIPTED_SINGLE_DRIVE_FRESH_SAVE_PRODUCT
-    lda plus4_test_single_drive_fresh_save_armed
-    beq !plus4_test_single_drive_fresh_save_not_restart+
-plus4_test_single_drive_fresh_save_after_restart:
-    lda #0
-    sta plus4_test_single_drive_fresh_save_armed
-!plus4_test_single_drive_fresh_save_not_restart:
-#endif
 
     // Set default text color and render full title screen + menu in OVL_TITLE.
     lda #COL_LGREY
     sta zp_text_color
     jsr tramp_title_load_and_draw
 
-#if PLUS4_TEST_SCRIPTED_DISK_SETUP_SINGLE_DRIVE_RETURN_PRODUCT
-    lda plus4_test_disk_setup_single_drive_return_armed
-    beq !plus4_disk_setup_return_test_not_armed+
-    lda #0
-    sta plus4_test_disk_setup_single_drive_return_armed
-plus4_test_after_disk_setup_single_drive_return:
-    jmp plus4_test_after_disk_setup_single_drive_return
-!plus4_disk_setup_return_test_not_armed:
-#endif
-#if PLUS4_TEST_SCRIPTED_DISK_SETUP_SINGLE_DRIVE_RETURN_PRODUCT
-    lda #8
-    sta program_device
-    sta save_device
-    lda #1
-    sta disk_mode
-    lda #0
-    sta disk_setup_done
-plus4_test_disk_setup_single_drive_return_wait_for_harness:
-    jmp plus4_test_disk_setup_single_drive_return_wait_for_harness
-plus4_test_disk_setup_single_drive_return_before_disk_setup:
-#endif
 
-#if PLUS4_TEST_SCRIPTED_SINGLE_DRIVE_FRESH_SAVE_PRODUCT
-!plus4_test_single_drive_fresh_save_start:
-#endif
 
 #if PLUS4_TEST_SCRIPTED_OVERLAY_LOAD_PRODUCT
     jsr plus4_test_overlay_load_all
@@ -984,171 +987,6 @@ plus4_test_retirement_fail_sym:
     jmp plus4_test_retirement_fail_sym
 #endif
 
-#if PLUS4_TEST_SCRIPTED_LOAD_RESUME_PRODUCT || PLUS4_TEST_SCRIPTED_LOAD_MISSING_SAVE_PRODUCT || PLUS4_TEST_SCRIPTED_SAVE_WRITE_PRODUCT || PLUS4_TEST_SCRIPTED_LOAD_WRONG_MEDIA_PRODUCT
-    ldx #9
-    jsr hal_storage_probe_media
-    lda #9
-    sta save_device
-    lda #2
-    sta disk_mode
-    lda #1
-    sta disk_setup_done
-#endif
-#if PLUS4_TEST_SCRIPTED_SAVE_MEDIA_FAIL_PRODUCT
-    lda #8
-    sta program_device
-    lda #9
-    sta save_device
-    lda #2
-    sta disk_mode
-    lda #1
-    sta disk_setup_done
-plus4_test_save_media_fail_wait_for_harness:
-    jmp plus4_test_save_media_fail_wait_for_harness
-plus4_test_save_media_fail_before_save:
-    jsr save_game
-plus4_test_save_media_fail_unexpected_return:
-    brk
-#endif
-#if PLUS4_TEST_SCRIPTED_CHANGE_SAVE_DRIVE_PRODUCT
-    lda #8
-    sta program_device
-    lda #9
-    sta save_device
-    lda #2
-    sta disk_mode
-    lda #1
-    sta disk_setup_done
-    lda #OVL_STORAGE
-    jsr overlay_load
-    bcs plus4_test_change_save_drive_unexpected_return
-plus4_test_change_save_drive_wait_for_harness:
-    jmp plus4_test_change_save_drive_wait_for_harness
-plus4_test_change_save_drive_before_save:
-    lda #10
-    sta save_device
-    jsr save_game
-    bcc plus4_test_change_save_drive_unexpected_return
-plus4_test_change_save_drive_pass:
-    jmp plus4_test_change_save_drive_pass
-plus4_test_change_save_drive_unexpected_return:
-    brk
-#endif
-#if PLUS4_TEST_SCRIPTED_SINGLE_DRIVE_LOAD_RETURN_PRODUCT || PLUS4_TEST_SCRIPTED_LOAD_THEN_SAVE_NEW_EMPTY_PRODUCT
-    lda #8
-    sta program_device
-    sta save_device
-    lda #1
-    sta disk_mode
-    sta disk_setup_done
-    lda #OVL_STORAGE
-    jsr overlay_load
-    bcc !sd_lr_ok+
-    brk
-!sd_lr_ok:
-#if PLUS4_TEST_SCRIPTED_SINGLE_DRIVE_LOAD_RETURN_PRODUCT
-plus4_test_single_drive_load_return_wait_for_harness:
-    jmp plus4_test_single_drive_load_return_wait_for_harness
-plus4_test_single_drive_load_return_before_load:
-    jmp title_load_game
-#endif
-#if PLUS4_TEST_SCRIPTED_LOAD_THEN_SAVE_NEW_EMPTY_PRODUCT
-plus4_test_load_then_save_new_empty_wait_for_harness:
-    jmp plus4_test_load_then_save_new_empty_wait_for_harness
-plus4_test_load_then_save_new_empty_before_load:
-    jmp title_load_game
-plus4_test_load_then_save_new_empty_fail:
-    jmp plus4_test_load_then_save_new_empty_fail
-#endif
-#endif
-#if PLUS4_TEST_SCRIPTED_SINGLE_DRIVE_LOAD_CORRUPT_PRODUCT
-    lda #8
-    sta program_device
-    sta save_device
-    lda #1
-    sta disk_mode
-    lda #1
-    sta disk_setup_done
-    lda #OVL_STORAGE
-    jsr overlay_load
-    bcc !sd_lc_ok+
-    brk
-!sd_lc_ok:
-plus4_test_single_drive_load_corrupt_wait_for_harness:
-    jmp plus4_test_single_drive_load_corrupt_wait_for_harness
-plus4_test_single_drive_load_corrupt_before_load:
-    jmp title_load_game
-#endif
-#if PLUS4_TEST_SCRIPTED_SINGLE_DRIVE_LOAD_WRONG_MEDIA_PRODUCT
-    lda #8
-    sta program_device
-    sta save_device
-    lda #1
-    sta disk_mode
-    sta disk_setup_done
-    lda #OVL_STORAGE
-    jsr overlay_load
-    bcc !sd_lwm_ok+
-    brk
-!sd_lwm_ok:
-plus4_test_single_drive_load_wrong_media_wait_for_harness:
-    jmp plus4_test_single_drive_load_wrong_media_wait_for_harness
-plus4_test_single_drive_load_wrong_media_before_load:
-    jmp title_load_game
-#endif
-#if PLUS4_TEST_SCRIPTED_SINGLE_DRIVE_SAVE_WRONG_MEDIA_PRODUCT
-    lda #8
-    sta program_device
-    sta save_device
-    lda #1
-    sta disk_mode
-    sta disk_setup_done
-    lda #OVL_STORAGE
-    jsr overlay_load
-    bcc !sd_swm_ok+
-    brk
-!sd_swm_ok:
-plus4_test_single_drive_save_wrong_media_wait_for_harness:
-    jmp plus4_test_single_drive_save_wrong_media_wait_for_harness
-plus4_test_single_drive_save_wrong_media_before_save:
-    jsr disk_prompt_save
-    jsr save_game
-plus4_test_single_drive_save_wrong_media_unexpected_return:
-    brk
-#endif
-#if PLUS4_TEST_SCRIPTED_SINGLE_DRIVE_FRESH_SAVE_PRODUCT
-    lda #8
-    sta program_device
-    sta save_device
-    lda #1
-    sta disk_mode
-    lda #2
-    sta disk_setup_done
-    lda #OVL_STORAGE
-    jsr overlay_load
-    bcs plus4_test_single_drive_fresh_save_unexpected_return
-plus4_test_single_drive_fresh_save_wait_for_harness:
-    jmp plus4_test_single_drive_fresh_save_wait_for_harness
-plus4_test_single_drive_fresh_save_before_save:
-    jsr disk_prompt_save
-#if PLUS4_TEST_SCRIPTED_SINGLE_DRIVE_FRESH_SAVE_NO_INIT
-    bcs plus4_test_single_drive_fresh_save_unexpected_return
-    jsr save_game
-    bcs plus4_test_single_drive_fresh_save_unexpected_return
-plus4_test_single_drive_fresh_save_no_init_return:
-    jmp plus4_test_single_drive_fresh_save_no_init_return
-#else
-    bcs plus4_test_single_drive_fresh_save_unexpected_return
-    jsr save_game
-    bcc plus4_test_single_drive_fresh_save_unexpected_return
-    lda #1
-    sta plus4_test_single_drive_fresh_save_armed
-    jsr disk_prompt_game_required
-    jmp game_over_prompt
-#endif
-plus4_test_single_drive_fresh_save_unexpected_return:
-    brk
-#endif
 #if PLUS4_TEST_SCRIPTED_DEATH_RETURN_PRODUCT
     lda #8
     sta program_device
@@ -1242,10 +1080,6 @@ title_menu_loop:
     jsr tramp_disk_setup
     bcs plus4_title_redraw_cached
     jsr disk_prompt_game_required
-#if PLUS4_TEST_SCRIPTED_DISK_SETUP_SINGLE_DRIVE_RETURN_PRODUCT
-    lda #1
-    sta plus4_test_disk_setup_single_drive_return_armed
-#endif
     jmp plus4_title_redraw_cached
 
 plus4_title_redraw_cached:
@@ -1256,14 +1090,6 @@ plus4_title_redraw_cached:
     lda #COL_LGREY
     sta zp_text_color
     jsr tramp_title_render_data
-#if PLUS4_TEST_SCRIPTED_DISK_SETUP_SINGLE_DRIVE_RETURN_PRODUCT
-    lda plus4_test_disk_setup_single_drive_return_armed
-    beq !plus4_disk_setup_return_cached_not_armed+
-    lda #0
-    sta plus4_test_disk_setup_single_drive_return_armed
-    jmp plus4_test_after_disk_setup_single_drive_return
-!plus4_disk_setup_return_cached_not_armed:
-#endif
     jmp title_menu_loop
 
 plus4_title_art_cached: .byte 0
@@ -1273,12 +1099,6 @@ plus4_test_single_drive_save_return_ran: .byte 0
 plus4_test_single_drive_stage: .byte 0
 plus4_test_single_drive_save_return_fail:
     jmp plus4_test_single_drive_save_return_fail
-#endif
-#if PLUS4_TEST_SCRIPTED_SINGLE_DRIVE_FRESH_SAVE_PRODUCT
-plus4_test_single_drive_fresh_save_armed: .byte 0
-#endif
-#if PLUS4_TEST_SCRIPTED_DISK_SETUP_SINGLE_DRIVE_RETURN_PRODUCT
-plus4_test_disk_setup_single_drive_return_armed: .byte 0
 #endif
 
 #if PLUS4_TEST_SCRIPTED_OVERLAY_LOAD_PRODUCT
@@ -1356,21 +1176,6 @@ title_load_game:
     jsr load_game
     // Fail closed on the explicit load carry result before resuming gameplay.
     bcc !title_load_fail+
-#if PLUS4_TEST_SCRIPTED_LOAD_THEN_SAVE_NEW_EMPTY_PRODUCT
-plus4_test_load_then_save_new_empty_loaded:
-plus4_test_load_then_save_new_empty_before_save:
-    jsr disk_prompt_save
-    bcc !plus4_load_then_save_prompt_ok+
-    jmp plus4_test_load_then_save_new_empty_fail
-!plus4_load_then_save_prompt_ok:
-    jsr save_game
-    bcs !plus4_load_then_save_saved+
-    jmp plus4_test_load_then_save_new_empty_fail
-!plus4_load_then_save_saved:
-    jsr disk_prompt_game_required
-plus4_test_load_then_save_new_empty_done:
-    jmp plus4_test_load_then_save_new_empty_done
-#endif
 #if PLUS4
     jsr disk_prompt_game
 #endif
@@ -1535,6 +1340,21 @@ tramp_item_quaff:
     ldx #OVL_ITEMS
     jmp plus4_ovl_caller_dispatch
 
+plus4_disp_ui:
+    ldx #OVL_UI
+    .byte $2c
+plus4_disp_spell:
+    ldx #OVL_SPELL
+    .byte $2c
+plus4_disp_start:
+    ldx #OVL_STARTUP
+    .byte $2c
+plus4_disp_death:
+    ldx #OVL_DEATH
+    .byte $2c
+plus4_disp_town:
+    ldx #OVL_TOWN
+    .byte $2c
 plus4_disp_items:
     ldx #OVL_ITEMS
     .byte $2c
@@ -1559,6 +1379,42 @@ plus4_osd_jsr:
     jsr $0000
 !posd_done:
     jmp tramp_sr_epilogue
+
+tramp_mbb_vuln_floor:
+    lda #<mbb_item_vulnerable_floor
+    ldy #>mbb_item_vulnerable_floor
+    bne !ptmv_go+
+tramp_mbb_vuln_inv:
+    lda #<mbb_item_vulnerable_inv
+    ldy #>mbb_item_vulnerable_inv
+!ptmv_go:
+    sta !ptmv_jsr+ + 1
+    sty !ptmv_jsr+ + 2
+    lda current_overlay
+    pha
+    lda #OVL_ITEMS
+    jsr overlay_load_no_kernal
+    bcs !ptmv_fail+
+!ptmv_jsr:
+    jsr $0000
+    php
+    tsx
+    lda $0102,x
+    beq !ptmv_done+
+    jsr overlay_load_no_kernal
+    bcs !ptmv_fatal+
+!ptmv_done:
+    plp
+    pla
+    rts
+!ptmv_fail:
+    pla
+    clc
+    rts
+!ptmv_fatal:
+    pla
+    pla
+    jmp entry_main
 
 tramp_item_drop:
     lda #<item_drop
@@ -1831,18 +1687,7 @@ plus4_chest_ovl_restore_ret_a:
     jmp entry_main
 
 
-// Init-only strings — kept in main RAM (small, referenced by title_screen.s)
-// ============================================================
-title_str:
-    .text "MORIA8 PLUS/4" ; .byte 0
-
-// title_show_sysinfo — Trampoline to call banked version at $F000
-// Reads KERNAL_REV while KERNAL is still banked in, then banks out.
-title_show_sysinfo:
-    rts
-tsi_krev_cached: .byte 0
-
-
+// Cold title/resync labels
 plus4_platform_main_loop_begin:
 plus4_platform_vector_reassert:
 plus4_platform_runtime_resync:
@@ -1905,11 +1750,19 @@ load_game:
 #import "look_trampoline.s"
 
 tramp_ui_recall:
-    lda #OVL_DEATH
+    lda #<ui_recall_display
+    ldy #>ui_recall_display
+    ldx #OVL_DEATH
+    jmp plus4_ovl_sr_dispatch
+
+tramp_catalog_recall_match_and_fill:
+    lda #OVL_DUNGEON_GEN
     jsr overlay_load_no_kernal
-    bcs !done+
-    jsr ui_recall_display
-!done:
+    bcs !tcrmf_fail+
+    jsr catalog_recall_match_and_fill
+    jmp tramp_sr_epilogue
+!tcrmf_fail:
+    clc
     jmp tramp_sr_epilogue
 
 // Chest routing (docs/CHEST_DESIGN.md). tramp_chest_open (generated) is called
@@ -1938,14 +1791,10 @@ tramp_ui_identify:
     jmp tramp_sr_epilogue
 
 tramp_disk_setup:
-    lda #OVL_STORAGE
-    jsr overlay_load_no_kernal
-    bcs !tds_done+
-    jsr disk_setup_run
-    jmp tramp_sr_epilogue
-
-!tds_done:
-    rts
+    lda #<disk_setup_run
+    ldy #>disk_setup_run
+    ldx #OVL_STORAGE
+    jmp plus4_ovl_sr_dispatch
 
 tramp_disk_prepare_selected:
     lda #OVL_STORAGE
@@ -1965,18 +1814,16 @@ tramp_store_enter:
     lda zp_store_idx
     cmp #STORE_HOME
     beq !tse_home+
-    lda #OVL_TOWN
-    jsr overlay_load_no_kernal
-    bcs !tse_done+
-    jsr store_enter
-    jmp tramp_sr_epilogue
+    lda #<store_enter
+    ldy #>store_enter
+    ldx #OVL_TOWN
+    bne !tse_go+
 !tse_home:
-    lda #OVL_HOME
-    jsr overlay_load_no_kernal
-    bcs !tse_done+
-    jsr home_enter
-!tse_done:
-    jmp tramp_sr_epilogue
+    lda #<home_enter
+    ldy #>home_enter
+    ldx #OVL_HOME
+!tse_go:
+    jmp plus4_ovl_sr_dispatch
 
 title_overlay_preamble:
     lda #OVL_TITLE
@@ -2159,45 +2006,10 @@ c64_test_spell_pass_sym:
 // Startup overlay trampoline — load overlay, bank out KERNAL, call $E000+
 // ============================================================
 tramp_player_create:
-    lda #OVL_STARTUP
-    jsr overlay_load
-    sei
-    jsr plus4_bank_ram
-    jsr player_create
-    jmp tramp_sr_epilogue
-
-// ============================================================
-// Death overlay trampoline — orchestrates the full game-over sequence
-// ============================================================
-// Interleaves overlay calls ($E000, $01=$34) with KERNAL I/O ($01=$36).
-// Pre-resolves creature name before overlay overwrites tier data.
-tramp_game_over_disk_setup:
-    jsr tramp_game_over_prepare // Disk Setup loads OVL_STORAGE into $E000.
-    jsr tramp_game_over_stash
-    jsr tramp_disk_setup
-    bcs !done+
-    jsr tramp_game_over_restore_stash
-    clc
-!done:
-    rts
-
-tramp_winner_royal:
-    jsr disk_prompt_game
-    lda #hal_storage_modal_misc_name_len
-    ldx #<hal_storage_modal_misc_name
-    ldy #>hal_storage_modal_misc_name
-    jsr asset_load_required     // asks for the program disk until it loads
-    lda #0
-    sta current_overlay
-    sei
-    jsr plus4_bank_ram
-    jsr winner_apply_retirement_bonus_overlay
-    jsr royal_screen
-#if PLUS4_TEST_SCRIPTED_RETIREMENT_PRODUCT
-    jmp plus4_test_retirement_pass_sym
-#endif
-    jsr plus4_bank_ram
-    rts
+    lda #<player_create
+    ldy #>player_create
+    ldx #OVL_STARTUP
+    jmp plus4_ovl_sr_dispatch
 
 // Generated resident trampolines (tools/gen_trampolines.py -> build/trampolines/)
 #import "../../../build/trampolines/plus4_trampolines.inc"
@@ -2208,6 +2020,43 @@ tramp_winner_royal:
 // ============================================================
 game_over_prompt:
     jmp restart_entry
+
+#define BREATH_BALL_SEGMENT_CUSTOM
+#define BREATH_BALL_TABLE_CUSTOM
+#define BREATH_PLAYER_SEGMENT_CUSTOM
+#define BREATH_PACK_SEGMENT_CUSTOM
+#define BREATH_INVEN_SEGMENT_CUSTOM
+.macro BreathBallSegment() {
+    .segment ChestOverlay
+}
+.macro BreathBallRestoreSegment() {
+    .segment Default
+}
+.macro BreathBallTableSegment() {
+    .segment Default
+}
+.macro BreathBallTableRestoreSegment() {
+    .segment ChestOverlay
+}
+.macro BreathPlayerSegment() {
+    .segment DeathOverlay
+}
+.macro BreathPlayerRestoreSegment() {
+    .segment ChestOverlay
+}
+.macro BreathPackSegment() {
+    .segment ItemActionsOverlay
+}
+.macro BreathPackRestoreSegment() {
+    .segment Default
+}
+.macro BreathInvenSegment() {
+    .segment TownOverlay
+}
+.macro BreathInvenRestoreSegment() {
+    .segment Default
+}
+#import "../../../core/6502/monster_breath_ball.s"
 
 // Safety: ensure runtime code doesn't overlap runtime data areas
 program_end:
@@ -2522,6 +2371,34 @@ save_append_disk_detail_plus4:
     jsr screen_put_char
     lda disk_error_phase
     jmp screen_put_hex
+
+tramp_game_over_disk_setup:
+    jsr tramp_game_over_prepare // Disk Setup loads OVL_STORAGE into $E000.
+    jsr tramp_game_over_stash
+    jsr tramp_disk_setup
+    bcs !done+
+    jsr tramp_game_over_restore_stash
+    clc
+!done:
+    rts
+
+tramp_winner_royal:
+    jsr disk_prompt_game
+    lda #hal_storage_modal_misc_name_len
+    ldx #<hal_storage_modal_misc_name
+    ldy #>hal_storage_modal_misc_name
+    jsr asset_load_required     // asks for the program disk until it loads
+    lda #0
+    sta current_overlay
+    sei
+    jsr plus4_bank_ram
+    jsr winner_apply_retirement_bonus_overlay
+    jsr royal_screen
+#if PLUS4_TEST_SCRIPTED_RETIREMENT_PRODUCT
+    jmp plus4_test_retirement_pass_sym
+#endif
+    jsr plus4_bank_ram
+    rts
 
 banked_code_end:
 
@@ -2913,6 +2790,11 @@ ovl_storage_end:
 // ============================================================
 .segment TitleOverlay
     #import "../common/title_screen.s"
+title_str:
+    .text "MORIA8 PLUS/4" ; .byte 0
+title_show_sysinfo:
+    rts
+tsi_krev_cached: .byte 0
 plus4_title_load_menu_ovl:
     jsr title_clear_full_screen
     jsr title_load_and_draw

@@ -12,29 +12,31 @@
 #import "../monster_threat_vdc.s"
 
 .const RACE_PROP_SIZE = 10
+.const PFLAG2_INFRA = $40
 
 #define COMPILE_EMBEDDED_DUNGEON_TEST_ROSTER
 #define C128_UNIT_TEST
+#define PLATFORM_GET_INFRA_RANGE_INLINE
 
 walkable_table:
     .byte 1,0,0,0,0,0,0,1,0,1,1,1,0,0,1,0
 
 #import "../../../../core/6502/dungeon_los.s"
 #import "../../../../core/6502/monster.s"
+test_dungeon128_imports_end:
 
 .pc = $0801 "BASIC Stub"
 :BasicUpstart2(test_start)
 
-.pc = $4000 "Test Code"
+.pc = $7400 "Test Code"         // Above Bank 0 MAP_BASE..MAP_END ($4000-$730B) mirror written by Tests 1 & 6
+test_dungeon128_code_start:
 
 c128_restore_runtime_state:
     rts
 
 eff_detect_timer: .byte 0
 
-player_get_infra_range:
-    lda #0
-    rts
+player_pflags2: .byte 0
 
 // A monster coming into sight ends search mode (core/6502/monster.s); this unit
 // test does not import core/6502/player.s.
@@ -679,8 +681,51 @@ test_start:
     jsr test_runner_horizontal_continue
     jsr test_runner_vertical_continue
     jsr test_runner_production_matrix
+    jsr test_player_get_infra_range
 
     jmp test_pass
+
+// Verify shared player_get_infra_range includes race + timed + PFLAG2_INFRA (+2).
+test_player_get_infra_range:
+    lda #0
+    sta zp_player_race
+    sta zp_eff_infra
+    sta player_pflags2
+    lda #3
+    sta race_properties + 1
+    jsr player_get_infra_range
+    cmp #3
+    beq !infra_timed+
+    jmp test_fail
+!infra_timed:
+    lda #5
+    sta zp_eff_infra
+    jsr player_get_infra_range
+    cmp #4
+    beq !infra_equip+
+    jmp test_fail
+!infra_equip:
+    lda #0
+    sta zp_eff_infra
+    lda #PFLAG2_INFRA
+    sta player_pflags2
+    jsr player_get_infra_range
+    cmp #5
+    beq !infra_both+
+    jmp test_fail
+!infra_both:
+    lda #5
+    sta zp_eff_infra
+    jsr player_get_infra_range
+    cmp #6
+    beq !infra_done+
+    jmp test_fail
+!infra_done:
+    lda #0
+    sta race_properties + 1
+    sta zp_eff_infra
+    sta player_pflags2
+    rts
 
 test_fail:
     jmp test_fail
@@ -710,3 +755,5 @@ tier_silent_restore: .byte 0
 tier_count_table: .fill 5, 0
 c128_tier_cache_slot_lo: .fill 5, 0
 c128_tier_cache_slot_hi: .fill 5, 0
+test_dungeon128_end:
+.assert "test_dungeon128 imports/code stay outside Bank 0 map mirror ($4000-$730B) and below $D000 I/O", test_dungeon128_imports_end < MAP_BASE && test_dungeon128_code_start > MAP_END && test_dungeon128_end < $d000, true

@@ -345,7 +345,7 @@ The two winning endgame threats: Evil Iggy (DL 50) and the Balrog (DL 100). (2 s
 - **Phasers & invisible foes**: Phase-wall (`CM2_PHASE`) monsters pass straight through closed doors and dungeon rock, and `CD_INVISIBLE` creatures require infravision or Detect Invisible.
 - **Fast movers**: Fast monsters act extra times per turn and erase walking retreat margins; keep Phase Door or Teleport ready.
 - **Spellcasters & summoners**: Break line of sight (`MAX_CAST_RANGE = 8`) around corridor corners. Deep liches and sorcerers pair `Cause Serious Wounds` (`8d8`), `Hold Person`, `Slow Person`, `Drain Mana`, and `Summon Undead`.
-- **Dragon & Balrog breath**: Breath deals **16-bit uncapped** `current_HP / 4` (lightning) or `current_HP / 3` (all other elements), ignoring AC. Lowering a dragon's HP immediately shrinks its breath.
+- **Dragon & Balrog breath**: Breath deals **16-bit uncapped** `current_HP / 4` (lightning) or `current_HP / 3` (all other elements), ignoring AC, and expands as a **5x5 radius-2 line-of-sight ball** (`dam / (dist + 1)` to bystander creatures). Fire and acid breaths destroy open and closed doors, and unresisted breaths can destroy vulnerable floor items and unresisted pack items (`3%` lightning, `2%` acid/fire, `4%` frost; poison gas does not destroy items). Lowering a dragon's HP immediately shrinks its breath.
 - **The Balrog (`#278`)**: The endgame target at `DL 100` (`3,000` HP, `125` AC, Very Fast `3x/turn`, fire breath up to `1,000` damage, `10d12` fire + `8d12` + `CHG`). Prepare fire resistance, healing, and Free Action before engaging.
 
 ## Deep Threat Stats

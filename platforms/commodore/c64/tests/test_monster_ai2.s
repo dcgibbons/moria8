@@ -192,6 +192,7 @@ reset_box:
     sta mat_scene_dirty
     sta zp_eff_blind
     sta zp_eff_speed
+    sta zp_eff_slow
     sta zp_eff_see_inv
     sta zp_eff_invis
     sta zp_eff_infra

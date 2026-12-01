@@ -15,6 +15,8 @@
 .const hal_layout_map_cols = 198
 .const hal_layout_map_rows = 66
 .const hal_layout_dungeon_max_rooms = 21
+.const hal_layout_max_monsters = 48
+#define HAL_LAYOUT_MAX_MONSTERS
 .const hal_layout_dungeon_overlap_local = 0
 .const hal_layout_visibility_force_redraw = 1
 // Door-scan scratch lives in the platform $0200-$03CF scratch block, not the

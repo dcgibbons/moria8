@@ -96,6 +96,7 @@
 .label trap_count          = DUMMY_BUF
 .label trap_type           = trap_count + 1 + 2 * MAX_TRAPS
 .label monster_table       = DUMMY_BUF
+.label monster_init_table  = $0000
 .label door_state_count    = DUMMY_BUF
 .label door_state_val      = door_state_count + 1 + 2 * MAX_DOOR_STATES
 .label recall_data_start   = DUMMY_BUF

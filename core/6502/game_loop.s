@@ -12,6 +12,11 @@
 #import "input_ui_helpers.s"
 #import "../../platforms/shared/item_catalog/item_ids.s"
 
+#if !REPEAT_LOOP_SEGMENT_CUSTOM
+.macro RepeatLoopSegment() {}
+.macro RepeatLoopRestoreSegment() {}
+#endif
+
 // MsgPrintStr — Print a NUL-terminated message string through zp_ptr0.
 // On Apple II the string may live in AUX (platform-externalized strings);
 // the staging printer copies it to main RAM first.
@@ -591,8 +596,13 @@ c64_test_seed_point:                // the runner writes the seed here (*_seed.m
     sta level_entry_dir
     lda #$ff
     sta zp_run_dir              // Not running
+    sta repeat_dir_idx
+    lda #1
+    sta zp_input_count
     lda #0
     sta auto_rest_active
+    sta auto_rest_turns
+    sta repeat_cmd
     sta zp_disturb
     sta zp_dirty_count
     sta regen_frac_lo           // no HP regen fraction from a previous character
@@ -677,15 +687,6 @@ c64_test_seed_point:                // the runner writes the seed here (*_seed.m
     // Welcome message
     :MsgPrintStr(welcome_str)
 
-#if C64_TEST_SCRIPTED_SAVE_MEDIA_FAIL_PRODUCT
-    lda #2
-    sta disk_setup_done
-    sta disk_mode
-    lda #9
-    sta save_device
-    lda #1
-    sta c64_test_save_media_fail_armed
-#endif
 
 #if C128_TEST_SCRIPTED_INPUT
 c128_test_town_pass_sym:
@@ -763,9 +764,6 @@ disk_prompt_game_required_error_shown:
 // load_resume_game — Entry point after successful load
 // ============================================================
 load_resume_game:
-#if C64_TEST_SCRIPTED_SINGLE_DRIVE_LOAD_RETURN_PRODUCT
-c64_test_single_drive_load_return_resume_entry:
-#endif
     // Clear transient session state first while OVL_STORAGE is still resident
     // from load_game (0 extra disk loads on StorageOverlay ports).
 #if LOAD_RESUME_RESET_EXTERNAL
@@ -818,12 +816,8 @@ c64_test_single_drive_load_return_resume_entry:
     ldx #HSTR_SAVE_WELCOME
     jsr huff_print_msg
 
-#if C64_TEST_SCRIPTED_SAVE_MEDIA_FAIL_PRODUCT
-    lda #1
-    sta c64_test_save_media_fail_armed
-#endif
 
-#if C64_TEST_SCRIPTED_LOAD_RESUME_PRODUCT || C64_TEST_SCRIPTED_SINGLE_DRIVE_LOAD_RETURN_PRODUCT || C64_TEST_SCRIPTED_SLOT2_LOAD_PRODUCT
+#if C64_TEST_SCRIPTED_SLOT2_LOAD_PRODUCT
 c64_test_after_load_resume_game:
 #endif
 main_loop:
@@ -959,9 +953,10 @@ c128_town_move_diag_loop_top:
     // --- Auto-rest continuation ---
     lda auto_rest_active
     beq !not_auto_rest+
-
-    jsr auto_rest_should_stop
-    bcs !auto_rest_stop+
+    jsr auto_rest_step_check
+    bcs !auto_rest_do+
+    jmp !auto_rest_stop+
+!auto_rest_do:
     jsr hal_input_any_key_held
     bne !auto_rest_cancel+
     jmp cmd_rest
@@ -970,11 +965,19 @@ c128_town_move_diag_loop_top:
 !auto_rest_stop:
     lda #0
     sta auto_rest_active
+    sta auto_rest_turns
     lda player_data + PL_FLAGS
     and #($ff - PLF_RESTING)
     sta player_data + PL_FLAGS
     jsr status_draw
 !not_auto_rest:
+    // --- Numeric repeat continuation ---
+    lda repeat_cmd
+    beq !not_repeat+
+    jsr repeat_continue_check
+    bcc !not_repeat+
+    jmp !dispatch_cmd+
+!not_repeat:
     // Paralysis check — skip input, just tick the turn
     lda zp_eff_paralyze
     beq !not_paralyzed+
@@ -1038,6 +1041,22 @@ c128_town_move_diag_after_input_get_command:
 !c128_run_prefix_done:
 #endif
 
+    cmp #CMD_REPEAT
+    bne !not_repeat_prefix+
+    lda #CMD_NONE
+    sta zp_input_cmd
+#if REPEAT_PREFIX_INLINE
+    jsr repeat_parse_prefix
+#else
+    jsr tramp_repeat_parse_prefix
+#endif
+    lda zp_input_cmd
+    cmp #CMD_NONE
+    bne !dispatch_cmd+
+    jmp main_loop
+!not_repeat_prefix:
+
+!dispatch_cmd:
     // --- Dispatch command ---
 
     // Save and quit?
@@ -1059,15 +1078,7 @@ c128_town_move_diag_after_input_get_command:
     beq !save_return_view+
 !save_setup_ready:
 #if HAL_PLATFORM_GAME_LOOP_MODAL_PERSIST
-#if C128_TEST_SCRIPTED_SAVE_WRITE_PRODUCT
-    jsr save_product_seed_secondary
-#endif
     jsr c128_modal_save_game
-#if C128_TEST_SCRIPTED_SAVE_WRITE_PRODUCT
-    bcc !save_not_written+      // C = 1: the save was written
-    jsr c128_test_after_save_game   // the save-write smoke stops there
-!save_not_written:
-#endif
 #else
 #if !BYPASS_SLOT_PROMPT && !C64_UNIT_TEST
     jsr save_prepare_slot_prompt
@@ -1088,15 +1099,12 @@ c128_town_move_diag_after_input_get_command:
     jmp c64_test_save_write_fail_input_sym
 !slot2_save_selected:
 #endif
-#if C64_TEST_SCRIPTED_SAVE_WRITE_PRODUCT || C64_TEST_SCRIPTED_SLOT2_SAVE_PRODUCT || PLUS4_TEST_SCRIPTED_SAVE_WRITE_PRODUCT
+#if C64_TEST_SCRIPTED_SLOT2_SAVE_PRODUCT
     jsr save_product_seed_secondary
 #endif
     jsr save_game
-#if C64_TEST_SCRIPTED_SAVE_WRITE_PRODUCT || C64_TEST_SCRIPTED_SLOT2_SAVE_PRODUCT || C64_TEST_SCRIPTED_SAVE_MEDIA_FAIL_PRODUCT
+#if C64_TEST_SCRIPTED_SLOT2_SAVE_PRODUCT
 c64_test_after_save_game:
-#endif
-#if PLUS4_TEST_SCRIPTED_SAVE_WRITE_PRODUCT
-plus4_test_after_save_game:
 #endif
 #endif
     lda #0
@@ -1185,12 +1193,17 @@ c128_town_move_diag_after_player_try_move:
     // Only a move onto the square springs its trap: a melee turn leaves the
     // player where they stand (VMS move_char, carry -> hit_trap).
     lda player_move_relocated
-    beq !move_no_trap+
+    bne !move_check_trap+
+    jsr repeat_stop
+    jmp !move_no_trap+
+!move_check_trap:
     jsr trap_check_at_player
 #if HAL_PLATFORM_GAME_LOOP_PLAYER_MOVE_DIAG_LABELS
 c128_town_move_diag_after_trap_check:
 #endif
-    bcs !move_trap_fired+
+    bcc !move_no_trap+
+    jsr repeat_stop
+    jmp !move_trap_fired+
 !move_no_trap:
     jsr player_move_maybe_passive_search
 !move_trap_fired:
@@ -1274,7 +1287,7 @@ c128_town_move_diag_after_status_draw:
 
 !move_blocked:
     // Bump sound already played by player_try_move
-    jmp main_loop
+    jmp repeat_stop_main_loop
 !not_move:
 
     // Running? (CMD_RUN_N through CMD_RUN_SE = $25-$2c)
@@ -1669,8 +1682,7 @@ cmd_stairs_up:
 
 stairs_generate_and_clear:
     sta level_entry_dir
-    jsr level_change_generate_current
-    jmp msg_clear
+    jmp level_change_generate_current
 
 // level_change_generate_current — Shared tail after caller has already updated
 // depth/max-depth/restock state and set level_entry_dir.
@@ -1678,9 +1690,11 @@ stairs_generate_and_clear:
 level_change_generate_current:
     jsr generation_busy_begin_if_dungeon_api
     jsr player_search_mode_off
+    jsr repeat_stop
     lda #$ff
     sta zp_run_dir
     lda #0
+    sta auto_rest_turns
     sta eff_detect_timer
     lda #OVL_DUNGEON_GEN
     jsr overlay_load
@@ -1751,6 +1765,8 @@ level_change_generate_current:
 	    lda #0
 	    sta zp_view_x
 	    sta zp_view_y
+	    sta zp_msg_flags
+	    sta msg_row1_col
 	    jsr viewport_update
 	    jsr render_viewport
 	    jsr hal_screen_unblank
@@ -1806,7 +1822,7 @@ cmd_open:
     // Door opened or stuck — consume turn and re-render
     jmp post_turn_update_visibility_or_die
 !open_no_turn:
-    jmp main_loop
+    jmp repeat_stop_main_loop
 
 // chest_open_route — Resident open-command pre-dispatch (docs/CHEST_DESIGN.md).
 // A chest at the target tile routes to the chest overlay; anything else falls
@@ -1839,7 +1855,7 @@ cmd_close:
     // Door closed — consume turn and re-render
     jmp post_turn_update_visibility_or_die
 !close_no_turn:
-    jmp main_loop
+    jmp repeat_stop_main_loop
 
 cmd_search:
     jsr msg_clear
@@ -1871,12 +1887,20 @@ cmd_autorest:
     jsr player_search_mode_off
     jsr run_stop_running
 
+    lda auto_rest_turns
+    bne !autorest_timed+
     jsr auto_rest_check_recovered
     bcs !toggle_done-           // Already recovered: repaint Row 21 if Search* cleared.
+    lda #1
+    bne !autorest_arm+
+!autorest_timed:
+    lda #2
+!autorest_arm:
+    pha
     jsr hal_input_wait_release
     lda #0
     sta zp_disturb              // Discard stale disturbance from prior turns.
-    lda #1
+    pla
     sta auto_rest_active
     lda player_data + PL_FLAGS
     ora #PLF_RESTING
@@ -2009,7 +2033,7 @@ cmd_exchange:
     jsr tramp_item_exchange
     jmp command_result_main_or_status_only
 
-#if C64_TEST_SCRIPTED_SAVE_WRITE_PRODUCT || C64_TEST_SCRIPTED_SLOT2_SAVE_PRODUCT || PLUS4_TEST_SCRIPTED_SAVE_WRITE_PRODUCT || C128_TEST_SCRIPTED_SAVE_WRITE_PRODUCT
+#if C64_TEST_SCRIPTED_SLOT2_SAVE_PRODUCT
 // Save round-trip fixture (test builds only): the game is saved with a
 // Dagger (+3,+4) (Defender) as the secondary weapon; slot 31 stays empty.
 // tests/check_save_secondary.py finds it in the written file.
@@ -2028,7 +2052,7 @@ save_product_seed_secondary:
     rts
 spss_fields: .byte ITEM_SLOT_DAGGER, 1, 0, 3, 4, 0, IF_IDENTIFIED, ITEM_PAGE_DAGGER | EGO_DEFENDER
 #endif
-#if C64_TEST_SCRIPTED_SLOT2_LOAD_PRODUCT || PLUS4_TEST_SCRIPTED_LOAD_RESUME_PRODUCT
+#if C64_TEST_SCRIPTED_SLOT2_LOAD_PRODUCT
 // Inventory cells the load smokes read after a resume (no bytes).
 .label save_product_secondary_id    = inv_item_id + EQUIP_SECONDARY
 .label save_product_secondary_hit   = inv_to_hit + EQUIP_SECONDARY
@@ -2141,35 +2165,6 @@ cmd_look:
     jsr do_look
 #endif
     jmp main_loop
-
-// auto_rest_check_recovered — Carry set if HP and mana are both full.
-auto_rest_check_recovered:
-    lda zp_player_hp_hi
-    cmp zp_player_mhp_hi
-    bne !not_recovered+
-    lda zp_player_hp_lo
-    cmp zp_player_mhp_lo
-    bne !not_recovered+
-    lda zp_player_mp
-    cmp zp_player_mmp
-    bne !not_recovered+
-    sec
-    rts
-!not_recovered:
-    clc
-    rts
-
-// auto_rest_should_stop — Carry set if auto-rest must stop: recovered, or
-// its own rest turn printed a message or raised zp_disturb (TRN-014).
-auto_rest_should_stop:
-    jsr auto_rest_check_recovered
-    bcs !done+                  // Recovered: carry set = stop
-
-    lda zp_msg_flags
-    ora zp_disturb
-    cmp #1                      // Any stop event: carry set = stop
-!done:
-    rts
 
 cmd_run:
     pha                         // Save command ID — msg_clear clobbers A
@@ -2312,6 +2307,7 @@ try_store_entry:
     jsr check_player_on_store_door
     bcc !no_store+
     sta zp_store_idx
+    jsr repeat_stop
     jsr tramp_store_enter
     jsr viewport_update
     jmp render_viewport
@@ -2409,6 +2405,125 @@ winner_print_save_blocked:
 
 #import "ui_restore.s"
 #import "game_loop_helpers.s"
+
+:RepeatLoopSegment()
+repeat_stop_main_loop:
+    jsr repeat_stop
+    jmp main_loop
+
+// auto_rest_check_recovered — Carry set if HP and mana are both full.
+auto_rest_check_recovered:
+    lda zp_player_hp_hi
+    cmp zp_player_mhp_hi
+    bne !not_recovered+
+    lda zp_player_hp_lo
+    cmp zp_player_mhp_lo
+    bne !not_recovered+
+    lda zp_player_mp
+    cmp zp_player_mmp
+    bne !not_recovered+
+    sec
+    rts
+!not_recovered:
+    clc
+    rts
+
+// auto_rest_should_stop — Carry set if auto-rest must stop: recovered, or
+// its own rest turn printed a message or raised zp_disturb (TRN-014).
+auto_rest_should_stop:
+    jsr auto_rest_check_recovered
+    bcs !done+                  // Recovered: carry set = stop
+
+    lda zp_msg_flags
+    ora zp_disturb
+    cmp #1                      // Any stop event: carry set = stop
+!done:
+    rts
+
+// auto_rest_step_check — Carry set if auto-rest should take another rest turn.
+auto_rest_step_check:
+    lda auto_rest_active
+    cmp #2
+    beq !arsc_timed+
+    jsr auto_rest_should_stop
+    bcs !arsc_stop+
+    sec
+    rts
+!arsc_timed:
+    lda zp_msg_flags
+    ora zp_disturb
+    bne !arsc_stop+
+    lda auto_rest_turns
+    beq !arsc_stop+
+    dec auto_rest_turns
+    sec
+    rts
+!arsc_stop:
+    clc
+    rts
+
+repeat_stop:
+    lda #0
+    sta repeat_cmd
+    sta repeat_flags
+    lda #$ff
+    sta repeat_dir_idx
+    lda #1
+    sta zp_input_count
+    clc
+    rts
+
+repeat_continue_check:
+    lda zp_eff_paralyze
+    ora zp_eff_confuse
+    ora zp_disturb
+    bne !rcc_stop+
+    dec zp_input_count
+    beq !rcc_stop+
+
+    bit repeat_flags
+    bmi !rcc_dir_chk+
+    lda zp_msg_flags
+    bne !rcc_stop+
+    beq !rcc_chk_cancel+
+!rcc_dir_chk:
+    lda zp_player_x
+    cmp old_player_x
+    bne !rcc_stop+
+    lda zp_player_y
+    cmp old_player_y
+    bne !rcc_stop+
+    bit repeat_flags
+    bvs !rcc_chk_cancel+
+    jsr df_target_row_ptr
+    :MapRead_ptr0_y()
+    cmp repeat_target_tile
+    bne !rcc_stop+
+!rcc_chk_cancel:
+    lda run_input_armed
+    bne !rcc_armed+
+    jsr hal_input_any_key_held
+    bne !rcc_go+
+    lda #1
+    sta run_input_armed
+    jsr input_run_cancel_reset
+    jmp !rcc_go+
+!rcc_armed:
+    jsr hal_input_run_cancel_check
+    beq !rcc_go+
+    jsr input_flush_run_cancel_buffer
+!rcc_stop:
+    jmp repeat_stop
+!rcc_go:
+    jsr main_loop_snapshot_view
+    lda #0
+    sta zp_disturb
+    lda repeat_cmd
+    sec
+    rts
+:RepeatLoopRestoreSegment()
+
+#import "repeat_prefix_cold.s"
 
 // ============================================================
 // String data — gameplay strings (MUST stay below $C000)

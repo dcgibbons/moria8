@@ -45,10 +45,10 @@ spell targeting. Current production also makes
 `MF_VISIBLE` monsters wake-eligible outside `cr_aaf`; that behavior is disputed
 and recorded below rather than silently treated as settled policy.
 
-Ordinary wake pressure currently uses Chebyshev distance, while both upstream
-oracles use `max(dx,dy) + floor(min(dx,dy)/2)`. The shared distance helper also
-owns monster spell range, so convergence is tracked as a separate backlog item
-with diagonal boundary tests rather than being changed incidentally here.
+Ordinary wake pressure and monster spell range use the VMS/Umoria distance
+metric `min(255, max(dx,dy) + floor(min(dx,dy)/2))` (`MON-048`), while
+visibility, infravision, projectile range, group-wake, and Mass Genocide stay
+Chebyshev.
 
 ## Settled Transitions
 
@@ -111,7 +111,7 @@ work16 behavior review; this ledger is their durable approval provenance.
 | MON-030 | Accepted | Project maintainer, 2026-11-11 ("proceed" on the crown plan; options chosen: "of the Magi" only, no save-format bump, the VMS flags) | The pinned VMS crowns and their Magi ego: Silver, Golden and Jewel Encrusted Crowns (`#150`-`#152`; VMS `#100`-`#102`: AC 0, 250/500/1,000 gp, weight 20/30/40) and `EGO_MAGI = 14` (`" of the Magi"`). `roll_armour_ego` gives an enchanted crown VMS's `magik(special)`, then `randint(6) = 3`: the Magi with `p1 = randint(3)` (`roll_crown_ego`). Worn on the head (`PflagsFromEgos` now runs weapon to head), it gives `PFLAG_SEE_INVIS`, `PFLAG_RESIST_FIRE`, `PFLAG_RESIST_ACID`, `PFLAG_RESIST_COLD` (VMS `%X'01380008'`; Umoria adds lightning) and INT `+p1` (VMS `18/xx` stepping per MON-044) through the new shared `equip_stat_index` (`player_calc_stats` and every `player_adjust_equipment_stat`). The description shows a nonzero armour `p1` as `(+p1)` after the AC, as VMS `(%P1)`. Acid spares the crown as it spares (Resist) and (Resist Acid) pieces (`mon_atk_effect_acid`; VMS `minus_ac` tests `TR_RES_ACID`). A load marks every fixed-description item known (`load_read_known_items`), so the crowns and the Amulet of Resist Acid are known to a character saved before they existed. Deviations: the other crown egos (Might, Lordliness, Beauty, Seeing, Regeneration) and the helm egos are not modelled; VMS levels 44-50 sit at the top of Moria8's 12-level item scale (11, 12, 12); egos change no price; the stores stock crowns as any helm, never with an ego | explicit maintainer direction 2026-11-11; pinned VMS `misc.inc` `magic_treasure` (helms, subval 6-8), `values.inc:954-959`; C64 `test_ego.s` t21-t23, `test_item_desc.s` t12 and the every-name tables (C64 and C128) | the "Crown of the Magi not yet implemented" deviation of MON-027 |
 | MON-031 | Accepted | Project maintainer, 2026-11-11 ("all 4 pls": add the missing VMS wands, Drain Life first) | The pinned VMS attack wands Moria8 lacked: Fire Bolts (`#153`, a `6d8` bolt, VMS `wands.inc` case 4), Drain Life (`#154`, `50` to the first creature in line that is not undead, `spells.inc` `drain_life`; an undead one stops it unharmed and unwoken), Lightning Balls (`#155`, a `24` ball, case 19) and Acid Balls (`#156`, a `40` ball, case 23). VMS cost and weight; levels 8, 11, 9, 11 on Moria8's 12-level scale (VMS 30, 50, 35, 48). They are the last item IDs and route through the Phase 3 wand dispatch (`core/scroll_effects_p3.s`: the C128 table, a range check elsewhere); Drain Life and the compact ports' Fire Bolts run `core/wand_bolt_entries.s`. Deviations, as Moria8's other wands: `[5,8]` charges, not VMS's per-wand rolls; elements unmodelled (no monster immunity to the ball's element); the hit message is the bolt's ("Your spell hits ..."), not VMS's "screams in agony"; the Magic Shop may stock them, as it stocks any wand by category. The Umoria figures FEATURE_MAP quoted (`9d8`, `75`, `32`, `60`) are not the oracle | explicit maintainer direction 2026-11-11; pinned VMS `wands.inc:52-108`, `spells.inc:891-925`, `values.inc:1300-1339`; C64 `test_scroll_p3.s` t17-t19 through the production dispatch, real `eff_bolt` and `eff_wand_drain_life` (living 200 to 150, undead 200 stays 200); `test_item_desc.s` (C64 and C128) names | "Wand of Fire Bolts / Drain Life / Lightning Balls / Acid Balls: Missing" (FEATURE_MAP 8.3.2) |
 | MON-032 | Accepted | Project maintainer, 2026-11-16 (Phase 5 full VMS monster parity) | Widens species records to `29` SoA fields (`279/279` playable creatures across all 7 ports + 5 cartridges) with a full **4-slot melee attack loop** (`cr_atk0..3_*`), **all 19 VMS `ADESC_*` verbs** (`0..19`, packed in 5 bits across `sides[7:4]:type[7]` and decoded by `mon_atk_verb_to_ptr2`), and **all 24 VMS `ATK_*` effects** (`core/monster_attack.s`, `core/monster_attack_effects.s`): `mon_atk_calc_tohit` computes signed `base_to_hit[atk_type] + 3 * cr_level` clamped to `[0, 255]` (`ATK_LOSE_STR` `bth = -3`; `ATK_STEAL_GOLD` `12` and `ATK_STEAL_ITEM` `13` roll against `zp_player_lvl` instead of player AC per VMS `creature.inc:318-323`). AC damage reduction `dmg -= (AC * dmg) / 200` applies to `ATK_NORMAL` (`1`), `ATK_BLIND` (`10`), and all five stat drains (`ATK_LOSE_STR/DEX/CON/INT/WIS`: `2, 15..18`), whereas `ATK_CONFUSE` (`3`), `ATK_FEAR` (`4`), `ATK_PARALYZE` (`11`), `ATK_POISON` (`14`), `ATK_CORRODE` (`9`, `minus_ac` else `+1d8` HP), and elemental touches (`5..8`) apply unreduced dice (`0` HP for `12, 13, 19..24`). Extended effects match VMS `creature.inc`: `ATK_LOSE_STR` (`50%` roll when unsustained) & `ATK_LOSE_DEX/CON/INT/WIS` (`100%` when unsustained, `decrement_stat` via VMS `de_statp` per MON-044 + `mae_recalc_hp_combat`); `ATK_STEAL_GOLD/ITEM` (`randint(124) < DEX` anti-theft when unparalyzed, `au/10 + randint(25)` 24-bit gold theft or uniform pack theft, `50%` blink); `ATK_LOSE_EXP` (`2 * (XP / 100) + dice` 24-bit XP drain + multi-level drop recalc); `ATK_DISENCHANT` (random worn slot in `{WEAPON, BODY, SHIELD, HEAD, HANDS, FEET, CLOAK}`, `-randint(2)` floored at `0`); `ATK_EAT_FOOD` (1 pack food), `ATK_EAT_LIGHT` (`250 + randint(250)` lamp fuel), and `ATK_EAT_CHARGES` (drain charges from 1 charged pack wand/staff and heal monster `cr_level * p1` HP). | Phase 5 design (`docs/MEMORY_REDESIGN_PLAN.md`, `docs/MONSTER_CATALOG_DESIGN.md`); pinned VMS `creature.inc:280-660`, `moria.inc:1672`; C64 `test_monster_attack.s`, `test_monster_attack2.s` | MON-020 2-attack cap; unmapped `ATK_*` types and `ADESC_*` verbs |
-| MON-033 | Accepted | Project maintainer, 2026-11-16 (Phase 5 monster magic parity) | Adds `cr_spell_flags2` bits `0..4` (`MSF2_BLINK $01`, `MSF2_TELE_SELF $02`, `MSF2_SUMMON_UNDEAD $04`, `MSF2_SLOW $08`, `MSF2_DRAIN_MANA $10`) in `core/monster_magic.s`: `monster_can_cast` requires `(cr_spell_chance & $0F) != 0` and at least one bit in `MSF | MSF2[4:0] | MS_HOLD`; `monster_pick_spell` chooses uniformly across all set `MSF + MSF2[4:0] + MS_HOLD` bits (with Multi-Hued's 5 breaths counted as 5). `MSF2_BLINK` (`range 10`) and `MSF2_TELE_SELF` (`range 60`) self-teleport the caster (`FLAG_OCCUPIED` moved, never onto the player); `MSF2_SUMMON_UNDEAD` picks uniformly from the 35-byte `cat_undead` bitmap (`catalog_index.s`); `MSF2_SLOW` checks `PFLAG_FREE_ACT` + `wis_adj + lev` save, else slows `zp_eff_speed` by `randint(5) + 3` (`+2` stack, clamped at `-128`); `MSF2_DRAIN_MANA` drains `min(MP, floor((rng_range(lev)+1)/2) + 1)` MP and heals the caster `6 * r1` HP (clamped at `$7FFF`). All 18 VMS `CSPELL` bits are now implemented (wounds consolidated into 3d8/8d8). | pinned VMS `creature.inc:860-1060`, `misc.inc:650-690`; C64 `test_monster_magic.s`, `test_monster_magic3.s` | MON-021 unmapped `MSF2_*` spells |
+| MON-033 | Accepted | Project maintainer, 2026-11-16 (Phase 5 monster magic parity) | Adds `cr_spell_flags2` bits `0..4` (`MSF2_BLINK $01`, `MSF2_TELE_SELF $02`, `MSF2_SUMMON_UNDEAD $04`, `MSF2_SLOW $08`, `MSF2_DRAIN_MANA $10`) in `core/monster_magic.s`: `monster_can_cast` requires `(cr_spell_chance & $0F) != 0` and at least one bit in `MSF | MSF2[4:0] | MS_HOLD`; `monster_pick_spell` chooses uniformly across all set `MSF + MSF2[4:0] + MS_HOLD` bits (with Multi-Hued's 5 breaths counted as 5). `MSF2_BLINK` (`range 10`) and `MSF2_TELE_SELF` (`range 60`) self-teleport the caster (`FLAG_OCCUPIED` moved, never onto the player); `MSF2_SUMMON_UNDEAD` picks uniformly from the 35-byte `cat_undead` bitmap (`catalog_index.s`); `MSF2_SLOW` checks `PFLAG_FREE_ACT` + `wis_adj + lev` save, else adds `randint(5) + 3` (`+2` stack) to unsigned `zp_eff_slow` (`$5B`, saturated at `127`, `TRN-018`) while keeping `zp_eff_speed` (`$54`) separate; `MSF2_DRAIN_MANA` drains `min(MP, floor((rng_range(lev)+1)/2) + 1)` MP and heals the caster `6 * r1` HP (clamped at `$7FFF`). All 18 VMS `CSPELL` bits are now implemented (wounds consolidated into 3d8/8d8). | pinned VMS `creature.inc:860-1060`, `misc.inc:650-690`; C64 `test_monster_magic.s`, `test_monster_magic3.s` | MON-021 unmapped `MSF2_*` spells |
 | MON-034 | Accepted | Project maintainer, 2026-11-16 (Phase 5 `cr_cdefense` & `CD_INVISIBLE`) | Adds `cr_cdefense` (`CD_FROST $01`, `CD_FIRE $02`, `CD_POISON $04`, `CD_ACID $08`, `CD_LIGHT $10`, `CD_STONE $20`, `CD_NO_SLEEP $40`, `CD_INVISIBLE $80`): (1) `eff_scale_elem_damage` (`core/spell_effects.s`) and `ball_target_damage` double (`2x`) elemental bolt/ball damage on matching `CD_*` and quarter (`/4`) damage when non-vulnerable and the target breathes that element (or `MS_BREATH_ALL`); (2) `ego_apply_damage` (`core/ego_items.s`) scales `cmb_damage` by `1.5x` (`trunc(dmg * 1.5)`) before `+2d4` for `EGO_FLAME_TONGUE` / `EGO_AMMO_FIRE` vs `CD_FIRE` and `EGO_FROST_BRAND` vs `CD_FROST`; (3) `eff_light_room` deals `2d8` + wake to `CD_LIGHT` creatures in the lit box, and `eff_wall_to_mud` deals `100` damage to `CD_STONE` creatures (dug wall occupant or traced ray); (4) `CD_NO_SLEEP` grants immunity to Sleep I/II/III, Sanctuary, Scroll/Staff/Wand of Sleep, Confuse Monster spell/wand, Blind Creature prayer, and melee confusion-on-hit (`combat.s`, `eff_item_p1.s`, `player_magic_feedback.s`); (5) `muvo_apply_visible` (`core/monster.s`) withholds `MF_VISIBLE` from `CD_INVISIBLE` creatures unless `(player_pflags & PFLAG_SEE_INVIS) | zp_eff_see_inv | zp_eff_invis` is nonzero (`MF_DETECTED` still reveals under Detect Monsters). | pinned VMS `spells.inc`, `moria.inc` (`tot_dam`, `light_room`, `wall_to_mud`), `creature.inc` (`update_mon`); C64 `test_monster_magic3.s`, `test_monster_ai2.s` | MON-006 open `CD_NO_SLEEP`; unmodelled elemental vuln/resist & `CD_INVISIBLE` |
 | MON-035 | Accepted | Project maintainer, 2026-11-16 (Phase 5 `CM2_*` movement & 15-field recall) | Adds `cr_spell_flags2` bits `5..7` in `monster_try_step` (`core/monster_ai.s`) and 15-field `/` recall (`core/ui_recall.s`): (1) `CM2_PHASE ($20)` allows dungeon (`zp_player_dlvl > 0`) creatures to step onto non-walkable interior walls, veins, rubble, and closed/locked/jammed/secret doors without altering tile/door bytes (outer permanent boundary walls `x==0`, `x==MAP_COLS-1`, `y==0`, `y==MAP_ROWS-1` and town `dlvl == 0` buildings remain blocked); (2) `CM2_EATS_OTHER ($40)` lets a mover override an occupied tile when the target is not a win creature (`catalog_slot_is_balrog` / `cr_level >= 100`) and 16-bit `cr_xp[mover] >= cr_xp[target]`, calling `monster_remove` (no player XP or loot) and setting `mat_force_new_dirty` if the eaten target was `MF_VISIBLE | MF_DETECTED`; (3) `CM2_PICKS_UP ($80)` removes a non-gold floor item (`ICAT_GOLD` excluded; `glyph_*` lives in its own table and is unaffected) via `floor_item_remove` + `inc mat_force_new_dirty`; (4) `/` recall (`ui_recall_display`) renders all 15 VMS recall fields across all 279 species on all 7 ports + 5 cartridges. | pinned VMS `creature.inc:770-835` (`make_move`); C64 `test_monster_ai2.s`, `test_score.s` | walls/occupants always blocking; 2-attack tier-only recall |
 | MON-036 | Accepted | Project maintainer, 2026-11-17 (VMS theft messages, gold refresh, `subval >= 512` stack rule, & `teleport_away` range) | `mae_steal` (`core/monster_attack_effects.s`, `ATK_STEAL_GOLD = 12` & `ATK_STEAL_ITEM = 13`) matches pinned VMS Moria 4.8 `creature.inc:483-520`, `spells.inc:1202-1230` (`teleport_away`), and `misc.inc:1419-1479, 2526-2548` (`inven_destroy`): (1) prints all five VMS messages via 5-bit packed `mae_print_steal_msg` (`"You quickly protect your money pouch!"` on gold dodge, `"Your purse feels lighter."` + immediate `status_mark_dirty` / `status_draw` gold refresh on gold theft, `"You grab hold of your backpack!"` on item dodge, `"Your backpack feels lighter."` when a pack item is stolen, and `"There is a puff of smoke!"` on the `50%` `randint(2) = 1` blink roll); (2) removes the entire carried slot (`inv_remove_item`) for VMS `subval >= 512` group-stacked kinds (`tval in [10..13]`: `Arrow`, `Bolt`, `Rock`, `Iron Shot`, `Iron Spike`) and one unit (`inv_consume_one`) for `subval < 512` kinds (food, potions, scrolls, oil flasks, torches, singletons); (3) `mae_find_blink_tile` teleports the thief to a uniform random in-bounds free floor square (excluding the player's square) within `+-20` (`max_sight`) of `(zp_mon_x, zp_mon_y)`, widening `dis += 5` after every `10` failed tries (`ctr > 9`), clearing `MF_VISIBLE`, moving `FLAG_OCCUPIED`, and incrementing `zp_dirty_count`. Deviation: an empty pack on an undodged `ATK_STEAL_ITEM` steals nothing and omits `"Your backpack feels lighter."` (as Umoria fixes VMS's `randint(0)`). | explicit maintainer bug report 2026-11-17; pinned VMS `creature.inc:483-520`, `spells.inc:1202-1230`, `misc.inc:1419-1479, 2526-2548`; C64 `test_monster_attack2.s` | silent `mae_steal`, full-map `find_random_floor` thief blink, and 1-unit `inv_consume_one` on `tval 10..13` stacks in MON-032 |
@@ -124,6 +124,10 @@ work16 behavior review; this ledger is their durable approval provenance.
 | MON-043 | Accepted | Project maintainer, 2026-11-23 ("make this act like VMS moria") | Monsters never flee at low HP: after confusion and spell/random-move checks, `monster_process_one` calls `monster_move_toward` unconditionally (matching pinned VMS Moria `mon_move` and Umoria `monsterMove`/`monsterDoMove`, where Turn Undead retreating in `monsterMoveUndead` is separate and out of scope). Removed `monster_check_flee`, `monster_move_away`, `mat_fleeing` (and its melee suppression in `monster_try_step`), and the spawn-time `HP / 4` flee threshold in `monster_spawn_one`. Kept the 12-byte monster record (`MONSTER_ENTRY_SIZE = 12`) and Save Format V2 (`$22`) intact by leaving bytes 10–11 as zeroed, unused `MX_RESERVED_0`/`MX_RESERVED_1` | explicit maintainer direction 2026-11-23; pinned VMS `source/include/creature.inc:1061-1135` (`mon_move`); pinned Umoria `src/monster.cpp:1101-1119, 1167-1232` (`monsterDoMove`, `monsterMove`); C64 `test_monster_ai.s` t17–t18 (fail pre-fix) and `test_monster_ai2.s` t6 through production `monster_ai_tick`; Z80 parity in `core/z80/{defs.inc,state.inc,monster_core.asm,monster_ai.asm}` + CP/M `scenario_monster_ai_combat_and_drops`; 8-port `make -j8 -O test` and 70-target `make playtest-gate` | commit `74700dc` (2026-02-15, `R3.4` low-HP fleeing) and MON-024's flee-threshold note |
 | MON-044 | Accepted | Project maintainer, 2026-11-24 / Z80 parity 2026-11-26 | (1) Equipment stat bonuses/penalties (`p1` on rings, amulets, crowns, weapons, gloves, helms) step one point at a time via `player_step_equip_stat_y` (`core/6502/player.s`) / `player_step_equip_stat_c` (`core/z80/player_core.asm`) matching VMS `py_bonuses`/`change_stat` -> `in_statt`/`de_statt` (`moria.inc:33-45, 68-140`, `misc.inc:2194-2222`): `+1` below `18`, `+10` from `18` capped at `118` (`18/100`), and reversed on take-off (`-10` down to `28`, `19..27 -> 18`, `-1` below `19`, floor `3`). Signed residuals in `player_stat_res[0..5]` preserve floor-3 (`-128` sat)/cap-118 (`+127` sat) across drains, Gain Stat, Restore, Load, and reversible take-off; CON changes recompute max HP (`player_calc_hp`, TRN-013). (2) Runtime stat drains (`player_drain_stat_y` / `decrement_stat` in `core/6502/player.s` and `player_drain_stat_a` in `core/z80/player_core.asm`) implement VMS `de_statp` (`misc.inc:2177-2191`): `-1` below `19`, `-(randint(10)+5)` floored at `18` in `19..108`, and `-randint(3)` above `108` (including positive `player_stat_res` at `118` with remainder spilling into `116..117`), floored at `3`. Chargen baking (`create.inc`) and Save Format V2 (`$22`) stay unchanged across all 8 active ports. | explicit maintainer brief 2026-11-24 / Z80 parity 2026-11-26; pinned VMS `moria.inc:33-45, 68-140`, `misc.inc:2177-2222`, `umoria/src/player_stats.cpp:240-265`; C64 `test_player.s`, `test_item.s`, `test_item_effects_vms.s`, `test_ego.s`, `test_monster_attack2.s`; CP/M `platforms/z80/cpm/harness_smoke.py`; `make -j7 -O test`, `make testcpm`, `make playtest-gate` | raw `+1`/`-1` equipment `p1` addition and 4-band chargen `decrement_stat` on runtime drains |
 | MON-045 | Accepted | Project maintainer, 2026-11-27 (Backlog #5) | Extends `MON-026` to 2-bit speed code `3` (`CR_SPEED_MASK = $03`, `0..3` — Iron Golem remains `1/2` at speed `0`, no 3-bit speed codes) and aligns 6502 resident town `cr_speed` with VMS/Z80: (1) `tools/parse_creatures.py::map_speed` maps upstream speed `>= 13` (VMS `+2`, 19 catalog species incl. Poltergeist, Huge Brown Bat, Invisible Stalker, Balrog) to speed code `3`, propagated to `monster_catalog_spec.json`, `catalog_fields.s`, `docs/monsters.html`, and `tier1.s`/`tier4.s`. (2) Both `core/6502/monster_ai.s` and `core/z80/monster_ai.asm` raise the `MX_SPEED_CNT > 0` monster-haste cap from `2` to `3` and raise the final per-turn moves cap (`s = speed - mat_fast` in `-4..+5`) from `2` to `3` (`s >= 3 -> 3` moves, `s == 2 -> 2`, `s == 1 -> 1`, `s <= 0 -> mat_turn_mod` floored at `mod 5`). (3) `core/6502/monster.s` resident town `cr_speed` (`57..64` / `32..39`) matches `tier0_cr_speed` and Z80 `MONSTER.CAT` (`$09, $09, $09, $09, $01, $39, $09, $09`, preserving `CM_RANDOM_MOVE` bits 3–5). | explicit maintainer brief 2026-11-27 (Backlog #5); pinned VMS `values.inc` `c_list` speeds (`speed = 3` / `+2`); C64 `test_monster_ai.s` t71 (speed 3 normal/hasted player/hasted monster/triple-move cap + town `cr_speed` parity); `tools/test_monster_catalog_spec.py`; `make build`, `make buildcpm` | MON-026 double-move cap (`2` -> `3`); `core/6502/monster.s` uniform `1` town `cr_speed` |
+| MON-046 | Accepted | Project maintainer, 2026-11-28 | Raises `MAX_MONSTERS` (`hal_layout_max_monsters`) from `32` to `48` on 198x66 ports (C128, Apple IIe, CX16, BBC Master 128, CP/M 2.2; keeping `32` on 80x48 C64, Plus/4, Atari 8-bit) with `CAT_SLOTS = 32` (`42` generated before `CAT_GEN_RESERVE = 6`), normalizes Save Format V3 (`$23`, `M8SV` header) across all 8 ports while upgrading legacy V2 (`$22`) saves (padding monster slots `32..47` with `$FF`), fixes 576 B `monster_init_table` clearing, uses `TOWN_CREATURE_BASE` (`32`) for town-name lookup, places DL50+ win creatures before `!msl_loop`, and avoids slot-0 win-creature aliasing in `cat_find_slot`. | explicit maintainer direction 2026-11-28; `data/save_schema.json` & `tools/check_save_schema.py`; C64 `test_save.s`, `test_monster.s`; C128 `boot_title_save_write_product_smoke`, `dungeon128`; Apple2/CX16/BBCM/Atari8 `save_load`; CP/M `save_v2_roundtrip_and_checksum` & `monster_catalog_spawn_and_visibility` | `MAX_MONSTERS = 32` on 198x66 ports; V2-only `SAVE_VERSION = $22` |
+| MON-047 | Accepted | Project maintainer, 2026-11-01 / 2026-11-28 (Backlog #1 & #2) | (1) Effective player AC `>= 200` (base `PL_AC` + bless `+2`, saturated at `255`) short-circuits AC damage reduction directly to `0` (`cmp #200; bcs !macr_zero+` in `core/6502/monster_attack.s::mon_atk_ac_reduce`, `CP 200 / JR C, .ok / LD HL, 0 / RET` in `platforms/z80/cpm/ovl_mon_ext.asm::_me_reduce_by_ac`); truncation rounding `floor((AC * dmg) / 200)` for `AC <= 199` is retained unchanged (quotient `<= 253` provably fits in 8 bits for `dmg <= 255`). (2) `0dN` monster melee attacks explicitly bypass dice rolling (`beq !mah_zero_dice+` in `core/6502/monster_attack.s::mon_atk_hit`, `LD A, D; OR A; JR Z, .dmg_zero` in `platforms/z80/cpm/ovl_mon_ext.asm::ovl_mon_ext_attack` alongside `roll_dice_bc`'s `B == 0` guard), zeroing `zp_combat_dmg`/`mad_dmg_hi` (6502) and `HL` (Z80) without calling `math_dice`/`rng_range` or wrapping 256 iterations. | maintainer note 2026-11-01 (`docs/BACKLOG.md`); C64 `test_monster_attack.s` t29–t30 & t56–t62; CP/M `harness_smoke.py::scenario_monster_attacks_and_magic` | silent 8-bit quotient overflow for `AC >= 200`; implicit 256-iteration `math_dice` wrap for `0d0` attacks |
+| MON-049 | Accepted | Project maintainer, 2026-11-30 (Backlog #3 — Faithful breath) | Extends `MON-025` to full VMS/Umoria 5x5 radius-2 LOS-checked breath ball and elemental pack damage (`core/6502/monster_breath_ball.s`, `platforms/z80/cpm/ovl_mon_ext.asm`): (1) On non-fatal breath to the player, sweeps all 21 radius-2 squares centered on the player (5x5 minus the 4 corners), LOS-checked from player, interior bounds `[1..MAP_COLS-2, 1..MAP_ROWS-2]`. (2) Fire (`MS_BREATH_FIRE`) and Acid (`MS_BREATH_ACID`) destroy open and closed doors (`TILE_FLOOR`, clearing `door_state` and bumping dirty counts); non-Fire/Acid stop on closed doors. (3) Open/destroyed squares inside the viewport flash `*` via `screen_flash_at` (6502) / reverse `screen_put_char` (Z80), destroy vulnerable floor items (`MS_BREATH_GAS` skips; respects `EGO_DEFENDER`, `EGO_RESIST`, `EGO_MAGI` [non-lightning], and matching `EGO_RESIST_*`), and hit bystander monsters (excluding caster) for `floor(base / (dist + 1))` scaled `2x` by `cr_cdefense` and `/4` if `MSF_BREATH` matches or is Multi-Hued (`MS_BREATH_ALL`). Hit bystanders wake (`monster_wake`); kills remove the monster, stage drops immediately (`chest_fulfill_loot`), award **0 player XP**, and trigger `GAME_FLAG_WINNER` if a bystander Balrog dies. (4) `inven_damage` runs on non-fatal breath across carried pack slots `21..0` downward (`inv_consume_one` safe, worn slots `22..33` untouched; skipped when player has permanent resistance or active Frost/Fire potion timer) at Umoria/VMS rates (Lightning 3%, Gas 0%, Acid 2%, Frost 4%, Fire 2%) printing verbatim pack messages. (5) Accepted intentional 8-bit contracts per `BACKLOG.md` #3: Hold Person retains `"The <name> paralyzes you."` / `"You are unaffected."` without a status-line `Paralysed` indicator (`MON-011`) and marks Recall spell bit 0 (`Spl: Yes / None`); elemental melee touches (`ATK_FIRE`/`COLD`/`ACID`/`LIGHT`) intentionally omit `inven_damage` (`MON-028`). | explicit maintainer direction 2026-11-30 ("Proceed With #1, #2, #3, #4, and #5"); pinned VMS `spells.inc` `breath`, `misc.inc` `inven_damage`; C64 `test_breath_ball.s` t0–t9; CP/M `harness_smoke.py::scenario_monster_attacks_and_magic`; all 8-port builds, static checks & `playtest-tour` | player-only single-target breath (`MON-025` deviation) |
+| MON-048 | Accepted | Project maintainer, 2026-11-29 (Backlog #4) | `monster_distance_to_player` (`core/6502/monster.s`), `_mai_dist_to_player` (`core/z80/monster_ai.asm`), and `ovl_spell_eff_dist_to_player` (`platforms/z80/cpm/ovl_spell_eff.asm`) compute VMS/Umoria `min(255, max(dx, dy) + floor(min(dx, dy) / 2))` for `monster_in_awareness` (wake/AI radius `cr_aaf & $7f`), `monster_can_cast` (`MAX_CAST_RANGE = 8`), `ep1_mass_polymorph` / `ovl_spell_eff_mass_polymorph` (`< MONS_MAX_SIGHT`), and `ovl_spell_eff_sub_sleep_adj` (`< 2`). Visibility (`monster_update_visibility_one`), infravision, projectile range, group-wake (`wake_group_nearby` / `_mai_wake_check`), and Mass Genocide (`irs_p3_mass_genocide` / `ovl_spell_eff_sub_mass_geno`) stay Chebyshev. | maintainer direction 2026-11-29 (Backlog #4); pinned VMS `moria.inc`/`creature.inc` `distance`; C64 `test_monster.s` t25–t27 & `test_monster_magic3.s` t28; CP/M `harness_smoke.py::scenario_monster_attacks_and_magic` | Chebyshev `monster_distance_to_player` (`MON-017`, `MON-042`, wake-pressure note) |
 
 ## Conditional Verification Matrix
 
@@ -264,6 +268,7 @@ Additional scripted integration checks:
 | CP/M 2.2 (Z80) monster catalog spawn, visibility (`CD_INVISIBLE`), AI/combat/drops, extended attacks/magic, and recall parity (`core/z80/monster_{core,ai}.asm`, `platforms/z80/cpm/ovl_mon_ext.asm`) | `platforms/z80/cpm/harness_smoke.py` scenarios `monster_catalog_spawn_and_visibility`, `monster_ai_combat_and_drops`, `monster_attacks_and_magic`, `recall_and_balrog_victory` under `cpm_runner` / `RunCPM` | `make testcpm` |
 | Equipment `18/xx` stat stepping (`in_statt`/`de_statt` via `player_step_equip_stat_y`) & runtime `de_statp` stat drains (`player_drain_stat_y` / `decrement_stat` vs chargen `chargen_decrement_stat`) across `17/18/19`, `87/88`, `108/109`, `117/118`, ring at `18` and `18/95`, `player_stat_res` drains, Gain Stat w/ worn gear, and `player_calc_hp` CON sync (MON-044, 6502 ports) | C64 `test_player.s` Tests 4, 10, 11 (incl. `11g`), 12 (Tests 11–12 fail pre-fix), `test_item.s` t51, `test_item_effects_vms.s` t3E/t3F, `test_ego.s` t22/t24, `test_item_exchange.s`, and `test_monster_attack2.s` t17–t20; shipped product overlay smokes `platforms/commodore/test_gain_stat_product.py` (`c64`, `c128`, `plus4`) | `TEST_FILTER='^(player\|ego\|item\|item_effects_vms\|item_exchange\|monster_attack2)$' make test64`; `make -C platforms/commodore test64-gain-stat test128-gain-stat testplus4-gain-stat`; all 7 6502 ports + 5 cartridges build & pass `make test` and `make playtest-gate` |
 | Z80/CP/M `18/xx` equipment stat stepping (`player_step_equip_stat_c`, `player_healthy_c`), `de_statp` runtime stat drains (`player_drain_stat_a`), restore w/ gear (`player_restore_stat_a`), Gain Stat w/ gear (`_p_gain_stat`), and residual saturation (`MON-044`) | `platforms/z80/cpm/harness_smoke.py` scenarios `save_v2_roundtrip_and_checksum` (`res=50` at `118`, `res=0xFE` at `3`), `monster_attacks_and_magic`, `item_mgt_ranged_throw_and_egos`, `items_potions_scrolls_wands_staves` | `make testcpm`; `make testcpm-memory-contract`; `python3 -B tools/report_memory_budgets.py --port cpm` |
+| VMS/Umoria monster distance `min(255, max(dx,dy)+floor(min(dx,dy)/2))` across `monster_distance_to_player`, `_mai_dist_to_player`, and `ovl_spell_eff_dist_to_player`, while keeping visibility/group-wake/Mass Genocide Chebyshev (`MON-048`) | C64 `test_monster.s` t25–t27 & `test_monster_magic3.s` t28; CP/M `harness_smoke.py::scenario_monster_attacks_and_magic` | `TEST_FILTER='^(monster|monster_magic|monster_magic3)$' make test64`; `make testcpm`; all 7 6502 ports + CP/M build & static checks PASS |
 
 ## Change Record — Phase 5 Full 279-Species VMS Monster Parity (2026-11-16)
 
@@ -319,7 +324,8 @@ Intentional Moria8 deviations:
 Input/intermediate widths, signedness, carry, range and overflow policy:
   Signed 16-bit to-hit intermediate (bth + 3*cr_level, -3..825) clamped [0, 255];
   24-bit gold/XP arithmetic in mae_add_sub24 floored at 0; 16-bit cr_xp compare in
-  CM2_EATS_OTHER; signed 8-bit zp_eff_speed clamped at -128 in MSF2_SLOW; 16-bit
+  CM2_EATS_OTHER; unsigned 8-bit `zp_eff_speed` (`$54`) and `zp_eff_slow` (`$5B`)
+  clamped `0..127` in `MSF2_SLOW` and `monster_ai_tick` (`TRN-018`); 16-bit
   caster HP clamped at $7FFF in MSF2_DRAIN_MANA.
 RNG reduction and bias, if applicable:
   Uniform 1-pass reservoir sampling (mae_pick_slot: rng_range(count) == 0) over
@@ -846,5 +852,145 @@ Unresolved uncertainty and risk:
 
 - `walkable_table[11]` (`TILE_RUBBLE`, `core/6502/player_move.s`) is `$02` (`tile_is_walkable` returns `C=0` blocked) and `core/z80/monster_core.asm::tile_is_walkable_a` omits `TILE_RUBBLE`: non-wall-passing monsters (`CM2_PHASE == 0`) are blocked by rubble (`monster_try_step`), `eff_item_p1.s` breeder clones do not spawn on rubble, while `CM2_PHASE` creatures continue traversing rubble (`MON-035`) and `los_trace.s` / `core/z80/los.asm` keep rubble LOS-transparent. Covered by C64 `test_monster_ai.s` t72, `test_monster_ai2.s` t4 (`CM2_PHASE`), `test_dungeon.s` t70–t72, and CP/M `harness_smoke.py`.
 
+## Change Record — Normalized Save V3 (`$23`) & `MAX_MONSTERS = 48` on 198x66 Ports (`MON-046`, 2026-11-28)
 
+```text
+Problem and success criteria:
+  Large 198x66 ports (C128, Apple IIe, CX16, BBC Master 128, CP/M 2.2) previously
+  capped live monsters at `MAX_MONSTERS = 32` (`CAT_GEN_RESERVE = 6`, 26 generated),
+  crowding deep levels and risking Balrog/Evil Iggy omission if 32 normal species
+  filled slots before DL50+ placement. Separately, save headers differed ("MORIA01"
+  vs Plus/4 "MORIA+4") without encoding platform, layout, or monster-table capacity.
+  Success:
+  (1) Normalize Save Format V3 (`$23`) across all 8 ports via `data/save_schema.json`
+      and `tools/check_save_schema.py`, using 8-byte `"M8SV"` + `[platform_id,
+      layout_id, max_monsters, $23]` headers (`7,858 B` on 80x48, `17,356 B` on
+      198x66) and rejecting header/count (`room_count <= MAX_ROOMS`,
+      `trap_count <= MAX_TRAPS`, `door_state_count <= MAX_DOOR_STATES`) mismatches.
+  (2) Raise `MAX_MONSTERS = hal_layout_max_monsters = 48` on 198x66 ports (keeping
+      `32` on 80x48 C64/Plus/4/Atari8), keeping `CAT_SLOTS = CATALOG_DUNGEON_CREATURES = 32`
+      and `CAT_GEN_RESERVE = 6` (`42` generated), fixing `monster_init_table` 576 B
+      clearing without 8-bit/512 B wrap, fixing `creature_get_name` slot threshold to
+      `TOWN_CREATURE_BASE` (`32`), placing DL50+ win creatures (`catalog_place_win_creature`)
+      before `!msl_loop`, and avoiding slot-0 win-creature aliasing in `cat_find_slot`.
+State being changed:
+  - `data/save_schema.json`, `tools/check_save_schema.py`
+  - All 7 `platforms/*/hal/layout.s` (`hal_layout_max_monsters` = 32 or 48 +
+    `HAL_LAYOUT_MAX_MONSTERS`) and `hal/storage_policy.s` (`hal_storage_save_version = $23`,
+    `hal_storage_platform_id`, `hal_storage_layout_id`; Plus/4 alt magic removed)
+  - `platforms/shared/save.s` (V3 header + `room_count`/`trap_count`/`door_state_count`
+    bounds validation)
+  - `core/6502/monster.s` (`MAX_MONSTERS`, `MONSTER_TABLE_BYTES` clear loop, pre-loop win
+    creature call, `creature_get_name` `cpx #TOWN_CREATURE_BASE`),
+    `core/6502/monster_catalog.s` (`CAT_SLOTS = CATALOG_DUNGEON_CREATURES`, `cat_find_slot`
+    fallback `CAT_SLOTS - 1`, optional `:CatalogRecallSegment()`),
+    `core/6502/game_loop_helpers.s` (`CATALOG_RECALL_EXTERNAL`)
+  - Cold-code relocations on C128, Apple IIe, BBC Master 128, and Atari8 (`C128M-021`
+    and sibling memory contract updates) to preserve all Default/overlay bounds.
+Search scope and terms:
+  `rg -n "MAX_MONSTERS|CAT_SLOTS|CATALOG_DUNGEON_CREATURES|CAT_GEN_RESERVE|MORIA01|MORIA\+4|0x22|\$22|hal_storage_save_version|384"` across `core/6502/`, `platforms/`, `tools/`, `playtest/`.
+Relevant readers/writers found and known exclusions:
+  `monster_table` (`MAX_MONSTERS * 12`) and `monster_offset_lo/hi` (`MAX_MONSTERS`)
+  read/written across `monster.s`, `monster_ai.s`, `monster_magic.s`, and `save.s`;
+  standalone C64/C128 unit tests without `hal/layout.s` default to `MAX_MONSTERS = 32`
+  unless importing `memory128.s`/`hal/layout.s` (`test_monster128.s` uses `48`).
+Initialization, reset and persistence points:
+  `monster_init_table` clears all `MAX_MONSTERS * 12` bytes (`384` or `576` B) on level
+  init; Save V3 streams exact `MAX_MONSTERS * 12` bytes + `CAT_SLOTS * 2` catalog slots
+  and rejects foreign `platform_id`/`layout_id`/`max_monsters` with `LOAD_RESULT_UNSUPPORTED`
+  and non-`"M8SV"` / out-of-bounds `room_count`/`trap_count`/`door_state_count` with
+  `LOAD_RESULT_CORRUPT`.
+Affected production sequence through the changed transition:
+  `monster_spawn_level` -> `monster_init_table` (576 B clear on 198x66) ->
+  `catalog_reset_slots` / `catalog_population` -> `catalog_place_win_creature`
+  (slot 0 if `dlvl >= 50 && !WINNER`) -> `!msl_loop` (`zp_mon_count < MAX_MONSTERS - 6`).
+Contract decision or selected upstream oracle with source locations:
+  MON-046 (Accepted, 2026-11-28): `CAT_SLOTS = 32` distinct species slots shared across
+  up to `48` live monster rows (6502 & CP/M parity); VMS `place_win_monster` priority
+  before ambient spawn loop.
+Intentional Moria8 deviations:
+  `80x48` 40-col 6502 ports retain `MAX_MONSTERS = 32` due to tight resident RAM;
+  `198x66` ports raise live rows to `48` while keeping species catalog slots at `32`.
+Input/intermediate widths, signedness, carry, range and overflow policy:
+  `MAX_MONSTERS * 12` is `384` (80x48) or `576` (198x66); `monster_init_table` uses
+  separate `< 256` / `256..511` / `512..575` indexed loops (zero 8-bit wrap); `room_count <= MAX_ROOMS`,
+  `trap_count <= MAX_TRAPS`, `door_state_count <= MAX_DOOR_STATES` verified unsigned before commit.
+RNG reduction and bias, if applicable: N/A (existing `rng_range` callers unchanged).
+Affected platforms, overlays, banks and owners:
+  All 7 6502 ports + 5 cartridges (and CP/M via sibling worker `save-mon-cpm` sharing
+  `data/save_schema.json`).
+Required production-path tests:
+  `python3 tools/check_save_schema.py --selftest`, `python3 tools/check_save_schema.py`,
+  `make check-hal-boundaries`, `make check-6502-lint`, `check_overlay_calls.py --check-sym`,
+  `make build` (all 7 6502 ports + 5 carts), `test*-memory-contract`, `check128-payloads`,
+  C64 `test_save.s` (45/45), C128 `test_monster128.s` (`48` monsters / `576 B` clear),
+  and `playtest/tests/`.
+Known behavior explicitly out of scope:
+  Raising `CAT_SLOTS` above 32 or cross-port save conversion (handled offline by
+  `tools/gifcapture/balrog_save.py`).
+Unresolved uncertainty and risk:
+  Tight `ovl.storage` headroom (`14 B` C64, `13 B`/`10 B` Plus/4, `20 B` C128) enforced
+  fail-closed at assembly time.
+```
+
+## Change Record — AC >= 200 Clamp & Explicit `0d0` Monster Attacks (`MON-047`, 2026-11-28)
+
+```text
+Problem and success criteria:
+  (1) `mon_atk_ac_reduce` kept only the low byte (`zp_math_a`) of `floor(AC * dmg / 200)`,
+      so effective AC >= 200 could wrap past 255 and under-reduce damage when AC * dmg >= 51200.
+  (2) `mon_atk_hit` passed `mat_dice == 0` into `math_dice` (documented for N=1..255), relying on
+      256 iterations of `rng_range(0)` returning 0 and discarding the `$0100` high byte.
+  Success: clamp effective AC >= 200 straight to 0 damage (leaving AC < 200 truncation intact)
+  and explicitly skip dice rolling when `dice == 0` across both 6502 and Z80.
+State being changed:
+  - `core/6502/monster_attack.s`: `mon_atk_ac_reduce` (`cmp #200; bcs !macr_zero+`, `+4 B`),
+    `mon_atk_hit` (`tya; beq !mah_zero_dice+` + `ldy zp_math_b; sty mad_dmg_hi`, `+2 B`),
+    `mon_atk_roll_tohit` (`bcc !mart_cmp+`, `-1 B`), `mon_atk_effect_dispatch`
+    (drop redundant `ATK_NORMAL` check, `-4 B`); net `+1 B` in Default.
+  - `platforms/z80/cpm/ovl_mon_ext.asm`: `_me_reduce_by_ac` (`CP 200 / JR C, .ok / LD HL, 0 / RET`),
+    `ovl_mon_ext_attack` (`LD A, D; OR A; JR Z, .dmg_zero` explicit `0dN` skip, `JP .exit_ret` range fix; `+16 B` in `ovl_mon_ext.ovl`).
+  - `platforms/commodore/c64/tests/test_monster_attack.s` (+ `run_tests.sh` count `55 -> 62`),
+    `platforms/z80/cpm/harness_smoke.py` (`scenario_monster_attacks_and_magic` `3m`/`3n`).
+Search scope and terms:
+  `rg -n "mon_atk_ac_reduce|mon_atk_hit|_me_reduce_by_ac|roll_dice_bc|math_dice"` across `core/`, `platforms/`.
+Relevant readers/writers found and known exclusions:
+  `mon_atk_ac_reduce` callers in `core/6502/monster_attack.s`; `mon_atk_hit` callers in
+  `monster_attack.s` and `test_monster_attack2.s`; `_me_reduce_by_ac` callers in `ovl_mon_ext.asm`;
+  `roll_dice_bc` (`core/z80/monster_core.asm`) already returns `HL = 0` early on `B == 0` or `C == 0`.
+Initialization, reset and persistence points:
+  N/A (stateless per-attack damage math; no persistent or saved state changed).
+Affected production sequence through the changed transition:
+  `monster_attack_player` -> `mon_atk_hit` -> (`dice == 0` ? `0` : `math_dice`) ->
+  `mon_atk_effect_dispatch` -> `mon_atk_ac_reduce` (`eff_ac >= 200` ? `0` : `dmg - (eff_ac * dmg) / 200`);
+  Z80 `ovl_mon_ext_attack` -> (`D == 0` ? `HL = 0` : `roll_dice_bc`) -> `_me_dispatch_attack` -> `_me_reduce_by_ac`.
+Contract decision or selected upstream oracle with source locations:
+  MON-047 (Accepted, 2026-11-28); maintainer note 2026-11-01 (`docs/BACKLOG.md`);
+  pinned VMS `creature.inc` (`make_attack`: AC reduction floors at 0, 0d0 deals no damage).
+Intentional Moria8 deviations:
+  Retains Moria8/Umoria truncation `floor((AC * dmg) / 200)` for `AC <= 199` per maintainer 2026-11-01 decision.
+Input/intermediate widths, signedness, carry, range and overflow policy:
+  `eff_ac` is unsigned `0..255` (`PL_AC` + bless `2`, clamped at `255`); for `eff_ac <= 199` and
+  `dmg <= 255`, `eff_ac * dmg <= 50745` (`16-bit`), `floor(50745 / 200) = 253 <= 255` (fits in `zp_math_a`
+  and `floor <= dmg` so subtraction never borrows); for `eff_ac >= 200`, damage short-circuits to `0`.
+  In `mon_atk_hit`, `Y = 0` skips `math_dice` and sets both `zp_combat_dmg = 0` and `mad_dmg_hi = 0`.
+RNG reduction and bias, if applicable:
+  `0dN` attacks consume zero RNG draws (`zp_rng_0..3` and `abi_rng_seed` unchanged across dice roll).
+Affected platforms, overlays, banks and owners:
+  All 7 6502 ports + 5 cartridges (`core/6502/monster_attack.s`: `+1 B` net, C64 `Default` `35 B` free at `$BFDD`,
+  Plus/4 `program_end` at `$C7BC` / `plus4_item_cat_boot_end` at `$C7FB <= $C800`) and CP/M 2.2 Z80 (`ovl_mon_ext.ovl`: `+16 B`, `1,266 B` free; `MORIA8.COM` `+0 B`).
+Required production-path tests:
+  C64 `test_monster_attack.s` (t29–t30 Banshee/Lich 0d0 + t56–t62 AC=199/200/201/250/255/blessed-199 + 0d0 no-RNG),
+  `test_monster_attack2.s`, CP/M `make testcpm` (`scenario_monster_attacks_and_magic`),
+  `make -j8 build`, `make check-6502-lint`, `make check-hal-boundaries`, `make check-zp`,
+  `check_overlay_calls.py --check-sym`, and all port `*-memory-contract` checks.
+Known behavior explicitly out of scope:
+  Changing `< 200` AC rounding mode (VMS nearest vs Moria8/Umoria truncation).
+Unresolved uncertainty and risk:
+  None in semantics or memory budgets.
+Final verification:
+  `make -j8 build` (all 8 ports + 5 cartridges), `make -j8 disk`, `make test-prebuild`,
+  C64 `make test64` filtered (`monster_attack` 62/62, `monster_attack2` 34/34, `main.s` 563/0 asserts),
+  and `make buildcpm diskcpm testcpm` (`27/27` scenarios) all PASS on the integrated working tree.
+```
 

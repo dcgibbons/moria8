@@ -4,6 +4,7 @@
 
     EXPORT monster_ai_tick
     EXPORT monster_try_step
+    EXPORT _mai_dist_to_player
 
 MAX_CAST_RANGE      EQU 8
 MSF2_SPELL_MASK     EQU (MSF2_BLINK | MSF2_TELE_SELF | MSF2_SUMMON_UNDEAD | MSF2_SLOW | MSF2_DRAIN_MANA)
@@ -12,7 +13,7 @@ MSF2_SPELL_MASK     EQU (MSF2_BLINK | MSF2_TELE_SELF | MSF2_SUMMON_UNDEAD | MSF2
     ASSERT zp_mon_y == (zp_mon_x + 1), "zp_mon_x/y"
 
 ; ============================================================================
-; monster_ai_tick — Execute one full AI pass across slots 0..31.
+; monster_ai_tick — Execute one full AI pass across slots 0..47.
 ; Preserves IX, IY.
 ; ============================================================================
 monster_ai_tick:
@@ -46,12 +47,12 @@ monster_ai_tick:
 .chk_spd:
     LD   A, (zp_eff_speed)
     OR   A
+    JR   Z, .chk_slw
+    INC  B
+.chk_slw:
+    LD   A, (zp_eff_slow)
+    OR   A
     JR   Z, .fast_done
-    BIT  7, A
-    JR   NZ, .pl_slow
-    INC  B
-    INC  B
-.pl_slow:
     DEC  B
 .fast_done:
     LD   A, B
@@ -225,6 +226,9 @@ _mai_process_one:
     CALL _mai_can_cast
     JR   NC, .no_cast
     CALL tramp_mon_ext_cast
+    LD   A, (md_queue_count)
+    OR   A
+    CALL NZ, tramp_chest_fulfill_loot
     LD   A, 0x03
     JR   .set_act_wb
 .no_cast:
@@ -338,10 +342,27 @@ _mai_process_one:
 ; Wake, Awareness & Cast Check
 ; ============================================================================
 
+; Output: A = min(255, max(dx, dy) + floor(min(dx, dy) / 2))
+; Preserves C, IX, IY. Clobbers A, B, D, E, H, L.
 _mai_dist_to_player:
     LD   DE, (zp_mon_x)
     LD   HL, (abi_player_x)
-    JP   _mc_cheb_dist_hl_de
+    LD   A, L
+    CALL _mc_abs_diff_e
+    LD   B, A                   ; B = dx
+    LD   A, H
+    CALL _mc_abs_diff_d         ; A = dy
+    CP   B
+    JR   C, .add_half           ; dy < dx: A = min = dy, B = max = dx
+    LD   D, A
+    LD   A, B                   ; A = min = dx
+    LD   B, D                   ; B = max = dy
+.add_half:
+    SRL  A                      ; A = floor(min / 2)
+    ADD  A, B                   ; A = max + floor(min / 2)
+    RET  NC
+    LD   A, 0xFF
+    RET
 
 ; Returns CF=1 if dist > (cr_aaf & 0x7F); sets C = dist.
 _mai_in_aaf_range:

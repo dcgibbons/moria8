@@ -4,7 +4,7 @@
 :BasicUpstart2(test_bootstrap)
 
 .pc = $E000 "Result Buffer"
-tc_results: .fill 5, $ff
+tc_results: .fill 6, $ff
 
 .pc = $080E "Test Code"
 
@@ -18,7 +18,7 @@ test_finish:
     sei
     :BankOutBasic()
     :BankOutKernal()
-    ldx #4
+    ldx #5
 !copy:
     lda tc_results,x
     sta $0400,x
@@ -102,10 +102,13 @@ mad_dmg_hi: .byte 0
 mon_atk_acid_armour:
 mon_atk_apply_damage_16:
 monster_attack_player:
-player_death_check:
     brk
 #import "../../../../core/6502/turn.s"
 .segment Default
+td_death_calls: .byte 0
+player_death_check:
+    inc td_death_calls
+    rts
 #import "../../../../core/6502/ui_trampoline_stubs.s"
 
 store_init_all:
@@ -154,6 +157,110 @@ test_tramp_trap_door_destruction_execute:
     lda pm_spell_idx
     sta ttdd_last_spell_idx
     jsr eff_destroy_traps_doors
+    rts
+
+td_seq:        .byte 0
+td_more_calls: .byte 0
+td_key_calls:  .byte 0
+td_tele_calls: .byte 0
+td_more_seq:   .byte 0
+td_key_seq:    .byte 0
+td_tele_seq:   .byte 0
+td_tele_msg:   .byte 0
+
+test_td_msg_show_more:
+    inc td_more_calls
+    inc td_seq
+    lda td_seq
+    sta td_more_seq
+    rts
+
+test_td_input_get_key:
+    inc td_key_calls
+    inc td_seq
+    lda td_seq
+    sta td_key_seq
+    lda #$20
+    rts
+
+test_td_scroll_teleport_level_exec:
+    inc td_tele_calls
+    inc td_seq
+    lda td_seq
+    sta td_tele_seq
+    lda zp_msg_flags
+    sta td_tele_msg
+    rts
+
+test_td_reset_case:
+    jsr test_reset_trap_door_destruction_state
+    jsr msg_init
+    lda #COL_LGREY
+    sta zp_text_color
+    lda #0
+    sta player_pflags
+    sta zp_game_flags
+    sta zp_player_hp_hi
+    sta zp_player_mhp_hi
+    sta zp_death_source
+    sta td_seq
+    sta td_more_calls
+    sta td_key_calls
+    sta td_tele_calls
+    sta td_death_calls
+    sta td_more_seq
+    sta td_key_seq
+    sta td_tele_seq
+    sta td_tele_msg
+    lda #200
+    sta zp_player_hp_lo
+    sta player_data + PL_HP_LO
+    sta zp_player_mhp_lo
+    sta player_data + PL_MHP_LO
+    lda #1
+    sta zp_player_dlvl
+    sta player_data + PL_DLEVEL
+    sta player_data + PL_MAX_DLVL
+    sta trap_count
+    lda #22
+    sta trap_x
+    lda #12
+    sta trap_y
+    lda #TRAP_TRAP_DOOR
+    sta trap_type
+    rts
+
+// Verify common surviving trap-door invariants: msg_show_more -> input_get_key
+// -> scroll_teleport_level_exec (1 -> 2 -> 3), no death, dlvl advanced to 2.
+// Output: carry set on pass, carry clear on fail.
+test_td_check_survive_order:
+    lda td_more_calls
+    cmp #1
+    bne !cso_fail+
+    lda td_key_calls
+    cmp #1
+    bne !cso_fail+
+    lda td_tele_calls
+    cmp #1
+    bne !cso_fail+
+    lda td_death_calls
+    bne !cso_fail+
+    lda td_more_seq
+    cmp #1
+    bne !cso_fail+
+    lda td_key_seq
+    cmp #2
+    bne !cso_fail+
+    lda td_tele_seq
+    cmp #3
+    bne !cso_fail+
+    lda zp_player_dlvl
+    cmp #2
+    bne !cso_fail+
+    sec
+    rts
+!cso_fail:
+    clc
     rts
 
 test_pm_select_book:
@@ -764,56 +871,40 @@ test_start:
     jsr test_setup_adjacent_destruction_map
     jsr player_cast_spell
     bcs !t3_ok0+
-    lda #$00
-    sta tc_results + 2
-    jmp test_finish
+    jmp !t3_fail+
 !t3_ok0:
     lda ttdd_spell_exec_calls
     beq !t3_ok1+
-    lda #$00
-    sta tc_results + 2
-    jmp test_finish
+    jmp !t3_fail+
 !t3_ok1:
     lda ttdd_huff_calls
     cmp #1
     beq !t3_ok2+
-    lda #$00
-    sta tc_results + 2
-    jmp test_finish
+    jmp !t3_fail+
 !t3_ok2:
     lda ttdd_last_huff_id
     cmp #HSTR_PM_FAIL
     beq !t3_ok3+
-    lda #$00
-    sta tc_results + 2
-    jmp test_finish
+    jmp !t3_fail+
 !t3_ok3:
     lda zp_player_mp
     cmp #15
     beq !t3_ok4+
-    lda #$00
-    sta tc_results + 2
-    jmp test_finish
+    jmp !t3_fail+
 !t3_ok4:
     lda player_data + PL_MANA
     cmp #15
     beq !t3_ok5+
-    lda #$00
-    sta tc_results + 2
-    jmp test_finish
+    jmp !t3_fail+
 !t3_ok5:
     lda player_data + PL_SPELLS_WORKED_1
     and #$02
     beq !t3_ok6+
-    lda #$00
-    sta tc_results + 2
-    jmp test_finish
+    jmp !t3_fail+
 !t3_ok6:
     lda vis_room_revealed
     beq !t3_ok7+
-    lda #$00
-    sta tc_results + 2
-    jmp test_finish
+    jmp !t3_fail+
 !t3_ok7:
     ldx #11
     ldy #22
@@ -821,9 +912,7 @@ test_start:
     and #TILE_TYPE_MASK
     cmp #TILE_SECRET
     beq !t3_ok8+
-    lda #$00
-    sta tc_results + 2
-    jmp test_finish
+    jmp !t3_fail+
 !t3_ok8:
     ldx #12
     ldy #23
@@ -831,9 +920,7 @@ test_start:
     and #TILE_TYPE_MASK
     cmp #TILE_DOOR_CLOSED
     beq !t3_ok9+
-    lda #$00
-    sta tc_results + 2
-    jmp test_finish
+    jmp !t3_fail+
 !t3_ok9:
     ldx #13
     ldy #22
@@ -841,17 +928,76 @@ test_start:
     and #TILE_TYPE_MASK
     cmp #TILE_TRAP
     beq !t3_ok10+
-    lda #$00
-    sta tc_results + 2
-    jmp test_finish
+    jmp !t3_fail+
 !t3_ok10:
     lda trap_count
     cmp #2
     beq !t3_ok11+
+!t3_fail:
     lda #$00
     sta tc_results + 2
-    jmp test_finish
+    jmp !t6+
 !t3_ok11:
     lda #$01
     sta tc_results + 2
+
+    // Test 6 (TRN-019): TRAP_TRAP_DOOR pauses with -more- BEFORE
+    // scroll_teleport_level_exec clears/regenerates the level on surviving falls
+    // (6a normal, 6b Feather Falling) and skips -more-/teleport on lethal falls (6c).
+!t6:
+    :PatchJump(msg_show_more, test_td_msg_show_more)
+    :PatchJump(input_get_key, test_td_input_get_key)
+    :PatchJump(scroll_teleport_level_exec, test_td_scroll_teleport_level_exec)
+
+    // 6a: Surviving normal fall (PFLAG_FFALL = 0, HP = 200 -> damaged & pause before teleport)
+    jsr test_td_reset_case
+    ldx #0
+    jsr trap_trigger
+    jsr test_td_check_survive_order
+    bcc !t6_fail+
+    lda td_tele_msg
+    cmp #MSG_PENDING | MSG_FULL
+    bne !t6_fail+
+    lda zp_player_hp_lo
+    cmp #200
+    bcs !t6_fail+
+
+    // 6b: Feather Falling fall (PFLAG_FFALL = $80, HP = 200 -> unaffected & pause before teleport)
+    jsr test_td_reset_case
+    lda #$80
+    sta player_pflags
+    ldx #0
+    jsr trap_trigger
+    jsr test_td_check_survive_order
+    bcc !t6_fail+
+    lda zp_player_hp_lo
+    cmp #200
+    bne !t6_fail+
+
+    // 6c: Lethal fall (PFLAG_FFALL = 0, HP = 1 -> dies via player_death_check; no -more-/teleport)
+    jsr test_td_reset_case
+    lda #1
+    sta zp_player_hp_lo
+    sta player_data + PL_HP_LO
+    ldx #0
+    jsr trap_trigger
+    lda zp_player_hp_lo
+    ora zp_player_hp_hi
+    bne !t6_fail+
+    lda td_death_calls
+    cmp #1
+    bne !t6_fail+
+    lda td_more_calls
+    ora td_key_calls
+    ora td_tele_calls
+    bne !t6_fail+
+    lda zp_player_dlvl
+    cmp #1
+    bne !t6_fail+
+
+    lda #$01
+    .byte $2c
+!t6_fail:
+    lda #$00
+    sta tc_results + 5
     jmp test_finish

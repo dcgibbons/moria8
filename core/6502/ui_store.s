@@ -5,12 +5,9 @@
 //   owner: TownOverlay across all 7 ports (e.g. `ovl.town` / `$E000-$EFFF`).
 //   lifetime: transient overlay; loaded on store entry and released on exit.
 //   callers: port `tramp_store_enter` (via `game_loop.s:try_store_entry`).
-//     - !HOME_OVERLAY_SEPARATE: `store_enter` jumps directly to `home_enter` on
-//       `#STORE_HOME` (valid only when `ui_home.s` is resident or banked).
-//     - HOME_OVERLAY_SEPARATE: port `tramp_store_enter` dispatches `#STORE_HOME`
-//       directly to `OVL_HOME` (`home_enter`), keeping `ovl.town` and `ovl.home`
-//       completely disjoint; caller overlay/bank restore happens in
-//       `tramp_store_enter`.
+//     Port `tramp_store_enter` dispatches `#STORE_HOME` directly to `OVL_HOME`
+//     (`home_enter`), keeping `ovl.town` and `ovl.home` completely disjoint;
+//     caller overlay/bank restore happens in `tramp_store_enter`.
 //   .assert: protected by each port's TownOverlay end .assert.
 //
 // The store is a separate mode with its own input loop.
@@ -70,14 +67,6 @@
 // Input: zp_store_idx = store index (0-5)
 // Clobbers: everything
 store_enter:
-#if !HOME_OVERLAY_SEPARATE
-    // Home uses separate UI (banked/resident when not in HomeOverlay)
-    lda zp_store_idx
-    cmp #STORE_HOME
-    bne !se_not_home+
-    jmp home_enter              // Shared Home UI entry; valid in the town runtime state
-!se_not_home:
-#endif
     lda #0
     sta hg_insults              // Reset insult counter for this visit
     jsr store_draw_screen
@@ -180,12 +169,6 @@ store_draw_screen:
     :StorePutGoldValueBody()
 
 store_draw_slot_price:
-#if !HOME_OVERLAY_SEPARATE
-    // Skip price display for Home (no prices)
-    lda zp_store_idx
-    cmp #STORE_HOME
-    beq !sdsp_done+
-#endif
     // Price column is platform-tuned (C128 uses wider right anchor).
     lda sd_row
     sta zp_cursor_row
@@ -209,7 +192,6 @@ store_draw_slot_price:
     lda #<uis_store_gp_pad_str
     ldy #>uis_store_gp_pad_str
     jsr uis_screen_put_inline
-!sdsp_done:
     rts
 
 // ============================================================

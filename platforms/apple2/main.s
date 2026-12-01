@@ -1,6 +1,5 @@
 #define HAL_PLATFORM_LEGAL_VIEWER
 #define HELP_TITLE_EXTERNAL
-#define HOME_OVERLAY_SEPARATE
 #define HAL_PLATFORM_ITEM_CAT_CUSTOM
 #define HAL_PLATFORM_RECALL_CUSTOM
 #define RECALL_ARRAY_DATA_EXTERNAL
@@ -95,6 +94,20 @@
     .segment Default
 }
 .macro ResidentPlaySegment() {
+    .segment A2PlaySlot
+}
+#define REPEAT_LOOP_SEGMENT_CUSTOM
+.macro RepeatLoopSegment() {
+    .segment Default
+}
+.macro RepeatLoopRestoreSegment() {
+    .segment A2PlaySlot
+}
+#define REPEAT_PARSE_SEGMENT_CUSTOM
+.macro RepeatParseSegment() {
+    .segment HelpOverlay
+}
+.macro RepeatParseRestoreSegment() {
     .segment A2PlaySlot
 }
 
@@ -313,12 +326,22 @@ a2_play_start:
 a2_play_body:
 .segment Default
 #import "monster_catalog_a2.s"
+#define CATALOG_RECALL_EXTERNAL
+#define CATALOG_RECALL_SEGMENT_CUSTOM
+.macro CatalogRecallSegment() {
+    .segment UiOverlay
+}
+.macro CatalogRecallRestoreSegment() {
+    .segment Default
+}
 #import "../../core/6502/monster_catalog.s"
+#undef CATALOG_RECALL_SEGMENT_CUSTOM
 #import "../../core/6502/tier_manager.s"
 #import "../../core/6502/monster_ai.s"
 #import "../../core/6502/scene_dirty.s"
 // scene_mat_tile lives in dungeon_render_a2.s (falls into render_single_tile).
 #import "../../core/6502/scene_force.s"
+#define MONSTER_BREATH_OVERLAY
 #import "../../core/6502/monster_magic.s"
 .macro ChestSummonsSegment() {
     .segment A2PlaySlot
@@ -395,10 +418,6 @@ a2_play_body:
 // beside player_destroy_area.s behind tramp_eff_* overlay swaps.
 #import "../../core/6502/item_desc_banked.s"
 #import "../../core/6502/projectile.s"
-// The ball's per-creature damage and Orb of Draining's entry (resident: the
-// SPELL cache slot is full; called only from eff_ball in OVL.SPELL).
-#import "../../core/6502/player_magic_ball_harm.s"
-#import "../../core/6502/player_magic_ball_holy.s"
 #import "compat/io_kernal_consts.s"
 #import "../../core/6502/storage_status.s"
 #import "memory_aux.s"
@@ -1236,7 +1255,6 @@ ovl_items_end:
 #define PMX_MAP_AREA_TRAMPOLINE
 #define PMX_DETECT_EFFECTS_EXTERNAL
 #define PMX_DESTROY_AREA_EXTERNAL
-#define BALL_HARM_EXTERNAL
 #import "../../core/6502/player_magic_slow_runtime.s"
 #define PMU_TURN_FEEDBACK_ONLY
 #import "../../core/6502/player_magic_turn_banked.s"
@@ -1246,7 +1264,6 @@ ovl_items_end:
 #undef PMX_DETECT_EFFECTS_EXTERNAL
 #undef PMX_MAP_AREA_TRAMPOLINE
 #undef PMX_MAP_AREA_EXTERNAL
-#undef BALL_HARM_EXTERNAL
 
 
 
@@ -1467,6 +1484,7 @@ ovl_chest_trap_dmg_mark:
 #import "../../core/6502/trap_damage_cold.s"
 ovl_chest_door_mark:
 #import "../../core/6502/door_open_close_cold.s"
+#import "../../core/6502/monster_breath_ball.s"
 ovl_chest_end:
 .print "Chest overlay: " + (ovl_chest_end - $a400) + " bytes"
 .assert "Chest overlay fits", ovl_chest_end <= $ba00, true

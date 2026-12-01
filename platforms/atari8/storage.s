@@ -26,26 +26,27 @@ atari_io_device:    .byte 8
 .label xe_saved_main      = A8_STORAGE_VARS_BASE + 3
 #if !ATARI8_CARTRIDGE
 xe_slot_populated:
-    .fill 18, 0
+    .fill 17, 0
 
 // ============================================================
-// 130XE Page-Packed Bank Allocation & Slot Geometry (Slots 0..17)
+// 130XE Page-Packed Bank Allocation & Slot Geometry (Slots 0..16)
 // ============================================================
-// Slots 0..9:   OVL.STA, OVL.TWN, OVL.DTH, OVL.GEN, OVL.HLP,
+// Slot 0:       OVL.STO                                       (page-ceil @ $E000)
+// Slots 1..9:   OVL.TWN, OVL.DTH, OVL.GEN, OVL.HLP,
 //               OVL.UI,  OVL.ITM, OVL.SPL, OVL.MDL, OVL.CHS  (page-ceil @ $E000)
 // Slots 10..13, 15: MONSTER.CAT sector groups, staged at $E000
 //               (monster_catalog_a8.s: 4x32 + 1x12 = 140 sectors @ 128 B = 70 pages)
 // Slot 14:      TITLE.DAT                                     (3 pages @ $C100)
-// Slots 16..17: OVL.HOM, OVL.STO                              (page-ceil @ $E000)
-// Cold OVL.TTL (overlay 13) is uncached ($FF) on 130XE so 100% of gameplay
-// overlays, MONSTER.CAT, and TITLE.DAT stay RAM-cached within 256/256 pages.
-.const XE_SLOT0_PAGES  = 16   // OVL.STA
-.const XE_SLOT1_PAGES  = 15   // OVL.TWN
-.const XE_SLOT2_PAGES  = 14   // OVL.DTH
+// Slot 16:      OVL.HOM                                       (page-ceil @ $E000)
+// Cold one-shot OVL.STA (new game) and cold OVL.TTL (title) are uncached ($FF)
+// on 130XE so 100% of active gameplay overlays, MONSTER.CAT, and TITLE.DAT stay RAM-cached.
+.const XE_SLOT0_PAGES  = 16   // OVL.STO
+.const XE_SLOT1_PAGES  = 16   // OVL.TWN
+.const XE_SLOT2_PAGES  = 16   // OVL.DTH
 .const XE_SLOT3_PAGES  = 15   // OVL.GEN
 .const XE_SLOT4_PAGES  = 15   // OVL.HLP
 .const XE_SLOT5_PAGES  = 16   // OVL.UI
-.const XE_SLOT6_PAGES  = 14   // OVL.ITM
+.const XE_SLOT6_PAGES  = 16   // OVL.ITM
 .const XE_SLOT7_PAGES  = 16   // OVL.SPL
 .const XE_SLOT8_PAGES  = 16   // OVL.MDL
 .const XE_SLOT9_PAGES  = 16   // OVL.CHS
@@ -56,7 +57,6 @@ xe_slot_populated:
 .const XE_SLOT14_PAGES = 3    // TITLE.DAT (621 B)
 .const XE_SLOT15_PAGES = 6    // MONSTER.CAT sectors 128..139 (1,536 B)
 .const XE_SLOT16_PAGES = 16   // OVL.HOM
-.const XE_SLOT17_PAGES = 14   // OVL.STO
 
 // Bank 0 ($E2, $4000-$7FFF): Slots 0, 5, 9, 10 (64/64 pages)
 .const XE_SLOT0_WIN_HI     = XE_WIN_BASE_HI
@@ -76,9 +76,9 @@ xe_slot_populated:
 .const XE_BANK1_USED_PAGES = XE_BANK1_FREE_HI - XE_WIN_BASE_HI
 .const XE_BANK1_FREE_PAGES = XE_WIN_LIMIT_HI - XE_BANK1_FREE_HI
 
-// Bank 2 ($EA, $4000-$7FFF): Slots 1, 3, 7, 4, 14 (64/64 pages)
-.const XE_SLOT1_WIN_HI     = XE_WIN_BASE_HI
-.const XE_SLOT3_WIN_HI     = XE_SLOT1_WIN_HI + XE_SLOT1_PAGES
+// Bank 2 ($EA, $4000-$7FFF): Slots 15, 3, 7, 4, 14 (55/64 pages; 9 free)
+.const XE_SLOT15_WIN_HI    = XE_WIN_BASE_HI
+.const XE_SLOT3_WIN_HI     = XE_SLOT15_WIN_HI + XE_SLOT15_PAGES
 .const XE_SLOT7_WIN_HI     = XE_SLOT3_WIN_HI + XE_SLOT3_PAGES
 .const XE_SLOT4_WIN_HI     = XE_SLOT7_WIN_HI + XE_SLOT7_PAGES
 .const XE_SLOT14_WIN_HI    = XE_SLOT4_WIN_HI + XE_SLOT4_PAGES
@@ -86,13 +86,12 @@ xe_slot_populated:
 .const XE_BANK2_USED_PAGES = XE_BANK2_FREE_HI - XE_WIN_BASE_HI
 .const XE_BANK2_FREE_PAGES = XE_WIN_LIMIT_HI - XE_BANK2_FREE_HI
 
-// Bank 3 ($EE, $4000-$7FFF): Slots 2, 17, 6, 8, 15 (64/64 pages)
+// Bank 3 ($EE, $4000-$7FFF): Slots 2, 6, 8, 1 (64/64 pages)
 .const XE_SLOT2_WIN_HI     = XE_WIN_BASE_HI
-.const XE_SLOT17_WIN_HI    = XE_SLOT2_WIN_HI + XE_SLOT2_PAGES
-.const XE_SLOT6_WIN_HI     = XE_SLOT17_WIN_HI + XE_SLOT17_PAGES
+.const XE_SLOT6_WIN_HI     = XE_SLOT2_WIN_HI + XE_SLOT2_PAGES
 .const XE_SLOT8_WIN_HI     = XE_SLOT6_WIN_HI + XE_SLOT6_PAGES
-.const XE_SLOT15_WIN_HI    = XE_SLOT8_WIN_HI + XE_SLOT8_PAGES
-.const XE_BANK3_FREE_HI    = XE_SLOT15_WIN_HI + XE_SLOT15_PAGES
+.const XE_SLOT1_WIN_HI     = XE_SLOT8_WIN_HI + XE_SLOT8_PAGES
+.const XE_BANK3_FREE_HI    = XE_SLOT1_WIN_HI + XE_SLOT1_PAGES
 .const XE_BANK3_USED_PAGES = XE_BANK3_FREE_HI - XE_WIN_BASE_HI
 .const XE_BANK3_FREE_PAGES = XE_WIN_LIMIT_HI - XE_BANK3_FREE_HI
 
@@ -100,18 +99,18 @@ xe_slot_populated:
 .const XE_TOTAL_FREE_PAGES = XE_BANK0_FREE_PAGES + XE_BANK1_FREE_PAGES + XE_BANK2_FREE_PAGES + XE_BANK3_FREE_PAGES
 
 xe_slot_portb:
-    .byte PORTB_XE_BANK0, PORTB_XE_BANK2, PORTB_XE_BANK3, PORTB_XE_BANK2
+    .byte PORTB_XE_BANK0, PORTB_XE_BANK3, PORTB_XE_BANK3, PORTB_XE_BANK2
     .byte PORTB_XE_BANK2, PORTB_XE_BANK0, PORTB_XE_BANK3, PORTB_XE_BANK2
     .byte PORTB_XE_BANK3, PORTB_XE_BANK0, PORTB_XE_BANK0, PORTB_XE_BANK1
-    .byte PORTB_XE_BANK1, PORTB_XE_BANK1, PORTB_XE_BANK2, PORTB_XE_BANK3
-    .byte PORTB_XE_BANK1, PORTB_XE_BANK3
+    .byte PORTB_XE_BANK1, PORTB_XE_BANK1, PORTB_XE_BANK2, PORTB_XE_BANK2
+    .byte PORTB_XE_BANK1
 
 xe_slot_win_hi:
     .byte XE_SLOT0_WIN_HI,  XE_SLOT1_WIN_HI,  XE_SLOT2_WIN_HI,  XE_SLOT3_WIN_HI
     .byte XE_SLOT4_WIN_HI,  XE_SLOT5_WIN_HI,  XE_SLOT6_WIN_HI,  XE_SLOT7_WIN_HI
     .byte XE_SLOT8_WIN_HI,  XE_SLOT9_WIN_HI,  XE_SLOT10_WIN_HI, XE_SLOT11_WIN_HI
     .byte XE_SLOT12_WIN_HI, XE_SLOT13_WIN_HI, XE_SLOT14_WIN_HI, XE_SLOT15_WIN_HI
-    .byte XE_SLOT16_WIN_HI, XE_SLOT17_WIN_HI
+    .byte XE_SLOT16_WIN_HI
 
 xe_slot_ram_hi:
     .byte >BANKED_DATA_BASE, >BANKED_DATA_BASE, >BANKED_DATA_BASE, >BANKED_DATA_BASE
@@ -120,14 +119,14 @@ xe_slot_ram_hi:
     .byte >BANKED_DATA_BASE, >BANKED_DATA_BASE
     .byte >MAP_BASE
     .byte >BANKED_DATA_BASE
-    .byte >BANKED_DATA_BASE, >BANKED_DATA_BASE
+    .byte >BANKED_DATA_BASE
 
 xe_slot_pages:
     .byte XE_SLOT0_PAGES,  XE_SLOT1_PAGES,  XE_SLOT2_PAGES,  XE_SLOT3_PAGES
     .byte XE_SLOT4_PAGES,  XE_SLOT5_PAGES,  XE_SLOT6_PAGES,  XE_SLOT7_PAGES
     .byte XE_SLOT8_PAGES,  XE_SLOT9_PAGES,  XE_SLOT10_PAGES, XE_SLOT11_PAGES
     .byte XE_SLOT12_PAGES, XE_SLOT13_PAGES, XE_SLOT14_PAGES, XE_SLOT15_PAGES
-    .byte XE_SLOT16_PAGES, XE_SLOT17_PAGES
+    .byte XE_SLOT16_PAGES
 
 // 3-char overlay extension lookup table for OVL.* (overlays 0..12)
 atari_ovl_ext_c0:
@@ -137,7 +136,7 @@ atari_ovl_ext_c1:
 atari_ovl_ext_c2:
     .byte 'A', 'N', 'H', 'N', 'P', ' ', 'M', 'L', 'L', 'S', 'M', 'O', 'L'
 atari_ovl_xe_slot:
-    .byte 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 16, 17, $ff
+    .byte $ff, 1, 2, 3, 4, 5, 6, 7, 8, 9, 16, 0, $ff
 #endif
 
 // ============================================================
@@ -263,7 +262,7 @@ xe_detect:
     sta NMIEN
     sta xe_present
 
-    ldx #17
+    ldx #16
 !clr_slots:
     sta xe_slot_populated,x
     dex
@@ -324,9 +323,9 @@ xe_detect:
 xe_bank_table:
     .byte PORTB_XE_BANK0, PORTB_XE_BANK1, PORTB_XE_BANK2, PORTB_XE_BANK3
 
-// xe_cache_stash — Copy slot X (0..17) from Main/High RAM to 130XE bank
+// xe_cache_stash — Copy slot X (0..16) from Main/High RAM to 130XE bank
 xe_cache_stash:
-    cpx #18
+    cpx #17
     bcs !done+
     lda xe_slot_ram_hi,x
     sta atari_io_src_hi
@@ -588,7 +587,7 @@ hal_asset_load_prg_header:
     jsr atari_format_83
     jsr atari_match_cache_slot
     stx atari_io_slot
-    cpx #18
+    cpx #17
     bcs !disk_load+
     cpx #15
     beq !disk_load+
@@ -660,7 +659,7 @@ hal_asset_load_prg_header:
     lda xe_present
     beq !load_ok+
     ldx atari_io_slot
-    cpx #18
+    cpx #17
     bcs !load_ok+
     cpx #15
     beq !load_ok+
@@ -687,7 +686,7 @@ hal_asset_close_channel:
     clc
     rts
 
-.assert "130XE slot tables cover slots 0..17", xe_slot_win_hi - xe_slot_portb == 18 && xe_slot_ram_hi - xe_slot_win_hi == 18 && xe_slot_pages - xe_slot_ram_hi == 18, true
+.assert "130XE slot tables cover slots 0..16", xe_slot_win_hi - xe_slot_portb == 17 && xe_slot_ram_hi - xe_slot_win_hi == 17 && xe_slot_pages - xe_slot_ram_hi == 17, true
 .assert "130XE Bank 0 stays within $4000-$7FFF", XE_BANK0_FREE_HI <= XE_WIN_LIMIT_HI, true
 .assert "130XE Bank 1 stays within $4000-$7FFF", XE_BANK1_FREE_HI <= XE_WIN_LIMIT_HI, true
 .assert "130XE Bank 2 stays within $4000-$7FFF", XE_BANK2_FREE_HI <= XE_WIN_LIMIT_HI, true

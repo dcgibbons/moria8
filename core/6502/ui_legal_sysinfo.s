@@ -322,7 +322,7 @@ legal_sysinfo_lbl_active:   .text "Active:"; .byte 0
 legal_sysinfo_lbl_mode:     .text "Mode:"; .byte 0
 legal_sysinfo_lbl_rng:      .text "RNG:"; .byte 0
 
-legal_sysinfo_fmt_pre:      .text "Save V2 ($"; .byte 0
+legal_sysinfo_fmt_pre:      .text "Save V3 ($"; .byte 0
 legal_sysinfo_fmt_post:     .text ")  279m/361i"; .byte 0
 legal_sysinfo_map_sep:      .text "  Map: "; .byte 0
 legal_sysinfo_turn_str:     .text "Turn "; .byte 0

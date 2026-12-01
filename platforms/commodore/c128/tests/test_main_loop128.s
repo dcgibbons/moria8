@@ -819,6 +819,17 @@ recall_spells: .fill MAX_CREATURES, 0
 }
 .macro ChestRouteRestoreSegment() {
 }
+.const MSG_ROW      = 0
+.const COL_MSG_TEXT = $0f
+.const MSG_PENDING  = $01
+repeat_cmd:         .byte 0
+repeat_flags:       .byte 0
+repeat_dir_idx:     .byte $ff
+repeat_target_tile: .byte 0
+auto_rest_turns:    .byte 0
+df_target_row_ptr:
+    rts
+#define REPEAT_PREFIX_INLINE
 #import "../../../../core/6502/game_loop.s"
 // No chest items exist in these dispatch tests, so the deferred chest hooks
 // (whose real bodies live in chest_summons.s / chest_loot.s and need item,
@@ -1731,7 +1742,8 @@ test_entry:
     jmp test_fail
 
     // Test 12: level_change_generate_current reloads the dungeon overlay after
-    // tier activation clobbers $E000, before monster spawning on deep levels.
+    // tier activation clobbers $E000, before monster spawning on deep levels,
+    // and clears stale message state matching the cleared screen.
     lda #12
     sta test_case_id
     jsr reset_state
@@ -1739,7 +1751,17 @@ test_entry:
     sta zp_player_dlvl
     lda #1
     sta test_force_overlay_tier_reset
+    lda #$03                    // MSG_PENDING | MSG_FULL
+    sta zp_msg_flags
+    lda #18
+    sta msg_row1_col
     jsr level_change_generate_current
+    lda zp_msg_flags
+    beq *+5
+    jmp test_fail
+    lda msg_row1_col
+    beq *+5
+    jmp test_fail
     lda test_tier_transition_calls
     cmp #1
     beq *+5
@@ -2274,7 +2296,7 @@ test_entry:
     sta test_case_id
     jsr restore_real_input_get_command
     jsr reset_state
-    lda #$30
+    lda #$3b                // ';' (unmapped)
     sta test_key_script + 0
     lda #$66
     sta test_key_script + 1

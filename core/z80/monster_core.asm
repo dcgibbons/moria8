@@ -79,7 +79,7 @@ CAT_LEVELS EQU (CATALOG_MAX_MONS_LEVEL + 1)
 ; Monster Table Primitives
 ; ============================================================================
 
-; monster_get_ptr — A=slot (0..31) -> CF=0 HL=monster_table+A*12, CF=1 >=32.
+; monster_get_ptr — A=slot (0..47) -> CF=0 HL=monster_table+A*12, CF=1 >=48.
 ; Preserves BC, DE, IX, IY.
 monster_get_ptr:
     CP   MAX_MONSTERS
@@ -1753,6 +1753,7 @@ _mc_add_signed_hl:
     RET
 
 ; _mc_rng_range_16 — HL=limit (>=1) -> HL in [0..limit-1]. Preserves BC, DE, IX, IY.
+    EXPORT _mc_rng_range_16
 _mc_rng_range_16:
     LD   A, H
     OR   A

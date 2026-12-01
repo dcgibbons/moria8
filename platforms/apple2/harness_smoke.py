@@ -20,6 +20,7 @@ Scenarios:
 from __future__ import annotations
 
 import argparse
+import json
 import os
 import subprocess
 import sys
@@ -32,6 +33,7 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "tools"))
 import build_catalog  # noqa: E402
 import catalog_lore  # noqa: E402  (the generated monster catalog's data)
+import check_save_schema  # noqa: E402
 import item_ids  # noqa: E402
 
 
@@ -1516,63 +1518,65 @@ end
 emu.wait(0.5)
 flop2:unload()
 local po = read_po()
-local entry_off, stype, key_ptr, eof = nil, 0, 0, 0
-local blk_num = 2
-local seen = {}
-while blk_num ~= 0 and not seen[blk_num] do
-    seen[blk_num] = true
-    local blk_off = blk_num * 512
-    local next_blk = po:byte(blk_off + 2 + 1) + po:byte(blk_off + 3 + 1) * 256
-    local start_slot = (blk_num == 2) and 1 or 0
-    for slot = start_slot, 12 do
-        local off = blk_off + 4 + slot * 39
-        local tl = po:byte(off + 1)
-        local st = tl >> 4
-        local nl = tl & 0x0F
-        if st ~= 0 and nl > 0 then
-            local name = po:sub(off + 1 + 1, off + nl + 1)
-            if name == "THE.GAME" then
-                entry_off = off
-                stype = st
-                key_ptr = po:byte(off + 0x11 + 1) + po:byte(off + 0x12 + 1) * 256
-                eof = po:byte(off + 0x15 + 1) + po:byte(off + 0x16 + 1) * 256 + po:byte(off + 0x17 + 1) * 65536
-                break
+local function find_the_game(po_bytes)
+    local blk_num = 2
+    local seen = {}
+    while blk_num ~= 0 and not seen[blk_num] do
+        seen[blk_num] = true
+        local blk_off = blk_num * 512
+        local next_blk = po_bytes:byte(blk_off + 2 + 1) + po_bytes:byte(blk_off + 3 + 1) * 256
+        local start_slot = (blk_num == 2) and 1 or 0
+        for slot = start_slot, 12 do
+            local off = blk_off + 4 + slot * 39
+            local tl = po_bytes:byte(off + 1)
+            local st = tl >> 4
+            local nl = tl & 0x0F
+            if st ~= 0 and nl > 0 then
+                local name = po_bytes:sub(off + 1 + 1, off + nl + 1)
+                if name == "THE.GAME" then
+                    local kp = po_bytes:byte(off + 0x11 + 1) + po_bytes:byte(off + 0x12 + 1) * 256
+                    local feof = po_bytes:byte(off + 0x15 + 1) + po_bytes:byte(off + 0x16 + 1) * 256 + po_bytes:byte(off + 0x17 + 1) * 65536
+                    return off, st, kp, feof
+                end
             end
         end
+        blk_num = next_blk
     end
-    if entry_off then break end
-    blk_num = next_blk
+    return nil, 0, 0, 0
 end
+local entry_off, stype, key_ptr, eof = find_the_game(po)
 
 local idx_off = key_ptr * 512
 local blk0 = (stype == 2) and (po:byte(idx_off + 1) + po:byte(idx_off + 256 + 1) * 256) or key_ptr
 local last_i = math.floor((eof - 1) / 512)
 local last_blk = (stype == 2) and (po:byte(idx_off + last_i + 1) + po:byte(idx_off + 256 + last_i + 1) * 256) or key_ptr
-local ver_off = blk0 * 512 + 7
+local hdr_off = blk0 * 512
+local ver_off = hdr_off + 7
 local tail_off = last_blk * 512 + ((eof - 1) % 512)
+local orig_hdr = po:sub(hdr_off + 1, hdr_off + 8)
 local orig_ver = po:byte(ver_off + 1)
 local orig_tail = po:byte(tail_off + 1)
 local orig_eof0, orig_eof1, orig_eof2 = po:byte(entry_off + 0x15 + 1, entry_off + 0x17 + 1)
-assert_line("neg_located_save_v22", entry_off ~= nil and stype == 2 and orig_ver == 0x22 and eof > 1000,
+assert_line("neg_located_save_v23", entry_off ~= nil and stype == 2 and orig_hdr == "M8SV\x04\x02\x30\x23" and eof > 1000,
             string.format("entry=%s stype=%d ver=%02X eof=%d", tostring(entry_off), stype, orig_ver, eof))
 
--- 1. Wrong Save version ($21 -> Unsupported save.)
-patch_po({{ver_off, string.char(0x21)}})
+-- 1. Wrong Save version ($22 -> Unsupported save.)
+patch_po({{ver_off, string.char(0x22)}})
 flop2:load("SAVE_IMAGE")
 emu.wait(0.5)
 press("L")
-assert_line("neg_v21_slots", wait_screen("Save Slots:", 15), "load did not show Save Slots")
+assert_line("neg_v22_slots", wait_screen("Save Slots:", 15), "load did not show Save Slots")
 press("1")
-assert_line("neg_v21_rejected", wait_screen("Unsupported save.", 20) and not in_town(),
-            "wrong version $21 was not rejected cleanly: " .. rowtext(0))
+assert_line("neg_v22_rejected", wait_screen("Unsupported save.", 20) and not in_town(),
+            "wrong version $22 was not rejected cleanly: " .. rowtext(0))
 press(" ")
-assert_line("neg_v21_title_recovery", wait_title_menu(), "did not return to title after $21 reject")
+assert_line("neg_v22_title_recovery", wait_title_menu(), "did not return to title after $22 reject")
 
 -- 2. Corrupt checksum at exact full file size (Save file corrupt!)
 emu.wait(0.3)
 flop2:unload()
 patch_po({
-    {ver_off, string.char(0x22)},
+    {ver_off, string.char(0x23)},
     {tail_off, string.char(orig_tail ~ 0xFF)},
 })
 flop2:load("SAVE_IMAGE")
@@ -1602,10 +1606,78 @@ assert_line("neg_trunc_rejected", wait_screen("Save file corrupt!", 20) and not 
 press(" ")
 assert_line("neg_trunc_title_recovery", wait_title_menu(), "did not return to title after truncated reject")
 
--- 4. Restore original ProDOS EOF and verify valid load recovers cleanly
+-- 3b. Legacy Save V2 ("MORIA01\x22", 17,164 B, 32 monsters) loads via Save
+--     Slots, pads monster slots 32..47 with $FF, and upgrades to V3 on re-save.
+local MONSTER_TABLE_BASE = MONSTER_TABLE_ADDR
 emu.wait(0.3)
 flop2:unload()
-patch_po({{entry_off + 0x15, string.char(orig_eof0, orig_eof1, orig_eof2)}})
+local chunks = {}
+for bi = 0, 33 do
+    local b = po:byte(idx_off + bi + 1) + po:byte(idx_off + 256 + bi + 1) * 256
+    chunks[#chunks + 1] = po:sub(b * 512 + 1, (b + 1) * 512)
+end
+local v3_bytes = table.concat(chunks):sub(1, eof)
+assert_line("neg_v2_source_size", #v3_bytes == 17356, "unexpected V3 size " .. tostring(#v3_bytes))
+local v2_body = "MORIA01\x22" .. v3_bytes:sub(9, 2019 + 384) .. v3_bytes:sub(2019 + 576 + 1, 17354)
+assert_line("neg_v2_built_size", #v2_body + 2 == 17164, "unexpected V2 body " .. tostring(#v2_body))
+local v2_ck = 0
+for ci = 1, #v2_body do
+    v2_ck = (v2_ck + v2_body:byte(ci)) & 0xFFFF
+end
+local v2_stream = v2_body .. string.char(v2_ck & 0xFF, (v2_ck >> 8) & 0xFF)
+local v2_patches = {{entry_off + 0x15, string.char(0x0C, 0x43, 0x00)}}
+for bi = 0, 33 do
+    local s0 = bi * 512 + 1
+    if s0 <= #v2_stream then
+        local b = po:byte(idx_off + bi + 1) + po:byte(idx_off + 256 + bi + 1) * 256
+        v2_patches[#v2_patches + 1] = {b * 512, v2_stream:sub(s0, math.min(s0 + 511, #v2_stream))}
+    end
+end
+patch_po(v2_patches)
+flop2:load("SAVE_IMAGE")
+emu.wait(0.5)
+prog:write_u8(MONSTER_TABLE_BASE + 384 + 2, 0x77)
+press("L")
+assert_line("neg_v2_slots", wait_screen("Save Slots:", 15) and wait_screen("test", 15),
+            "legacy MORIA01 $22 name missing from Save Slots")
+press("1")
+assert_line("neg_v2_loaded", wait_screen("Welcome back to Moria8!", 30) and in_town(),
+            "legacy V2 save failed to load")
+local v2_tail_ok = true
+for mi = 0, 191 do
+    if prog:read_u8(MONSTER_TABLE_BASE + 384 + mi) ~= 0xFF then
+        v2_tail_ok = false
+        break
+    end
+end
+assert_line("neg_v2_monster_tail_padded", v2_tail_ok, "slots 32..47 not padded $FF on V2 load")
+local function shift_s()
+    local s_k = keymap["Left Shift"]
+    local k_s = findkey("S")
+    s_k:set_value(1) emu.wait(0.02) k_s:set_value(1) emu.wait(0.03) k_s:set_value(0) emu.wait(0.02) s_k:set_value(0)
+end
+shift_s()
+assert_line("neg_v2_save_slots", wait_screen("Select Slot 1-4", 20), "save slot prompt missing after V2 load")
+press("1")
+local v2_title_ok = false
+for i = 1, 90 do
+    emu.wait(0.5)
+    if screen_has("Overwrite?") then press("Y") end
+    if screen_has("-more-") then press(" ") end
+    if prog:read_u8(0x550 + MENU_PAREN_OFF) == 0xA9 then v2_title_ok = true break end
+end
+assert_line("neg_v2_upgraded_title", v2_title_ok, "re-save after V2 load did not return to title")
+emu.wait(0.5)
+flop2:unload()
+local po_up = read_po()
+local up_off, up_st, up_kp, up_eof = find_the_game(po_up)
+local up_idx = up_kp * 512
+local up_blk0 = (up_st == 2) and (po_up:byte(up_idx + 1) + po_up:byte(up_idx + 256 + 1) * 256) or up_kp
+local up_hdr = po_up:sub(up_blk0 * 512 + 1, up_blk0 * 512 + 8)
+assert_line("neg_v2_upgraded_to_v3", up_off ~= nil and up_eof == 17356 and up_hdr == "M8SV\x04\x02\x30\x23",
+            string.format("eof=%d hdr=%s", up_eof, tostring(up_hdr)))
+
+-- 4. Mount upgraded V3 save and verify clean subsequent reload into town
 flop2:load("SAVE_IMAGE")
 emu.wait(0.5)
 press("L")
@@ -1640,11 +1712,6 @@ for i = 1, 512 do bm_zero[i] = 0 end
 patch_po({{6 * 512, pack_bm(bm_zero)}})
 flop2:load("SAVE_IMAGE")
 emu.wait(0.5)
-local function shift_s()
-    local s_k = keymap["Left Shift"]
-    local k_s = findkey("S")
-    s_k:set_value(1) emu.wait(0.02) k_s:set_value(1) emu.wait(0.03) k_s:set_value(0) emu.wait(0.02) s_k:set_value(0)
-end
 shift_s()
 assert_line("neg_wr_open_slots", wait_screen("Select Slot 1-4", 20), "slot prompt missing (0-free)")
 press("2")
@@ -2639,8 +2706,130 @@ def save_load_lua() -> str:
     return _chargen_body("A") + LUA_SAVE_LOAD_BODY
 
 
+def _apple2_v2_fixture_upgrade_lua() -> tuple[str, dict]:
+    exp, _ = check_save_schema.read_v2_fixture("apple2", ROOT)
+    _, inv_check_lua = check_save_schema.v2_fixture_lua_check_block(
+        "apple2", inv_fn="inv_field", label="v2_fixture_invariants", include_diag=True, repo_root=ROOT
+    )
+    body = f"""
+local PLAYER_DATA_ADDR = {hex(_sym_addr("player_data"))}
+local MONSTER_TABLE_ADDR = {hex(_sym_addr("monster_table"))}
+
+for i = 1, 300 do
+    emu.wait(0.1)
+    if prog:read_u8(0x550 + MENU_PAREN_OFF) == 0xA9 then break end
+end
+prog:write_u8(MONSTER_TABLE_ADDR + 384 + 2, 0x77)
+press("L")
+local DISK_MODE = 0x0a05
+local slots_ok = false
+for i = 1, 90 do
+    emu.wait(0.5)
+    if screen_has("R) Rescan") then
+        press_slow("2")
+    elseif screen_has("Save Slots:") then
+        slots_ok = true
+        break
+    elseif screen_has("Pick save drive") and prog:read_u8(DISK_MODE) == 0 then
+        if screen_has("/SAVE1") then press_slow("3") else press_slow("2") end
+    end
+end
+assert_line("v2_fixture_load_slots", slots_ok, "V2 fixture load did not show Save Slots")
+press("1")
+local loaded = false
+for i = 1, 40 do
+    emu.wait(0.5)
+    if screen_has("Welcome back to Moria8!") and in_town() then loaded = true break end
+end
+assert_line("v2_fixture_loaded", loaded, "archived V2 fixture did not resume")
+{inv_check_lua}
+
+local tail_ok = true
+for i = 0, 191 do
+    if prog:read_u8(MONSTER_TABLE_ADDR + 384 + i) ~= 0xFF then tail_ok = false break end
+end
+assert_line("v2_fixture_monster_tail_padded", tail_ok, "slots 32..47 not padded $FF")
+
+local flop2 = nil
+for tag, img in pairs(manager.machine.images) do
+    if string.find(tag, "diskiing:1:525") then flop2 = img end
+end
+shift("S")
+local sp_ok = false
+for i = 1, 40 do
+    emu.wait(0.5)
+    if screen_has("Select Slot 1-4") then sp_ok = true break end
+end
+assert_line("v2_fixture_resave_slots", sp_ok, "re-save slot prompt missing")
+press("1")
+local title_ok = false
+local overwrite_sent = false
+for i = 1, 90 do
+    emu.wait(0.5)
+    if not overwrite_sent and screen_has("Overwrite?") then
+        overwrite_sent = true
+        press("Y")
+    end
+    if screen_has("-more-") then press(" ") end
+    if prog:read_u8(0x550 + MENU_PAREN_OFF) == 0xA9 then title_ok = true break end
+end
+assert_line("v2_fixture_resaved_title", title_ok, "re-save did not return to title")
+if flop2 ~= nil then flop2:unload() end
+print("SCENARIO DONE")
+manager.machine:exit()
+"""
+    lua = (LUA_HELPERS + _inv_helpers() + body).replace(
+        "MENU_PAREN_OFF", str(MENU_PAREN_OFF)
+    )
+    return lua, exp
+
+
+def _run_apple2_v2_fixture_upgrade(args: argparse.Namespace) -> str:
+    lua_v2, exp = _apple2_v2_fixture_upgrade_lua()
+    SAVE_IMAGE.unlink(missing_ok=True)
+    mk = subprocess.run([str(AC_BIN), "-pro140", str(SAVE_IMAGE), "SAVE1"], capture_output=True, text=True)
+    if mk.returncode != 0:
+        raise RuntimeError(f"could not create SAVE1 for V2 fixture: {mk.stderr}")
+    put_id = subprocess.run(
+        [str(AC_BIN), "-p", str(SAVE_IMAGE), "MORIA8.ID", "bin", "0x0000"],
+        input=b"M8SAVE",
+        capture_output=True,
+    )
+    if put_id.returncode != 0:
+        raise RuntimeError(f"could not write MORIA8.ID: {put_id.stderr!r}")
+    v2_bytes = (ROOT / "tests" / "fixtures" / "save_v2" / exp["file"]).read_bytes()
+    put_sav = subprocess.run(
+        [str(AC_BIN), "-p", str(SAVE_IMAGE), "THE.GAME", "bin", "0x0000"],
+        input=v2_bytes,
+        capture_output=True,
+    )
+    if put_sav.returncode != 0:
+        raise RuntimeError(f"could not write THE.GAME V2 fixture: {put_sav.stderr!r}")
+
+    out = _run_mame(args, lua_v2, True)
+    get_res = subprocess.run([str(AC_BIN), "-g", str(SAVE_IMAGE), "THE.GAME"], capture_output=True)
+    if get_res.returncode != 0:
+        out += f"\nASSERT v2_fixture_upgraded_to_v3 FAIL ac -g failed\n"
+    else:
+        with tempfile.NamedTemporaryFile(delete=False) as tf:
+            tf.write(get_res.stdout)
+            tf_path = Path(tf.name)
+        try:
+            schema = json.loads((ROOT / "data" / "save_schema.json").read_text(encoding="utf-8"))
+            errs = check_save_schema.verify_upgraded_v3_save("apple2", tf_path, schema, ROOT)
+            if errs:
+                out += f"\nASSERT v2_fixture_upgraded_to_v3 FAIL {'; '.join(errs)}\n"
+            else:
+                out += "\nASSERT v2_fixture_upgraded_to_v3 PASS\n"
+        finally:
+            tf_path.unlink(missing_ok=True)
+    return out
+
+
 def save_negative_lua() -> str:
-    return _chargen_body("A") + LUA_SAVE_NEGATIVE_BODY
+    return (_chargen_body("A") + LUA_SAVE_NEGATIVE_BODY).replace(
+        "MONSTER_TABLE_ADDR", hex(_sym_addr("monster_table"))
+    )
 
 
 def mage_list_lua() -> str:
@@ -3145,6 +3334,8 @@ def _run_mame(args, lua, flop2):
         stdout, stderr = proc.communicate()
         evidence = "\n".join(((stdout or "") + (stderr or "")).splitlines()[-15:])
         raise TimeoutError("Apple IIe runtime exceeded the 30-second host deadline.\n" + evidence) from None
+    finally:
+        Path(lua_path).unlink(missing_ok=True)
     return (stdout or "") + (stderr or "")
 
 
@@ -3219,10 +3410,12 @@ def main() -> int:
         # Session A: save to SAVE1. Session B: cold boot, load it back.
         lua_a = _chargen_body("A") + _inv_helpers() + LUA_REBOOT_SAVE_BODY
         lua_b = LUA_HELPERS + _inv_helpers() + LUA_REBOOT_LOAD_BODY
-        out = _run_mame(args, lua_a, True)
-        out += _run_mame(args, lua_b, True)
+        out_runs = [_run_mame(args, lua_a, True), _run_mame(args, lua_b, True)]
+    elif args.scenario == "save_load":
+        out_runs = [_run_mame(args, lua, True), _run_apple2_v2_fixture_upgrade(args)]
     else:
-        out = _run_mame(args, lua, args.scenario in FLOP2_SCENARIOS)
+        out_runs = [_run_mame(args, lua, args.scenario in FLOP2_SCENARIOS)]
+    out = "".join(out_runs)
 
     if args.scenario != "boot_title":
         failures = 0
@@ -3254,14 +3447,15 @@ def main() -> int:
                 failures += 1
             print(f"ASSERT host_marker {'PASS' if ok else 'FAIL'}")
         print(f"RESULT {asserts} asserts {failures} failures")
-        # A scenario that never prints its completion marker stalled mid-flow;
-        # assert counts alone cannot prove completion.
-        if "SCENARIO DONE" not in out:
-            print("HARNESS scenario did not print SCENARIO DONE (stalled)")
-            tail = [l for l in out.splitlines() if l.strip()][-15:]
-            for l in tail:
-                print(f"HARNESS-OUT {l}")
-            return 1
+        # Every sub-run must print SCENARIO DONE; checking each run prevents an
+        # earlier sub-run from masking a stall in a subsequent sub-run.
+        for run_idx, run_out in enumerate(out_runs):
+            if "SCENARIO DONE" not in run_out:
+                print(f"HARNESS sub-run {run_idx} did not print SCENARIO DONE (stalled)")
+                tail = [l for l in run_out.splitlines() if l.strip()][-15:]
+                for l in tail:
+                    print(f"HARNESS-OUT {l}")
+                return 1
         if asserts == 0:
             # A scenario that produces no asserts did not run its script at
             # all (Lua load/runtime error, boot failure). Never pass silently:

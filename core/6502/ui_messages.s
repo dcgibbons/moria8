@@ -10,6 +10,18 @@
 // Messages are screen-code strings, null-terminated.
 
 #import "platform_services_api.s"
+#if MSG_HISTORY_IN_AUX
+#import "mmu_macros.s"
+#if !HAL_MMU_SAW_MSG_HIST_AUX
+    .error "MSG_HISTORY_IN_AUX must be defined before importing mmu_macros.s"
+#endif
+#elif !HAL_MSG_HIST_WRITE_DEFINED
+#define HAL_MSG_HIST_WRITE_DEFINED
+#define HAL_MSG_HIST_FALLBACK_DEFINED
+.macro MsgHistWrite_ptr1_y() {
+    sta (zp_ptr1),y
+}
+#endif
 
 // Message flags (zp_msg_flags)
 .const MSG_PENDING   = $01  // Row 0 has an unread message
@@ -73,11 +85,7 @@ msg_init:
     beq !done+
     ldy #0
     lda zp_temp2
-#if MSG_HISTORY_IN_AUX
-    jsr mmu_safe_map_write_ptr1
-#else
-    sta (zp_ptr1),y
-#endif
+    :MsgHistWrite_ptr1_y()
     inc zp_ptr1
     bne !dec+
     inc zp_ptr1_hi
@@ -199,6 +207,7 @@ mpc_put_row:
     // Clear state and restart from the cached source pointer.
     lda #0
     sta zp_msg_flags
+    sta msg_row1_col
     jmp msg_print_cached
 
 // msg_print_current_ptr — Print the string currently addressed by zp_ptr0.
@@ -282,22 +291,14 @@ msg_save_history:
 !copy:
     lda (zp_ptr0),y
     beq !pad+               // Null terminator
-#if MSG_HISTORY_IN_AUX
-    jsr mmu_safe_map_write_ptr1
-#else
-    sta (zp_ptr1),y
-#endif
+    :MsgHistWrite_ptr1_y()
     iny
     cpy #MSG_HIST_LEN - 1
     bcc !copy-
 !pad:
     // Null-terminate
     lda #0
-#if MSG_HISTORY_IN_AUX
-    jsr mmu_safe_map_write_ptr1
-#else
-    sta (zp_ptr1),y
-#endif
+    :MsgHistWrite_ptr1_y()
 
     // Advance history index (wrap at 8)
     lda msg_hist_idx

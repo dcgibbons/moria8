@@ -19,7 +19,6 @@
 #define ATARI8_PRODUCT_OVERLAY_RUNTIME
 #define PLATFORM_PRODUCT_OVERLAY_RUNTIME
 #define PLATFORM_REQUIRES_MEDIA_PROBE
-#define HOME_OVERLAY_SEPARATE
 #define SAVE_IN_STORAGE_OVERLAY
 #define HELP_CMD_BODY_EXTERNAL
 #define UI_CHAR_MODAL_EXTERNAL
@@ -127,6 +126,13 @@
     .segment Default
 }
 .macro ResidentPlaySegment() {
+    .segment Default
+}
+#define REPEAT_PARSE_SEGMENT_CUSTOM
+.macro RepeatParseSegment() {
+    .segment StorageOverlay
+}
+.macro RepeatParseRestoreSegment() {
     .segment Default
 }
 
@@ -446,11 +452,18 @@ high_resident_end:
 #undef DISARM_COMMAND_EXTERNAL
 #import "../../core/6502/monster.s"
 #import "../../core/6502/recall_defs.s"
+#define CATALOG_RECALL_EXTERNAL
+#define CATALOG_RECALL_SEGMENT_CUSTOM
+.macro CatalogRecallSegment() {
+    .segment TownOverlay
+}
+.macro CatalogRecallRestoreSegment() {
+    .segment Default
+}
 #import "../../core/6502/monster_catalog.s"
+#undef CATALOG_RECALL_SEGMENT_CUSTOM
 #import "../../core/6502/tier_manager.s"
-#define ASSET_LOAD_PROMPT_EXTERNAL  // in RuntimeBanked below: Default is full
 #import "../commodore/common/overlay.s"
-#undef ASSET_LOAD_PROMPT_EXTERNAL
 #import "../../core/6502/monster_ai.s"
 #import "../../core/6502/scene_dirty.s"
 #import "../../core/6502/scene_mat_tile.s"
@@ -465,6 +478,9 @@ high_resident_end:
 .macro UndeadPickRestoreSegment() {
     .segment Default
 }
+#define MONSTER_BREATH_OVERLAY
+#define MONSTER_BREATH_SPLIT
+#define BREATH_FLOOR_VULN_TRAMPOLINE
 #import "../../core/6502/monster_magic.s"
 .macro ChestSummonsSegment() {
     .segment Default
@@ -571,9 +587,11 @@ run_initialize:
 #import "../../core/6502/turn.s"
 .segment RuntimeBanked
 #import "../../core/6502/store_data.s"
-#import "../../core/6502/runtime_ui_strings.s"
 #import "../../core/6502/monster_acid.s"
 .segment Default
+// Keep ds_game_str resident before ATARI.BNK loads so asset_load_ask_for_disk
+// can prompt for ATARI.BNK during init_load_banked.
+#import "../../core/6502/runtime_ui_strings.s"
 #import "../commodore/common/compat/io_kernal_consts.s"
 #define SAVE_STATE_SEGMENT_CUSTOM
 .macro SaveStateResidentSegment() {
@@ -590,7 +608,9 @@ run_initialize:
     .segment StorageOverlay
 }
 .segment StorageOverlay
+#define ITEM_REFRESH_SAVE_TRAMPOLINE
 #import "../shared/save.s"
+#undef ITEM_REFRESH_SAVE_TRAMPOLINE
 .segment Default
 #import "hal/storage_policy.s"
 #define WIZARD_PROMPT_HELPERS_EXTERNAL
@@ -671,6 +691,7 @@ title_draw_menu:
     sta zp_ptr0_hi
     jmp screen_put_string
 
+.segment RuntimeBanked
 title_load_game:
     jsr rng_seed
     lda #SFX_PICKUP
@@ -690,6 +711,7 @@ title_load_game:
     jsr input_get_modal_dismiss_key
     jsr disk_prompt_game_required
     jmp title_enter_menu
+.segment Default
 
 atari_banked_fname:
     .text "ATARI.BNK"
@@ -702,13 +724,17 @@ init_load_banked:
     lda #atari_banked_fname_len
     ldx #<atari_banked_fname
     ldy #>atari_banked_fname
-    jsr asset_load_retry        // not asset_load_required: its prompt lives in
-    bcc !ok+                    // the RuntimeBanked code this very load brings
+#if ATARI8_CARTRIDGE
+    jsr asset_load_retry
+    bcc !ok+
 !halt:
     inc COLBK
     jmp !halt-
 !ok:
     rts
+#else
+    jmp asset_load_required
+#endif
 
 #if !ATARI8_CARTRIDGE
 init_xe_preload:
@@ -720,10 +746,10 @@ init_xe_preload:
     // Preload the monster catalog's records (130XE slots 10..13 and 15)
     jsr a8_catalog_xe_preload
 
-    // Preload all 12 cached gameplay overlays (OVL_STARTUP..OVL_STORAGE,
-    // populates 130XE slots 0..9, 16..17; cold OVL.TTL is uncached;
+    // Preload the 11 cached gameplay overlays (OVL_TOWN..OVL_STORAGE,
+    // populates 130XE slots 1..9, 16, 0; cold OVL.STA & OVL.TTL are uncached;
     // TITLE.DAT populates slot 14 on title draw)
-    ldx #1
+    ldx #2
 !ovl_loop:
     stx xe_preload_idx
     jsr xe_show_progress
@@ -739,6 +765,7 @@ init_xe_preload:
 !done:
     rts
 
+.segment RuntimeBanked
 xe_show_progress:
     inc xe_loading_count
     lda #12
@@ -748,28 +775,25 @@ xe_show_progress:
     lda #4
     sta zp_cursor_col
     lda #<xe_loading_prefix
-    sta zp_ptr0
-    lda #>xe_loading_prefix
-    sta zp_ptr0_hi
-    jsr hal_screen_put_string
+    ldy #>xe_loading_prefix
+    jsr screen_put_string_ay
     lda xe_loading_count
     jsr screen_put_decimal
     lda #$2f
     jsr hal_screen_put_char
-    lda #A8_CATALOG_SLOT_COUNT + hal_platform_overlay_count - 1
+    lda #A8_CATALOG_SLOT_COUNT + hal_platform_overlay_count - 2
     jsr screen_put_decimal
     lda #<xe_loading_suffix
-    sta zp_ptr0
-    lda #>xe_loading_suffix
-    sta zp_ptr0_hi
-    jmp hal_screen_put_string
+    ldy #>xe_loading_suffix
+    jmp screen_put_string_ay
 
-xe_preload_idx:   .byte 0
-xe_loading_count: .byte 0
-plus4_title_art_cached: .byte 0
-boot_loading_str:  .text "LOADING MORIA8..." ; .byte 0
+.label xe_preload_idx   = A8_XE_PRELOAD_IDX
+.label xe_loading_count = A8_XE_LOADING_COUNT
 xe_loading_prefix: .text "MORIA8 LOADING " ; .byte 0
 xe_loading_suffix: .text " PLEASE WAIT" ; .byte 0
+.segment Default
+plus4_title_art_cached: .byte 0
+boot_loading_str:  .text "LOADING MORIA8..." ; .byte 0
 #else
 plus4_title_art_cached: .byte 0
 boot_loading_str:  .text "LOADING MORIA8..." ; .byte 0
@@ -998,6 +1022,9 @@ a8_swap_ui:
 a8_swap_hlp:
     ldx #OVL_HELP
     bne a8_ovl_swap_restore
+a8_swap_itm:
+    ldx #OVL_ITEMS
+    bne a8_ovl_swap_restore
 a8_swap_spl:
     ldx #OVL_SPELL
     bne a8_ovl_swap_restore
@@ -1082,42 +1109,40 @@ tramp_help_cmd_body:
 tramp_eff_ext_eat:
     lda #<eff_ext_eat_piw
     ldy #>eff_ext_eat_piw
-    jmp !teeg_go+
+    ldx #OVL_MODAL_MISC
+    bne a8_swap_preserve_c
 tramp_eff_ext_quaff:
     lda #<eff_ext_quaff_piw
     ldy #>eff_ext_quaff_piw
-!teeg_go:
-    sta !teeg_jsr+ + 1
-    sty !teeg_jsr+ + 2
-    lda current_overlay
-    pha
-    lda #OVL_MODAL_MISC
-    jsr overlay_load_no_kernal
-    bcs !teeg_fail+
-!teeg_jsr:
-    jsr $ffff
-!teeg_fail:
-    pla
-    beq !teeg_done+
-    jmp overlay_load_no_kernal
-!teeg_done:
-    rts
-
+    ldx #OVL_MODAL_MISC
+    bne a8_swap_preserve_c
+tramp_catalog_recall_match_and_fill:
+    lda #<catalog_recall_match_and_fill
+    ldy #>catalog_recall_match_and_fill
+    ldx #OVL_TOWN
+    bne a8_swap_preserve_c
 tramp_door_pick_roll:
+    lda #<door_pick_roll
+    ldy #>door_pick_roll
+    ldx #OVL_CHEST
+a8_swap_preserve_c:
+    sta !aspc_jsr+ + 1
+    sty !aspc_jsr+ + 2
     lda current_overlay
     pha
-    lda #OVL_CHEST
+    txa
     jsr overlay_load_no_kernal
-    bcs !load_failed+
-    jsr door_pick_roll
+    bcs !aspc_fail+
+!aspc_jsr:
+    jsr $0000
     pla
-    beq !tdpr_done+
+    beq !aspc_done+
     php
     jsr overlay_load_no_kernal
     plp
-!tdpr_done:
+!aspc_done:
     rts
-!load_failed:
+!aspc_fail:
     pla
     clc
     rts
@@ -1243,27 +1268,6 @@ game_over_prompt:
     jsr disk_prompt_game_required
     jmp restart_entry
 
-#if !ATARI8_CARTRIDGE
-disk_prompt_save:
-    lda disk_mode
-    cmp #1
-    bne !dps_done+
-    lda disk_setup_done
-    cmp #2
-    bcc !dps_prompt+
-    lda #1
-    sta disk_setup_done
-    clc
-    rts
-!dps_prompt:
-    lda #<ds_save_str
-    ldy #>ds_save_str
-    jmp dsm_show_swap_prompt
-!dps_done:
-    clc
-    rts
-#endif
-
 program_end:
 .print "Atari 8-bit Resident Default: " + (program_end - $0c00) + " bytes at $0C00-$" + toHexString(program_end)
 .assert "Program fits below MAP_BASE ($C100)", program_end <= MAP_BASE, true
@@ -1278,11 +1282,6 @@ program_end:
 // RuntimeBanked ($F000-$FFF9)
 // ============================================================
 .segment RuntimeBanked
-#if !ATARI8_CARTRIDGE
-    // Asks for the program disk when a required load keeps failing. Safe
-    // here: every load that reaches it comes after ATARI.BNK is in place.
-    #import "../commodore/common/asset_load_prompt.s"
-#endif
     #define EGO_ARMOUR_SEGMENT_CUSTOM
     .macro EgoArmourSegment() {
         .segment StorageOverlay
@@ -1303,8 +1302,8 @@ program_end:
     #import "../../core/6502/item_desc_banked.s"
 
 // ============================================================
-// Swap prompts: disk_prompt_save rides Default (#if !ATARI8_CARTRIDGE) while
-// disk_prompt_game / dsm_show_swap_prompt (and cart stubs) ride RuntimeBanked
+// Swap prompts: disk_prompt_save, disk_prompt_game, and
+// dsm_show_swap_prompt (and cart stubs) ride RuntimeBanked
 // ============================================================
 #if ATARI8_CARTRIDGE
 disk_prompt_save:
@@ -1312,6 +1311,25 @@ disk_prompt_game:
     clc
     rts
 #else
+disk_prompt_save:
+    lda disk_mode
+    cmp #1
+    bne !dps_done+
+    lda disk_setup_done
+    cmp #2
+    bcc !dps_prompt+
+    lda #1
+    sta disk_setup_done
+    clc
+    rts
+!dps_prompt:
+    lda #<ds_save_str
+    ldy #>ds_save_str
+    jmp dsm_show_swap_prompt
+!dps_done:
+    clc
+    rts
+
 disk_prompt_game:
     lda disk_mode
     cmp #1
@@ -1335,15 +1353,13 @@ dsm_show_swap_prompt:
     lda #12
     sta zp_cursor_col
     jsr hal_screen_put_string
-    lda #<press_key_str
-    sta zp_ptr0
-    lda #>press_key_str
-    sta zp_ptr0_hi
     lda #12
     sta zp_cursor_row
     lda #13
     sta zp_cursor_col
-    jsr hal_screen_put_string
+    lda #<press_key_str
+    ldy #>press_key_str
+    jsr screen_put_string_ay
     jsr input_get_modal_dismiss_key
     jsr hal_screen_clear
     clc
@@ -1392,6 +1408,22 @@ tramp_game_over_run:
     #import "../../core/6502/player_magic_earthquake.s"
     #import "../../core/6502/load_resume_reset_cold.s"
     #import "../../core/6502/item_exchange.s"
+    #import "../../core/6502/item_refresh_known_cold.s"
+#define BREATH_PACK_SEGMENT_CUSTOM
+#define BREATH_INVEN_SEGMENT_CUSTOM
+.macro BreathPackSegment() {
+    .segment ItemActionsOverlay
+}
+.macro BreathPackRestoreSegment() {
+    .segment DeathOverlay
+}
+.macro BreathInvenSegment() {
+    .segment ItemActionsOverlay
+}
+.macro BreathInvenRestoreSegment() {
+    .segment DeathOverlay
+}
+    #import "../../core/6502/monster_breath_ball.s"
 ovl_death_end:
 .assert "Game-over tail runs in OVL.DTH", tramp_game_over_run >= $e000 && tramp_game_over_run < ovl_death_end, true
 .print "Death overlay: " + (ovl_death_end - $e000) + " bytes at $E000-$" + toHexString(ovl_death_end)
@@ -1568,7 +1600,6 @@ ovl_home_end:
 .segment StorageOverlay
     #import "../commodore/common/save_slot_menu.s"
     #import "disk_setup_atari.s"
-    #import "../../core/6502/item_refresh_known_cold.s"
 ovl_storage_end:
 .assert "Storage overlay hosts save/load, slot menu, and disk setup", save_game_impl >= $e000 && save_game_impl < ovl_storage_end && load_game_impl >= $e000 && load_game_impl < ovl_storage_end && save_select_slot_prompt_impl >= $e000 && save_select_slot_prompt_impl < ovl_storage_end && disk_setup_menu >= $e000 && disk_setup_menu < ovl_storage_end, true
 .print "Storage overlay: " + (ovl_storage_end - $e000) + " bytes at $E000-$" + toHexString(ovl_storage_end)
@@ -1644,7 +1675,7 @@ legal_code_end:
 .segment Default
 .assert "Atari 8-bit cast/pray shell stays resident (< MAP_BASE) while spell failure and inventory '?' co-locate in OVL.SPL / OVL.UI", player_cast_spell < MAP_BASE && player_pray < MAP_BASE && pm_build_known_list_from_book < MAP_BASE && calc_spell_failure >= $e000 && calc_spell_failure < ovl_spell_end && ui_inv_select_display >= $e000 && ui_inv_select_display < ovl_ui_end && ui_char_display >= $e000 && ui_char_display < ovl_title_end, true
 #if !ATARI8_CARTRIDGE
-.assert "130XE Slot 0 covers OVL.STA", (ovl_start_end - $e000) <= XE_SLOT0_PAGES * 256, true
+.assert "130XE Slot 0 covers OVL.STO", (ovl_storage_end - $e000) <= XE_SLOT0_PAGES * 256, true
 .assert "130XE Slot 1 covers OVL.TWN", (ovl_town_end - $e000) <= XE_SLOT1_PAGES * 256, true
 .assert "130XE Slot 2 covers OVL.DTH", (ovl_death_end - $e000) <= XE_SLOT2_PAGES * 256, true
 .assert "130XE Slot 3 covers OVL.GEN", (ovl_gen_end - $e000) <= XE_SLOT3_PAGES * 256, true
@@ -1655,6 +1686,5 @@ legal_code_end:
 .assert "130XE Slot 8 covers OVL.MDL", (ovl_modal_misc_end - $e000) <= XE_SLOT8_PAGES * 256, true
 .assert "130XE Slot 9 covers OVL.CHS", (ovl_chest_end - $e000) <= XE_SLOT9_PAGES * 256, true
 .assert "130XE Slot 16 covers OVL.HOM", (ovl_home_end - $e000) <= XE_SLOT16_PAGES * 256, true
-.assert "130XE Slot 17 covers OVL.STO", (ovl_storage_end - $e000) <= XE_SLOT17_PAGES * 256, true
-.print "Atari 130XE extended RAM: " + XE_TOTAL_USED_PAGES + "/" + XE_TOTAL_PAGES + " pages used, " + XE_TOTAL_FREE_PAGES + " free (" + (XE_TOTAL_FREE_PAGES * 256) + " B at Bank 3 $" + toHexString(XE_BANK3_FREE_HI) + "00-$7FFF)"
+.print "Atari 130XE extended RAM: " + XE_TOTAL_USED_PAGES + "/" + XE_TOTAL_PAGES + " pages used, " + XE_TOTAL_FREE_PAGES + " free (" + (XE_TOTAL_FREE_PAGES * 256) + " B at Bank 2 $" + toHexString(XE_BANK2_FREE_HI) + "00-$7FFF)"
 #endif

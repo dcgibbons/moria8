@@ -398,7 +398,7 @@ test_start:
     sta zp_eff_blind
     sta zp_eff_confuse
     sta zp_eff_paralyze
-    sta zp_eff_regen
+    sta zp_eff_slow
     sta zp_game_flags
 
     // Test 1: Phase Door uses the validated nearby tile exactly once.

@@ -219,6 +219,7 @@ ui_wizard_cmd_heal_cure:
     sta zp_eff_confuse
     sta zp_eff_paralyze
     sta zp_eff_speed
+    sta zp_eff_slow
     sta zp_eff_word_recall
     sta eff_fear_timer
     jmp ui_wizard_done_message

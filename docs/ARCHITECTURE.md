@@ -36,7 +36,7 @@ Primary entry points are `platforms/commodore/c64/main.s`,
 
 Shared modules cover turn sequencing, player state, dungeon generation,
 line-of-sight, combat, monster AI, item and chest handling, stores, magic,
-monster/item catalog lookup, save/load (Format V2 `$22`), score handling,
+monster/item catalog lookup, save/load (Schema V3 `$23` with V2 `$22` upgrade), score handling,
 Huffman/string banks, legal notice viewers, and common UI. Platform files
 provide display, input, memory, and loader services behind target-specific HAL
 APIs.
@@ -309,7 +309,7 @@ output behind HAL. Authoritative constants and overlap asserts live in
 | `$7400-$7A5F` | `Bank1DB`: `recall[279]` (`$7400-$785B`, `1,116` B) + `zp_save_buf` (`$785C-$78E9`, `142` B) |
 | `$7A60-$9567` | Monster catalog region: `PLATFORM_TIER_NAME_POOL_BASE` (`$7A60-$7E5F`, `1,024` B) + `128.cat` (`$7E60-$9542`, `5,859` B) |
 | `$9568-$97FF` | Title-art session cache |
-| `$9800-$9FFF` | `$9800-$9CFF` reserved (`OVL_MODAL` uncached, `C128_OVERLAY_MODAL_CACHE_PAGES = 0`, `2,884` B payload per `C128M-019`) + `OVL_DISARM` (`$9D00-$9FFF`, `740` B) |
+| `$9800-$9FFF` | `$9800-$9AFF` reserved (`OVL_MODAL` uncached, `C128_OVERLAY_MODAL_CACHE_PAGES = 0`, `C128M-019`) + `OVL_DISARM` (`$9B00-$9FFF`, `5` pages, incl. `repeat_prefix_cold.s`) |
 | `$A000-$AFFF` | `OVL_STARTUP` boot slot, later overwritten post-startup by `128.cnm` catalog names (`$A000-$AD33`, `3,380` B) |
 | `$B000-$CFFF` | Cached overlays: `OVL_TOWN` (`$B000`), `OVL_DEATH` (`$C000`) |
 | `$D000-$DFFF` | `Bank1High` under `SEI + $7F NOIO` via `< $4000` trampoline: `128.cex` (`$D000-$D8B7`, `2,232` B) + store reserve (`$D8B8-$DCB7`, `1,024` B) + `msg_history` (`$DCB8-$DF37`, `640` B) |
@@ -321,11 +321,15 @@ On disk (`moria8-c128.{d64,d71,d81}`), the `12` overlays are `ovl.start`,
 `ovl.items`, `ovl.disarm`, `ovl.chest`, `ovl.home`, and `ovl.storage` (`ovl.start`,
 `ovl.modal`, `ovl.chest`, `ovl.home`, and `ovl.storage` are cold/uncached; `title`
 renders via `128.persist` and Bank 1 session cache rather than an `$E000`
-title overlay). Because Bank 1 has no spare slot for `'ITM2'` `item.cat`
-(`7,478` B), the disk build partitions the **16 KB physical VDC RAM**:
+title overlay). On 16 KB VDC systems, because Bank 1 has no spare slot for
+`'ITM2'` `item.cat` (`7,478` B), the disk build partitions the **16 KB physical VDC RAM**:
 `$1100-$1FFF` holds bytes `0..3839` and `$2008-$3C6D` packs bytes `3840..7477`
 into the unused upper 8 bytes (`+$08..+$0F`) of each 16-byte `$2000-$3FFF` VDC
 font slot, leaving display/attribute RAM intact on both 16 KB and 64 KB VDCs.
+When a **64 KB VDC upgrade** is auto-detected at boot (`vdc_detect_64k`,
+`C128M-022`), `item.cat` maps linearly into `$4000+` and VDC `$4000-$F3FF`
+also caches cold overlays and `128.play`/`128.persist` when 256 KB Bank 2 RAM is
+absent.
 
 Current disk product payloads (`build/c128/`):
 

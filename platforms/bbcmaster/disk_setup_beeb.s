@@ -210,7 +210,7 @@ disk_prepare_selected_save_media:
     jmp !prompt_insert-
 
 !check_marker:
-    jsr disk_marker_present_ovl
+    jsr disk_marker_present
     bcc !media_ready+
 
     // Unmarked disk: prompt to initialize it as a Save Disk
@@ -277,7 +277,7 @@ disk_prompt_save_impl:
     clc
     rts
 !dps_check:
-    jsr disk_require_save_media_ovl
+    jsr disk_require_save_media
     bcs !dps_prompt+
     clc
     rts
@@ -620,68 +620,5 @@ beeb_write_track0_sector:
     clc
     rts
 !err:
-    sec
-    rts
-
-// ============================================================
-// Save media marker/validation (moved from Default to StorageOverlay)
-// ============================================================
-disk_require_save_media_ovl:
-    lda disk_setup_done
-    bne !drsm_chk+
-    sec
-    rts
-!drsm_chk:
-    jsr disk_program_media_present
-    bcs !not_prog_disk+
-    lda #HAL_STORAGE_STATUS_WRONG_MEDIA
-    sta stream_last_status
-    lda #3
-    sta disk_status
-    sec
-    rts
-!not_prog_disk:
-    jsr disk_marker_present_ovl
-    bcs !missing_marker+
-    lda #HAL_STORAGE_STATUS_OK
-    sta stream_last_status
-    lda #0
-    sta disk_status
-    clc
-    rts
-!missing_marker:
-    lda #HAL_STORAGE_STATUS_WRONG_MEDIA
-    sta stream_last_status
-    lda #2
-    sta disk_status
-    sec
-    rts
-
-disk_marker_present_ovl:
-    lda #hal_storage_marker_read_name_len
-    ldx #<hal_storage_marker_read_name
-    ldy #>hal_storage_marker_read_name
-    jsr hal_storage_setnam
-    lda #hal_storage_marker_file_num
-    ldx save_device
-    ldy #hal_storage_marker_sec_read
-    jsr hal_storage_setlfs
-    jsr hal_storage_open
-    bcs !absent+
-
-    ldx #0
-!chk_magic:
-    jsr hal_storage_chrin
-    cmp hal_storage_marker_magic,x
-    bne !close_absent+
-    inx
-    cpx #hal_storage_marker_magic_len
-    bcc !chk_magic-
-    jsr hal_storage_close
-    clc
-    rts
-!close_absent:
-    jsr hal_storage_close
-!absent:
     sec
     rts

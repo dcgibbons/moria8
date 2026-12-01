@@ -413,60 +413,6 @@ def run_vice(args: argparse.Namespace, pass_addr: str, fail_addr: str | None, du
                         swap_hits += 1
                         if swap_hits >= args.swap_attach_after_hits:
                             attach_drive8(connector, args.swap_attach8_d64, args.attach_delay, reset_for(args, "swap_reset8_after_attach"))
-                            if args.swap2_addr:
-                                connector.clear_breakpoints()
-                                connector.break_at(args.swap2_addr)
-                                if fail_addr:
-                                    connector.break_at(fail_addr)
-                                connector.go()
-                                result = connector.wait_for_stop(
-                                    pass_addr=args.swap2_addr,
-                                    fail_addr=fail_addr,
-                                    timeout=args.timeout,
-                                )
-                                if not result.passed:
-                                    try:
-                                        dumps.append(connector.send_command("bt"))
-                                    except Exception as exc:
-                                        dumps.append(f"bt: {exc}")
-                                    return result, dumps
-                                attach_drive8(connector, args.swap2_attach8_d64, args.attach_delay, reset_for(args, "swap2_reset8_after_attach"))
-                                if args.swap3_addr:
-                                    connector.clear_breakpoints()
-                                    connector.break_at(args.swap3_addr)
-                                    if fail_addr:
-                                        connector.break_at(fail_addr)
-                                    connector.go()
-                                    result = connector.wait_for_stop(
-                                        pass_addr=args.swap3_addr,
-                                        fail_addr=fail_addr,
-                                        timeout=args.timeout,
-                                    )
-                                    if not result.passed:
-                                        try:
-                                            dumps.append(connector.send_command("bt"))
-                                        except Exception as exc:
-                                            dumps.append(f"bt: {exc}")
-                                        return result, dumps
-                                    attach_drive8(connector, args.swap3_attach8_d64, args.attach_delay, reset_for(args, "swap3_reset8_after_attach"))
-                                    if args.swap4_addr:
-                                        connector.clear_breakpoints()
-                                        connector.break_at(args.swap4_addr)
-                                        if fail_addr:
-                                            connector.break_at(fail_addr)
-                                        connector.go()
-                                        result = connector.wait_for_stop(
-                                            pass_addr=args.swap4_addr,
-                                            fail_addr=fail_addr,
-                                            timeout=args.timeout,
-                                        )
-                                        if not result.passed:
-                                            try:
-                                                dumps.append(connector.send_command("bt"))
-                                            except Exception as exc:
-                                                dumps.append(f"bt: {exc}")
-                                            return result, dumps
-                                        attach_drive8(connector, args.swap4_attach8_d64, args.attach_delay, reset_for(args, "swap4_reset8_after_attach"))
                             connector.clear_breakpoints()
                             connector.break_at(pass_addr)
                             if fail_addr:
@@ -641,15 +587,6 @@ def main() -> int:
     parser.add_argument("--swap-attach8-d64", type=Path)
     parser.add_argument("--swap-reset8-after-attach", action="store_true")
     parser.add_argument("--swap-attach-after-hits", type=int, default=1)
-    parser.add_argument("--swap2-symbol")
-    parser.add_argument("--swap2-attach8-d64", type=Path)
-    parser.add_argument("--swap2-reset8-after-attach", action="store_true")
-    parser.add_argument("--swap3-symbol")
-    parser.add_argument("--swap3-attach8-d64", type=Path)
-    parser.add_argument("--swap3-reset8-after-attach", action="store_true")
-    parser.add_argument("--swap4-symbol")
-    parser.add_argument("--swap4-attach8-d64", type=Path)
-    parser.add_argument("--swap4-reset8-after-attach", action="store_true")
     parser.add_argument("--fail-on-extra-swap", action="store_true")
     parser.add_argument("--require-hit-symbol")
     parser.add_argument("--until-pass", action="store_true")
@@ -750,36 +687,6 @@ def main() -> int:
             print("FAIL: --swap-symbol requires --swap-attach8-d64")
             return 2
         args.swap_addr = normalize_addr(args.swap_addr)
-    args.swap2_addr = None
-    if args.swap2_symbol:
-        args.swap2_addr = symbols.get(args.swap2_symbol)
-        if not args.swap2_addr:
-            print(f"FAIL: missing symbol {args.swap2_symbol} in {args.main_vs}")
-            return 2
-        if not args.swap2_attach8_d64:
-            print("FAIL: --swap2-symbol requires --swap2-attach8-d64")
-            return 2
-        args.swap2_addr = normalize_addr(args.swap2_addr)
-    args.swap3_addr = None
-    if args.swap3_symbol:
-        args.swap3_addr = symbols.get(args.swap3_symbol)
-        if not args.swap3_addr:
-            print(f"FAIL: missing symbol {args.swap3_symbol} in {args.main_vs}")
-            return 2
-        if not args.swap3_attach8_d64:
-            print("FAIL: --swap3-symbol requires --swap3-attach8-d64")
-            return 2
-        args.swap3_addr = normalize_addr(args.swap3_addr)
-    args.swap4_addr = None
-    if args.swap4_symbol:
-        args.swap4_addr = symbols.get(args.swap4_symbol)
-        if not args.swap4_addr:
-            print(f"FAIL: missing symbol {args.swap4_symbol} in {args.main_vs}")
-            return 2
-        if not args.swap4_attach8_d64:
-            print("FAIL: --swap4-symbol requires --swap4-attach8-d64")
-            return 2
-        args.swap4_addr = normalize_addr(args.swap4_addr)
     args.require_hit_addr = None
     if args.require_hit_symbol:
         args.require_hit_addr = symbols.get(args.require_hit_symbol)

@@ -232,12 +232,19 @@ trap_do_trap_door:
     beq !td_done+
     bne !td_descend+
 !td_ffall:
-    ldx #0                      // "You fell through a trap door!"
+    ldx #0                      // "A trap door opens!"
     jsr trap_get_8_str_x
     jsr msg_print
     ldx #HSTR_CHEST_UNAFFECTED
     jsr huff_print_msg
 !td_descend:
+    // Pause with -more- so the player reads the trap-door message before
+    // level_change_generate_current blanks and clears the screen (TRN-019).
+    jsr msg_show_more
+#if HAL_INPUT_MORE_WAITS_RELEASE
+    jsr hal_input_wait_release
+#endif
+    jsr hal_input_get_key
     // Trap door: descend 1 level (clamped at 99) and regenerate
     lda zp_player_dlvl
     cmp #99

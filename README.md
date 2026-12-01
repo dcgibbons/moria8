@@ -43,32 +43,41 @@ Want a real floppy disk of Moria8? Please fill out the
 
 ### Requirements
 
-- macOS or Linux host, `make`, `curl`, `unzip`, `zip`, Java (for Kick
-  Assembler, auto-downloaded (SHA256-pinned) into `tools/kickass/` unless
-  `KICKASS=/path/to/KickAss.jar` is set), and Python 3
+See the [Build & Dependency Guide](docs/BUILDING.md) for per-host package lists
+(Arch Linux, Debian/Ubuntu, macOS) and run `make check-deps`
+(`python3 -B tools/check_deps.py` or `gmake check-deps` on macOS) to verify your host
+environment up front.
+
+- macOS or Linux host, GNU `make` 4.3+ (`gmake` via Homebrew on macOS), `curl`, `unzip`, `zip`, `sha256sum`/`shasum`,
+  Java 11+ (for Kick Assembler, auto-downloaded and SHA256-pinned into
+  `tools/kickass/` unless `KICKASS=/path/to/KickAss.jar` is set), Python 3.10+,
+  and **Pillow** (`PIL`, **required on Linux** for `tools/png_to_ppm.py` C64/C128
+  boot art conversion; optional on macOS via built-in `sips`)
 - **Apple IIe disk packaging:** AppleCommander (`ac`) and ProDOS 2.4.3 kernel /
   boot blocks auto-download (SHA256-pinned) into `tools/applecommander/` and
   `tools/prodos/` during `make diskapple2` and `make testapple2-runtime`
   (override with `AC_BIN`, `PRODOS`, and `BOOTBLOCKS`)
-- **Commodore disk packaging & testing:** VICE 3.10+ (`c1541` for `make disk*`,
-  `x64sc`, `x128`, `xplus4`, and `cartconv` for `run*` and `test*` targets)
+- **Commodore disk packaging & testing:** VICE 3.8+ (3.10+ recommended; `c1541` for
+  `make disk*`; `cartconv`, `x64sc`, `x128`, and `xplus4` for `run*` and `test*`
+  / `test*-cartridge` targets)
 - **Apple IIe / Atari 8-bit / BBC Master 128 emulation:** MAME (`apple2ee`,
   `a800xl` / `a130xe`, `bbcm`) with non-redistributable system ROM paths
   supplied in `A2ROMS`, `ATARI8ROMS`, and `BBCMROMS` (MAME runtime suites warn
   and skip when the matching env var is unset)
 - **Commander X16 emulation:** `x16emu` (`X16EMU`, optional `X16ROM`)
-- **CP/M 2.2 (Z80) build, packaging & testing:** C/C++ compiler (`g++` / `clang++`
-  for `tools/cpm_runner`), `sjasmplus` (auto-downloads/builds into
+- **CP/M 2.2 (Z80) build, packaging & testing:** C/C++ compiler (`gcc` / `g++`,
+  or export `CC=clang CXX=clang++` when building with Clang, for `tools/cpm_runner`), `sjasmplus` (auto-downloads/builds into
   `tools/sjasmplus/`, override with `SJASMPLUS`), `RunCPM` (auto-downloads/builds
   into `tools/runcpm/`, override with `RUNCPM`), and `ctools` / `cformat`
   (auto-downloads/builds into `tools/ctools/`, override with `CTOOLS` / `CFORMAT`)
-- **Optional tools:** `Pillow`, `numpy`, and `ffmpeg` for gameplay GIF capture
-  (`tools/gifcapture/`); `gpg` (`GPG`) and `sha256sum` or `shasum` (`SHA256`) for release
-  packaging (`make artifacts`, `make artifact-checksums`)
+- **Optional tools:** `numpy` and `ffmpeg` (plus `Pillow` on macOS) for gameplay GIF
+  capture (`tools/gifcapture/`); `gpg` (`GPG`) and `sha256sum` or `shasum` (`SHA256`)
+  for release packaging (`make artifacts`, `make artifact-checksums`)
 
 ### Common Commands
 
 ```sh
+make check-deps         # Check required host build/test tools (`python3 -B tools/check_deps.py` / `gmake` on macOS)
 make build              # Build binaries and cartridges for all platforms under build/
 make disk               # Build all 18 shipping disks, archives, and cartridges under build/
 make run                # Launch the Commodore 64 disk in VICE

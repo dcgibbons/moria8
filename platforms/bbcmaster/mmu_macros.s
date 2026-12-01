@@ -107,3 +107,5 @@
     jsr mmu_safe_map_write_ptr0
 !sbw_done:
 }
+
+#import "../shared/mmu_core_macros.s"

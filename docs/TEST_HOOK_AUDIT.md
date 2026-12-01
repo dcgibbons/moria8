@@ -11,12 +11,12 @@ All paths in this document are repository-relative (`AGENTS.md` Rule 9).
 | Metric | Count / Value |
 | --- | --- |
 | Migrated & removed in this task | **1** symbol (`C128_TEST_CACHE_SURVIVAL`, **3** `#if`/`#elif` lines removed from `core/`) |
-| Remaining test/diag/unit/fault symbols in `core/` | **56** symbols across **194** unique `#if`/`#elif` lines |
-| Breakdown of remaining `core/` symbols | **39** active smoke/product hooks (`105` lines), **2** unwired/dead smoke or canary hooks (`12` lines), **1** boot diagnostic trace flag (`22` lines), **1** playtest fault injector (`1` line), **13** unit-test / soak harness flags (`62` lines) |
+| Remaining test/diag/unit/fault symbols in `core/` | **55** symbols across **194** unique `#if`/`#elif` lines |
+| Breakdown of remaining `core/` symbols | **39** active smoke/product hooks (`105` lines), **2** unwired/dead smoke or canary hooks (`12` lines), **1** boot diagnostic trace flag (`22` lines), **1** playtest fault injector (`1` line), **12** unit-test / soak harness flags (`62` lines) |
 | Non-Commodore ports in `core/` (`apple2`, `atari8`, `bbcmaster`, `cx16`) | **0** port-specific test-flag `#if`/`#elif` symbols in `core/` |
 
 > [!NOTE]
-> The Phase 0 summary target (`49` symbols / `177` lines in `docs/MEMORY_REDESIGN_PLAN.md`) counted `*_TEST_*` symbols prior to removing `C128_TEST_CACHE_SURVIVAL` (`-1` symbol, `-3` lines) and later deleting `C128_TEST_TOWN_SELF_DUMP`, `C128_TEST_SCRIPTED_SCROLL_SELECTOR`, and `C128_TEST_SCRIPTED_STUDY_BOOK_OVERLAY` (`-3` symbols, `-32` unique lines); this audit expands scope to include companion diagnostic, canary, fault-injection, unit-test rest-state, and spell-seed switches (`56` remaining symbols / `194` unique `#if`/`#elif` lines) so no `core/` conditional test code is hidden. Note that `8` lines are shared between `C128_REAL_BOOT_DIAG` and `C128_STATUS_SP_CANARY_DIAG`, so per-category line totals sum to `202` while unique `core/` `#if`/`#elif` lines total `194`.
+> The Phase 0 summary target (`49` symbols / `177` lines in `docs/MEMORY_REDESIGN_PLAN.md`) counted `*_TEST_*` symbols prior to removing `C128_TEST_CACHE_SURVIVAL` (`-1` symbol, `-3` lines) and later deleting `C128_TEST_TOWN_SELF_DUMP`, `C128_TEST_SCRIPTED_SCROLL_SELECTOR`, `C128_TEST_SCRIPTED_STUDY_BOOK_OVERLAY`, and `C128_TEST_DUNGEON_OVERLAP` (`-4` symbols, `-32` unique lines); this audit expands scope to include companion diagnostic, canary, fault-injection, unit-test rest-state, and spell-seed switches (`55` remaining symbols / `194` unique `#if`/`#elif` lines) so no `core/` conditional test code is hidden. Note that `8` lines are shared between `C128_REAL_BOOT_DIAG` and `C128_STATUS_SP_CANARY_DIAG`, so per-category line totals sum to `202` while unique `core/` `#if`/`#elif` lines total `194`.
 
 ### `cache_survival_smoke` Headroom Delta (`C128_TEST_CACHE_SURVIVAL` Removal)
 
@@ -34,7 +34,7 @@ Switching `cache_survival_smoke` to the product disk image also eliminated the d
 
 ## 2. Explicit Non-Test Exclusions & Zero-`core/` Runner Defines
 
-### Non-Test HAL / Architecture Symbols Excluded from the `56` Count
+### Non-Test HAL / Architecture Symbols Excluded from the `55` Count
 - `HAL_PLATFORM_GAME_LOOP_PLAYER_MOVE_DIAG_LABELS` (`15` lines in `core/game_loop.s` and `core/player_move.s`): Enforced HAL lifecycle export flag (`tools/check_hal_lifecycle_exports.py`, `platforms/commodore/c128/hal/lifecycle_policy.s:89`) rather than a test variant build switch.
 - Architecture / segment-ownership flags (not test hooks): `DOOR_STATE_IN_DEFAULT_IMAGE`, `BYPASS_SLOT_PROMPT`, `CATALOG_REU`, `CMD_JAM_WRAPPER_CUSTOM`, `FULL_DETECT_EVIL_EFFECT`, `ITEM_ACTIONS_EARTHQUAKE_OWNER`, `ITEM_ACTIONS_MAP_AREA_OWNER`, `ITEM_SPAWN_IN_GEN_OVERLAY`, `MSG_HISTORY_IN_AUX`, `PICKER_IN_CHEST_OVERLAY`, `SCORE_IO_PLATFORM_CHANNEL_OUT`, `SCROLL_P3_EXISTING_OWNER`, `SCROLL_P3_NEW_OWNER`, `SPELL_EFFECTS_INCLUDE_IDENTIFY`, `STORAGE_STATUS_HELPER`.
 
@@ -154,7 +154,7 @@ Ranking prioritizes smallest remaining ceiling headroom (`tools/report_memory_bu
 
 ---
 
-### 4.5 Unit-Test & Soak Harness Flags (`13` symbols, `62` unique lines)
+### 4.5 Unit-Test & Soak Harness Flags (`12` symbols, `62` unique lines)
 
 | Symbol | `core/` `file:line` References | Enclosing `core/` Segment(s) | Owning Test Target(s) | Byte / Layout Impact |
 | --- | --- | --- | --- | --- |
@@ -165,9 +165,10 @@ Ranking prioritizes smallest remaining ceiling headroom (`tools/report_memory_bu
 | `C64_TEST_NAME_STREAMS_A000` | `core/item_tables.s:905,1072` | `TestNameStreams` | `platforms/commodore/c64/tests/test_{ball_effects,bash,dispel_evil_prayer,dungeon,fire_ball,frost_ball,monster,orb_of_draining_prayer,save,scroll_p3,stinking_cloud}.s` | Moves compressed item name streams to `TestNameStreams` (`$A000`) when paired with `C64_UNIT_TEST` (`0 B` product impact). |
 | `C64_TEST_NO_SPELL_NAME_STUBS` | `core/ui_trampoline_stubs.s:25` | Unit stub file | `platforms/commodore/c64/tests/test_{effects_magic,save}.s` | Omits dummy spell name tables when unit test links real spell tables (`0 B` product impact). |
 | `C64_TEST_REAL_ITEMDESC` | `core/ui_trampoline_stubs.s:187` | Unit stub file | `platforms/commodore/c64/tests/test_ui_views.s:158` | Omits stub `itemdesc_put_inv_slot`/`put_inv_name_with_ego` when linking real `item_desc` (`0 B` product impact). |
-| `DUNGEON_TEST_OVERLAP_HELPERS` | `core/dungeon_gen.s:969,2491,2588,2673` | Dungeon gen segment | `platforms/commodore/c128/tests/test_soak128.s:13`, `platforms/commodore/c64/tests/test_dungeon.s:9`, `platforms/commodore/plus4/tests/test_dungeon_soakplus4.s:5` | Compiles `check_room_overlap` + BFS `verify_connectivity`/`vc_cleanup` (`150+` lines) for soak/unit verification (`0 B` product impact). |
+| `DUNGEON_TEST_OVERLAP_HELPERS` | `core/dungeon_gen.s:63,760,2265,2362,2447` | Dungeon gen segment | `platforms/commodore/c128/tests/test_soak128.s:12`, `platforms/commodore/c64/tests/test_dungeon.s:9`, `platforms/commodore/plus4/tests/test_dungeon_soakplus4.s:5` | Compiles test-only `map_bulk_and_all`, `check_room_overlap`, and BFS `verify_connectivity`/`vc_cleanup` (`180+` lines) for soak/unit verification (`0 B` product impact). |
 | `DUNGEON_TEST_TUNNEL_HOOK` | `core/dungeon_gen.s:373,1316` | Dungeon gen segment | `platforms/commodore/c64/tests/test_dungeon.s:86,88` | Compiles `dg_test_tunnel_oscillate` toggle forcing deterministic tunnel direction change (`0 B` product impact). |
-| `C128_TEST_DUNGEON_OVERLAP` | `core/dungeon_gen.s:60` | Dungeon gen segment | `platforms/commodore/c128/tests/test_soak128.s:12` | Compiles fallback `map_bulk_and_all` needed by `verify_connectivity` in `test_soak128.s` (`0 B` product impact). |
 | `PLUS4_INLINE_RUNTIME_BANKED_TEST` | `core/monster.s:1132` | `RuntimeLowData` | `platforms/commodore/plus4/tests/test_visibility_renderplus4.s:5` | Keeps `monster_update_visibility_all` inline in `RuntimeLowData` instead of `RuntimeBanked` for Plus/4 visibility render unit test (`0 B` product impact). |
 | `MONSTER_AI_PRODUCTION_REST_STATE` | `core/monster_ai.s:361,545,682` | Monster AI / unit test | `platforms/commodore/c64/tests/test_monster_ai.s` | Lets unit test opt out of local `monster_resting` dummy byte and use real `auto_rest_active` (`0 B` product impact). |
 | `TURN_PRODUCTION_REST_STATE` | `core/turn.s:449` | Turn module / unit test | `platforms/commodore/c64/tests/test_main_loop.s` | Lets unit test opt out of local `turn_resting` dummy byte and alias `auto_rest_active` (`0 B` product impact). |
+
+*(Removed: `C128_TEST_DUNGEON_OVERLAP` — merged into `DUNGEON_TEST_OVERLAP_HELPERS`.)*

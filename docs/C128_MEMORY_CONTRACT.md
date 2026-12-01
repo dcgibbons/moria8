@@ -48,8 +48,8 @@ overlap assertions are the executable authority; never edit this table alone.
 | `$7400-$7a5f` | DB/data region (`Bank1DB`, `1,632 B`, `C128M-013`/`C128M-015`): `recall[279]` (`1,116 B` at `$7400-$785b`) + `zp_save_buf` (`142 B` at `$785c-$78e9`, `bank1_db_end = $78ea`, `374 B` free to `$7a5f`), accessed through `mmu_safe_db_read/write_ptr0/1`. Replaces the retired `128.names` payload (`ITEM.CAT` serves all `361` VMS item templates and `55` ego names directly from 16 KB VDC RAM on disk builds or MD128 cartridge ROM on `.crt` builds; C128 does not use REU, `reu_present = 0`) |
 | `$7a60-$9567` | the monster catalog (C128M-007): `$7a60-$7e5f` the name pool, 32 species slots x 32 B written at species fetch; `$7e60-$9542` `128.cat`, the catalog's 21 fields x 279 creatures, loaded at boot; 37 B spare. Until 2026-11-02 the tier cache, 6920 bytes |
 | `$9568-$97ff` | title marker/data cache (663 data bytes; the title art needs 593-624) |
-| `$9800-$9cff` | Reserved (`BANK1_OVERLAY_MODAL`, `5` pages = `1,280 B`; `ModalMiscOverlay` `ovl.modal` ID `9` is cold/uncached with `C128_OVERLAY_MODAL_CACHE_PAGES = 0` since Wave 4 moved `ui_equipment.s` and `ui_wizard.s` into it, growing `ovl.modal` to `2,884 B`) |
-| `$9d00-$9fff` | DISARM small-overlay cache |
+| `$9800-$9aff` | Reserved (`BANK1_OVERLAY_MODAL`, `3` pages = `768 B`; `ModalMiscOverlay` `ovl.modal` ID `9` is cold/uncached with `C128_OVERLAY_MODAL_CACHE_PAGES = 0` since Wave 4 moved `ui_equipment.s` and `ui_wizard.s` into it, growing `ovl.modal` to `2,884 B`) |
+| `$9b00-$9fff` | DISARM small-overlay cache (`BANK1_OVERLAY_DISARM`, `5` pages = `1,280 B`; hosts `DisarmOverlay` + overlaid `repeat_prefix_cold.s` zero-swap `'0'` parser) |
 | `$a000-$afff` | `128.cnm`, the catalog's Huffman-coded names (tree, pointers, bitstreams; 3380 B), loaded at boot (C128M-007). Until 2026-11-02 the STARTUP overlay cache: STARTUP now loads from disk |
 | `$b000-$bfff` | TOWN overlay cache |
 | `$c000-$cfff` | DEATH overlay cache (`OVL_DEATH` remains cached in Bank 1) |
@@ -113,12 +113,29 @@ boundary (`item_pickup`, `run_initialize`, `hal_item_cat_read_byte`, and
 
 | VDC Span | Size | Owner/lifetime |
 | --- | --- | --- |
-| `$0000-$07ff` | `2,048 B` | 80x25 character matrix (`$0000-$07cf` = `2,000 B` live; `$07d0-$07ff` = `48 B` `screen_clear` 8-page pad) |
-| `$0800-$0fff` | `2,048 B` | 80x25 attribute matrix (`$0800-$0fcf` = `2,000 B` live with `VDC_ATTR_MODE = $80` selecting Set 1; `$0fd0-$0fff` = `48 B` `screen_clear` pad) |
+| `$0000-$07ff` | `2,048 B` | 80x25 character matrix (`$0000-$07cf` = `2,000 B` live; `$07d0-$07ff` = `48 B` spare past live end, never overwritten by `screen_clear`) |
+| `$0800-$0fff` | `2,048 B` | 80x25 attribute matrix (`$0800-$0fcf` = `2,000 B` live with `VDC_ATTR_MODE = $80` selecting Set 1; `$0fd0-$0fff` = `48 B` spare, never overwritten by `screen_clear`) |
 | `$1000-$10ff` | `256 B` | `dungeon_render_vdc.s` overlap-safe right-scroll scratch (`RVSD_SCRATCH_CHAR = $1000`, `RVSD_SCRATCH_ATTR = $1080`, `78 B` each) |
 | `$1100-$1fff` | `3,840 B` | `ITEM.CAT[0..3839]` (`VDC_ITEM_CAT_LO_BASE..END`, `C128M-015`, disk builds; untouched on `.crt` which reads MD128 ROM directly) |
 | `$2000-$3fff` (bytes `0..7` / 16 B cell) | `4,096 B` | Live 8x8 glyph rasters across all `512` character cells (`$2000-$2fff` Set 0 uppercase/graphics, `$3000-$3fff` Set 1 mixed-case gameplay font; `8` scanlines/row uses only cell bytes `0..7`) |
 | `$2000-$3fff` (bytes `8..15` / 16 B cell) | `4,096 B` | Unused scanline tail in 8-scanline text mode: `ITEM.CAT[3840..7477]` (`3,638 B` across `455` cells at `$2008-$200f, $2018-$201f, ..., $3c68-$3c6d`, `458 B` spare to `$3fff`, `C128M-015`). Populated once at boot (`c128_load_core_residents`) strictly AFTER any `JDLCHR` (`$ff62`) font restore |
+
+### 64 KB Physical VDC RAM Extended Ownership Snapshot (`vdc_64k_present = 1`, `C128M-022`)
+
+When `vdc_detect_64k` confirms non-aliasing `$1000`/`$1100`/`$5000`/`$9000` with Reg 28 bit 4 = `1` (`4164/4464` DRAM mode), `$0000-$0fff` (`screen` + `attr`), `$1000-$10ff` (`RVSD_SCRATCH_*`), and `$2000-$3fff` (character sets) keep their 16 KB roles, `$1100-$1fff` stays idle, and `$4000-$ffff` (`48 KB`) is mapped as:
+
+| VDC Span | Size | Owner/lifetime |
+| --- | --- | --- |
+| `$4000-$5fff` | `8,192 B` | Contiguous `ITEM.CAT` (`VDC_64K_ITEM_CAT_BASE..END`, `7,478 B` used, `714 B` spare; linear read via `vdc_item_cat_map_addr`) |
+| `$6000-$6fff` | `4,096 B` | `OVL_STARTUP` cache (`VDC_64K_OVERLAY_STARTUP_BASE..END`) when Bank 2 cache is absent |
+| `$7000-$7fff` | `4,096 B` | `OVL_CHEST` cache (`VDC_64K_OVERLAY_CHEST_BASE..END`) when Bank 2 cache is absent |
+| `$8000-$8fff` | `4,096 B` | `OVL_HOME` cache (`VDC_64K_OVERLAY_HOME_BASE..END`) when Bank 2 cache is absent |
+| `$9000-$9fff` | `4,096 B` | `OVL_STORAGE` cache (`VDC_64K_OVERLAY_STORAGE_BASE..END`) when Bank 2 cache is absent |
+| `$a000-$a9ff` | `2,560 B` (`10` pp) | `LEGALUI` cache (`VDC_64K_LEGALUI_BASE..END`; `$aa00-$afff` = `1,536 B` spare) when Bank 2 cache is absent |
+| `$b000-$d0ff` | `8,448 B` (`33` pp) | `128.play` cache (`VDC_64K_PLAY_BASE..END`) when Bank 2 cache is absent |
+| `$d100-$e3ff` | `4,864 B` (`19` pp) | `128.persist` cache (`VDC_64K_PERSIST_BASE..END`) when Bank 2 cache is absent |
+| `$e400-$f3ff` | `4,096 B` | `OVL_MODAL_MISC` cache (`VDC_64K_OVERLAY_MODAL_BASE..END`) when Bank 2 cache is absent |
+| `$f400-$ffff` | `3,072 B` | Free (`< VDC_64K_RAM_SIZE`) |
 
 ## Required Change Record
 
@@ -216,6 +233,8 @@ work16 C128 memory review; this ledger is their durable approval provenance.
 | C128M-018 | Proposed (awaiting maintainer review) | 2026-11-27 | Detect, report, and utilize internal 256KB C128 MMU RAM upgrades (4×64KB banks via `$FF00` bits 7–6, `MMU_RAM_BANK2=$BE` / `MMU_RAM_BANK3=$FE`): (1) `c128_detect_256k` (`memory128.s`) runs a non-destructive 2-pass 4-bank isolation probe at `$E000` (unowned in Bank 2 `$E000-$EFFF`, keeping I/O mapped with `MMU_RAM_BANK1=$7E` and saving/restoring Bank 0/1 `$E000` and IRQ state) and sets `c128_ram_256k` (`hal_platform_256k_present`); (2) `legal_sysinfo.s` reports `"256KB (4x64KB Banks)"` vs `"128KB (2x64KB Banks)"` and `title_sysinfo_banked.s` (`#if HAL_PLATFORM_TITLE_SYSINFO_256K_PROBE`) centers `"C128  KERNAL R1  256KB"` on the Title bottom sysinfo line (both disk and `moria8-c128.crt`); (3) on 256KB disk builds (`HAL_PLATFORM_OVERLAY_CACHE_EXTENDED_256K`), boot preload rises to `26` files to cache `OVL_STARTUP` (`$1000`), `OVL_CHEST` (`$2000`), `OVL_HOME` (`$3000`), `OVL_STORAGE` (`$4000`), `LEGALUI` (`$5000`, `10` pages), `128.PLAY` (`$6000`, `33` pages), `128.PERSIST` (`$8100`, `19` pages), and `OVL_MODAL_MISC` (`$9400`, under `C128M-019`) in Bank 2 via fast 29 cyc/B common-RAM page helpers (`mmu_common_xbank_{read,write}_page`) and `mmu_common_bank_{read,write}_ptr1`, eliminating Program Disk swaps across gameplay, `Shift+V`, Disk Setup, Save, Load, and Game Over/Retirement (Title `A` / `? -> L` still prompts for Program Disk when reading uncached `LICENSE`/`SOURCE-OFFER`) | `memory128.s` Bank 2, `BANK2_PERSIST_PAGES`, `BANK2_LEGALUI_PAGES`, & `bank_overlay_cache_mmu` `.assert`s; `test_memory128.s` `test6_256k_probe_and_banks`; `c128_256k_cache_smoke` (`-c128fullbanks` blank Drive 8 zero-swap incl. Load & Game Over); `test_cartridge.py` `run_256k_cartridge_check`; `make test128-fast-smoke`, `make test128` | C128 128KB-only cold status for `OVL_STARTUP`, `OVL_MODAL_MISC`, `OVL_CHEST`, `OVL_HOME`, `OVL_STORAGE`, `LEGALUI`, `128.PLAY`/`128.PERSIST` on 256KB systems |
 | C128M-019 | Proposed (awaiting maintainer review) | 2026-11-27 | Relocate `starting_kit_cold.s` into `StartupOverlay` (`128.start`), `ui_inventory.s` into `HelpOverlay` (`ovl.help`), and `ui_wizard.s` + `ui_equipment.s` into `ModalMiscOverlay` (`ovl.modal`), retiring the Bank 1 modal cache (`C128_OVERLAY_MODAL_CACHE_PAGES = 0`, `$9800-$9cff` reserved) so `ovl.modal` loads on demand from disk or cartridge into Bank 0 `$e000-$efff` on 128KB systems while Bank 2 caches `ovl.modal` (`$9400-$a3ff`, `16` pages) on 256KB disk systems | `memory128.s`, `overlay.s`, `main.s`, `io_contracts.s`; `check_overlay_calls.py`, `check_c128_payloads.py`, `report_memory_budgets.py`; `make test128-fast-smoke`, `make test128` | `C128M-004` modal Bank 1 cache slot |
 | C128M-020 | Proposed (awaiting maintainer review) | 2026-11-27 | Relocate `title_screen.s` (`title_load_and_draw`) and `load_resume_reset_cold.s` (`load_resume_reset`) from `HelpOverlay` (`ovl.help`) into `C128ResidentPersist` (`128.persist`, `$af00-$c088+`), freeing `ovl.help` capacity while preserving `128.play`/`128.persist` mutual exclusion at `$af00` via `c128_modal_require_persist` / `c128_modal_require_play` | `main.s` persist/overlay `.assert`s; `io_contracts.s` (`C128AuditBelowIo`); `check_c128_payloads.py --both`; `make test128-fast-smoke`, `make test128` | `ovl.help` placement of `title_screen.s` / `load_resume_reset_cold.s` |
+| C128M-022 | Proposed (awaiting maintainer review) | 2026-11-29 | Auto-detect 64 KB VDC (`vdc_detect_64k`, `Reg 28 bit 4` preserved after `JDLCHR`) + full disk-asset caching in VDC `$4000-$f3ff` (`ITEM.CAT` contiguous at `$4000+` via linear `vdc_item_cat_map_addr`; `OVL_STARTUP`/`CHEST`/`HOME`/`STORAGE`/`MODAL_MISC`, `LEGALUI`, `128.play`, and `128.persist` mapped `1:1` at `Bank 2 + $5000` when 256 KB Bank 2 cache is absent, prioritizing Bank 2 on 256 KB systems and bypassing `disk_prompt_game` swaps cleanly); plus `P10` resident Bank 0 `112 B` Huffman decode tree mirror (`c128_huff_tree_mirror` = `huff_tree_left` + `huff_tree_right`) bypassing Bank 1 MMU switches strictly for corpus decodes while preserving Bank 1 `128.cnm` `catn_tree_*` reads, reclaiming Bank 0 `Default` headroom via `PLAYER_CHARGEN_EXTERNAL` (`StartupOverlay`), `UI_CHAR_BG_EXTERNAL` (`UiOverlay`), `HELP_TITLE_EXTERNAL`, `title_clear_full_screen` -> `128.fdisk`, and `eff_find_doors_ovl` -> `HelpOverlay` | `memory128.s` `VDC_64K_*` `.assert`s; `main.s` P10/resident `.assert`s; `check128-payloads`, `check-hal-boundaries`, `check_overlay_calls.py`; `item_desc128`, `memory128`, `c128_vdc16k_smoke`, `c128_vdc64k_smoke`, `c128_256k_cache_smoke`, `test128-fast-smoke`, `test128-legal`, `test128-cartridge` | `C128M-012`/`015` `Default` placement of `eff_find_doors` and 16 KB-only VDC disk caching |
+| C128M-023 | Proposed (awaiting maintainer review) | 2026-11-29 | Enable `#define PLATFORM_GET_INFRA_RANGE_INLINE` in `platforms/commodore/c128/config128.s` so C128 compiles the shared `player_get_infra_range` (`31 B`, adding the `+2` `PFLAG2_INFRA` equipment bonus from `core/6502/dungeon_los.s`) inside `C128ResidentPlay` (`128.play`, `61 B` free `< $D000`; callers `monster_update_visibility_one` / `turn` / `run` / `detect` all execute while `128.play` is mapped), removing C128's obsolete `Default` copy and relocating/inlining test-only `C128_CACHE_TEST_SKIP_*` validation (`55 B`) from `C128ResidentPlay` into `Default` so `overlay_partial_failure_smoke` keeps `< $AF00` / `< $D000` headroom | `main.s` `player_get_infra_range` & `c128_resident_play_end <= $D000` `.assert`s; `check128-payloads`; `c128_symbol_placement`, `title_art_smoke`, `overlay_partial_failure_smoke`, `dungeon128`, `monster128`, `hot_path_zero_disk_smoke` | C128-only `Default` `player_get_infra_range` without `PFLAG2_INFRA` |
 
 ## License/source modal ownership (2026-11-10)
 
@@ -1593,3 +1612,154 @@ overlapping owners and guarding assertions: main.s overlay end <= $f000
 production runtime test: check_overlay_calls.py, check128-payloads,
   report_memory_budgets.py, make test128-fast-smoke, make test128
 ```
+
+## Change Record — `MAX_MONSTERS = 48` & `recall_view_body` / `catalog_recall_match_and_fill` into `ovl.modal` (`C128M-021`, 2026-11-28)
+
+```text
+symbol/payload and linked segment:
+  - core/6502/monster.s: `monster_table` (`384 -> 576 B`, `+192 B`),
+    `monster_offset_lo/hi` (`64 -> 96 B`, `+32 B`), `monster_init_table` (`+3 B`)
+    expanded in `Default` (`moria128.prg`, `hal_layout_max_monsters = 48`).
+  - core/6502/game_loop_helpers.s (`recall_view_body`, `RecallViewBodySegment()`)
+    relocated from `UiOverlay` (`ovl.ui`, `C128_UI_OVERLAY_ID`) into
+    `ModalMiscOverlay` (`ovl.modal`, `C128_MODAL_OVERLAY_ID = 9`).
+  - core/6502/monster_catalog.s (`crl_field_idx` + `catalog_recall_match_and_fill`,
+    `:CatalogRecallSegment()`, `368 B`) relocated from `Default` into
+    `ModalMiscOverlay` (`ovl.modal`), co-located with `recall_view_body`.
+PRG load header: `moria128.prg` `$1C01-$AE3A` (`198 B` free `< $AF00` disk) /
+  `$1C01-$ABE5` (`795 B` free cart); `ovl.modal` `$E000-$ECFA` (`774 B` free `< $F000`);
+  `ovl.ui` `$E000-$EF43` (`189 B` free `< $F000`); `ovl.storage` `$E000-$EFEC` (`20 B` free).
+source and destination spans: `ovl.modal` loads into Bank 0 `$E000-$EFFF` on demand
+  from disk/cartridge (or Bank 2 cache on 256 KB systems).
+source/destination bank and lifetime: Bank 0 (`Default` always resident; `ovl.modal`
+  overlay active across `cmd_recall_view` -> `recall_view_body` -> `catalog_recall_match_and_fill`).
+MMU/$01 configuration at load, copy, execution and return: Operational Bank 0
+  (`MMU_ALL_RAM $3E`), matching existing `RECALL_VIEW_OVERLAYED` (`overlay_load`).
+common-RAM and interrupt/vector assumptions: N/A (Save V3 stream grows to `17,356 B`).
+KERNAL transition path: Existing `overlay_load` and `128.persist` Save V3 (`$23`) paths.
+overlapping owners and guarding assertions: `main.s` asserts `program_end <= $AF00`,
+  `recall_view_body >= $E000 && recall_view_body < ovl_modal_misc_end`, and
+  `ovl_modal_misc_end <= $F000`; `check_overlay_calls.py` & `check128-payloads` verify
+  all 24 payloads.
+production runtime test: `make build128 cartridge128`, `check128-payloads`,
+  `check_overlay_calls.py --check-sym`, `report_memory_budgets.py`, `test_monster128.s`.
+```
+
+## Change Record — 64 KB VDC Auto-Detection/Asset Caching & P10 Bank 0 Huffman Tree Mirror (`C128M-022`, 2026-11-29)
+
+### 1. Protocol & CPU-Memory Change Record (`BEHAVIOR_CHANGE_PROTOCOL.md` + `C128_MEMORY_CONTRACT.md`)
+
+```text
+symbol/payload and linked segment:
+  - `platforms/commodore/c128/screen_vdc.s`: `vdc_64k_present` (`hal_platform_vdc_64k_present`,
+    `$2266` disk / `$250A` cart), `vdc_detect_64k`, `c128_vdc_ensure_ram_mode` in Bank 0 `Default`.
+  - `platforms/commodore/c128/memory128.s`: `c128_vdc_cache_flags` (`$1E04` disk / `$1E0F` cart),
+    `VDC_64K_*` layout constants (`$4000-$F3FF`).
+  - `platforms/commodore/c128/item_cat_vdc128.s`: contiguous `$4000+` `ITEM.CAT` stream &
+    linear `vdc_item_cat_map_addr` when `vdc_64k_present != 0` (preserving `X`, `ZP`, and 16 KB
+    `C128M-015` layout identically when `0`).
+  - `platforms/commodore/c128/main.s`: `c128_copy_to_vdc`, `c128_copy_from_vdc`,
+    `c128_verify_vdc`, `c128_vdc_setup_stream`, `c128_vdc_setup_play`,
+    `c128_vdc_restore_and_verify_play`, `c128_ext_load_persist_and_restore_play`,
+    `c128_preload_ext_extras`, `c128_stage_to_ext`, `c128_ext_stage_persist_and_legal`;
+    `P10` resident Bank 0 `112 B` Huffman decode tree mirror `c128_huff_tree_mirror`
+    (`$4C7A-$4CEA` disk / `$49FB-$4A6B` cart), `hal_huff_tree_mirror_ready`
+    (`$4C79` disk / `$49FA` cart), and `c128_populate_huff_tree_mirror`;
+    Bank 0 `Default` headroom reclaims via `PLAYER_CHARGEN_EXTERNAL` (`StartupOverlay`),
+    `UI_CHAR_BG_EXTERNAL` (`UiOverlay`), `HELP_TITLE_EXTERNAL`, `title_clear_full_screen` ->
+    `RuntimeCommonData` (`128.fdisk`), and `eff_find_doors_ovl` (`$EF7D`, `HelpOverlay`) with
+    `eff_find_doors` trampoline (`$AEB1`, `Default`) via `c128_call_help_preserve_ovl`.
+  - `core/6502/huffman.s`: `#if HAL_PLATFORM_HUFFMAN_TREE_MIRROR` zero-cost fast path for
+    `hd_use_mirror` when decoding the mirrored corpus tree (`huff_tree_left`/`huff_tree_right`),
+    leaving `128.cnm` (`catn_tree_*`) decodes on the Bank 1 MMU path and leaving non-C128
+    ports byte-identical.
+  - `platforms/commodore/common/overlay.s`, `legal.s`, `legal_sysinfo.s`,
+    `core/6502/title_sysinfo_banked.s`, `hal/lifecycle_policy.s`: extended 64 KB VDC overlay/
+    `LEGALUI`/`128.play`/`128.persist` restore + `16KB VDC`/`64KB VDC` sysinfo display.
+PRG load header:
+  - `moria128.prg` (`Default`): `$1C01-$AEB8` (`37,559 B`, `72 B` free `< $AF00` disk) and
+    `$1C01-$AB0F` (`36,622 B`, `1,009 B` free `< $AF00` cart).
+  - `128.persist.prg`: `$AF00-$C146` (`4,678 B`, `3,770 B` free `< $D000`, `<= BANK2_PERSIST_PAGES`
+    19 pp `$C200`); `128.play.prg`: `$AF00-$CF9F` (`8,351 B`, `97 B` free `< $D000`);
+    `ovl.start`: `$EFC5` (`59 B` free); `ovl.town`: `$EFD5` (`43 B` free);
+    `ovl.ui`: `$EFD9` (`39 B` free); `ovl.help`: `$EFBE` (`66 B` free).
+source and destination spans:
+  - `c128_populate_huff_tree_mirror` copies `112 B` from Bank 1 `huff_tree_left..+111`
+    (`$F000-$F06F`) to Bank 0 `c128_huff_tree_mirror` right after `128.huff` + `128.hvec` load.
+  - On 64 KB VDC disk boot (when 256 KB Bank 2 cache is absent), `ITEM.CAT` (`7,478 B`) streams
+    contiguously to VDC `$4000+`; `OVL_STARTUP`/`OVL_CHEST`/`OVL_HOME`/`OVL_STORAGE`/`LEGALUI`/
+    `128.play`/`128.persist`/`OVL_MODAL_MISC` copy from Bank 0 `$AF00`/`$E000` into VDC
+    `$6000-$F3FF` (`Bank 2 + $5000`, verified via `c128_verify_vdc`).
+source/destination bank and lifetime:
+  - `c128_huff_tree_mirror` lives in Bank 0 `Default` permanently after `c128_load_core_residents`;
+    `eff_find_doors_ovl` lives in `HelpOverlay` (Bank 1 cached) preserving current overlay via
+    `c128_call_help_preserve_ovl`; 64 KB VDC cache persists for the whole session without disk swaps.
+MMU/$01 configuration at load, copy, execution and return:
+  - Operational Bank 0 (`MMU_ALL_RAM $3E`), using existing `mmu_common_huff_read_ptr0` /
+    `mmu_safe_huff_read_ptr1` for Bank 1 corpus mirror population and `catn_tree_*` reads, and
+    `SEI` + `$D600/$D601` for VDC streams while keeping `256 KB` Bank 2 cache priority on
+    `c128_ram_256k = 1` systems.
+common-RAM and interrupt/vector assumptions:
+  - `vdc_detect_64k`, `c128_vdc_ensure_ram_mode`, and `c128_copy_{to,from}_vdc` /
+    `c128_verify_vdc` preserve caller IRQ flags (`PHP/SEI/.../PLP`).
+KERNAL transition path:
+  - `c128_restore_vdc_rom_font` brackets `JDLCHR` (`$FF62`) with `c128_vdc_ensure_ram_mode` so
+    Reg 28 bit 4 = `1` is preserved whenever `vdc_64k_present = 1`.
+overlapping owners and guarding assertions:
+  - `memory128.s` asserts `VDC_64K_*` spans lie within `$4000..VDC_64K_RAM_SIZE`, never overlap
+    between `ITEM.CAT`, cold overlays, `LEGALUI`, `128.play`, or `128.persist`, and preserve
+    `BANK2 + $5000` alignment (`VDC_64K_BANK2_OFFSET_HI = $50`).
+  - `main.s` asserts `program_end <= $AF00`, `(c128_huff_tree_mirror_end - c128_huff_tree_mirror) == 112`,
+    `huff_tree_right == huff_tree_left + 56`, `(catn_tree_left >> 8) != (huff_tree_left >> 8)`,
+    and `c128_huff_tree_mirror_end <= program_end`.
+production runtime test:
+  - Static: `build64`/`build128`/`buildplus4`/`disk128`/`cartridge128`, `check128-payloads`
+    (`24/24`), `check-hal-boundaries`, `check_overlay_calls.py --check-sym`, `report_memory_budgets.py`.
+  - VICE: `memory128`, `memory128_256k`, `item_desc128`, `msg_prompt128`, `vdc_scroll_delta128`,
+    `detect_doors_stairs_prayer128`, `title_art_smoke`, `cache_survival_smoke`,
+    `c128_vdc16k_smoke` (`-VDC16KB` probe, Reg 28 bit 4 restore, P10 mirror),
+    `c128_vdc64k_smoke` (`-VDC64KB` zero-swap save/load/resume/Game Over + 12 overlays +
+    contiguous `$4000+` `ITEM.CAT` + P10 mirror), `c128_256k_cache_smoke`,
+    `hot_path_zero_disk_smoke`, `death_overlay_smoke`, `restart_to_title_smoke`,
+    `overlay_partial_failure_smoke`, `test128-fast-smoke`, `test128-legal`, `test128-cartridge`.
+```
+
+### 2. Physical VDC Contract Record (`C128M-022`)
+
+```text
+mode / display format change: `vdc_detect_64k` runs in `entry_main` before Reg 12/13/20/21/25/26,
+  `JDLCHR`, screen/attribute clear, and `ITEM.CAT` preload; probes `$1000`, `$1100`, `$5000`,
+  `$9000` with 4 distinct bit-flipped values to catch 4416 CAS A8/A14/A15 disconnects, clearing
+  Reg 28 bit 4 = `0` immediately on 16 KB alias and keeping bit 4 = `1` (reasserted across
+  `JDLCHR`) on 64 KB VDC.
+VDC register delta: Reg 28 (`$1C`) bit 4 = `0` (`16 KB` `4416`) vs `1` (`64 KB` `4164/4464`).
+VRAM address ownership: `$0000-$3fff` identical to `C128M-015` on `16 KB`; on `64 KB`
+  (`vdc_64k_present = 1`), `$4000-$5fff` holds contiguous `ITEM.CAT`, `$6000-$f3ff` caches
+  `OVL_STARTUP`/`CHEST`/`HOME`/`STORAGE`/`LEGALUI`/`128.play`/`128.persist`/`OVL_MODAL_MISC`,
+  `$f400-$ffff` free.
+charset Set 0/1 ($2000/$3000) impact: Untouched; `ITEM.CAT` no longer uses glyph tail cells
+  when `vdc_64k_present = 1`, and `16 KB` path preserves `C128M-015` verbatim.
+interrupt/timing assumption: Probe and stream routines hold `SEI` (`PHP/SEI/.../PLP`).
+runtime test: `item_desc128`, `vdc_scroll_delta128`, `c128_vdc16k_smoke`, `c128_vdc64k_smoke`,
+  `hot_path_zero_disk_smoke`, `test128-legal`, `test128-cartridge`.
+```
+
+---
+
+## C128 VDC P7/P9 Burst Optimization & Required Boot Loader Retry (`2026-11-29`)
+
+- **Physical VDC Fill/Burst (`platforms/commodore/c128/{screen_vdc.s,dungeon_render_vdc.s}`):**
+  - `screen_clear`, `screen_clear_for_font_restore`, and `screen_clear_row` clear exact `2,000`-byte / `80`-byte spans via `vdc_fill_run`/`vdc_fill_cont`/`vdc_fill_2000`, explicitly clearing Reg 24 Copy bit (`$00`, Fill mode) so prior `render_viewport_scroll_delta` Copy operations cannot corrupt clears, and waiting on VDC busy before returning/restoring interrupts (`jmp vdc_wait`).
+  - `render_local_area` computes bounding-box rows through shared `rst_compute_tile` into Bank 0 `$0500` row staging buffers and streams once per row via shared `rv_stream_row_span` in `dungeon_render_vdc.s` (`RuntimeLowData`, convergent with `rv_render_row`).
+- **Required Boot Payload Retry (`platforms/commodore/c128/{main.s,item_cat_vdc128.s,monster_catalog128.s}`, `platforms/commodore/common/asset_load_prompt.s`):**
+  - `c128_load_runtime_required` / `c128_load_runtime_table_x_req` wrap required boot disk loads (`128.RUNTIME`, `128.INPUT`, `128.PROJ`, `128.FDISK`, `128.BANK`, `ITEM.CAT`, `128.HUFF`, `128.HVEC`, `128.CAT`, `128.CNM`, `128.CEX`, and boot `128.PLAY`), prompting via `asset_load_ask_for_disk` and retrying via `crl_retry_saved` while preserving `crl_req_sa`. During early boot (`c128_kernal_irq_tail_runtime_owned == 0`), `asset_load_dismiss_key` uses resident `input_poll_key_event` so `c128_restore_runtime_vectors` never switches away from the KERNAL interrupt regime before boot preload completes.
+  - Relocated `title_clear_below_menu`, `title_draw_menu_persist`, and `title_draw_save_disk_indicator` from `Default` into `C128ResidentPersist` (`128.persist`, strictly before `c128_resident_persist_end` and within `BANK2_PERSIST_PAGES`), keeping `winner_save_blocked_str` and `at_surface_str` in `Default`, `Default` clear of `test_cartridge.py`'s `$AEDF` and `main_vic40probe`'s `$AF00` bounds, and `128.play` (`C128ResidentPlay`) clear of `$D000` across all test variants (`death_overlay_smoke`, `overlay_partial_failure_smoke`); `tramp_winner_royal` sets `current_overlay = 9` (`OVL_MODAL_MISC`) across both cached and uncached/cartridge paths before jumping to `royal_screen`.
+- **Verification:** `make build128 cartridge128`, `test128` (`test128-legal`, `test128-cartridge` PAL & NTSC, `vdc_scroll_delta128`, and full `run_tests128.sh`).
+
+---
+
+## C128 Repeat Prefix Overlay & Shared Compute Dispatcher (`2026-11-30`)
+
+- **Bank 1 Small-Overlay Cache (`platforms/commodore/c128/memory128.s`, `main.s`, `run_tests128.sh`, `tools/c128_cache_survival_check.py`):**
+  - Expanded `BANK1_OVERLAY_DISARM_BASE..END` from `3` pages (`$9d00-$9fff`) to `5` pages (`$9b00-$9fff`, `1,280 B`, `C128_OVERLAY_DISARM_CACHE_PAGES = 5`), claiming 2 of the 5 unused pages from `BANK1_OVERLAY_MODAL` (`$9800-$9aff`) so `DisarmOverlay` (`128.disarm`, cached in Bank 1) hosts `repeat_prefix_cold.s` (`TRN-020`) with zero disk swaps on `'0'` / `KP0`.
+  - Refactored `C128OverlayComputeTrampoline` in `platforms/commodore/c128/main.s` through shared `c128_ovl_compute_dispatch` below `$AF00` so `Default` (`< $AF00`) and `128.play` (`$AF00-$CFFF`) stay within their bounds on both disk and cartridge builds.

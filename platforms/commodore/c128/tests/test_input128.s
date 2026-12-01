@@ -49,7 +49,7 @@ input_tree_cmds:
     .byte CMD_RUN_N, CMD_RUN_S, CMD_RUN_W, CMD_RUN_E
     .byte CMD_RUN_NW, CMD_RUN_NE, CMD_RUN_SW, CMD_RUN_SE
     .byte CMD_QUIT
-    .byte CMD_NONE, CMD_NONE, CMD_NONE, CMD_NONE
+    .byte CMD_NONE, CMD_REPEAT, CMD_NONE, CMD_NONE
 
 .label input_tree_expected_count = input_tree_cmds - input_tree_keys
 .assert "input128 tree expected table sizes match", input_tree_expected_count, * - input_tree_cmds
@@ -325,7 +325,7 @@ test_continue:
 
     lda #KEY_KP0
     jsr petscii_to_command
-    cmp #CMD_NONE
+    cmp #CMD_REPEAT
     bne test_fail2
 
     lda #KEY_ALT

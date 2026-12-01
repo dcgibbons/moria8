@@ -38,6 +38,7 @@ KEY_SEARCH_MODE = ord("#")   # CMD_SEARCH_MODE: toggles, no game turn
 SEARCH_MODE_EVERY = 20       # steps between tries to turn search mode on
 KEY_LOOK = ord("X")      # look along a direction; takes no game turn
 KEY_WEAR = ord("W")
+KEY_EXCHANGE = 0xD8      # SHIFT+X: swap EQUIP_WEAPON and EQUIP_SECONDARY (CMD_EXCHANGE)
 KEY_TAKEOFF = ord("T")   # CMD_TAKEOFF ('t'): "Take off which item (a-h)?", '?' lists the equipment
 KEY_REFUEL = 0xD2        # SHIFT+R
 KEY_THROW = 0xD4         # SHIFT+T
@@ -802,6 +803,7 @@ OIL_WORTH_HP = 8         # lore HP at which an approaching creature is worth a f
 OIL_GOLD = 3             # a flask's base price (core/6502/item_tables.s; VMS, 10 until M5b round 46)
 SUPPLY_GOLD = 5          # gold below which a town trip for food or light buys nothing (a torch, a ration)
 ASSET_PROMPT = "Insert program disk"   # the game's prompt after a required load fails (asset_load_ask_for_disk)
+ASSET_PROMPTS = (ASSET_PROMPT, "Missing program file")   # CX16 SD bundle prints "Missing program file"
 TORCH_RESERVE = 3        # spare torches to carry: the light, or the lantern's backup (M4; 2 until M5b round 46)
 TORCH_RESERVE_DEEP = 8   # ... from SCOUT_FROM deep with no lantern: a trip home costs a Word of Recall each way
 EXPLORE_PINGPONG = 8     # explore steps spent between two squares that mark their frontier dead (M5b)
@@ -1126,7 +1128,12 @@ class Brain:
         self.regrouped: set[str] = set()       # items dropped to join their twin, once each
         self.missiles = {"shots": 0, "kills": 0}   # launcher shots and the kills they made (M7, §23.7)
         self.fired = False                     # the last command was a shot: its news is on this screen
-        self.wielding_launcher = False         # ... and wielded, the melee weapon in the pack
+        self.wielding_launcher = False         # ... and wielded, the melee weapon in the pack or secondary slot
+        self.secondary_armed = False           # alternate weapon lives in EQUIP_SECONDARY (SHIFT+X swaps in 1 turn)
+        self.secondary_stage: str | None = None
+        self.secondary_blocked = False
+        self.melee_stowed = False              # melee stays in EQUIP_SECONDARY after launcher upgrade while wielding
+        self.last_exchange: str | None = None
         self.ammo = 0                          # shots for it carried
         self.magic = Magic(goal.klass)         # spells known and the cast in progress (M5b; Mage books M5d)
         self.clvl = 1                          # character level at the last command screen
@@ -1837,15 +1844,22 @@ class Brain:
                 text += " " + rows[i + 1].strip()   # the plusses wrapped on 40 columns
             weapon = GEAR_WEAPON.match(text)
             if weapon and not weapon.group(1).startswith(tuple(LAUNCHERS)):
-                self.weapon = (weapon.group(1), int(weapon.group(3)) if weapon.group(3) else 0)
+                updated = (weapon.group(1), int(weapon.group(3)) if weapon.group(3) else 0)
+                if updated != self.weapon:
+                    self.secondary_blocked = False
+                self.weapon = updated
             return
 
     def read_resists(self, rows: list[str]) -> None:
         """The armour worn by slot, and every breath element the equipment
         list's resistance armour and Defender resist (MON-027)."""
+        in_secondary = False
         resists: set[str] = set()
         for i, row in enumerate(rows):
-            text = row + (rows[i + 1] if i + 1 < len(rows) else "")   # a suffix wrapped on 40 columns
+            if WORN_LINE.match(row):
+                in_secondary = bool(re.match(r"^\s*(?:[a-z]\)\s*)?(?:Secondary|Second)\s*:", row))
+            next_row = rows[i + 1] if i + 1 < len(rows) and not WORN_LINE.match(rows[i + 1]) else ""
+            text = row + next_row   # a suffix wrapped on 40 columns
             match = EQUIP_LINE.match(row)
             if match is not None:
                 slot = EQUIP_SLOTS[match.group(1)]
@@ -1854,8 +1868,9 @@ class Brain:
                     self.armour_names.pop(slot, None)
                 else:
                     self.armour_names[slot] = val
-            for ego in resist_egos(row) or resist_egos(text)[:1]:
-                resists |= EGO_ELEMENTS[ego]
+            if not in_secondary:
+                for ego in resist_egos(row) or resist_egos(text)[:1]:
+                    resists |= EGO_ELEMENTS[ego]
         self.worn_resists = frozenset(resists)
 
     @staticmethod
@@ -3554,7 +3569,7 @@ class Brain:
                 self.armour.update(worn)
                 self.armour_hits = 0
                 return Decision(KEY_SPACE, "prompt", f"armour worn: AC {sum(worn.values())} by the list")
-        if obs.mode == Mode.DISMISS and any(ASSET_PROMPT in row for row in obs.rows):
+        if obs.mode == Mode.DISMISS and any(p in row for row in obs.rows for p in ASSET_PROMPTS):
             # "Insert program disk": any key retries the load, and '5' too.
             # After a retry that loads, the Plus/4 keeps the prompt on screen
             # at the command prompt, where SPACE is no command and changes
@@ -4192,8 +4207,17 @@ class Brain:
             if n > 0:
                 self.launcher = next(name for name in LAUNCHERS if item.startswith(name))
                 self.ammo = 0   # another launcher's ammunition does not fit it
+                self.melee_stowed = self.melee_stowed or (self.wielding_launcher and self.secondary_armed)
+                self.secondary_armed = False
+                self.secondary_stage = None
+                self.secondary_blocked = False
             elif self.launcher is not None and item.startswith(self.launcher):
+                if self.secondary_stage == "wear_launcher" or (self.secondary_stage == "swap_to_melee" and self.secondary_armed):
+                    self.melee_stowed = True
                 self.launcher = None   # a spare one dropped leaves the one carried
+                self.wielding_launcher = False
+                self.secondary_armed = False
+                self.secondary_stage = None
         elif item.startswith(tuple(AMMO_AVERAGE)):
             if self.launcher is not None and item.startswith(self.ammo_kinds()):
                 self.ammo += n
@@ -4496,7 +4520,10 @@ class Brain:
             # gone. A clvl 39 Human Ranger tried to wield a Heavy Crossbow it
             # no longer had and fired it, 3,012 times on DL3-4, about 160,000
             # steps of its run (C64 Balrog, 2026-11-24).
+            if self.secondary_stage == "wear_launcher" or (self.secondary_stage == "swap_to_melee" and self.secondary_armed):
+                self.melee_stowed = True
             self.launcher, self.wielding_launcher = None, False
+            self.secondary_armed, self.secondary_stage = False, None
         if self.picking in self.unknown:
             # An unknown flavour ("Cypress Staff") not listed: none carried.
             # A clvl 38 Human Mage cast Identify at one, cancelled the list
@@ -6764,26 +6791,57 @@ class Brain:
         return ammo_row
 
     def track_missiles(self, messages: str) -> None:
-        """The game's answers to a shot that could not be fired."""
+        """The game's answers to a shot that could not be fired or exchanged."""
+        if self.last_exchange is not None:
+            kind = self.last_exchange
+            self.last_exchange = None
+            low = messages.lower()
+            if "no weapons to exchange" in low or "cursed" in low:
+                if kind == "to_launcher" or "no weapons to exchange" in low:
+                    self.wielding_launcher = False
+                elif kind == "to_melee":
+                    self.wielding_launcher = True
+                if kind == "stow" or "cursed" in low:
+                    self.secondary_blocked = True
+                self.secondary_armed = False
+                self.secondary_stage = None
+                self.melee_stowed = False
         if "No ammo." in messages:
             self.ammo = 0
         if "No ranged weapon." in messages:
             self.wielding_launcher = False
+            self.secondary_armed = False
+            self.secondary_stage = None
+            self.melee_stowed = False
         if self.launcher is not None and "You picked up" in messages and any(k in messages for k in self.ammo_kinds()):
             self.ammo += 1   # a shot that missed, collected
 
     def shoot(self, obs: Observation, view: View) -> Decision | None:
-        """A Rogue or Ranger with a launcher (M5d): wield it while a creature
-        approaches in line 3 or more squares off, fire it from 2 to
-        ``FIRE_RANGE``, and wield the melee weapon again once a creature is
-        beside the player (a launcher fights as bare hands, as in Umoria;
-        Moria8 has no weapon swap command, so each change is a turn)."""
-        if obs.dlvl == 0 or self.launcher is None:
+        """A Rogue or Ranger with a launcher (M5d): arm it into the secondary
+        slot once safe/in town so SHIFT+X swaps in one turn without spending pack
+        slots (falling back to KEY_WEAR until armed); fire from 2 to
+        ``FIRE_RANGE``, and swap back to melee once adjacent or out of ammo."""
+        if obs.dlvl == 0:
+            return None
+        if self.secondary_stage == "wear_launcher" or (self.melee_stowed and not self.wielding_launcher):
+            # Teleport/recall left melee in EQUIP_SECONDARY with primary empty: restore melee before combat.
+            self.secondary_stage = None
+            self.melee_stowed = False
+            self.wielding_launcher = False
+            self.last_exchange = "to_melee"
+            return Decision(KEY_EXCHANGE, "shoot", f"restore {self.weapon[0]} after town stow interruption")
+        if self.launcher is None:
             return None
         beside = [c for c in self.adjacent if not self.stationary(c)]
         if self.wielding_launcher and (beside or self.ammo <= 0):
-            self.picking, self.listed, self.wielding_launcher = self.weapon[0], False, False
             why = "a creature beside" if beside else "out of ammunition"
+            self.secondary_stage = None
+            if self.secondary_armed or self.melee_stowed:
+                self.wielding_launcher = False
+                self.melee_stowed = False
+                self.last_exchange = "to_melee"
+                return Decision(KEY_EXCHANGE, "shoot", f"{why}: swap to the {self.weapon[0]}")
+            self.picking, self.listed, self.wielding_launcher = self.weapon[0], False, False
             return Decision(KEY_WEAR, "shoot", f"{why}: wield the {self.weapon[0]}")
         if beside or self.ammo <= 0 or self.walking_down(obs):
             return None   # walking down (press_on): what lives up here is not worth a shot
@@ -6806,6 +6864,12 @@ class Brain:
             if not self.wielding_launcher:
                 if far < 3:
                     continue   # no turn to spare for the change
+                if self.secondary_armed:
+                    self.wielding_launcher = True
+                    self.secondary_stage = None
+                    self.last_exchange = "to_launcher"
+                    return Decision(KEY_EXCHANGE, "shoot", f"'{creature.glyph}' approaching: swap to the {self.launcher}")
+                self.secondary_stage = None
                 self.picking, self.listed, self.wielding_launcher = self.launcher, False, True
                 return Decision(KEY_WEAR, "shoot", f"'{creature.glyph}' approaching: wield the {self.launcher}")
             self.pending = DIRS[step]
@@ -7960,7 +8024,31 @@ class Brain:
 
     def wear(self, obs: Observation, view: View) -> Decision | None:
         """Wield or wear what was bought, in town before going down; a ring or
-        amulet found below as soon as nothing is close (jewel_better)."""
+        amulet found below as soon as nothing is close (jewel_better); and
+        arm any newly carried launcher into EQUIP_SECONDARY so SHIFT+X swaps."""
+        if self.secondary_stage == "wear_launcher" and self.launcher is not None:
+            self.picking, self.listed = self.launcher, False
+            self.wielding_launcher = True
+            self.secondary_armed = True
+            self.secondary_stage = "swap_to_melee"
+            return Decision(KEY_WEAR, "wear", f"wield the {self.launcher}")
+        if self.secondary_stage == "swap_to_melee":
+            self.wielding_launcher = False
+            self.secondary_stage = None
+            self.last_exchange = "to_melee"
+            return Decision(KEY_EXCHANGE, "wear", f"swap back to the {self.weapon[0]}")
+        if obs.dlvl == 0 and self.melee_stowed:
+            self.melee_stowed = False
+            self.wielding_launcher = False
+            self.last_exchange = "to_melee"
+            return Decision(KEY_EXCHANGE, "wear", f"restore {self.weapon[0]} from secondary slot")
+        if obs.dlvl == 0 and self.launcher is not None and not self.secondary_armed and not self.secondary_blocked:
+            if self.wielding_launcher:
+                self.picking, self.listed, self.wielding_launcher = self.weapon[0], False, False
+                return Decision(KEY_WEAR, "wear", f"wield the {self.weapon[0]} before arming {self.launcher}")
+            self.secondary_stage = "wear_launcher"
+            self.last_exchange = "stow"
+            return Decision(KEY_EXCHANGE, "wear", f"stow the {self.weapon[0]} for the {self.launcher}")
         if not self.to_wear:
             return None
         if self.cursed_equipment:
@@ -7975,6 +8063,13 @@ class Brain:
         found_below = JEWEL_NAME.match(self.to_wear[0].strip()) or EGO_RESIST.search(self.to_wear[0])
         if obs.dlvl != 0 and not (found_below and not self.close_threats(obs, view)):
             return None
+        is_weapon = self.gear.get(self.to_wear[0], (None,))[0] == "weapon"
+        if is_weapon and (self.melee_stowed or (self.wielding_launcher and self.secondary_armed)):
+            self.wielding_launcher = False
+            self.melee_stowed = False
+            self.secondary_blocked = False
+            self.last_exchange = "to_melee"
+            return Decision(KEY_EXCHANGE, "wear", f"swap back to the {self.weapon[0]} before wielding {self.to_wear[0]}")
         ring = JEWEL_NAME.match(self.to_wear[0].strip())
         right = self.jewel_names.get("Ring", "(none)")
         if ring and ring.group(2) == "Ring" and right != "(none)" and self.jewel_names.get("Ring2", "(none)") != "(none)" \
@@ -7984,6 +8079,10 @@ class Brain:
             self.taking_off = self.picking = right
             self.takeoff_keep, self.listed = True, False
             return Decision(KEY_TAKEOFF, "wear", f"take off the {right}: the {self.to_wear[0]} goes on in its place")
+        if is_weapon:
+            self.wielding_launcher = False
+            self.melee_stowed = False
+            self.secondary_blocked = False
         self.picking, self.listed = self.to_wear.pop(0), False
         return Decision(KEY_WEAR, "wear", f"wear the {self.picking}")
 
@@ -8397,7 +8496,7 @@ class Brain:
 
     def spare_weapon(self, name: str) -> bool:
         """A melee weapon in the pack, not the one the launcher wielded put there."""
-        if self.wielding_launcher and name.startswith(self.weapon[0]):
+        if self.wielding_launcher and not self.secondary_armed and name.startswith(self.weapon[0]):
             return False
         kind = knowledge.item_kinds().get(re.split(r" \(| \[", name.strip())[0])
         return kind is not None and kind.melee
@@ -8459,9 +8558,13 @@ class Brain:
             # empty lanterns and three burnt-out torches, dropped one item a
             # town trip, and every purchase of light and Word of Recall
             # failed on the full pack (M8, 2026-11-02).
-            missiles = ((self.launcher, *self.ammo_kinds()) if self.launcher is not None
-                        else (*LAUNCHERS, *AMMO_AVERAGE))
-            # The melee weapon is in the pack while the launcher is wielded.
+            if self.launcher is not None and self.secondary_armed:
+                missiles = self.ammo_kinds()
+            elif self.launcher is not None:
+                missiles = (self.launcher, *self.ammo_kinds())
+            else:
+                missiles = (*LAUNCHERS, *AMMO_AVERAGE)
+            # The melee weapon is only in the pack when launcher-wielding without EQUIP_SECONDARY.
             # Only the wands and staffs it uses: every "Wand of" kept filled a
             # level-16 Mage's pack until the General Store refused its food
             # and light, and it starved in the dark (C128, 2026-11-05).
@@ -8474,7 +8577,8 @@ class Brain:
                       *((REMOVE_CURSE_SCROLL,) if self.cursed_equipment else ()),
                       *(RECHARGEABLE if recharging else ()),
                       *((RESTORE_MANA,) if self.mana_klass() else ()))
-            keep = KEEP_PREFIXES + missiles + ((self.weapon[0],) if self.wielding_launcher else ()) + tuple(useful)
+            stowed_melee = (self.weapon[0],) if (self.wielding_launcher and not self.secondary_armed) else ()
+            keep = KEEP_PREFIXES + missiles + stowed_melee + tuple(useful)
 
             matches = [PACK_ITEM.match(row) for row in obs.rows[1:]]
             names = [strip_article(m.group(2)) if m else "" for m in matches]
@@ -9470,6 +9574,12 @@ class Brain:
             return Decision(KEY_AIM, "fight", f"the '{glyph}' blocks the way: aim the {wand} at it")
         if self.launcher is not None and self.ammo > 0 and far <= min(FIRE_RANGE, LAUNCHERS[self.launcher][2]):
             if not self.wielding_launcher:
+                if self.secondary_armed:
+                    self.wielding_launcher = True
+                    self.secondary_stage = None
+                    self.last_exchange = "to_launcher"
+                    return Decision(KEY_EXCHANGE, "fight", f"the '{glyph}' blocks the way: swap to the {self.launcher}")
+                self.secondary_stage = None
                 self.picking, self.listed, self.wielding_launcher = self.launcher, False, True
                 return Decision(KEY_WEAR, "fight", f"the '{glyph}' blocks the way: wield the {self.launcher}")
             self.pending, self.aimed = DIRS[step], (pos, glyph)

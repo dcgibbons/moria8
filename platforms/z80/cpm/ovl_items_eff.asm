@@ -1348,43 +1348,26 @@ _st_speed:
     LD   A, 30
     CALL rng_range
     ADD  A, 16
-    LD   E, A
-    LD   A, (zp_eff_speed)
-    ADD  A, E
-    JP   PO, .ok
-    LD   A, 127
-.ok:
-    LD   (zp_eff_speed), A
-    LD   A, HSTR_PIQ_SPEED
-    JP   msg_print_huff
+    LD   HL, zp_eff_speed
+    LD   E, HSTR_PIQ_SPEED
+    JR   _st_add_u7_msg
 
 _st_slowness:
     LD   A, 16
     CALL rng_range
     ADD  A, 15
-    LD   E, A
-    LD   D, 0
-    LD   A, (zp_eff_speed)
-    LD   L, A
-    ADD  A, A
-    SBC  A, A
-    LD   H, A
-    OR   A
-    SBC  HL, DE
-    BIT  7, H
-    JR   Z, .sl_ok
-    LD   A, H
-    CP   0xFF
-    JR   NZ, .sl_min
-    LD   A, L
-    CP   0x80
-    JR   NC, .sl_ok
-.sl_min:
-    LD   L, 0x80                    ; clamp -128
-.sl_ok:
-    LD   A, L
-    LD   (zp_eff_speed), A
-    LD   A, HSTR_PIQ_DIZZY
+    LD   HL, zp_eff_slow
+    LD   E, HSTR_PIQ_DIZZY
+_st_add_u7_msg:
+    ADD  A, (HL)
+    JR   C, .cap
+    CP   128
+    JR   C, .ok
+.cap:
+    LD   A, 127                     ; clamp 0..127
+.ok:
+    LD   (HL), A
+    LD   A, E
     JP   msg_print_huff
 
 _st_curing:
@@ -1647,7 +1630,7 @@ _ie_random_floor_in_room:
     SCF
     RET
 
-; _ie_spawn_nest_gold — Spawn 2..4 gold piles in RT_NEST (ID=0, qty=rng(min(255,dlvl*10))+5)
+; _ie_spawn_nest_gold — Spawn 2..4 gold piles in RT_NEST (ID=0, qty=rng_range_16(dlvl*10)+5)
 _ie_spawn_nest_gold:
     LD   A, RT_NEST
     CALL _ie_find_special_room
@@ -1683,20 +1666,13 @@ _ie_spawn_nest_gold:
     LD   E, A
     LD   D, 0
     LD   A, 10
-    CALL mul_de_a                   ; HL = dlvl * 10
-    LD   A, H
-    OR   A
+    CALL mul_de_a                   ; HL = dlvl * 10 (nests only exist at dlvl >= 5)
+    CALL _mc_rng_range_16           ; HL = [0, dlvl*10 - 1]
+    LD   DE, 5
+    ADD  HL, DE                     ; HL = [5, dlvl*10 + 4]
     LD   A, L
-    JR   Z, .cap_ok
-    LD   A, 255
-.cap_ok:
-    CALL rng_range
-    ADD  A, 5
-    JR   NC, .qty_ok
-    LD   A, 255
-.qty_ok:
     LD   (fi_add_qty), A
-    XOR  A
+    LD   A, H
     LD   (fi_add_qty_hi), A
     CALL floor_item_add
 .next:

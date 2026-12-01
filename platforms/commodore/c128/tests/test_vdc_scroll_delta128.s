@@ -242,6 +242,9 @@ test_start:
     jsr test_v_scroll_up_fast_path
     jsr test_v_scroll_up_local_area_repairs_stale_monster
     jsr test_v_scroll_down_fast_path
+    jsr test_p7_screen_clear_after_copy_mode
+    jsr test_p7_screen_clear_row_after_copy_mode
+    jsr test_p9_render_local_area_burst
 
     jmp test_pass
 
@@ -1221,6 +1224,371 @@ test_v_scroll_down_fast_path:
     sta test_col_rel
     ldx #VIEWPORT_W - 1
     jsr expect_tile_index
+    jsr assert_vdc_cell
+    rts
+
+// P7: screen_clear uses exact 2,000-byte block fill, clears Reg 24 Copy mode,
+// and never writes into $07D0 / $0FD0 / $1000.
+test_p7_screen_clear_after_copy_mode:
+    // Seed sentinels past the 2,000-byte live screen/attribute tables.
+    lda #$07
+    ldy #$d0
+    jsr vdc_set_update_addr
+    lda #$a5
+    jsr vdc_write_data
+    lda #$0f
+    ldy #$d0
+    jsr vdc_set_update_addr
+    lda #$5a
+    jsr vdc_write_data
+    lda #>RVSD_SCRATCH_CHAR
+    ldy #<RVSD_SCRATCH_CHAR
+    jsr vdc_set_update_addr
+    lda #$3c
+    jsr vdc_write_data
+
+    // Seed dirty bytes at start, middle, and final (1999th) cell.
+    lda #$00
+    ldy #$00
+    jsr vdc_set_update_addr
+    lda #$41
+    jsr vdc_write_data
+    lda #$07
+    ldy #$cf
+    jsr vdc_set_update_addr
+    lda #$42
+    jsr vdc_write_data
+    lda #$0f
+    ldy #$cf
+    jsr vdc_set_update_addr
+    lda #$81
+    jsr vdc_write_data
+
+    // Leave Reg 24 in Copy mode ($80) as scroll-delta does.
+    lda #$80
+    ldx #24
+    jsr vdc_write_reg
+
+    lda #COL_YELLOW
+    sta zp_text_color
+    jsr screen_clear
+
+    // Live bounds cleared to SC_SPACE and VDC_YELLOW
+    lda #$00
+    ldy #$00
+    jsr vdc_set_update_addr
+    ldx #31
+    jsr vdc_read_reg
+    cmp #SC_SPACE
+    beq !+
+    jmp test_fail
+!:  lda #$07
+    ldy #$cf
+    jsr vdc_set_update_addr
+    ldx #31
+    jsr vdc_read_reg
+    cmp #SC_SPACE
+    beq !+
+    jmp test_fail
+!:  lda #$08
+    ldy #$00
+    jsr vdc_set_update_addr
+    ldx #31
+    jsr vdc_read_reg
+    cmp #VDC_YELLOW
+    beq !+
+    jmp test_fail
+!:  lda #$0f
+    ldy #$cf
+    jsr vdc_set_update_addr
+    ldx #31
+    jsr vdc_read_reg
+    cmp #VDC_YELLOW
+    beq !+
+    jmp test_fail
+!:  // Sentinels untouched (zero overshoot past byte 1999)
+    lda #$07
+    ldy #$d0
+    jsr vdc_set_update_addr
+    ldx #31
+    jsr vdc_read_reg
+    cmp #$a5
+    beq !+
+    jmp test_fail
+!:  lda #$0f
+    ldy #$d0
+    jsr vdc_set_update_addr
+    ldx #31
+    jsr vdc_read_reg
+    cmp #$5a
+    beq !+
+    jmp test_fail
+!:  lda #>RVSD_SCRATCH_CHAR
+    ldy #<RVSD_SCRATCH_CHAR
+    jsr vdc_set_update_addr
+    ldx #31
+    jsr vdc_read_reg
+    cmp #$3c
+    beq !+
+    jmp test_fail
+!:  rts
+
+// P7: screen_clear_row clears exact 80 columns after Copy mode and preserves
+// row-1 col 79 and row+1 col 0.
+test_p7_screen_clear_row_after_copy_mode:
+    // Sentinel at (row 4, col 79)
+    lda screen_row_hi + 4
+    pha
+    lda screen_row_lo + 4
+    clc
+    adc #79
+    tay
+    pla
+    adc #0
+    jsr vdc_set_update_addr
+    lda #$5a
+    jsr vdc_write_data
+    lda color_row_hi + 4
+    pha
+    lda color_row_lo + 4
+    clc
+    adc #79
+    tay
+    pla
+    adc #0
+    jsr vdc_set_update_addr
+    lda #VDC_GREEN
+    jsr vdc_write_data
+
+    // Sentinel at (row 6, col 0)
+    lda screen_row_hi + 6
+    ldy screen_row_lo + 6
+    jsr vdc_set_update_addr
+    lda #$59
+    jsr vdc_write_data
+    lda color_row_hi + 6
+    ldy color_row_lo + 6
+    jsr vdc_set_update_addr
+    lda #VDC_GREEN
+    jsr vdc_write_data
+
+    // Dirty target row 5 cols 0 & 79
+    lda screen_row_hi + 5
+    ldy screen_row_lo + 5
+    jsr vdc_set_update_addr
+    lda #$58
+    jsr vdc_write_data
+    lda screen_row_hi + 5
+    pha
+    lda screen_row_lo + 5
+    clc
+    adc #79
+    tay
+    pla
+    adc #0
+    jsr vdc_set_update_addr
+    lda #$58
+    jsr vdc_write_data
+
+    lda #$80
+    ldx #24
+    jsr vdc_write_reg
+
+    lda #COL_CYAN
+    sta zp_text_color
+    lda #5
+    jsr screen_clear_row
+
+    // Row 5 cols 0 & 79 cleared
+    lda screen_row_hi + 5
+    ldy screen_row_lo + 5
+    jsr vdc_set_update_addr
+    ldx #31
+    jsr vdc_read_reg
+    cmp #SC_SPACE
+    beq !+
+    jmp test_fail
+!:  lda color_row_hi + 5
+    pha
+    lda color_row_lo + 5
+    clc
+    adc #79
+    tay
+    pla
+    adc #0
+    jsr vdc_set_update_addr
+    ldx #31
+    jsr vdc_read_reg
+    cmp #VDC_CYAN
+    beq !+
+    jmp test_fail
+!:  // Adjacent rows untouched
+    lda screen_row_hi + 4
+    pha
+    lda screen_row_lo + 4
+    clc
+    adc #79
+    tay
+    pla
+    adc #0
+    jsr vdc_set_update_addr
+    ldx #31
+    jsr vdc_read_reg
+    cmp #$5a
+    beq !+
+    jmp test_fail
+!:  lda color_row_hi + 6
+    ldy color_row_lo + 6
+    jsr vdc_set_update_addr
+    ldx #31
+    jsr vdc_read_reg
+    cmp #VDC_GREEN
+    beq !+
+    jmp test_fail
+!:  rts
+
+// P9: render_local_area bursts contiguous row spans, rendering player '@',
+// floor item, monster, and empty/floor tiles accurately while leaving cells
+// outside the light bounding box untouched.
+test_p9_render_local_area_burst:
+    jsr setup_single_tile_scene
+    lda #10
+    sta zp_view_x
+    sta old_view_x
+    sta zp_view_y
+    sta old_view_y
+    lda #1
+    sta zp_light_radius
+    lda #20
+    sta old_player_x
+    sta old_player_y
+    lda #21
+    sta zp_player_x
+    lda #20
+    sta zp_player_y
+
+    // Ensure old player cell (20, 20) and new player cell (21, 20) are lit floor
+    ldx #20
+    ldy #20
+    lda #((TILE_FLOOR << 4) | FLAG_VISITED | FLAG_LIT)
+    jsr map_set_tile
+    ldx #21
+    ldy #20
+    lda #((TILE_FLOOR << 4) | FLAG_VISITED | FLAG_LIT)
+    jsr map_set_tile
+
+    // Place a floor item at (22, 20) and a visible monster at (19, 21)
+    lda #1
+    sta test_item_active
+    sta test_item_type
+    lda #$2f                // '/'
+    sta it_display + 1
+    lda #COL_CYAN
+    sta test_item_color
+    lda #22
+    sta test_item_x
+    lda #20
+    sta test_item_y
+    ldx #22
+    ldy #20
+    lda #((TILE_FLOOR << 4) | FLAG_VISITED | FLAG_LIT | FLAG_HAS_ITEM)
+    jsr map_set_tile
+
+    lda #1
+    sta test_mon_active
+    sta test_mon_type
+    lda #$6f                // 'o'
+    sta cr_display + 1
+    lda #MF_VISIBLE
+    sta test_mon_flags
+    lda #COL_RED
+    sta test_mon_color_vic
+    lda #19
+    sta test_mon_x
+    lda #21
+    sta test_mon_y
+    ldx #19
+    ldy #21
+    lda #((TILE_FLOOR << 4) | FLAG_VISITED | FLAG_LIT | FLAG_OCCUPIED)
+    jsr map_set_tile
+
+    // Seed sentinel outside box at viewport rel (0, 0)
+    lda screen_row_hi + VIEWPORT_Y
+    pha
+    lda screen_row_lo + VIEWPORT_Y
+    clc
+    adc #VIEWPORT_X
+    tay
+    pla
+    adc #0
+    jsr vdc_set_update_addr
+    lda #$3d                // '=' sentinel
+    jsr vdc_write_data
+    lda color_row_hi + VIEWPORT_Y
+    pha
+    lda color_row_lo + VIEWPORT_Y
+    clc
+    adc #VIEWPORT_X
+    tay
+    pla
+    adc #0
+    jsr vdc_set_update_addr
+    lda #VDC_LGREEN
+    jsr vdc_write_data
+
+    jsr render_local_area
+
+    // Old player position (20, 20) -> rel (row=10, col=10): lit floor
+    lda #10
+    sta test_row_rel
+    sta test_col_rel
+    lda tile_screen_codes + TILE_FLOOR
+    sta test_expected_char
+    lda tile_vdc_colors + TILE_FLOOR
+    sta test_expected_attr
+    jsr assert_vdc_cell
+
+    // New player position (21, 20) -> rel (row=10, col=11): '@' white
+    lda #10
+    sta test_row_rel
+    lda #11
+    sta test_col_rel
+    lda #SC_PLAYER
+    sta test_expected_char
+    lda #VDC_WHITE
+    sta test_expected_attr
+    jsr assert_vdc_cell
+
+    // Floor item (22, 20) -> rel (row=10, col=12): '/' cyan
+    lda #10
+    sta test_row_rel
+    lda #12
+    sta test_col_rel
+    lda #$2f
+    sta test_expected_char
+    lda #VDC_CYAN
+    sta test_expected_attr
+    jsr assert_vdc_cell
+
+    // Monster (19, 21) -> rel (row=11, col=9): 'o' red
+    lda #11
+    sta test_row_rel
+    lda #9
+    sta test_col_rel
+    lda #$6f
+    sta test_expected_char
+    lda #VDC_RED
+    sta test_expected_attr
+    jsr assert_vdc_cell
+
+    // Sentinel outside bounding box (0, 0) untouched
+    lda #0
+    sta test_row_rel
+    sta test_col_rel
+    lda #$3d
+    sta test_expected_char
+    lda #VDC_LGREEN
+    sta test_expected_attr
     jsr assert_vdc_cell
     rts
 

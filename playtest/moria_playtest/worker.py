@@ -65,13 +65,14 @@ class Snapshot:
 class Worker:
     def __init__(self, run_dir: Path, worker_id: int = 0, *, emulator: str | None = None,
                  hang_emulated_seconds: float = 300.0, build: Build = SHIPPING,
-                 extra_args: tuple[str, ...] = ()) -> None:
+                 extra_args: tuple[str, ...] = (), extra_env: dict[str, str] | None = None) -> None:
         self.run_dir = run_dir
         self.worker_id = worker_id
         self.emulator = emulator or build.target.emulator
         self.hang_emulated_seconds = hang_emulated_seconds
         self.build = build
-        self.extra_args = extra_args   # more emulator options (VICE only; disk.py)
+        self.extra_args = extra_args   # more emulator options (VICE/MAME; disk.py)
+        self.extra_env = dict(extra_env or {})
         check_disk(build)
         self.workdir, self.disk = prepare_worker(run_dir, worker_id, build.disk)
         self.abi = abimod.load(build.vs, port=build.target)
@@ -102,7 +103,8 @@ class Worker:
             return self.game
         if port.backend == "mame":
             process = MameProcess(self.worker_id, self.workdir, self.disk, port,
-                                  self.hang_emulated_seconds, cartridge=self.cartridge)
+                                  self.hang_emulated_seconds, cartridge=self.cartridge,
+                                  extra_args=self.extra_args, extra_env=self.extra_env)
             self.vp = process.start(rom_args(port=port), MameGame.tap_spec(self.abi, port))   # type: ignore[assignment]
             self.game = MameGame(process, self.abi, self.workdir, port=port,
                                  hang_emulated_seconds=self.hang_emulated_seconds)

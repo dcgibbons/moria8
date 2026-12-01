@@ -65,6 +65,16 @@ legal_sysinfo_draw_platform:
     ldy #>legal_sysinfo_mem_256k
 !put_mem:
     jsr screen_put_string_ay
+    lda vdc_64k_present
+    bne !vdc_64k+
+    lda #<legal_sysinfo_vdc_16k
+    ldy #>legal_sysinfo_vdc_16k
+    bne !put_vdc+
+!vdc_64k:
+    lda #<legal_sysinfo_vdc_64k
+    ldy #>legal_sysinfo_vdc_64k
+!put_vdc:
+    jsr screen_put_string_ay
     lda reu_present
     beq !drives+
     lda #<legal_sysinfo_mem_reu
@@ -109,5 +119,7 @@ legal_sysinfo_pal_str:      .text "  PAL"; .byte 0
 legal_sysinfo_ntsc_str:     .text "  NTSC"; .byte 0
 legal_sysinfo_mem_128k:     .text "128KB (2x64KB Banks)"; .byte 0
 legal_sysinfo_mem_256k:     .text "256KB (4x64KB Banks)"; .byte 0
+legal_sysinfo_vdc_16k:      .text ", 16KB VDC"; .byte 0
+legal_sysinfo_vdc_64k:      .text ", 64KB VDC"; .byte 0
 legal_sysinfo_mem_reu:      .text " + REU "; .byte 0
 legal_sysinfo_kb_str:       .text "KB"; .byte 0

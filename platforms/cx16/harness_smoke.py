@@ -28,6 +28,7 @@ import check_memory_contract  # noqa: E402
 ROOT = HERE.parents[1]
 if str(ROOT / "tools") not in sys.path:
     sys.path.insert(0, str(ROOT / "tools"))
+import check_save_schema  # noqa: E402
 from item_ids import (  # noqa: E402
     ITEM_HOLY_BOOK_OF_PRAYERS_BEGINNERS_HANDBOOK,
     ITEM_HOLY_BOOK_OF_PRAYERS_CHANTS_AND_BLESSINGS,
@@ -79,7 +80,8 @@ CX16_BANK_CATALOG = BANK_CONSTS["CX16_BANK_CATALOG"]
 CX16_BANK_LEGAL = BANK_CONSTS["CX16_BANK_LEGAL"]
 CX16_BANK_WARM_BASE = BANK_CONSTS["CX16_BANK_WARM_BASE"]
 
-SAVE_VERSION = 0x22
+SAVE_VERSION = 0x23
+SAVE_HEADER = b"M8SV\x05\x02\x30\x23"
 CMD_VERSION = 0x24
 TOTAL_INV_SLOTS = 34
 EQUIP_CLOAK = 32
@@ -900,7 +902,7 @@ def scenario_wizard_summon_town(tb: X16Bench) -> None:
     found = False
     new_type = 0xFF
     adjacent = False
-    for i in range(32):
+    for i in range(48):
         ty = tb.read_u8(mt + i * 12 + 2)
         if ty != 0xFF and i not in before:
             found = True
@@ -988,7 +990,7 @@ def _catalog_ext_rows() -> list[list[int]]:
 def _clear_monsters(tb: X16Bench) -> None:
     """Remove every live monster, so the view only changes when it scrolls."""
     mt = tb.syms["monster_table"]
-    for i in range(32):
+    for i in range(48):
         b = mt + i * 12
         if tb.read_u8(b + 2) != 0xFF:
             x, y = tb.read_u8(b + 0), tb.read_u8(b + 1)
@@ -1027,7 +1029,7 @@ def scenario_balrog_victory(tb: X16Bench) -> None:
 
     slot = -1
     base = 0
-    for i in range(32):
+    for i in range(48):
         b = mt + i * 12
         if tb.read_u8(b + 2) != 0xFF:
             slot = i
@@ -1081,7 +1083,7 @@ def scenario_balrog_victory(tb: X16Bench) -> None:
         return "k"
 
     def find_balrog() -> int | None:
-        for i in range(32):
+        for i in range(48):
             b = mt + i * 12
             if tb.read_u8(b + 2) == btype:
                 return b
@@ -1310,7 +1312,7 @@ STUB_BASE = 0x0700
 STUB_DATA = 0x0730
 STUB_COUNT = 0x07F8
 MAX_SIGHT = 20          # VMS max_sight (core/6502/monster_catalog.s CAT_MAX_SIGHT)
-GEN_RESERVE_FROM = 26   # MAX_MONSTERS - CAT_GEN_RESERVE: no wanderer from here
+GEN_RESERVE_FROM = 42   # MAX_MONSTERS (48) - CAT_GEN_RESERVE (6): no wanderer from here
 
 
 def _run_stub(tb: X16Bench, code: list[int]) -> None:
@@ -1328,7 +1330,7 @@ def _live_monsters(tb: X16Bench) -> dict[int, tuple[int, int, int, int, int]]:
     """Slot -> (type, x, y, flags, sleep) for every live monster."""
     mt = tb.syms["monster_table"]
     out = {}
-    for i in range(32):
+    for i in range(48):
         b = mt + i * 12
         t = tb.read_u8(b + 2)
         if t != 0xFF:
@@ -1487,7 +1489,7 @@ def scenario_monster_catalog(tb: X16Bench) -> None:
     tb.assert_line("cat_dl50", tb.read_u8(tb.syms["zp_player_dlvl"]) == 50, "wizard jump missed DL50")
     win_ids = {_catalog_const("CATALOG_IGGY_ID"), _catalog_const("CATALOG_BALROG_ID")}
     winners = []
-    for i in range(32):
+    for i in range(48):
         b = mt + i * 12
         t = tb.read_u8(b + 2)
         if t < 32:
@@ -1818,8 +1820,8 @@ def scenario_save_load(tb: X16Bench) -> None:
     )
     save_hdr = save_path.read_bytes()[:8] if save_path.is_file() else b""
     tb.assert_line(
-        "save_v2_header",
-        save_hdr == b"MORIA01" + bytes([SAVE_VERSION]),
+        "save_v3_header",
+        save_hdr == SAVE_HEADER,
         f"header={save_hdr!r}",
     )
     _inv_seed(tb, EQUIP_CLOAK, [0xFF, 0, 0, 0, 0, 0, 0, 0])
@@ -1863,6 +1865,93 @@ def scenario_save_load(tb: X16Bench) -> None:
         got_recall == recall_sample,
         f"recall[278]={got_recall}",
     )
+
+    # Legacy Save V2 ("MORIA01\x22", 17,164 B, 32 monsters): convert V3 on HostFS
+    # back to V2, load via Save Slots, verify slots 32..47 are padded $FF, and
+    # re-save to verify automatic upgrade back to V3 (17,356 B).
+    tb.shift("S")
+    tb.press("1")
+    tb.assert_line("v2_prep_save_title", _finish_save_to_title(tb), "failed returning to title before V2 check")
+    v3_bytes = save_path.read_bytes()
+    mon_off = 8 + 114 + 160 + 32 + 1 + 4 + (8 * 34) + 47 + 174 + (8 * 128) + 7 + (1 + 21 * 6) + (1 + 16 * 3)
+    assert mon_off == 2019 and len(v3_bytes) == 17356, f"unexpected CX16 V3 size {len(v3_bytes)}"
+    v2_body = b"MORIA01\x22" + v3_bytes[8 : mon_off + 384] + v3_bytes[mon_off + 576 : -2]
+    assert len(v2_body) + 2 == 17164
+    v2_ck = sum(v2_body) & 0xFFFF
+    save_path.write_bytes(v2_body + v2_ck.to_bytes(2, "little"))
+
+    tb.write_u8(tb.syms["monster_table"] + 384 + 2, 0x77)
+    tb.press("L")
+    tb.assert_line(
+        "v2_slot_has_name",
+        tb.screen_has("Save Slots:") and tb.screen_has("test"),
+        "legacy MORIA01 $22 name missing from Save Slots",
+    )
+    tb.press("1")
+    tb.assert_line(
+        "v2_loaded",
+        tb.screen_has("Welcome back to Moria8!") and tb.in_town(),
+        "legacy V2 save failed to load",
+    )
+    tb.assert_line(
+        "v2_cloak_restored",
+        [_inv_field(tb, EQUIP_CLOAK, k) for k in range(8)] == cloak_rec,
+        "legacy V2 inventory/cloak mismatch",
+    )
+    padded_tail = [tb.read_u8(tb.syms["monster_table"] + 384 + i) for i in range(192)]
+    tb.assert_line(
+        "v2_monster_tail_padded",
+        padded_tail == [0xFF] * 192,
+        f"slots 32..47 not padded $FF on V2 load: slot32={padded_tail[:12]}",
+    )
+    tb.shift("S")
+    tb.press("1")
+    tb.assert_line("v2_upgraded_title", _finish_save_to_title(tb), "re-save after V2 load failed")
+    upgraded_bytes = save_path.read_bytes()
+    tb.assert_line(
+        "v2_upgraded_to_v3",
+        len(upgraded_bytes) == 17356 and upgraded_bytes[:8] == SAVE_HEADER,
+        f"len={len(upgraded_bytes)} hdr={upgraded_bytes[:8]!r}",
+    )
+
+    # Archived genuine V2 fixture from 1eaafb8c: stage THE.GAME, load,
+    # verify manifest invariants + monster slots 32..47 $FF padding, re-save as V3.
+    schema = json.loads((ROOT / "data" / "save_schema.json").read_text(encoding="utf-8"))
+    v2_exp, v2_fixture = check_save_schema.read_v2_fixture("cx16", ROOT)
+    assert len(v2_fixture) == v2_exp["byte_length"] == 17164
+    save_path.write_bytes(v2_fixture)
+
+    tb.write_u8(tb.syms["monster_table"] + 384 + 2, 0x77)
+    tb.press("L")
+    tb.assert_line(
+        "v2_fixture_slots",
+        tb.screen_has("Save Slots:") and tb.screen_has("test"),
+        "archived V2 fixture name missing from Save Slots",
+    )
+    tb.press("1")
+    tb.assert_line(
+        "v2_fixture_loaded",
+        tb.screen_has("Welcome back to Moria8!") and tb.in_town(),
+        "archived V2 fixture failed to load",
+    )
+    pd_addr = tb.syms["player_data"]
+    inv_addr = tb.syms["inv_item_id"]
+    pl_fix = bytes(tb.read_u8(pd_addr + i) for i in range(check_save_schema.PL_STRUCT_SIZE))
+    inv_fix = bytes(tb.read_u8(inv_addr + i) for i in range(8 * TOTAL_INV_SLOTS))
+    ram_errs = check_save_schema.check_loaded_ram_slices("cx16", pl_fix, inv_fix, ROOT)
+    tb.assert_line("v2_fixture_invariants", not ram_errs, f"errs={ram_errs}")
+    fix_tail = [tb.read_u8(tb.syms["monster_table"] + 384 + i) for i in range(192)]
+    tb.assert_line(
+        "v2_fixture_monster_tail_padded",
+        fix_tail == [0xFF] * 192,
+        f"archived V2 fixture slots 32..47 not padded $FF: slot32={fix_tail[:12]}",
+    )
+    tb.shift("S")
+    tb.press("1")
+    tb.assert_line("v2_fixture_upgraded_title", _finish_save_to_title(tb), "re-save after archived V2 load failed")
+    v3_errs = check_save_schema.verify_upgraded_v3_save("cx16", save_path, schema, ROOT)
+    tb.assert_line("v2_fixture_upgraded_to_v3", not v3_errs, f"errs={v3_errs}")
+
     tb.dump("after_load")
     tb.log("SCENARIO DONE")
 
@@ -1874,16 +1963,55 @@ def verify_negative_save_cases(
     *,
     reload_valid: bool = True,
 ) -> None:
-    """Reject wrong-version ($21), truncated ($22), and bad-checksum saves, then restore valid."""
+    """Reject wrong-version ($22), wrong-platform/layout/max_monsters, legacy magic, truncated, and bad-checksum saves, then restore valid."""
     valid_bytes = save_path.read_bytes()
     tb.assert_line(
-        f"{prefix}_save_v22_size",
-        len(valid_bytes) > 1000 and valid_bytes[:8] == b"MORIA01" + bytes([SAVE_VERSION]),
+        f"{prefix}_save_v23_size",
+        len(valid_bytes) > 1000 and valid_bytes[:8] == SAVE_HEADER,
         f"len={len(valid_bytes)} hdr={valid_bytes[:8]!r}",
     )
 
-    # 1. Wrong version ($21 -> Unsupported save.)
-    save_path.write_bytes(valid_bytes[:7] + b"\x21" + valid_bytes[8:])
+    # 1. Wrong version ($22 -> Unsupported save.)
+    save_path.write_bytes(valid_bytes[:7] + b"\x22" + valid_bytes[8:])
+    tb.press("L")
+    tb.assert_line(f"{prefix}_v22_slots", tb.screen_has("Save Slots:"), "Save Slots missing ($22)")
+    tb.press("1")
+    tb.assert_line(
+        f"{prefix}_v22_rejected",
+        tb.screen_has("Unsupported save.") and not tb.in_town(),
+        f"row0={tb.rowtext(0)!r}",
+    )
+    tb.press(" ")
+    tb.assert_line(f"{prefix}_v22_title_recovery", tb.on_title(), "did not return to title ($22)")
+
+    # 1b. Wrong platform_id (1 -> Unsupported save.)
+    save_path.write_bytes(valid_bytes[:4] + b"\x01" + valid_bytes[5:])
+    tb.press("L")
+    tb.assert_line(f"{prefix}_plat_slots", tb.screen_has("Save Slots:"), "Save Slots missing (platform)")
+    tb.press("1")
+    tb.assert_line(
+        f"{prefix}_plat_rejected",
+        tb.screen_has("Unsupported save.") and not tb.in_town(),
+        f"row0={tb.rowtext(0)!r}",
+    )
+    tb.press(" ")
+    tb.assert_line(f"{prefix}_plat_title_recovery", tb.on_title(), "did not return to title (platform)")
+
+    # 1c. Bad magic ("BADMAG!\x23" -> Save file corrupt!)
+    save_path.write_bytes(b"BADMAG!" + valid_bytes[7:])
+    tb.press("L")
+    tb.assert_line(f"{prefix}_magic_slots", tb.screen_has("Save Slots:"), "Save Slots missing (magic)")
+    tb.press("1")
+    tb.assert_line(
+        f"{prefix}_magic_rejected",
+        tb.screen_has("Save file corrupt!") and not tb.in_town(),
+        f"row0={tb.rowtext(0)!r}",
+    )
+    tb.press(" ")
+    tb.assert_line(f"{prefix}_magic_title_recovery", tb.on_title(), "did not return to title (magic)")
+
+    # 1d. Legacy MORIA01 with wrong version $21 -> Unsupported save.
+    save_path.write_bytes(b"MORIA01\x21" + valid_bytes[8:])
     tb.press("L")
     tb.assert_line(f"{prefix}_v21_slots", tb.screen_has("Save Slots:"), "Save Slots missing ($21)")
     tb.press("1")

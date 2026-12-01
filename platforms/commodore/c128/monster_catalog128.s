@@ -48,7 +48,7 @@ catalog_ext_filename_end:
     sta zp_ptr1_hi
     lda #1
     sta c128_runtime_load_bank
-    jmp c128_load_runtime_prg
+    jmp c128_load_runtime_required
 }
 #endif
 c128_load_catalog_prg:

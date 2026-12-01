@@ -237,13 +237,15 @@ mon_atk_hit:
 !mah_verb_done:
     pla
     tax                         // X = sides
-    tya                         // A = dice count
+    tya                         // A = dice count (Y == 0 if 0dN)
+    beq !mah_zero_dice+         // Explicit 0dN: skip math_dice (avoid 256-iter wrap & RNG draw)
     ldy #0                      // No bonus
     jsr math_dice               // -> zp_math_b:zp_math_a
+    ldy zp_math_b
     lda zp_math_a
+!mah_zero_dice:
     sta zp_combat_dmg
-    lda zp_math_b
-    sta mad_dmg_hi
+    sty mad_dmg_hi
 
     jsr mon_atk_effect_dispatch // zp_combat_dmg may be modified
 
@@ -319,7 +321,7 @@ mon_atk_roll_tohit:
     cmp #2                      // 12 (STEAL_GOLD) or 13 (STEAL_ITEM)
     bcs !mart_vs_ac+
     lda zp_player_lvl
-    jmp !mart_cmp+
+    bcc !mart_cmp+
 !mart_vs_ac:
     jsr mon_atk_effective_ac
 !mart_cmp:
@@ -370,9 +372,11 @@ mon_atk_apply_damage_16:
 mad_dmg_hi: .byte 0
 
 // mon_atk_ac_reduce — AC damage reduction for normal/physical status attacks
-// damage -= (player_AC * damage) / 200
+// damage -= (player_AC * damage) / 200; effective AC >= 200 reduces damage to 0
 mon_atk_ac_reduce:
     jsr mon_atk_effective_ac
+    cmp #200
+    bcs !macr_zero+             // AC >= 200 -> 100% reduction (avoid >255 quotient wrap)
     ldx zp_combat_dmg
     jsr math_multiply           // zp_math_a/b = AC * damage (16-bit)
     ldx #200
@@ -381,6 +385,7 @@ mon_atk_ac_reduce:
     sec
     sbc zp_math_a
     bcs !macr_ok+
+!macr_zero:
     lda #0                      // Floor at 0
 !macr_ok:
     sta zp_combat_dmg
@@ -404,8 +409,6 @@ mon_atk_effective_ac:
 mon_atk_effect_dispatch:
     lda mat_atk_type
 
-    cmp #ATK_NORMAL
-    beq mon_atk_ac_reduce
     cmp #ATK_POISON
     beq !maed_poison+
     cmp #ATK_CONFUSE
@@ -445,6 +448,7 @@ mon_atk_effect_dispatch:
     jmp mon_atk_effect_confuse
 !maed_conf_done:
     rts
+.assert "ATK_NORMAL routes via < ATK_FIRE", ATK_NORMAL < ATK_FIRE, true
 .assert "The element touches are 5-8 with acid between", ATK_FIRE == 5 && ATK_ACID == 6 && ATK_COLD == 7 && ATK_LIGHT == 8, true
 
 // mon_atk_effect_element — Fire, cold and lightning touches (5, 7, 8)

@@ -34,7 +34,6 @@
 #define C128_PRODUCT_OVERLAY_RUNTIME
 #define PLATFORM_PRODUCT_OVERLAY_RUNTIME
 #define PLATFORM_PRODUCT_OVERLAY_RELOAD_RESYNC
-#define HOME_OVERLAY_SEPARATE
 #define RECALL_VIEW_OVERLAYED
 #define C128_PRODUCT_MODAL_PERSIST
 #define HAL_PLATFORM_GAME_LOOP_MODAL_PERSIST
@@ -112,7 +111,7 @@
     .segment C128ResidentPlay
 }
 .macro RecallViewBodySegment() {
-    .segment UiOverlay
+    .segment ModalMiscOverlay
 }
 .macro RecallViewBodyRestoreSegment() {
     .segment C128ResidentPlay
@@ -126,6 +125,20 @@
     .segment Default
 }
 .macro ChestRouteRestoreSegment() {
+    .segment C128ResidentPlay
+}
+#define REPEAT_LOOP_SEGMENT_CUSTOM
+.macro RepeatLoopSegment() {
+    .segment Default
+}
+.macro RepeatLoopRestoreSegment() {
+    .segment C128ResidentPlay
+}
+#define REPEAT_PARSE_SEGMENT_CUSTOM
+.macro RepeatParseSegment() {
+    .segment DisarmOverlay
+}
+.macro RepeatParseRestoreSegment() {
     .segment C128ResidentPlay
 }
 .const C128_MEDIA_UNKNOWN = 0
@@ -774,19 +787,24 @@ safe_setbnk:
     jmp c128_wrapper_finish
 
 c128_restore_vdc_rom_font:
+    php
+    sei
     pha
     txa
     pha
     tya
     pha
+    jsr c128_vdc_ensure_ram_mode
     :EnterKernal()
     jsr $ff62                   // C128 JDLCHR: reload standard VDC charset
     :ExitKernal()
+    jsr c128_vdc_ensure_ram_mode
     pla
     tay
     pla
     tax
     pla
+    plp
     rts
 
 // Exit trampoline — MUST live below $A000
@@ -1057,6 +1075,48 @@ c128_test_title_art_pass_sym:
 // this build past $6000).
 c128_test_title_art_fail_code: .byte 0
 c128_test_title_art_substage:  .byte 0
+c128_test_title_art_assert:
+    lda #<MAP_BASE
+    sta zp_ptr1
+    lda #>MAP_BASE
+    sta zp_ptr1_hi
+    ldy #0
+    jsr mmu_safe_map_read_ptr1
+    ldx #$10
+    cmp #1
+    bne !ta_fail+
+    ldx #1
+    ldy #21
+    jsr !ta_read_char+
+    ldx #1
+    cmp #$2b
+    bne !ta_fail+
+    ldx #3
+    ldy #24
+    jsr !ta_read_char+
+    ldx #2
+    cmp #$20
+    bne !ta_fail+
+    lda zp_color_hi
+    ldy zp_color_lo
+    jsr !ta_read_vdc+
+    ldx #2
+    cmp #(VDC_WHITE | $40)
+    beq c128_test_title_art_pass_sym
+!ta_fail:
+    sta c128_test_title_art_fail_code
+    stx c128_test_title_art_substage
+    jmp c128_test_title_art_fail_sym
+!ta_read_char:
+    stx zp_cursor_row
+    sty zp_cursor_col
+    jsr screen_set_cursor
+    lda zp_screen_hi
+    ldy zp_screen_lo
+!ta_read_vdc:
+    jsr vdc_set_update_addr
+    ldx #31
+    jmp vdc_read_reg
 #endif
 #if C128_TEST_OVERLAY_TRANSITION_DIAG
 c128_overlay_transition_fail_sym:
@@ -1115,13 +1175,15 @@ tramp_ui_exit:
 // trampoline block. C128 keeps it cold: no Bank 1 cache slot, boot preload
 // skips it, and its ready-mask bits stay clear so overlay_load always falls
 // through to the disk path.
+.const C128_MODAL_OVERLAY_ID = 9
+.assert "Modal-misc overlay ID matches OVL_MODAL_MISC (9)", C128_MODAL_OVERLAY_ID, 9
 .const C128_CHEST_OVERLAY_ID = 10
 .assert "Store maintenance trampolines load the chest overlay (ID 10)", C128_CHEST_OVERLAY_ID, 10
 .const C128_HOME_OVERLAY_ID = 11
 .assert "Home trampoline loads the home overlay (ID 11)", C128_HOME_OVERLAY_ID, 11
 .const C128_STORAGE_OVERLAY_ID = 12
 .assert "Storage trampoline loads the storage overlay (ID 12)", C128_STORAGE_OVERLAY_ID, 12
-.const RECALL_VIEW_OVL = C128_UI_OVERLAY_ID
+.const RECALL_VIEW_OVL = C128_MODAL_OVERLAY_ID
 
 .macro C128UIOverlayDisplayTrampoline(target) {
     jsr tramp_ui_enter
@@ -1473,23 +1535,31 @@ c128_call_ovl_preserve_common:
     rts
 
 .macro C128OverlayComputeTrampoline(overlay_id, target) {
+    ldx #<target
+    ldy #>target
     lda #overlay_id
+    jmp c128_ovl_compute_dispatch
+}
+
+c128_ovl_compute_dispatch:
+    stx !cocd_jsr+ + 1
+    sty !cocd_jsr+ + 2
     jsr overlay_load
-    bcs !done+
+    bcs !cocd_done+
     jsr c128_restore_runtime_guards
     sei
     lda $01
     pha
     :BankOutKernal()
-    jsr target
+!cocd_jsr:
+    jsr $ffff
     pla
     sta $01
     lda #MMU_ALL_RAM
     sta $ff00
     cli
-!done:
+!cocd_done:
     rts
-}
 
 .macro C128BankedComputeTrampoline(target) {
     sei
@@ -1558,33 +1628,28 @@ tramp_ego_get_ac_bonus:
 
 // title_show_sysinfo — trampoline to TownOverlay routine at $E000+.
 title_show_sysinfo:
-    :C128OverlayComputeTrampoline(2, title_show_sysinfo_banked)
+    lda #2
+    jsr overlay_load
+    bcs !tss_done+
+    jsr c128_restore_runtime_guards
+    sei
+    lda $01
+    pha
+    :BankOutKernal()
+    jsr title_show_sysinfo_banked
+    pla
+    sta $01
+    lda #MMU_ALL_RAM
+    sta $ff00
+    cli
+!tss_done:
+    rts
 
 tsi_krev_cached: .byte 0
 .const TITLE_MENU_ROW_C128 = 18
 .const TITLE_CLEAR_FIRST_ROW_C128 = TITLE_MENU_ROW_C128 + 2
 .const TITLE_CLEAR_LAST_ROW_C128 = SCREEN_ROWS - 3
 .const TITLE_CLEAR_AFTER_LAST_ROW_C128 = TITLE_CLEAR_LAST_ROW_C128 + 1
-
-title_clear_full_screen:
-    ldx #0
-!tcf_loop:
-    txa
-    jsr screen_clear_row
-    inx
-    cpx #SCREEN_ROWS
-    bcc !tcf_loop-
-    rts
-
-title_clear_below_menu:
-    ldx #TITLE_CLEAR_FIRST_ROW_C128
-!tcb_loop:
-    txa
-    jsr screen_clear_row
-    inx
-    cpx #TITLE_CLEAR_AFTER_LAST_ROW_C128
-    bcc !tcb_loop-
-    rts
 
 c128_prepare_cache_loading_screen:
     lda c128_startup_preload_display
@@ -1608,15 +1673,18 @@ c128_prepare_startup_loading_screen:
     jsr screen_clear_for_font_restore
     jsr c128_restore_vdc_rom_font
     jsr hal_screen_clear
-    // Total = 12 startup/catalog files + 7 Bank 1 overlays on 128KB (19 total);
-    // 256KB disk adds OVL_STARTUP, MODAL_MISC, CHEST, HOME, STORAGE, 128.PERSIST,
-    // and LEGALUI cached into Bank 2 (26 total). Keep initial count static before
-    // preload mutates overlay state.
+    // Total = 12 startup/catalog files + 7 Bank 1 overlays on 128KB/16KB (19 total);
+    // 256KB Bank 2 or 64KB VDC disk adds OVL_STARTUP, MODAL_MISC, CHEST, HOME,
+    // STORAGE, 128.PERSIST, and LEGALUI cached (26 total). Keep initial count
+    // static before preload mutates overlay state.
 #if HAL_PLATFORM_MONSTER_CATALOG
 #if !C128_CARTRIDGE
     lda #19
     ldx c128_ram_256k
+    bne !total_26+
+    ldx vdc_64k_present
     beq !total_ready+
+!total_26:
     lda #26
 #else
     lda #19
@@ -1720,6 +1788,11 @@ entry_main:
     ldx #10
     jsr vdc_write_reg
 
+    // Probe 64 KB vs 16 KB VDC RAM BEFORE JDLCHR ($FF62), screen/attribute
+    // setup, charset copies, and ITEM.CAT preload (Reg 28 bit 4 alters
+    // row/column mux across $0000-$3FFF as well).
+    jsr vdc_detect_64k
+
     // Initialize VDC display/attribute base explicitly (don't rely on KERNAL defaults).
     // Reg 12/13 = display start address ($0000), Reg 20/21 = attribute start ($0800).
     lda #0
@@ -1818,7 +1891,11 @@ restart_entry:
     pha
     lda c128_rt_boot_stages,x
     sta c128_runtime_load_stage
+#if C128_CARTRIDGE
     jsr c128_load_runtime_table_x
+#else
+    jsr c128_load_runtime_table_x_req
+#endif
     bcc !rt_boot_next+
     pla
     jmp runtime_load_failed
@@ -1828,10 +1905,6 @@ restart_entry:
     inx
     cpx #5
     bne !rt_boot_loop-
-#if C128_TEST_SCRIPTED_SINGLE_DRIVE_FRESH_SAVE_PRODUCT || C128_TEST_SCRIPTED_DISK_SETUP_SINGLE_DRIVE_RETURN_PRODUCT
-    jsr screen_clear_for_font_restore
-    jsr c128_restore_vdc_rom_font
-#endif
     // Load core residents AFTER any JDLCHR ($FF62) font restore so VDC cell
     // bytes 8..15 ($2008-$3D2C) retain preloaded ITEM.CAT data, and BEFORE
     // c128_preload_resident_play (relied on by test_cartridge.py).
@@ -1843,86 +1916,7 @@ restart_entry:
     jmp runtime_load_failed
 !resident_play_loaded:
 #if !C128_CARTRIDGE
-    jsr c128_preload_bank2_extras
-#endif
-#if C128_TEST_SCRIPTED_SINGLE_DRIVE_FRESH_SAVE_PRODUCT || C128_TEST_SCRIPTED_DISK_SETUP_SINGLE_DRIVE_RETURN_PRODUCT
-    jsr hal_screen_clear
-#endif
-#if C128_TEST_SCRIPTED_SINGLE_DRIVE_FRESH_SAVE_PRODUCT
-    lda c128_test_single_drive_fresh_save_armed
-    beq !c128_test_single_drive_fresh_save_start+
-c128_test_single_drive_fresh_save_after_restart:
-    lda #0
-    sta c128_test_single_drive_fresh_save_armed
-    jmp c128_test_single_drive_fresh_save_after_restart
-!c128_test_single_drive_fresh_save_start:
-    lda #8
-    sta program_device
-    sta save_device
-    lda #1
-    sta disk_mode
-    sta disk_setup_done
-    lda #C128_MEDIA_PROGRAM
-    sta c128_media_state
-    lda #10
-    sta c128_runtime_load_stage
-    jsr c128_load_resident_persist_prg
-    bcc !c128_test_single_drive_fresh_save_persist_loaded+
-    jmp runtime_load_failed
-!c128_test_single_drive_fresh_save_persist_loaded:
-    lda #2                  // C128_MODAL_PERSIST; const is declared later.
-    sta c128_modal_slot_state
-c128_test_single_drive_fresh_save_wait_for_harness:
-    jmp c128_test_single_drive_fresh_save_wait_for_harness
-c128_test_single_drive_fresh_save_before_save:
-    lda #C128_MEDIA_PROGRAM
-    sta c128_media_state
-    jsr c128_modal_save_game
-#if C128_TEST_SCRIPTED_SINGLE_DRIVE_FRESH_SAVE_NO_INIT
-    bcs c128_test_single_drive_fresh_save_unexpected_return
-c128_test_single_drive_fresh_save_no_init_return:
-    jmp c128_test_single_drive_fresh_save_no_init_return
-#else
-    bcc c128_test_single_drive_fresh_save_unexpected_return
-    lda #1
-    sta c128_test_single_drive_fresh_save_armed
-    jmp game_over_prompt
-#endif
-c128_test_single_drive_fresh_save_unexpected_return:
-    jmp c128_test_single_drive_fresh_save_unexpected_return
-#endif
-#if C128_TEST_SCRIPTED_CHANGE_SAVE_DRIVE_PRODUCT && !C128_TEST_SCRIPTED_SAVE_WRITE_PRODUCT
-    lda #8
-    sta program_device
-    lda #9
-    sta save_device
-    lda #2
-    sta disk_mode
-    lda #1
-    sta disk_setup_done
-    lda #C128_MEDIA_PROGRAM
-    sta c128_media_state
-    lda #10
-    sta c128_runtime_load_stage
-    jsr c128_load_resident_persist_prg
-    bcc !c128_change_save_drive_persist_loaded+
-    jmp runtime_load_failed
-!c128_change_save_drive_persist_loaded:
-    lda #2                  // C128_MODAL_PERSIST; const is declared later.
-    sta c128_modal_slot_state
-c128_test_change_save_drive_wait_for_harness:
-    jmp c128_test_change_save_drive_wait_for_harness
-c128_test_change_save_drive_before_save:
-    lda #10
-    sta save_device
-    lda #C128_MEDIA_SAVE
-    sta c128_media_state
-    jsr c128_modal_save_game
-    bcc c128_test_change_save_drive_unexpected_return
-c128_test_change_save_drive_pass:
-    jmp c128_test_change_save_drive_pass
-c128_test_change_save_drive_unexpected_return:
-    jmp c128_test_change_save_drive_unexpected_return
+    jsr c128_preload_ext_extras
 #endif
     lda #C128_MEDIA_PROGRAM
     sta c128_media_state
@@ -1934,14 +1928,6 @@ c128_test_change_save_drive_unexpected_return:
     jsr c128_restore_runtime_vectors
     cli
 title_enter_menu:
-#if C128_TEST_SCRIPTED_SINGLE_DRIVE_FRESH_SAVE_PRODUCT
-    // The restart after the save returns here; the startup preload check
-    // does not cover this path.
-    lda c128_test_single_drive_fresh_save_armed
-    beq !fresh_save_not_armed+
-    jmp c128_test_single_drive_fresh_save_after_restart
-!fresh_save_not_armed:
-#endif
     lda #$ff
     sta c128_active_save_slot
 #if C128_REAL_BOOT_DIAG
@@ -1959,204 +1945,14 @@ title_menu_after_art:
 #endif
 
 title_menu_draw:
-    sei
-    jsr title_clear_below_menu
-
-    jsr title_show_sysinfo
-
-    // --- Show title menu ---
-    lda #COL_WHITE
-    sta zp_text_color
-    lda #18
-    sta zp_cursor_row
-    lda #TITLE_MENU_COL
-    sta zp_cursor_col
-    lda #<title_menu_str
-    sta zp_ptr0
-    lda #>title_menu_str
-    sta zp_ptr0_hi
-    jsr screen_put_string
-    lda disk_setup_done
-    beq title_menu_ready
-    jsr title_draw_save_disk_indicator
+    jsr title_draw_menu_persist
 
 title_menu_ready:
-#if C128_TEST_SCRIPTED_DISK_SETUP_SINGLE_DRIVE_RETURN_PRODUCT
-    lda c128_test_disk_setup_single_drive_return_armed
-    beq !c128_disk_setup_return_test_not_armed+
-    lda #0
-    sta c128_test_disk_setup_single_drive_return_armed
-c128_test_after_disk_setup_single_drive_return:
-    jmp c128_test_after_disk_setup_single_drive_return
-!c128_disk_setup_return_test_not_armed:
-#endif
-#if C128_TEST_SCRIPTED_DISK_SETUP_SINGLE_DRIVE_RETURN_PRODUCT
-    lda #8
-    sta program_device
-    sta save_device
-    lda #1
-    sta disk_mode
-    lda #0
-    sta disk_setup_done
-    lda #C128_MEDIA_PROGRAM
-    sta c128_media_state
-    // The state names the payload the slot holds: load PERSIST (boot left
-    // PLAY there) while the Program Disk is still in the drive.
-    lda #10
-    sta c128_runtime_load_stage
-    jsr c128_load_resident_persist_prg
-    bcc *+5
-    jmp runtime_load_failed
-    lda #2                  // C128_MODAL_PERSIST; const is declared later.
-    sta c128_modal_slot_state
-c128_test_disk_setup_single_drive_return_wait_for_harness:
-    jmp c128_test_disk_setup_single_drive_return_wait_for_harness
-c128_test_disk_setup_single_drive_return_before_disk_setup:
-#endif
 #if C128_TEST_VIC40_BLANKED_BOOT
     jsr c128_vic40_boot_probe
 #endif
 #if C128_TEST_OVERLAY_TRANSITION_DIAG
     jmp c128_overlay_transition_pass_sym
-#endif
-#if C128_TEST_SCRIPTED_SINGLE_DRIVE_SAVE_WRONG_MEDIA_PRODUCT
-    lda #8
-    sta program_device
-    sta save_device
-    lda #1
-    sta disk_mode
-    sta disk_setup_done
-    lda #C128_MEDIA_PROGRAM
-    sta c128_media_state
-    // The state names the payload the slot holds: load PERSIST (boot left
-    // PLAY there) while the Program Disk is still in the drive.
-    lda #10
-    sta c128_runtime_load_stage
-    jsr c128_load_resident_persist_prg
-    bcc *+5
-    jmp runtime_load_failed
-    lda #2                  // C128_MODAL_PERSIST; const is declared later.
-    sta c128_modal_slot_state
-c128_test_single_drive_save_wrong_media_wait_for_harness:
-c128_test_single_drive_save_wrong_media_before_save:
-    jsr c128_modal_save_game
-c128_test_single_drive_save_wrong_media_unexpected_return:
-    jmp c128_test_single_drive_save_wrong_media_unexpected_return
-c128_test_single_drive_save_wrong_media_script_exhausted:
-    jmp c128_test_single_drive_save_wrong_media_script_exhausted
-#endif
-#if C128_TEST_SCRIPTED_SINGLE_DRIVE_LOAD_WRONG_MEDIA_PRODUCT
-    lda #8
-    sta program_device
-    sta save_device
-    lda #1
-    sta disk_mode
-    sta disk_setup_done
-    lda #C128_MEDIA_PROGRAM
-    sta c128_media_state
-    // The state names the payload the slot holds: load PERSIST (boot left
-    // PLAY there) while the Program Disk is still in the drive.
-    lda #10
-    sta c128_runtime_load_stage
-    jsr c128_load_resident_persist_prg
-    bcc *+5
-    jmp runtime_load_failed
-    lda #2                  // C128_MODAL_PERSIST; const is declared later.
-    sta c128_modal_slot_state
-c128_test_single_drive_load_wrong_media_wait_for_harness:
-c128_test_single_drive_load_wrong_media_before_load:
-    jmp title_load_game
-c128_test_single_drive_load_wrong_media_unexpected_return:
-    jmp c128_test_single_drive_load_wrong_media_unexpected_return
-c128_test_single_drive_load_wrong_media_script_exhausted:
-    jmp c128_test_single_drive_load_wrong_media_script_exhausted
-#endif
-#if C128_TEST_SCRIPTED_SINGLE_DRIVE_LOAD_CORRUPT_PRODUCT
-    lda #8
-    sta program_device
-    sta save_device
-    lda #1
-    sta disk_mode
-    sta disk_setup_done
-    lda #C128_MEDIA_PROGRAM
-    sta c128_media_state
-    // The state names the payload the slot holds: load PERSIST (boot left
-    // PLAY there) while the Program Disk is still in the drive.
-    lda #10
-    sta c128_runtime_load_stage
-    jsr c128_load_resident_persist_prg
-    bcc *+5
-    jmp runtime_load_failed
-    lda #2                  // C128_MODAL_PERSIST; const is declared later.
-    sta c128_modal_slot_state
-c128_test_single_drive_load_corrupt_wait_for_harness:
-    jmp c128_test_single_drive_load_corrupt_wait_for_harness
-c128_test_single_drive_load_corrupt_before_load:
-    jmp title_load_game
-c128_test_single_drive_load_corrupt_unexpected_gameplay:
-    jmp c128_test_single_drive_load_corrupt_unexpected_gameplay
-#endif
-#if C128_TEST_SCRIPTED_SINGLE_DRIVE_LOAD_RETURN_PRODUCT
-    lda #8
-    sta program_device
-    sta save_device
-    lda #1
-    sta disk_mode
-    sta disk_setup_done
-    lda #C128_MEDIA_PROGRAM
-    sta c128_media_state
-c128_test_single_drive_load_return_wait_for_harness:
-    jmp c128_test_single_drive_load_return_wait_for_harness
-c128_test_single_drive_load_return_before_load:
-    jmp title_load_game
-c128_test_single_drive_load_return_load_fail:
-    jmp c128_test_single_drive_load_return_load_fail
-#endif
-#if C128_TEST_SCRIPTED_LOAD_THEN_SAVE_NEW_EMPTY_PRODUCT
-c128_test_load_then_save_new_empty_save:
-    ldx #$ff
-    txs
-    lda #8
-    sta program_device
-    sta save_device
-    lda #1
-    sta disk_mode
-    sta disk_setup_done
-    lda #1
-    sta c128_test_load_then_save_new_empty_stage
-    jsr c128_modal_require_persist
-    jmp c128_test_load_then_save_new_empty_save_media_ready
-c128_test_load_then_save_new_empty_fail:
-    jmp c128_test_load_then_save_new_empty_fail
-
-c128_test_load_then_save_new_empty_write_proof:
-    jsr disk_kernal_enter
-    lda #hal_storage_save_write_name_len
-    ldx #<hal_storage_save_write_name
-    ldy #>hal_storage_save_write_name
-    jsr $ffbd
-    lda #2
-    ldx save_device
-    ldy #2
-    jsr $ffba
-    jsr $ffc0
-    bcs !proof_fail+
-    ldx #2
-    jsr $ffc9
-    bcs !proof_close_fail+
-    lda #$4d
-    jsr $ffd2
-!proof_close_fail:
-    jsr $ffcc
-    lda #2
-    jsr $ffc3
-    jsr disk_kernal_exit
-    sec
-    rts
-!proof_fail:
-    jsr disk_kernal_exit
-    clc
-    rts
 #endif
     cli
 title_menu_loop:                // Exported for the scripted product harness
@@ -2178,10 +1974,6 @@ title_menu_loop:                // Exported for the scripted product harness
     bne !title_menu_loop-
     jsr c128_modal_require_persist
     jsr tramp_disk_setup
-#if C128_TEST_SCRIPTED_DISK_SETUP_SINGLE_DRIVE_RETURN_PRODUCT
-    lda #1
-    sta c128_test_disk_setup_single_drive_return_armed
-#endif
     jmp c128_title_require_program_media
 
 title_load_game:
@@ -2196,37 +1988,21 @@ title_load_game:
 !title_setup_ready:
     lda #$ff
     sta save_slot_index
-#if C128_TEST_SCRIPTED_SINGLE_DRIVE_LOAD_RETURN_PRODUCT
-c128_test_single_drive_load_return_before_save_media:
-#endif
     jsr c128_modal_load_game
     bcc !title_load_fail+
-#if C128_TEST_SCRIPTED_SINGLE_DRIVE_LOAD_RETURN_PRODUCT
-c128_test_single_drive_load_return_loaded:
-#endif
-#if C128_TEST_SCRIPTED_LOAD_THEN_SAVE_NEW_EMPTY_PRODUCT
-    // Snapshot load_result while PERSIST still owns the modal slot; the
-    // require_play below evicts it, so the harness cannot read it directly.
-    lda load_result
-    sta c128_test_load_then_save_new_empty_load_result
-#endif
     jsr c128_modal_require_play
     jmp load_resume_game
 !title_load_fail:
-#if C128_TEST_SCRIPTED_LOAD_THEN_SAVE_NEW_EMPTY_PRODUCT
-    jmp c128_test_load_then_save_new_empty_fail
-#elif C128_TEST_SCRIPTED_SINGLE_DRIVE_LOAD_RETURN_PRODUCT
-    jmp c128_test_single_drive_load_return_load_fail
-#endif
     jsr c128_restore_runtime_vectors
     jsr input_get_modal_dismiss_key
     jmp c128_title_require_program_media
 
 #if !C128_CARTRIDGE
-// Returns Z=1 (beq) iff PLAY, PERSIST, and all 12 overlays are cached in Banks 1+2.
+// Returns Z=1 (beq) iff PLAY, PERSIST, and all 12 overlays are cached in Bank 1 + (Bank 2 or 64 KB VDC).
 // Clobbers: A.
 c128_all_runtime_cached:
     lda c128_bank2_flags
+    ora c128_vdc_cache_flags
     and #(C128_BANK2_PLAY_BIT | C128_BANK2_PERSIST_BIT)
     cmp #(C128_BANK2_PLAY_BIT | C128_BANK2_PERSIST_BIT)
     bne !arc_no+
@@ -2253,9 +2029,6 @@ c128_title_require_program_media:
     jsr c128_program_media_error_prompt
     jmp c128_title_require_program_media
 !title_program_ready:
-#if C128_TEST_SCRIPTED_SINGLE_DRIVE_LOAD_CORRUPT_PRODUCT
-c128_test_single_drive_load_corrupt_program_ready:
-#endif
     jmp title_enter_menu
 
 runtime_load_failed:
@@ -2329,7 +2102,27 @@ runtime_banked_filename_end:
 .const RUNTIME_BANKED_FILENAME_LEN = runtime_banked_filename_end - runtime_banked_filename
 
 // In Default, not with overlay.s: C128ResidentWorld has no room for it.
+#if !C128_CARTRIDGE
+#define ASSET_LOAD_PROMPT_DISMISS_EXTERNAL
+#endif
 #import "../common/asset_load_retry.s"
+#if !C128_CARTRIDGE
+#undef ASSET_LOAD_PROMPT_DISMISS_EXTERNAL
+asset_load_dismiss_key:
+    lda c128_kernal_irq_tail_runtime_owned
+    bne !ald_runtime+
+!ald_rel:
+    jsr input_poll_key_event
+    lda igk_stable
+    ora igk_last_sample
+    bne !ald_rel-
+!ald_key:
+    jsr input_poll_key_event
+    beq !ald_key-
+    rts
+!ald_runtime:
+    jmp input_get_modal_dismiss_key
+#endif
 
 // Repeated on failure as asset_load_retry repeats the HAL loads (a drive can
 // miss a handshake). The inputs are kept: the load clears the bank, and the
@@ -2373,6 +2166,7 @@ c128_load_runtime_prg:
     sta crl_name,x
     dex
     bpl !crl_save-
+crl_retry_saved:
     lda #ASSET_LOAD_ATTEMPTS
     sta crl_left
 !crl_try:
@@ -2473,6 +2267,37 @@ c128_rt_tbl_name_hi:
 c128_rt_tbl_end:
 .assert "c128_rt_tbl arrays all have 9 entries", (c128_rt_tbl_file - c128_rt_tbl_bank) == 9 && (c128_rt_tbl_len - c128_rt_tbl_file) == 9 && (c128_rt_tbl_name_lo - c128_rt_tbl_len) == 9 && (c128_rt_tbl_name_hi - c128_rt_tbl_name_lo) == 9 && (c128_rt_tbl_end - c128_rt_tbl_name_hi) == 9, true
 
+c128_load_runtime_table_x_req:
+    jsr c128_load_runtime_setup_x
+c128_load_runtime_required:
+    lda crl_sa
+    sta crl_req_sa
+    jsr c128_load_runtime_prg
+!clrr_chk:
+    bcc !clrr_done+
+    lda crl_name_len
+    sta alr_len
+    lda crl_name
+    sta alr_name_lo
+    lda crl_name + 1
+    sta alr_name_hi
+    lda #0
+    sta alr_left
+    jsr asset_load_ask_for_disk
+    jsr hal_screen_clear
+    lda c128_startup_preload_display
+    beq !clrr_no_disp+
+    dec c128_load_progress_count
+!clrr_no_disp:
+    lda crl_req_sa
+    sta crl_sa
+    jsr crl_retry_saved
+    jmp !clrr_chk-
+!clrr_done:
+    rts
+crl_req_sa: .byte 1
+.assert "ui_clear_full_screen_safe stays in Default (< $AF00)", ui_clear_full_screen_safe < $af00, true
+
 c128_load_resident_huffman_prg:
     ldx #5
     .byte $2c
@@ -2485,6 +2310,10 @@ c128_load_resident_persist_prg:
 c128_load_resident_play_prg:
     ldx #8
 c128_load_runtime_table_x:
+    jsr c128_load_runtime_setup_x
+    jmp c128_load_runtime_prg
+
+c128_load_runtime_setup_x:
     lda c128_rt_tbl_bank,x
     sta c128_runtime_load_bank
     lda c128_rt_tbl_file,x
@@ -2495,7 +2324,7 @@ c128_load_runtime_table_x:
     sta zp_ptr0
     lda c128_rt_tbl_name_hi,x
     sta zp_ptr0_hi
-    jmp c128_load_runtime_prg
+    rts
 #endif
 
 
@@ -2522,15 +2351,18 @@ c128_load_core_residents:
     jmp runtime_load_failed
 !resident_huffman_loaded:
 #else
-    jsr c128_load_resident_huffman_prg
+    ldx #5
+    jsr c128_load_runtime_table_x_req
     bcc !resident_huffman_loaded+
     jmp runtime_load_failed
 !resident_huffman_loaded:
-    jsr c128_load_resident_huffman_vector_prg
+    ldx #6
+    jsr c128_load_runtime_table_x_req
     bcc !resident_huffman_vector_loaded+
     jmp runtime_load_failed
 !resident_huffman_vector_loaded:
 #endif
+    jsr c128_populate_huff_tree_mirror
 #if HAL_PLATFORM_MONSTER_CATALOG
     jsr c128_load_catalog_prg
     bcc !catalog_loaded+
@@ -2577,7 +2409,12 @@ c128_verify_play_sig:
     rts
 
 c128_preload_resident_play:
+#if C128_CARTRIDGE
     jsr c128_load_resident_play_prg
+#else
+    ldx #8
+    jsr c128_load_runtime_table_x_req
+#endif
     bcs !play_preload_failed+
     jsr c128_verify_play_sig
     bcs !play_preload_failed+
@@ -2590,6 +2427,133 @@ c128_preload_resident_play:
     rts
 
 #if !C128_CARTRIDGE
+// Copy zp_temp1 (>=1) pages from Bank 0 (zp_ptr0) -> VDC (zp_ptr1_hi:00).
+// Preserves caller IRQ state. Clobbers A, X, Y, zp_ptr0_hi, zp_temp1.
+c128_copy_to_vdc:
+    php
+    sei
+    jsr c128_vdc_setup_stream
+    ldy #0
+!ctv_loop:
+    lda (zp_ptr0),y
+    jsr vdc_wait
+    sta VDC_DATA_REG
+    iny
+    bne !ctv_loop-
+    inc zp_ptr0_hi
+    dec zp_temp1
+    bne !ctv_loop-
+    plp
+    clc
+    rts
+
+// Copy zp_temp1 (>=1) pages from VDC (zp_ptr1_hi:00) -> Bank 0 (zp_ptr0).
+// Preserves caller IRQ state. Clobbers A, X, Y, zp_ptr0_hi, zp_temp1.
+c128_copy_from_vdc:
+    php
+    sei
+    jsr c128_vdc_setup_stream
+    ldy #0
+!cfv_loop:
+    jsr vdc_wait
+    lda VDC_DATA_REG
+    sta (zp_ptr0),y
+    iny
+    bne !cfv_loop-
+    inc zp_ptr0_hi
+    dec zp_temp1
+    bne !cfv_loop-
+    plp
+    clc
+    rts
+
+// Verify zp_temp1 (>=1) pages between Bank 0 (zp_ptr0) and VDC (zp_ptr1_hi:00).
+// Output: C=0 match, C=1 mismatch. Preserves caller IRQ state.
+c128_verify_vdc:
+    php
+    sei
+    jsr c128_vdc_setup_stream
+    ldy #0
+!cvv_loop:
+    jsr vdc_wait
+    lda VDC_DATA_REG
+    cmp (zp_ptr0),y
+    bne !cvv_fail+
+    iny
+    bne !cvv_loop-
+    inc zp_ptr0_hi
+    dec zp_temp1
+    bne !cvv_loop-
+    plp
+    clc
+    rts
+!cvv_fail:
+    plp
+    sec
+    rts
+
+c128_vdc_restore_and_verify_play:
+    jsr c128_vdc_setup_play
+    jsr c128_copy_from_vdc
+    jmp c128_verify_play_sig
+
+c128_ext_load_persist_and_restore_play:
+    lda #12
+    sta c128_runtime_load_stage
+    jsr c128_load_resident_persist_prg
+    bcc !ep_stage_pl+
+    dec c128_load_progress_total // Skip LEGALUI when 128.PERSIST load fails
+    bcs !ep_restore_play+
+!ep_stage_pl:
+    jsr c128_ext_stage_persist_and_legal
+!ep_restore_play:
+    lda c128_bank2_flags
+    and #C128_BANK2_PLAY_BIT
+    beq !ep_vdc_play+
+    jsr c128_b2_restore_and_verify_play
+    bcc !ep_done+
+    bcs !ep_fail+
+!ep_vdc_play:
+    jsr c128_vdc_restore_and_verify_play
+    bcc !ep_done+
+!ep_fail:
+    jmp runtime_load_failed
+!ep_done:
+    rts
+
+c128_preload_ext_extras:
+    lda c128_ram_256k
+    beq !pe_try_vdc+
+    jsr c128_b2_setup_play
+    jsr c128_copy_to_xbank
+    jsr c128_b2_setup_play
+    jsr c128_verify_xbank
+    bcs !pe_try_vdc+
+    lda #C128_BANK2_PLAY_BIT
+    sta c128_bank2_flags
+    bne c128_ext_load_persist_and_restore_play
+!pe_try_vdc:
+    lda vdc_64k_present
+    beq !pe_fail_dec+
+    jsr c128_vdc_setup_play
+    jsr c128_copy_to_vdc
+    jsr c128_vdc_setup_play
+    jsr c128_verify_vdc
+    bcs !pe_fail_dec+
+    lda #C128_BANK2_PLAY_BIT
+    sta c128_vdc_cache_flags
+    bne c128_ext_load_persist_and_restore_play
+!pe_fail_dec:
+    lda c128_ram_256k
+    ora vdc_64k_present
+    beq !pe_done+
+    lda c128_load_progress_total
+    sec
+    sbc #7                      // Skip 128.PERSIST, LEGALUI, and 5 extended overlays
+    sta c128_load_progress_total
+!pe_done:
+    rts
+
 c128_b2_setup_play:
     lda #>$af00
     ldx #>BANK2_PLAY_BASE
@@ -2608,23 +2572,6 @@ c128_bank2_setup_ptrs:
 c128_copy_from_bank2:
     jsr c128_bank2_setup_ptrs
     jmp c128_copy_from_xbank
-
-c128_b2_load_persist_and_restore_play:
-    lda #12
-    sta c128_runtime_load_stage
-    jsr c128_load_resident_persist_prg
-    bcc !pb2_stage_pl+
-    dec c128_load_progress_total // Skip LEGALUI when 128.PERSIST load fails
-    bcs !pb2_restore_play+
-!pb2_stage_pl:
-    jsr c128_bank2_stage_persist_and_legal
-
-!pb2_restore_play:
-    jsr c128_b2_restore_and_verify_play
-    bcc !pb2_done+
-    jmp runtime_load_failed
-!pb2_done:
-    rts
 #endif
 
 c128_require_program_media:
@@ -2649,30 +2596,12 @@ c128_require_program_media:
 #endif
 
 c128_program_media_error_prompt:
-#if C128_TEST_SCRIPTED_SAVE_WRITE_PRODUCT
-    lda c128_test_after_save_media_check_active
-    beq !not_after_save_check+
-    jmp c128_test_unexpected_post_save_program_prompt
-!not_after_save_check:
-#endif
     lda #C128_MEDIA_UNKNOWN
     sta c128_media_state
 c128_program_media_error_shown:
     jsr c128_restore_runtime_guards
     jmp disk_prompt_game_force
 
-#if C128_TEST_SCRIPTED_SAVE_WRITE_PRODUCT
-c128_test_unexpected_post_save_program_prompt:
-    lda program_device
-    sta c128_test_post_save_prompt_diag
-    lda save_device
-    sta c128_test_post_save_prompt_diag + 1
-    lda disk_mode
-    sta c128_test_post_save_prompt_diag + 2
-    lda c128_media_state
-    sta c128_test_post_save_prompt_diag + 3
-    jmp c128_test_unexpected_post_save_program_prompt
-#endif
 
 c128_require_save_media:
     lda disk_mode
@@ -2698,12 +2627,22 @@ c128_modal_require_persist:
 #if !C128_CARTRIDGE
     lda c128_bank2_flags
     and #C128_BANK2_PERSIST_BIT
-    beq !persist_disk+
+    beq !persist_vdc+
     lda #>$af00
     ldx #>BANK2_PERSIST_BASE
     ldy #BANK2_PERSIST_PAGES
     jsr c128_copy_from_bank2
     bcc !persist_loaded+        // c128_copy_from_bank2 unconditionally returns C=0 after boot verify
+!persist_vdc:
+    lda c128_vdc_cache_flags
+    and #C128_BANK2_PERSIST_BIT
+    beq !persist_disk+
+    lda #>$af00
+    ldx #>VDC_64K_PERSIST_BASE
+    ldy #BANK2_PERSIST_PAGES
+    jsr c128_bank2_setup_ptrs
+    jsr c128_copy_from_vdc
+    bcc !persist_loaded+
 !persist_disk:
 #endif
     jsr c128_require_program_media
@@ -2734,11 +2673,6 @@ c128_modal_save_game:
     bcc !save_done+
     lda save_slot_index
     sta c128_active_save_slot
-#if C128_TEST_SCRIPTED_SAVE_WRITE_PRODUCT
-c128_test_after_save_before_play_media:
-    lda #1
-    sta c128_test_after_save_media_check_active
-#endif
     jsr c128_modal_require_play
     sec
 !save_done:
@@ -2779,12 +2713,23 @@ c128_modal_require_play:
 #if !C128_CARTRIDGE
     lda c128_bank2_flags
     and #C128_BANK2_PLAY_BIT
-    beq !play_disk+
+    beq !play_vdc+
     jsr c128_b2_restore_and_verify_play
     bcc !play_loaded+
     lda c128_bank2_flags
     and #($ff ^ C128_BANK2_PLAY_BIT)
     sta c128_bank2_flags
+    lda #C128_MODAL_UNKNOWN
+    sta c128_modal_slot_state
+!play_vdc:
+    lda c128_vdc_cache_flags
+    and #C128_BANK2_PLAY_BIT
+    beq !play_disk+
+    jsr c128_vdc_restore_and_verify_play
+    bcc !play_loaded+
+    lda c128_vdc_cache_flags
+    and #($ff ^ C128_BANK2_PLAY_BIT)
+    sta c128_vdc_cache_flags
     lda #C128_MODAL_UNKNOWN
     sta c128_modal_slot_state
 !play_disk:
@@ -2887,27 +2832,6 @@ c128_runtime_load_readst: .byte 0
 c128_modal_slot_state: .byte C128_MODAL_UNKNOWN
 c128_media_state: .byte C128_MEDIA_UNKNOWN
 c128_active_save_slot: .byte $ff
-#if C128_TEST_SCRIPTED_SAVE_WRITE_PRODUCT
-c128_test_after_save_media_check_active: .byte 0
-c128_test_post_save_prompt_diag: .fill 4, 0
-// The save-write smoke stops here once the save returns. In the game code
-// (the PLAY payload, $C3xx) VICE's "until" also stopped where the
-// screen-editor ROM runs the same address at boot: a pass with no save.
-// Below $4000 no ROM code runs.
-c128_test_after_save_game:
-    rts
-.assert "save-write smoke stop is below every ROM", c128_test_after_save_game < $4000, true
-#endif
-#if C128_TEST_SCRIPTED_LOAD_THEN_SAVE_NEW_EMPTY_PRODUCT
-c128_test_load_then_save_new_empty_stage: .byte 0
-c128_test_load_then_save_new_empty_load_result: .byte 0
-#endif
-#if C128_TEST_SCRIPTED_SINGLE_DRIVE_FRESH_SAVE_PRODUCT
-c128_test_single_drive_fresh_save_armed: .byte 0
-#endif
-#if C128_TEST_SCRIPTED_DISK_SETUP_SINGLE_DRIVE_RETURN_PRODUCT
-c128_test_disk_setup_single_drive_return_armed: .byte 0
-#endif
 kernal_hw_irq_vec_lo: .byte 0
 kernal_hw_irq_vec_hi: .byte 0
 kernal_hw_nmi_vec_lo: .byte 0
@@ -3243,7 +3167,11 @@ c128_stack_guard_substage:  .byte 0
 #import "../../../core/6502/dungeon_tunnel_guard.s"
 #define PLAYER_STAT_HELPERS_EXTERNAL
 #define PLAYER_GAIN_STAT_HELPERS_EXTERNAL
+#define PLAYER_CHARGEN_EXTERNAL
+#define UI_CHAR_BG_EXTERNAL
 #import "../../../core/6502/player.s"
+#undef UI_CHAR_BG_EXTERNAL
+#undef PLAYER_CHARGEN_EXTERNAL
 #undef PLAYER_GAIN_STAT_HELPERS_EXTERNAL
 #undef PLAYER_STAT_HELPERS_EXTERNAL
 #import "../../../core/6502/ui_messages.s"
@@ -3259,9 +3187,40 @@ msg_history_end:
 }
 #import "../../../core/6502/ui_status.s"
 #undef STATUS_TEXT_SEGMENT_CUSTOM
+#define HELP_TITLE_EXTERNAL
 #import "../../../core/6502/generation_busy.s"
 #import "../../../core/6502/stat_display.s"
+// P10: Resident 112 B Bank 0 mirror of the Huffman corpus decode tree
+// (huff_tree_left + huff_tree_right, 56 nodes each), populated right after
+// 128.huff + 128.hvec load so corpus decoding skips Bank 1 MMU switches while
+// 128.cnm monster catalog names continue reading catn_tree_* from Bank 1 $A000.
+#define HAL_PLATFORM_HUFFMAN_TREE_MIRROR
+.const C128_HUFF_TREE_NODE_COUNT = 56
+.const C128_HUFF_TREE_MIRROR_SIZE = C128_HUFF_TREE_NODE_COUNT * 2
+hal_huff_tree_mirror_ready: .byte 0
+c128_huff_tree_mirror:
+    .fill C128_HUFF_TREE_MIRROR_SIZE, 0
+c128_huff_tree_mirror_end:
+.label hal_huff_tree_left_mirror  = c128_huff_tree_mirror
+.label hal_huff_tree_right_mirror = c128_huff_tree_mirror + C128_HUFF_TREE_NODE_COUNT
+
+c128_populate_huff_tree_mirror:
+    lda #<huff_tree_left
+    sta zp_ptr0
+    lda #>huff_tree_left
+    sta zp_ptr0_hi
+    ldy #C128_HUFF_TREE_MIRROR_SIZE - 1
+!cphtm_loop:
+    jsr mmu_safe_huff_read_ptr0
+    sta c128_huff_tree_mirror,y
+    dey
+    bpl !cphtm_loop-
+    lda #1
+    sta hal_huff_tree_mirror_ready
+    rts
+
 #import "../../../core/6502/huffman.s"
+#undef HAL_PLATFORM_HUFFMAN_TREE_MIRROR
 // The decoder briefly disables top common RAM to expose the physical Bank 1
 // corpus. Keep NMI valid during that window via the bottom-common handler.
 c128_bank1_huffman_corpus_end:
@@ -3363,27 +3322,20 @@ c128_resident_play_sig2:
 c128_resident_play_body:
 .segment Default
 #import "monster_catalog128.s"
+#define CATALOG_RECALL_SEGMENT_CUSTOM
+.macro CatalogRecallSegment() {
+    .segment ModalMiscOverlay
+}
+.macro CatalogRecallRestoreSegment() {
+    .segment Default
+}
 #import "../../../core/6502/monster_catalog.s"
+#undef CATALOG_RECALL_SEGMENT_CUSTOM
 #import "../../../core/6502/tier_manager.s"
 #import "../common/overlay.s"
 #import "../../../core/6502/monster_ai.s"
 
 #import "look_trampoline.s"
-
-// C128 keeps infravision helpers in the resident world payload so VDC rendering
-// can call them without increasing the byte-tight 128.play segment.
-player_get_infra_range:
-    ldx zp_player_race
-    lda #RACE_PROP_SIZE
-    jsr math_multiply
-    ldx zp_math_a
-    lda race_properties + 1,x
-    ldx zp_eff_infra
-    beq !pgir_done+
-    clc
-    adc #1
-!pgir_done:
-    rts
 
 #import "../../../core/6502/spell_data.s"
 #define SPELL_EFFECTS_INCLUDE_IDENTIFY
@@ -3979,135 +3931,127 @@ c128_b2_src_hi: .byte 0
 c128_b2_dst_hi: .byte 0
 c128_b2_pages:  .byte 0
 
-c128_stage_to_bank2:
+c128_stage_to_ext:
     sta c128_b2_src_hi
     stx c128_b2_dst_hi
     sty c128_b2_pages
     jsr c128_bank2_setup_ptrs
+    lda c128_bank2_flags
+    and #C128_BANK2_PLAY_BIT
+    beq !ste_vdc+
     jsr c128_copy_to_xbank
+    jsr !ste_reseed+
+    jmp c128_verify_xbank
+!ste_vdc:
+    lda zp_ptr1_hi
+    clc
+    adc #VDC_64K_BANK2_OFFSET_HI
+    sta zp_ptr1_hi
+    jsr c128_copy_to_vdc
+    jsr !ste_reseed+
+    lda zp_ptr1_hi
+    clc
+    adc #VDC_64K_BANK2_OFFSET_HI
+    sta zp_ptr1_hi
+    jmp c128_verify_vdc
+!ste_reseed:
     lda c128_b2_src_hi
     ldx c128_b2_dst_hi
     ldy c128_b2_pages
-    jsr c128_bank2_setup_ptrs
-    jmp c128_verify_xbank
+    jmp c128_bank2_setup_ptrs
 
-c128_bank2_stage_persist_and_legal:
+c128_ext_stage_persist_and_legal:
     lda #>$af00
     ldx #>BANK2_PERSIST_BASE
     ldy #BANK2_PERSIST_PAGES
-    jsr c128_stage_to_bank2
-    bcs !bsp_legal+
-    lda c128_bank2_flags
-    ora #C128_BANK2_PERSIST_BIT
-    sta c128_bank2_flags
-!bsp_legal:
+    jsr c128_stage_to_ext
+    bcs !esp_legal+
+    lda #C128_BANK2_PERSIST_BIT
+    jsr !esp_mark+
+!esp_legal:
     jsr c128_show_load_progress
     lda #7
     ldx #<legal_ui_filename
     ldy #>legal_ui_filename
     jsr asset_load_retry
-    bcs !bsp_done+
+    bcs !esp_done+
     lda #>$e000
     ldx #>BANK2_LEGALUI_BASE
     ldy #BANK2_LEGALUI_PAGES
-    jsr c128_stage_to_bank2
-    bcs !bsp_done+
-    lda c128_bank2_flags
-    ora #C128_BANK2_LEGALUI_BIT
+    jsr c128_stage_to_ext
+    bcs !esp_done+
+    lda #C128_BANK2_LEGALUI_BIT
+!esp_mark:
+    ldx c128_bank2_flags
+    beq !esp_mark_vdc+
+    ora c128_bank2_flags
     sta c128_bank2_flags
-!bsp_done:
+    rts
+!esp_mark_vdc:
+    ora c128_vdc_cache_flags
+    sta c128_vdc_cache_flags
+!esp_done:
     rts
 #endif
 #import "../../../core/6502/load_resume_reset_cold.s"
 #import "../common/title_screen.s"
-#if C128_TEST_TITLE_ART_CONTENT
-c128_test_title_art_assert:
-    lda #<MAP_BASE
-    sta zp_ptr1
-    lda #>MAP_BASE
-    sta zp_ptr1_hi
-    ldy #0
-    jsr mmu_safe_map_read_ptr1
-    cmp #1
-    beq !check_screen+
-    sta c128_test_title_art_fail_code
-    lda #$10
-    sta c128_test_title_art_substage
-    jmp c128_test_title_art_fail_sym
-!check_screen:
-    lda #1
-    sta zp_cursor_row
-    lda #21
-    sta zp_cursor_col
-    jsr screen_set_cursor
-    lda zp_screen_hi
-    ldy zp_screen_lo
-    jsr vdc_set_update_addr
-    ldx #31
-    jsr vdc_read_reg
-    cmp #$2b
-    beq !check_logo+
-    sta c128_test_title_art_fail_code
-    lda #1
-    sta c128_test_title_art_substage
-    jmp c128_test_title_art_fail_sym
-!check_logo:
+title_clear_below_menu:
+    ldx #TITLE_CLEAR_FIRST_ROW_C128
+!tcb_loop:
+    txa
+    jsr screen_clear_row
+    inx
+    cpx #TITLE_CLEAR_AFTER_LAST_ROW_C128
+    bcc !tcb_loop-
+    rts
 
-    lda #3
-    sta zp_cursor_row
-    lda #24
-    sta zp_cursor_col
-    jsr screen_set_cursor
-    lda zp_screen_hi
-    ldy zp_screen_lo
-    jsr vdc_set_update_addr
-    ldx #31
-    jsr vdc_read_reg
-    cmp #$20
-    bne !block_fail+
-    lda zp_color_hi
-    ldy zp_color_lo
-    jsr vdc_set_update_addr
-    ldx #31
-    jsr vdc_read_reg
-    cmp #(VDC_WHITE | $40)
-    beq !pass+
-!block_fail:
-    sta c128_test_title_art_fail_code
-    lda #2
-    sta c128_test_title_art_substage
-    jmp c128_test_title_art_fail_sym
+title_draw_menu_persist:
+    sei
+    jsr title_clear_below_menu
 
-!pass:
-    jmp c128_test_title_art_pass_sym
-#endif
-#if C128_TEST_SCRIPTED_LOAD_THEN_SAVE_NEW_EMPTY_PRODUCT
-c128_test_load_then_save_new_empty_save_media_ready:
-    jsr disk_marker_init
-    bcs !fail+
-    jsr disk_init_drive
-    bcs !fail+
-    lda #C128_MEDIA_SAVE
-    sta c128_media_state
-    jsr save_game
-    bcc !fail+
-    jsr c128_test_load_then_save_new_empty_write_proof
-    bcs !ok+
-!fail:
-    jmp c128_test_load_then_save_new_empty_fail
-!ok:
-    lda #2
-    sta c128_test_load_then_save_new_empty_stage
-c128_test_load_then_save_new_empty_after_save_wait:
-    jmp c128_test_load_then_save_new_empty_after_save_wait
-c128_test_load_then_save_new_empty_restore_program:
-    lda #3
-    sta c128_test_load_then_save_new_empty_stage
-c128_test_load_then_save_new_empty_done:
-    jmp c128_test_load_then_save_new_empty_done
-#endif
+    jsr title_show_sysinfo
+
+    // --- Show title menu ---
+    lda #COL_WHITE
+    sta zp_text_color
+    lda #18
+    sta zp_cursor_row
+    lda #TITLE_MENU_COL
+    sta zp_cursor_col
+    lda #<title_menu_str
+    sta zp_ptr0
+    lda #>title_menu_str
+    sta zp_ptr0_hi
+    jsr screen_put_string
+    lda disk_setup_done
+    beq !tdmp_done+
+
+title_draw_save_disk_indicator:
+    lda #STATUS_ROW
+    jsr hal_screen_clear_row
+    lda #STATUS_ROW + 1
+    jsr hal_screen_clear_row
+    lda #COL_CYAN
+    sta zp_text_color
+    lda #STATUS_ROW
+    sta zp_cursor_row
+    lda #SAVE_DISK_IND_COL
+    sta zp_cursor_col
+    lda #<ds_ind_pfx
+    sta zp_ptr0
+    lda #>ds_ind_pfx
+    sta zp_ptr0_hi
+    jsr hal_screen_put_string
+    lda save_device
+    jsr screen_put_decimal_rj2
+    lda #$1d
+    jsr hal_screen_put_char
+    lda #COL_WHITE
+    sta zp_text_color
+!tdmp_done:
+    rts
 c128_resident_persist_end:
-.assert "C128 title_load_and_draw and load_resume_reset stay in 128.persist", title_load_and_draw >= c128_resident_persist_start && title_load_and_draw < c128_resident_persist_end && load_resume_reset >= c128_resident_persist_start && load_resume_reset < c128_resident_persist_end, true
+.assert "C128 title_load_and_draw, title menu helpers, and load_resume_reset stay in 128.persist", title_load_and_draw >= c128_resident_persist_start && title_load_and_draw < c128_resident_persist_end && title_draw_menu_persist >= c128_resident_persist_start && title_draw_menu_persist < c128_resident_persist_end && title_draw_save_disk_indicator >= c128_resident_persist_start && title_draw_save_disk_indicator < c128_resident_persist_end && load_resume_reset >= c128_resident_persist_start && load_resume_reset < c128_resident_persist_end, true
 
 #define PRESS_KEY_STR_EXTERNAL
 #define WELCOME_STR_EXTERNAL
@@ -4155,9 +4099,7 @@ c128_resident_persist_end:
 .label run_initialize = run_initialize_impl
 #import "../../../core/6502/player_run.s"
 #undef PLAYER_RUN_INITIALIZE_EXTERNAL
-#define HELP_TITLE_EXTERNAL
 #import "../../../core/6502/ui_help_clear.s"
-#undef HELP_TITLE_EXTERNAL
 #import "../../../core/6502/player_gain_stat_helpers.s"
 #if C128_REAL_BOOT_DIAG || C128_TEST_SCRIPTED_INPUT || C128_TEST_SCRIPTED_SPELL || C128_TEST_SCRIPTED_SPELL_CANCEL || C128_TEST_SCRIPTED_BOOK_OVERLAY || C128_TEST_SCRIPTED_SPELL_LIST_OVERLAY || C128_TEST_SCRIPTED_PRAYER || C128_TEST_SCRIPTED_EXCHANGE_PRODUCT || C128_TEST_SCRIPTED_CHEST_OPEN_PRODUCT
 // Scripted/diag test variants exclude wizard mode: those scenarios never enter
@@ -4213,17 +4155,83 @@ hal_storage_game_over_disk_prompt_game:
 // The items payload's end label is at the end of this file: the chest open
 // pre-dispatch (ChestRouteSegment) and later imports add to it past here.
 .segment Default
-// Recall prompt and equip-stat helper stay in Bank 0 Default (< $AF00,
-// C128M-010/C128M-011).
+// Equip-stat helper stays in Bank 0 Default (< $AF00, C128M-010/C128M-011);
+// recall prompt stays in Default so C128ResidentPlay keeps test headroom < $D000.
+#import "../../../core/6502/player_adjust_equipment_stat.s"
 recall_prompt_str:
     .text "Recall which? " ; .byte 0
-#import "../../../core/6502/player_adjust_equipment_stat.s"
+tramp_mbb_vuln_inv:
+    ldx #<mbb_item_vulnerable_inv_a
+    ldy #>mbb_item_vulnerable_inv_a
+    lda #C128_MODAL_OVERLAY_ID
+    jsr c128_call_ovl_preserve_common
+    lsr
+    rts
 .segment C128ResidentPlay
 #define EFF_FEAR_TIMER_EXTERNAL
 #import "../../../core/6502/turn.s"
 #undef EFF_FEAR_TIMER_EXTERNAL
+#define MONSTER_BREATH_OVERLAY
+#define MONSTER_BREATH_SPLIT
+#define MONSTER_BREATH_INVEN_USES_VULN_TRAMP
+#define BREATH_BALL_SEGMENT_CUSTOM
+#define BREATH_BALL_TABLE_CUSTOM
+#define BREATH_INVEN_SEGMENT_CUSTOM
+#define BREATH_PACK_STRINGS_CUSTOM
+#define BREATH_FROST_STRING_CUSTOM
+#define MONSTER_BREATH_VULN_A_HELPER
+.macro BreathBallSegment() {
+    .segment ModalMiscOverlay
+}
+.macro BreathBallRestoreSegment() {
+    .segment C128ResidentPlay
+}
+.macro BreathBallTableSegment() {
+    .segment RuntimeBankedCode
+}
+.macro BreathBallTableRestoreSegment() {
+    .segment ModalMiscOverlay
+}
+.macro BreathInvenSegment() {
+    .segment ItemActionsOverlay
+}
+.macro BreathInvenRestoreSegment() {
+    .segment C128ResidentPlay
+}
+.macro BreathPackStringsSegment() {
+    .segment RuntimeBankedCode
+}
+.macro BreathPackStringsRestoreSegment() {
+    .segment ItemActionsOverlay
+}
+.macro BreathFrostStringSegment() {
+    .segment Default
+}
+.macro BreathFrostStringRestoreSegment() {
+    .segment ItemActionsOverlay
+}
+    #import "../../../core/6502/monster_breath_ball.s"
+c128_resident_play_end:
+
+.segment Default
+
+// Cache partial-state validation helpers stay in Default so C128ResidentPlay
+// keeps test headroom < $D000 across C128_CACHE_TEST_SKIP_* variants.
 #if C128_CACHE_TEST_SKIP_TIER || C128_CACHE_TEST_SKIP_OVERLAY
-c128_test_expected_tier_bits:
+#if C128_CACHE_TEST_SKIP_TIER
+c128_test_validate_tier_partial_state:
+    lda #1
+    bne c128_test_validate_partial_state      // always
+#endif
+c128_test_validate_overlay_partial_state:
+#if HAL_PLATFORM_MONSTER_CATALOG
+    lda #0
+#else
+    lda #1
+#endif
+c128_test_validate_partial_state:
+    cmp c128_cache_tiers_ready
+    bne !ctv_fail+
 #if HAL_PLATFORM_MONSTER_CATALOG
     lda #0                          // The catalog has no tiers
 #else
@@ -4235,9 +4243,11 @@ c128_test_expected_tier_bits:
     eor c128_tier_ready_mask_minus1,x
 !ctet_done:
 #endif
-    rts
-
-c128_test_expected_overlay_bits:
+    cmp c128_cache_tier_bits
+    bne !ctv_fail+
+    lda c128_cache_overlays_ready
+    cmp #1
+    bne !ctv_fail+
 #if HAL_PLATFORM_MONSTER_CATALOG
     lda #%11111110                  // STARTUP (bit 0) is not cached
 #else
@@ -4249,9 +4259,8 @@ c128_test_expected_overlay_bits:
     eor ovl_ready_mask,x
 !cteo_done:
 #endif
-    rts
-
-c128_test_expected_overlay_bits_hi:
+    cmp c128_cache_overlay_bits
+    bne !ctv_fail+
     .if (C128_OVERLAY_MODAL_CACHE_PAGES > 0) {
         lda #%00000001
     } else {
@@ -4263,32 +4272,6 @@ c128_test_expected_overlay_bits_hi:
     eor ovl_ready_mask_hi,x
 !cteo_hi_done:
 #endif
-    rts
-
-// The tier and overlay partial-state checks differ only in the tiers-ready
-// flag expected: one body, entered with it in A.
-c128_test_validate_tier_partial_state:
-    lda #1
-    bne c128_test_validate_partial_state      // always
-c128_test_validate_overlay_partial_state:
-#if HAL_PLATFORM_MONSTER_CATALOG
-    lda #0
-#else
-    lda #1
-#endif
-c128_test_validate_partial_state:
-    cmp c128_cache_tiers_ready
-    bne !ctv_fail+
-    jsr c128_test_expected_tier_bits
-    cmp c128_cache_tier_bits
-    bne !ctv_fail+
-    lda c128_cache_overlays_ready
-    cmp #1
-    bne !ctv_fail+
-    jsr c128_test_expected_overlay_bits
-    cmp c128_cache_overlay_bits
-    bne !ctv_fail+
-    jsr c128_test_expected_overlay_bits_hi
     cmp c128_cache_overlay_bits_hi
     bne !ctv_fail+
     clc
@@ -4297,9 +4280,6 @@ c128_test_validate_partial_state:
     sec
     rts
 #endif
-c128_resident_play_end:
-
-.segment Default
 
 
 #if C128_TEST_TITLE_KEY_TRAP
@@ -4474,25 +4454,29 @@ combat_add_damage_bonus:
     #import "../../../core/6502/special_rooms_find.s"
 
 #if !C128_CARTRIDGE
-c128_preload_bank2_extras:
-    lda c128_ram_256k
-    beq !pb2_skip+
-    jsr c128_b2_setup_play
-    jsr c128_copy_to_xbank
-    jsr c128_b2_setup_play
-    jsr c128_verify_xbank
-    bcc !pb2_ok+
-    lda c128_load_progress_total
-    sec
-    sbc #7                      // Skip 128.PERSIST, LEGALUI, and 5 Bank 2 overlays
-    sta c128_load_progress_total
-!pb2_skip:
-    rts
-!pb2_ok:
-    lda #C128_BANK2_PLAY_BIT
-    sta c128_bank2_flags
-    jmp c128_b2_load_persist_and_restore_play
+c128_vdc_setup_stream:
+    lda zp_ptr1_hi
+    ldy #0
+    jsr vdc_set_update_addr
+    ldx #31
+    jmp vdc_select_reg
+
+c128_vdc_setup_play:
+    lda #>$af00
+    ldx #>VDC_64K_PLAY_BASE
+    ldy #BANK2_PLAY_PAGES
+    jmp c128_bank2_setup_ptrs
 #endif
+
+title_clear_full_screen:
+    ldx #0
+!tcf_loop:
+    txa
+    jsr screen_clear_row
+    inx
+    cpx #SCREEN_ROWS
+    bcc !tcf_loop-
+    rts
 
 runtime_common_data_end:
 }
@@ -4515,6 +4499,29 @@ press_key_str_end:
 slain_str:
     .text "You have been slain." ; .byte 0
 slain_str_end:
+
+winner_save_blocked_str:
+    .text "Winner: Shift+Q to claim victory." ; .byte 0
+at_surface_str:
+    .text "You are already at the surface." ; .byte 0
+
+combat_calc_bow_tohit:
+    lda player_data + PL_TOHIT
+    sta cmb_total_tohit
+    lda #4
+    ldx #1
+    jmp combat_calc_tohit_common
+no_stairs_str:
+    .text "You see no stairs here." ; .byte 0
+pmx_cure_poison_msg:
+    lda zp_eff_poison
+    beq !pcpm_done+
+    lda #0
+    sta zp_eff_poison
+    ldx #HSTR_EFF_POISON_END
+    jmp huff_print_msg
+!pcpm_done:
+    rts
 
 // Always-resident Staff of Speed trampoline: the items overlay calls this
 // while either PLAY or PERSIST owns the $AF00 modal slot.
@@ -4556,15 +4563,6 @@ combat_append_blow_summary:
     lda #0
     sta combat_msg_buf,x
     rts
-
-// Bow to-hit entry: resident Bank 0 RAM (callable from OVL.ITEMS while the
-// modal slot holds either payload); parked outside DiskIo for space.
-combat_calc_bow_tohit:
-    lda player_data + PL_TOHIT
-    sta cmb_total_tohit
-    lda #4
-    ldx #1
-    jmp combat_calc_tohit_common
 
 // tramp_p3_death_items — Run a death-overlay phase-3 effect, then return with// OVL.ITEMS resident. The phase-3 router executes in the modal-misc overlay
 // and cannot swap to OVL_DEATH itself: the swap would evict its own
@@ -4646,21 +4644,6 @@ runtime_input_data_end:
 .segment RuntimeLowData
     #import "monster_threat_vdc.s"
     #import "dungeon_render_vdc.s"
-winner_save_blocked_str:
-    .text "Winner: Shift+Q to claim victory." ; .byte 0
-at_surface_str:
-    .text "You are already at the surface." ; .byte 0
-no_stairs_str:
-    .text "You see no stairs here." ; .byte 0
-pmx_cure_poison_msg:
-    lda zp_eff_poison
-    beq !pcpm_done+
-    lda #0
-    sta zp_eff_poison
-    ldx #HSTR_EFF_POISON_END
-    jmp huff_print_msg
-!pcpm_done:
-    rts
 runtime_low_data_end:
 .segment Default
 
@@ -4694,6 +4677,9 @@ first_banked_function:
     // in the main image (2026-11-11): the items payload's own copy went to make
     // room for the rings of Lordly Protection; the main image is visible here.
     #import "../../../core/6502/player_recalc_equipment.s"
+    #define MONSTER_BREATH_OVERLAY
+    #define MONSTER_BREATH_SPLIT
+    #define MONSTER_BREATH_INVEN_USES_VULN_TRAMP
     #import "../../../core/6502/monster_magic.s"
     #import "../../../core/6502/monster_death.s"
     #import "../../../core/6502/inv_add.s"
@@ -4756,10 +4742,10 @@ tramp_winner_royal:
     ldx #<hal_storage_modal_misc_name
     ldy #>hal_storage_modal_misc_name
     jsr asset_load_required
-    lda #0
+    lda #9                      // OVL_MODAL_MISC stays active across cached & uncached paths
     sta current_overlay
 #if !C128_CARTRIDGE
-    beq !twr_done-              // Z=1 from lda #0 -> tail-jump royal_screen
+    bne !twr_done-              // Z=0 from lda #9 -> tail-jump royal_screen
 #else
     jmp royal_screen
 #endif
@@ -4788,43 +4774,13 @@ cmb_winner_str:
 levelup_magic_pending: .byte 0  // 1 = main_loop owes a mana/spell recalc (level-up)
 .assert "levelup_magic_pending stays in the resident image, out of the $AF00 modal slot", levelup_magic_pending >= $1c01 && levelup_magic_pending < program_end, true
 
-// Detect Doors/Stairs moved from C128ResidentPlay to Bank 0 Default (< $AF00)
-// to relieve the $AF00 play payload while staying Bank 0 resident below I/O.
-eff_fd_row: .byte 0
-
+// Detect Doors/Stairs trampoline stays in Default (< $AF00); body lives in
+// HelpOverlay (cached in Bank 1) so Default keeps >50 B headroom across all
+// build variants while preserving zero-floppy execution.
 eff_find_doors:
-    lda #1
-    sta eff_fd_row
-!efd_row_loop:
-    lda eff_fd_row
-    cmp #MAP_ROWS - 1
-    bcs !efd_done+
-    ldx eff_fd_row
-    lda map_row_lo,x
-    sta zp_ptr0
-    lda map_row_hi,x
-    sta zp_ptr0_hi
-    ldy #1
-!efd_col_loop:
-    :MapRead_ptr0_y()
-    and #TILE_TYPE_MASK
-    cmp #TILE_SECRET
-    bne !efd_col_next+
-    :MapRead_ptr0_y()
-    and #TILE_FLAG_MASK
-    ora #TILE_DOOR_CLOSED
-    ora #FLAG_VISITED
-    :MapWrite_ptr0_y()
-!efd_col_next:
-    iny
-    cpy #MAP_COLS - 1
-    bcc !efd_col_loop-
-    inc eff_fd_row
-    jmp !efd_row_loop-
-!efd_done:
-    lda #1
-    sta vis_room_revealed
-    rts
+    ldx #<eff_find_doors_ovl
+    ldy #>eff_find_doors_ovl
+    jmp c128_call_help_preserve_ovl
 
 // ============================================================
 // Safety: ensure runtime code doesn't overlap runtime data areas
@@ -4868,7 +4824,7 @@ program_end:
 .assert "C128 resident play starts at $AF00", c128_resident_play_start == $AF00, true
 .assert "C128 resident play stays below the I/O hole", c128_resident_play_end <= $D000, true
 .assert "Detect Doors/Stairs lives in Default resident image below $AF00", eff_find_doors >= $1c01 && eff_find_doors < program_end && program_end <= $AF00, true
-.assert "Recall view body lives in cached UI overlay", recall_view_body >= $E000 && recall_view_body < ovl_ui_end, true
+.assert "Recall view body lives in modal-misc overlay", recall_view_body >= $E000 && recall_view_body < ovl_modal_misc_end, true
 .assert "Staged Bank1 source span matches boot scrub ceiling", BANK1_STAGE_SOURCE_END == BANK1_RESERVED_TOP_END, true
 .assert "Tier cache window remains large enough for tier preload", BANK1_TIER_CACHE_SIZE >= TIER_PRELOAD_REQUIRED, true
 .assert "Tiers 1-4 fit the Bank 1 tier cache", TIER1_SIZE + TIER2_SIZE + TIER3_SIZE + TIER4_SIZE <= BANK1_TIER_CACHE_SIZE, true
@@ -4898,11 +4854,16 @@ program_end:
 .assert "Digging-tool ego tail stays in resident PLAY payload", roll_tool_ego_check >= c128_resident_play_body && roll_tool_ego_check < c128_resident_play_end, true
 .assert "Tool ego prefix printer stays in resident PLAY payload", put_tool_ego_prefix >= c128_resident_play_body && put_tool_ego_prefix < c128_resident_play_end, true
 .assert "Gain-stat helpers stay in resident PLAY payload", player_step_healthy_sum_y >= c128_resident_play_body && player_step_healthy_sum_y < c128_resident_play_end && player_apply_stat_delta_y >= c128_resident_play_body && player_apply_stat_delta_y < c128_resident_play_end, true
+.assert "player_get_infra_range stays in resident PLAY payload", player_get_infra_range >= c128_resident_play_body && player_get_infra_range < c128_resident_play_end, true
 .assert "Cache state block stays in Bank0 program RAM", c128_cache_state_start >= $1c01, true
 .assert "Cache state block ends before overlay window", c128_cache_state_end < $e000, true
 .assert "Overlay state block starts in resident Bank0 RAM", overlay_state_block_start >= c128_cache_state_start && overlay_state_block_start < $e000, true
 .assert "Overlay state block ends before overlay window", overlay_state_block_end < $e000, true
 .assert "Overlay state block stays inside cache-state ownership", overlay_state_block_end <= c128_cache_state_end, true
+.assert "P10 Huffman tree mirror is 112 contiguous bytes", (c128_huff_tree_mirror_end - c128_huff_tree_mirror) == 112 && hal_huff_tree_left_mirror == c128_huff_tree_mirror && hal_huff_tree_right_mirror == c128_huff_tree_mirror + 56, true
+.assert "P10 Huffman tree mirror fits in Bank 0 Default below $AF00", c128_huff_tree_mirror >= $1c01 && c128_huff_tree_mirror_end <= program_end && program_end <= $AF00, true
+.assert "Bank 1 Huffman corpus tree left/right are contiguous 112 bytes", huff_tree_right == huff_tree_left + C128_HUFF_TREE_NODE_COUNT && huff_str_index == huff_tree_right + C128_HUFF_TREE_NODE_COUNT, true
+.assert "Bank 1 catalog names tree address differs from corpus tree", (catn_tree_left >> 8) != (huff_tree_left >> 8), true
 #endif
 .macro C128AuditBelowIo(name, symbol) {
     .assert "AUDIT-IO-C128 " + name + " stays below the I/O hole", symbol < $D000, true
@@ -5000,6 +4961,8 @@ program_end:
 .segment TownOverlay
     #import "../../../core/6502/store.s"
     #import "../../../core/6502/ui_store.s"
+hal_title_sysinfo_vdc16_str: .text "  16KB VDC" ; .byte 0
+hal_title_sysinfo_vdc64_str: .text "  64KB VDC" ; .byte 0
     #import "../../../core/6502/title_sysinfo_banked.s"
     #import "../../../core/6502/player_magic_cast_cold.s"
 ovl_town_end:
@@ -5012,6 +4975,7 @@ ovl_town_end:
 .segment StartupOverlay
     #import "../../../core/6502/background_data.s"
     #import "../../../core/6502/player_create.s"
+    #import "../../../core/6502/player_chargen_cold.s"
     #import "../../../core/6502/starting_kit_cold.s"
 ovl_start_end:
 .print "Startup overlay: " + (ovl_start_end - $e000) + " bytes at $E000-$" + toHexString(ovl_start_end)
@@ -5128,6 +5092,40 @@ c128_ui_scratch_end:
     #import "../../../core/6502/door_open_close_cold.s"
     #import "../../../core/6502/item_drop_cold.s"
     #import "../../../core/6502/item_spawn_cold.s"
+eff_fd_row: .byte 0
+eff_find_doors_ovl:
+    lda #1
+    sta eff_fd_row
+!efd_row_loop:
+    lda eff_fd_row
+    cmp #MAP_ROWS - 1
+    bcs !efd_done+
+    ldx eff_fd_row
+    lda map_row_lo,x
+    sta zp_ptr0
+    lda map_row_hi,x
+    sta zp_ptr0_hi
+    ldy #1
+!efd_col_loop:
+    :MapRead_ptr0_y()
+    and #TILE_TYPE_MASK
+    cmp #TILE_SECRET
+    bne !efd_col_next+
+    :MapRead_ptr0_y()
+    and #TILE_FLAG_MASK
+    ora #TILE_DOOR_CLOSED
+    ora #FLAG_VISITED
+    :MapWrite_ptr0_y()
+!efd_col_next:
+    iny
+    cpy #MAP_COLS - 1
+    bcc !efd_col_loop-
+    inc eff_fd_row
+    jmp !efd_row_loop-
+!efd_done:
+    lda #1
+    sta vis_room_revealed
+    rts
 ovl_help_end:
 .print "Help overlay: " + (ovl_help_end - $e000) + " bytes at $E000-$" + toHexString(ovl_help_end)
 .assert "Help overlay fits in $E000-$EFFF", ovl_help_end <= $f000, true
@@ -5138,6 +5136,7 @@ ovl_help_end:
 // ============================================================
 .segment UiOverlay
     #import "../../../core/6502/ui_character.s"
+    #import "../../../core/6502/player_bg_draw_cold.s"
     #import "../../../core/6502/ui_recall.s"
     #import "../../../core/6502/spell_names.s"
     #import "../../../core/6502/player_magic_select_overlay.s"

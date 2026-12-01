@@ -466,8 +466,11 @@ ovl_spell_eff_m27:
     LD   A, 127
 .h_add:
     LD   HL, zp_eff_speed
-    ADD  A, (HL)                ; signed add: cancels negative slow, saturates at +127 on overflow (6502 bvc)
-    JP   PO, .h_st
+    ADD  A, (HL)                ; unsigned add: concurrent with zp_eff_slow, saturates at 127
+    JR   C, .h_cap
+    CP   128
+    JR   C, .h_st
+.h_cap:
     LD   A, 127
 .h_st:
     LD   (HL), A
@@ -1890,25 +1893,20 @@ ovl_spell_eff_sub_wall_mud:
     INC  HL                     ; fi_add_qty
     PUSH HL
     LD   A, (abi_player_dlvl)
-    LD   B, A
-    ADD  A, A
-    JR   C, .vg_cap
-    ADD  A, B
-    JR   C, .vg_cap
-    ADD  A, 5
-    JR   NC, .vg_rng
-.vg_cap:
-    LD   A, 255
-.vg_rng:
-    CALL rng_range
-    ADD  A, A
-    INC  A
+    LD   E, A
+    LD   D, 0
+    LD   A, 3
+    CALL mul_de_a               ; HL = dlvl * 3
+    LD   DE, 5
+    ADD  HL, DE                 ; HL = 5 + dlvl * 3
+    CALL _mc_rng_range_16       ; HL = [0, 4 + dlvl * 3]
+    ADD  HL, HL
+    INC  HL                     ; HL = 2 * roll + 1
+    EX   DE, HL
     POP  HL
-    LD   (HL), A                ; low byte of rng(5 + dlvl*3)*2 + 1
+    LD   (HL), E                ; low byte of rng_word(5 + dlvl*3)*2 + 1
     INC  HL                     ; fi_add_p1 (gold qty high byte)
-    LD   A, 0
-    ADC  A, 0
-    LD   (HL), A
+    LD   (HL), D
     LD   B, 6
     XOR  A
 .z_gold:
@@ -2459,33 +2457,40 @@ ovl_spell_eff_get_cr_cdef:
     POP  AF
     RET
 
-; Chebyshev distance from mon_ptr HL to (abi_player_x/y) -> A (preserves C, HL)
+; VMS/Umoria distance from mon_ptr HL to (abi_player_x/y) -> A (preserves C, HL)
 ovl_spell_eff_dist_to_player:
     PUSH DE
     LD   E, (HL)                ; mx
     INC  HL
     LD   D, (HL)                ; my
     DEC  HL
-    CALL ovl_spell_eff_dist_de_player
+    CALL ovl_spell_eff_dist_de_player ; A = max(dx, dy), E = min(dx, dy)
+    SRL  E                      ; E = floor(min / 2)
+    ADD  A, E                   ; A = max + floor(min / 2)
+    JR   NC, .done
+    LD   A, 0xFF
+.done:
     POP  DE
     RET
 
-; Chebyshev distance from (D=y, E=x) to player -> A (preserves C, HL)
+; Chebyshev distance from (D=y, E=x) to player -> A = max(dx, dy), E = min(dx, dy) (preserves C, HL)
 ovl_spell_eff_dist_de_player:
     LD   A, (abi_player_x)
     SUB  E
     JR   NC, .dxp
     NEG
 .dxp:
-    LD   E, A
+    LD   E, A                   ; E = dx
     LD   A, (abi_player_y)
     SUB  D
     JR   NC, .dyp
     NEG
 .dyp:
-    CP   E
-    RET  NC
-    LD   A, E
+    CP   E                      ; A = dy, E = dx
+    RET  NC                     ; A >= E: A = max, E = min
+    LD   D, A
+    LD   A, E                   ; A = max = dx
+    LD   E, D                   ; E = min = dy
     RET
 
 ; Clear door_state entry at (B=y, C=x) if present (preserves B, C)

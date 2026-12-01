@@ -1,2 +1,0 @@
-#define C128_TEST_SCRIPTED_SAVE_MEDIA_FAIL_PRODUCT
-#import "main.s"

@@ -651,3 +651,13 @@ To fit expanded `ui_character.s` (Character Sheet), Burden / per-item weight UI 
   - `ui_character.s` + `player_bg_draw_cold.s` co-locate inside `OVL.START` (`5,691` B <= `6,144` B); `ui_inventory.s` + `ui_equipment.s` swap into Bank-7-cached `OVL.ITEMS` (`5,545` B <= `5,888` B); `bash.s` + `tunnel.s` + `calc_dig_cold.s` move into `OVL.CHEST` (`5,822` B <= `6,144` B); `OVL.TOWN` stays `4,263` B; `MORIA8.PAK` streams `11` entries (`75,764` B); `.ssd` uses `498/800` sectors (`16/31` files).
 - **Verification:** `make -C platforms/bbcmaster disk test-memory-contract`, `make check-hal-boundaries`, `python3 -B tools/check_overlay_calls.py`, `make test-stage-bbcmaster` (`20/20` MAME scenarios PASS + `playtest-check`), and `GATE_ALLOW_SKIP=1 make playtest-gate` (`bbcmaster-tour` + 4 bot runs PASS) all **Verified PASS** (`Default` `54` B free `< $8000`).
 
+---
+
+## Save V3 (`$23`) & `MAX_MONSTERS = 48` Fit (`2026-11-28`, `MON-046`)
+
+- **`Default` & `DeathOverlay` Relocation (`platforms/bbcmaster/main.s`, `hal/layout.s`, `hal/storage_policy.s`):**
+  - `hal_layout_max_monsters = 48` expands `monster_table` (`+192 B`), `monster_offset_lo/hi` (`+32 B`), and `monster_init_table` (`+3 B`) in `Default`.
+  - Enabled `CATALOG_RECALL_SEGMENT_CUSTOM` to relocate `crl_field_idx` + `catalog_recall_match_and_fill` (`368 B`) from `Default` into cold `DeathOverlay` (`ovl.death` `$A800-$BE10`, **496 B free** `< $C000`), co-located with its sole caller `recall_view_body` (zero new trampolines).
+  - `Default` (`moria8.res`) finishes at `$0E00-$7F31` (**207 B free** `< $8000`); `BeebPlaySlot` stays unchanged (`163 B free`); Save Format V3 (`$23`, `17,356 B` stream, `"M8SV\x07\x02\x30\x23"`) fits inside `ovl.storage` (`$A800-$B6F7`, **2,313 B free**).
+- **Verification:** `make buildbbcmaster diskbbcmaster testbbcmaster-memory-contract`, `check_overlay_calls.py --check-sym`, `report_memory_budgets.py --port bbcmaster`.
+

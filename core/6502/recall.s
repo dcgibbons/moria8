@@ -8,6 +8,10 @@
 // hal_recall_write_byte with recall_off_lo/hi.
 
 #import "recall_defs.s"
+#import "mmu_macros.s"
+#if HAL_PLATFORM_AUX_PERSISTENT_DATA && !HAL_MMU_SAW_RECALL_AUX
+    .error "HAL_PLATFORM_AUX_PERSISTENT_DATA must be defined before importing mmu_macros.s"
+#endif
 
 #if !RECALL_ARRAY_DATA_EXTERNAL && !HAL_PLATFORM_RECALL_CUSTOM
 #import "recall_array_data.s"
@@ -30,7 +34,6 @@ recall_tmp3:        .byte 0
 // Default RAM/aux-segment accessors over recall_data_start + recall_off_lo/hi.
 // hal_recall_read_byte — Input: recall_off_lo/hi. Output: A. Clobbers: A, Y (preserves X, ZP).
 hal_recall_read_byte:
-#if HAL_PLATFORM_AUX_PERSISTENT_DATA
     lda zp_ptr1
     pha
     lda zp_ptr1_hi
@@ -43,7 +46,7 @@ hal_recall_read_byte:
     adc recall_off_hi
     sta zp_ptr1_hi
     ldy #0
-    jsr mmu_safe_map_read_ptr1
+    :RecallRead_ptr1_y()
     tay
     pla
     sta zp_ptr1_hi
@@ -51,33 +54,10 @@ hal_recall_read_byte:
     sta zp_ptr1
     tya
     rts
-#else
-    lda zp_ptr0
-    pha
-    lda zp_ptr0_hi
-    pha
-    clc
-    lda #<recall_data_start
-    adc recall_off_lo
-    sta zp_ptr0
-    lda #>recall_data_start
-    adc recall_off_hi
-    sta zp_ptr0_hi
-    ldy #0
-    lda (zp_ptr0),y
-    tay
-    pla
-    sta zp_ptr0_hi
-    pla
-    sta zp_ptr0
-    tya
-    rts
-#endif
 
 // hal_recall_write_byte — Input: recall_off_lo/hi, A = byte. Clobbers: A, Y (preserves X, ZP).
 hal_recall_write_byte:
     tay
-#if HAL_PLATFORM_AUX_PERSISTENT_DATA
     lda zp_ptr1
     pha
     lda zp_ptr1_hi
@@ -93,35 +73,12 @@ hal_recall_write_byte:
     sta zp_ptr1_hi
     pla
     ldy #0
-    jsr mmu_safe_map_write_ptr1
+    :RecallWrite_ptr1_y()
     pla
     sta zp_ptr1_hi
     pla
     sta zp_ptr1
     rts
-#else
-    lda zp_ptr0
-    pha
-    lda zp_ptr0_hi
-    pha
-    tya
-    pha
-    clc
-    lda #<recall_data_start
-    adc recall_off_lo
-    sta zp_ptr0
-    lda #>recall_data_start
-    adc recall_off_hi
-    sta zp_ptr0_hi
-    pla
-    ldy #0
-    sta (zp_ptr0),y
-    pla
-    sta zp_ptr0_hi
-    pla
-    sta zp_ptr0
-    rts
-#endif
 #endif
 
 // recall_slot_to_cat_id — Resolve active creature slot X to 16-bit catalog ID.

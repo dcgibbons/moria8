@@ -160,8 +160,10 @@
 // Then the storage scalars, each written before it is read: xe_present and
 // xe_saved_main (xe_detect), the directory entry's sector count (its search).
 .const A8_STORAGE_VARS_BASE          = A8_KBDBUF_BASE + 8
+.const A8_XE_PRELOAD_IDX             = A8_STORAGE_VARS_BASE + 4
+.const A8_XE_LOADING_COUNT           = A8_STORAGE_VARS_BASE + 5
 .assert "PRNBUF buffers follow the display list's 64 bytes", A8_FN83_BASE >= ATARI_DISPLAY_LIST + $40, true
-.assert "PRNBUF buffers end in PRNBUF, before the XL OS variables at $03E8", A8_STORAGE_VARS_BASE + 4 <= $03e8, true
+.assert "PRNBUF buffers end in PRNBUF, before the XL OS variables at $03E8", A8_XE_LOADING_COUNT + 1 <= $03e8, true
 .const SCREEN_END                    = $0be7
 .const DUNGEON_GEN_SCAN_SCRATCH_BASE = SCREEN_RAM
 .const DUNGEON_GEN_SCAN_SCRATCH_LIMIT = SCREEN_RAM + $0400

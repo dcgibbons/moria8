@@ -1,4 +1,4 @@
-; ovl_storage.asm — Moria8 CP/M Save V2, Load, Drive Setup & High-Score Overlay
+; ovl_storage.asm — Moria8 CP/M Save V3, Load, Drive Setup & High-Score Overlay
 ; (OVL_STORAGE = 12, DAT slot 11)
 ;
 ; Fixed vector jump table at OVL_WINDOW_BASE (0x5600):
@@ -214,7 +214,7 @@ ovl_storage_load_menu:
     CALL ovl_storage_verify_slot
     JP   C, .load_failed
 
-    ; Pass 2: Stream verified Save V2 blocks into RAM
+    ; Pass 2: Stream verified Save V3 blocks into RAM
     LD   A, (ovl_storage_cur_slot)
     CALL ovl_storage_apply_slot
     JP   C, .load_failed
@@ -228,6 +228,13 @@ ovl_storage_load_menu:
     LD   (player_data + PL_FLAGS), A
     LD   A, 0xFF
     LD   (zp_run_dir), A
+    LD   (repeat_dir_idx), A
+    XOR  A
+    LD   (repeat_cmd), A
+    LD   (repeat_flags), A
+    LD   (auto_rest_turns), A
+    INC  A
+    LD   (zp_input_count), A
 
     ; Clamp loaded count fields safely
     LD   HL, room_count
@@ -794,17 +801,10 @@ ovl_storage_peek_one_slot:
     OR   A
     JR   NZ, .peek_empty
 
-    ; Check magic header in CPM_DMA_BUF_BASE[0..7]
+    ; Check magic header in CPM_DMA_BUF_BASE[0..7] (V3 or legacy V2)
     LD   HL, CPM_DMA_BUF_BASE
-    LD   DE, ovl_storage_magic
-    LD   B, 8
-.peek_cmp_hdr:
-    LD   A, (DE)
-    CP   (HL)
-    JR   NZ, .peek_empty
-    INC  HL
-    INC  DE
-    DJNZ .peek_cmp_hdr
+    CALL ovl_storage_check_hdr_hl
+    JR   C, .peek_empty
 
     ; Copy up to 16 chars of PL_NAME into line_buf
     LD   DE, line_buf
@@ -834,7 +834,7 @@ ovl_storage_peek_one_slot:
     JP   screen_put_str
 
 ; ============================================================================
-; Save V2 Atomic Stream Writer (17,164 B = 135 recs via SAVE{A}.TMP -> .SAV)
+; Save V3 Atomic Stream Writer (17,356 B = 136 recs via SAVE{A}.TMP -> .SAV)
 ; ============================================================================
 ovl_storage_write_slot:
     LD   (ovl_storage_tmp_slot), A
@@ -872,13 +872,13 @@ ovl_storage_write_slot:
     LD   HL, 0
     LD   (ovl_storage_cksum), HL
 
-    ; 1. Write 8-byte header ("MORIA01" + 0x22)
+    ; 1. Write 8-byte header ("M8SV", platform, layout, max_monsters, version)
     LD   HL, ovl_storage_magic
     LD   BC, 8
     CALL ovl_storage_write_mem_ck
     JR   C, .wr_abort_write
 
-    ; 2. Write head descriptor blocks (2,508 B)
+    ; 2. Write head descriptor blocks (2,700 B)
     LD   HL, ovl_sav_desc_head
     LD   B, OVL_SAV_HEAD_ENTRIES
     CALL ovl_storage_write_desc_tbl
@@ -902,7 +902,7 @@ ovl_storage_write_slot:
     CALL ovl_storage_put_raw_byte
     JR   C, .wr_abort_write
 
-    ; 6. Flush final partial record (zero-pad remainder of 135th record)
+    ; 6. Flush final partial record (zero-pad remainder of 136th record)
     CALL ovl_storage_flush_dma_zero_pad
     JR   C, .wr_abort_write
 
@@ -926,10 +926,11 @@ ovl_storage_write_slot:
     RET
 
 ; ============================================================================
-; Save V2 Two-Pass Verifier & Loader (LDIR-chunked)
+; Save V3 Two-Pass Verifier & Loader (LDIR-chunked)
 ; ============================================================================
 
-; Pass 1: Verify magic, version, length, and 16-bit checksum BEFORE modifying RAM.
+; Pass 1: Verify magic, platform/layout/max_monsters/version, count bounds, and
+; 16-bit checksum BEFORE modifying RAM.
 ovl_storage_verify_slot:
     LD   (ovl_storage_tmp_slot), A
     LD   A, HSTR_SAVE_CORRUPT
@@ -954,33 +955,45 @@ ovl_storage_verify_slot:
     LD   HL, 0
     LD   (ovl_storage_cksum), HL
 
-    ; Verify 7-byte magic "MORIA01" (accumulating checksum)
-    LD   HL, ovl_storage_magic
-    LD   B, 7
-.vfy_magic:
+    ; Read and verify 8-byte header (accepts V3 or legacy V2 "MORIA01\x22")
+    LD   HL, line_buf
+    LD   B, 8
+.vfy_read_hdr:
     CALL ovl_storage_get_byte_ck
     JR   C, .vfy_io_close
-    CP   (HL)
-    JR   NZ, .vfy_bad_magic
+    LD   (HL), A
     INC  HL
-    DJNZ .vfy_magic
+    DJNZ .vfy_read_hdr
 
-    ; Verify version byte == SAVE_VERSION (0x22)
-    CALL ovl_storage_get_byte_ck
-    JR   C, .vfy_io_close
-    CP   SAVE_VERSION
-    JR   NZ, .vfy_bad_ver
+    LD   HL, line_buf
+    CALL ovl_storage_check_hdr_hl
+    JR   NC, .vfy_hdr_ok
+    LD   (ovl_storage_last_huff), A
+    JR   .vfy_close_err
+.vfy_hdr_ok:
+    LD   (ovl_storage_load_v2), A
 
     ; Stream remaining payload bytes directly from DMA records via inline sum,
-    ; validating door_state_count (<= MAX_DOOR_STATES) during Pass 1 before touching RAM
-    LD   BC, OVL_SAV_PRE_DOORS_BYTES
-    CALL ovl_storage_verify_body_ck
+    ; validating room_count <= MAX_ROOMS, trap_count <= MAX_TRAPS, and
+    ; door_state_count <= MAX_DOOR_STATES during Pass 1 before touching RAM.
+    LD   BC, OVL_SAV_PRE_ROOMS_BYTES
+    LD   A, MAX_ROOMS
+    CALL .vfy_body_and_cap
     JR   C, .vfy_corrupt_close
-    CALL ovl_storage_get_byte_ck
+    LD   BC, MAX_ROOMS * 6
+    LD   A, MAX_TRAPS
+    CALL .vfy_body_and_cap
     JR   C, .vfy_corrupt_close
-    CP   MAX_DOOR_STATES + 1
-    JR   NC, .vfy_corrupt_close
-    LD   BC, SAVE_STREAM_BYTES - 2 - 8 - OVL_SAV_PRE_DOORS_BYTES - 1
+    LD   A, (ovl_storage_load_v2)
+    OR   A
+    LD   BC, (MAX_TRAPS * 3) + OVL_SAV_LEN_MONSTERS
+    JR   Z, .vfy_doors_cap
+    LD   BC, (MAX_TRAPS * 3) + OVL_SAV_LEN_MONSTERS_V2
+.vfy_doors_cap:
+    LD   A, MAX_DOOR_STATES
+    CALL .vfy_body_and_cap
+    JR   C, .vfy_corrupt_close
+    LD   BC, OVL_SAV_POST_DOORS_BYTES
     CALL ovl_storage_verify_body_ck
     JR   C, .vfy_corrupt_close
 
@@ -1002,14 +1015,23 @@ ovl_storage_verify_slot:
     OR   A
     RET
 
-.vfy_bad_magic:
-    LD   A, HSTR_SAVE_CORRUPT
-    LD   (ovl_storage_last_huff), A
-    JR   .vfy_close_err
-.vfy_bad_ver:
-    LD   A, HSTR_SAVE_UNSUPPORTED
-    LD   (ovl_storage_last_huff), A
-    JR   .vfy_close_err
+; Verify BC payload bytes, then read next byte and require <= A (CF=1 on EOF or > A).
+.vfy_body_and_cap:
+    PUSH AF
+    CALL ovl_storage_verify_body_ck
+    JR   C, .vbc_pop_fail
+    CALL ovl_storage_get_byte_ck
+    JR   C, .vbc_pop_fail
+    POP  BC                     ; B = max allowed count
+    INC  B
+    CP   B
+    CCF                         ; CF=1 if A > max
+    RET
+.vbc_pop_fail:
+    POP  AF
+    SCF
+    RET
+
 .vfy_io_close:
     LD   A, HSTR_SAVE_IOERR
     LD   (ovl_storage_last_huff), A
@@ -1028,7 +1050,57 @@ ovl_storage_verify_slot:
     SCF
     RET
 
-; Pass 2: Read verified Save V2 file directly into RAM via LDIR chunks.
+; ovl_storage_check_hdr_hl — Validate 8-byte header at (HL).
+; Accepts V3 ("M8SV", platform=0x08, layout=0x02, max_mon=48, ver=0x23) -> A=0, CF=0,
+; or legacy V2 ("MORIA01", ver=0x22) -> A=1, CF=0.
+; Otherwise returns CF=1 and A = HSTR_SAVE_UNSUPPORTED or HSTR_SAVE_CORRUPT.
+ovl_storage_check_hdr_hl:
+    PUSH HL
+    LD   DE, ovl_storage_magic
+    LD   B, 8
+.chk_v3:
+    LD   A, (DE)
+    CP   (HL)
+    JR   NZ, .chk_v3_diff
+    INC  HL
+    INC  DE
+    DJNZ .chk_v3
+    POP  HL
+    XOR  A                      ; A = 0 (V3), CF = 0
+    RET
+.chk_v3_diff:
+    LD   A, B
+    CP   5                      ; offsets 0..3 ("M8SV") -> try legacy V2
+    JR   NC, .chk_v2_start
+    POP  HL
+    LD   A, HSTR_SAVE_UNSUPPORTED
+    SCF
+    RET
+.chk_v2_start:
+    POP  HL
+    LD   DE, ovl_storage_magic_v2
+    LD   B, 8
+.chk_v2:
+    LD   A, (DE)
+    CP   (HL)
+    JR   NZ, .chk_v2_diff
+    INC  HL
+    INC  DE
+    DJNZ .chk_v2
+    LD   A, 1                   ; A = 1 (legacy V2), CF = 0
+    OR   A
+    RET
+.chk_v2_diff:
+    LD   A, B
+    DEC  A                      ; offset 7 -> version mismatch
+    LD   A, HSTR_SAVE_CORRUPT
+    JR   NZ, .chk_fail
+    LD   A, HSTR_SAVE_UNSUPPORTED
+.chk_fail:
+    SCF
+    RET
+
+; Pass 2: Read verified Save V3 file directly into RAM via LDIR chunks.
 ovl_storage_apply_slot:
     LD   (ovl_storage_tmp_slot), A
     LD   A, HSTR_SAVE_IOERR
@@ -1053,11 +1125,39 @@ ovl_storage_apply_slot:
     JR   C, .app_fail_recover
     DJNZ .app_skip_hdr
 
-    ; Read head descriptors (2,508 B)
+    ; Read head descriptors (V3: 2,700 B / 15 entries; legacy V2: 32 monsters + 0xFF pad)
+    LD   A, (ovl_storage_load_v2)
+    OR   A
+    JR   NZ, .app_head_v2
     LD   HL, ovl_sav_desc_head
     LD   B, OVL_SAV_HEAD_ENTRIES
     CALL ovl_storage_read_desc_tbl
     JR   C, .app_fail_recover
+    JR   .app_head_done
+.app_head_v2:
+    ASSERT (12 + 1 + 2) == OVL_SAV_HEAD_ENTRIES
+    LD   HL, ovl_sav_desc_head
+    LD   B, 12
+    CALL ovl_storage_read_desc_tbl
+    JR   C, .app_fail_recover
+    ; Pad monster slots 32..47 with EMPTY_SLOT (0xFF) before reading 32 V2 slots
+    LD   HL, monster_table + OVL_SAV_LEN_MONSTERS_V2
+    LD   (HL), EMPTY_SLOT
+    LD   D, H
+    LD   E, L
+    INC  DE
+    LD   BC, OVL_SAV_LEN_MONSTERS - OVL_SAV_LEN_MONSTERS_V2 - 1
+    LDIR
+    LD   HL, monster_table
+    LD   BC, OVL_SAV_LEN_MONSTERS_V2
+    CALL ovl_storage_read_mem_raw
+    JR   C, .app_fail_recover
+    LD   HL, ovl_sav_desc_head + (13 * 4)
+    LD   B, 2
+    CALL ovl_storage_read_desc_tbl
+    JR   C, .app_fail_recover
+.app_head_done:
+    CALL ovl_storage_migrate_legacy_speed
 
     ; Read floor items (462 B)
     CALL ovl_storage_read_floor_items
@@ -1913,8 +2013,26 @@ ovl_storage_recount_floor_items:
     LD   (zp_item_count), A
     RET
 
+; Legacy V2/V3 saves stored slow as negative zp_eff_speed (0x80..0xFF).
+ovl_storage_migrate_legacy_speed:
+    LD   A, (zp_eff_slow)
+    OR   A
+    RET  NZ
+    LD   A, (zp_eff_speed)
+    BIT  7, A
+    RET  Z
+    NEG
+    CP   128
+    JR   C, .store_slow
+    LD   A, 127
+.store_slow:
+    LD   (zp_eff_slow), A
+    XOR  A
+    LD   (zp_eff_speed), A
+    RET
+
 ; ============================================================================
-; Save Format V2 Block Descriptor Tables & Compile-Time Byte Verification
+; Save Format V3 Block Descriptor Tables & Compile-Time Byte Verification
 ; ============================================================================
 OVL_SAV_LEN_PLAYER      EQU PL_STRUCT_SIZE                      ; 114
 OVL_SAV_LEN_BG          EQU PL_BG_SIZE                          ; 160
@@ -1928,15 +2046,17 @@ OVL_SAV_LEN_STORE       EQU (8 * STORE_TOTAL_SLOTS)             ; 1024
 OVL_SAV_LEN_STAIRS      EQU 7                                   ; 7
 OVL_SAV_LEN_ROOMS       EQU (1 + MAX_ROOMS * 6)                 ; 127
 OVL_SAV_LEN_TRAPS       EQU (1 + MAX_TRAPS * 3)                 ; 49
-OVL_SAV_LEN_MONSTERS    EQU (MAX_MONSTERS * MONSTER_ENTRY_SIZE) ; 384
+OVL_SAV_LEN_MONSTERS    EQU (MAX_MONSTERS * MONSTER_ENTRY_SIZE) ; 576
+OVL_SAV_LEN_MONSTERS_V2 EQU (SAVE_V2_MAX_MONSTERS * MONSTER_ENTRY_SIZE) ; 384
 OVL_SAV_LEN_DOORS       EQU (1 + MAX_DOOR_STATES * 3)           ; 49
-OVL_SAV_PRE_DOORS_BYTES EQU (OVL_SAV_LEN_PLAYER + OVL_SAV_LEN_BG + OVL_SAV_LEN_ZP + OVL_SAV_LEN_FEAR + OVL_SAV_LEN_RNG + OVL_SAV_LEN_INV + OVL_SAV_LEN_IDKNOWN + OVL_SAV_LEN_FLAVOUR + OVL_SAV_LEN_STORE + OVL_SAV_LEN_STAIRS + OVL_SAV_LEN_ROOMS + OVL_SAV_LEN_TRAPS + OVL_SAV_LEN_MONSTERS)
+OVL_SAV_PRE_ROOMS_BYTES EQU (OVL_SAV_LEN_PLAYER + OVL_SAV_LEN_BG + OVL_SAV_LEN_ZP + OVL_SAV_LEN_FEAR + OVL_SAV_LEN_RNG + OVL_SAV_LEN_INV + OVL_SAV_LEN_IDKNOWN + OVL_SAV_LEN_FLAVOUR + OVL_SAV_LEN_STORE + OVL_SAV_LEN_STAIRS)
 OVL_SAV_LEN_CATSLOTS    EQU (CAT_SLOTS * 2)                     ; 64
 OVL_SAV_HEAD_SUM        EQU (OVL_SAV_LEN_PLAYER + OVL_SAV_LEN_BG + OVL_SAV_LEN_ZP + OVL_SAV_LEN_FEAR + OVL_SAV_LEN_RNG + OVL_SAV_LEN_INV + OVL_SAV_LEN_IDKNOWN + OVL_SAV_LEN_FLAVOUR + OVL_SAV_LEN_STORE + OVL_SAV_LEN_STAIRS + OVL_SAV_LEN_ROOMS + OVL_SAV_LEN_TRAPS + OVL_SAV_LEN_MONSTERS + OVL_SAV_LEN_DOORS + OVL_SAV_LEN_CATSLOTS)
 
 OVL_SAV_LEN_RECALL      EQU RECALL_DATA_SIZE                    ; 1116
 OVL_SAV_LEN_MAP         EQU MAP_SIZE                            ; 13068
 OVL_SAV_TAIL_SUM        EQU (OVL_SAV_LEN_RECALL + OVL_SAV_LEN_MAP)
+OVL_SAV_POST_DOORS_BYTES EQU ((MAX_DOOR_STATES * 3) + OVL_SAV_LEN_CATSLOTS + (MAX_FLOOR_ITEMS * 11) + OVL_SAV_TAIL_SUM)
 
 ovl_sav_desc_head:
     DW player_data,       OVL_SAV_LEN_PLAYER
@@ -1963,16 +2083,20 @@ ovl_sav_desc_tail:
 ovl_sav_desc_tail_end:
 OVL_SAV_TAIL_ENTRIES EQU ((ovl_sav_desc_tail_end - ovl_sav_desc_tail) / 4)
 
-    ; Compile-time proof that Save V2 blocks + 8-B header + 462-B floor items + 2-B cksum == 17,164 B
+    ; Compile-time proof that Save V3 blocks + 8-B header + 462-B floor items + 2-B cksum == 17,356 B
     ASSERT OVL_SAV_HEAD_ENTRIES == 15
     ASSERT OVL_SAV_TAIL_ENTRIES == 2
     ASSERT (8 + OVL_SAV_HEAD_SUM + (MAX_FLOOR_ITEMS * 11) + OVL_SAV_TAIL_SUM + 2) == SAVE_STREAM_BYTES
+    ASSERT (8 + OVL_SAV_PRE_ROOMS_BYTES + 1 + (MAX_ROOMS * 6) + 1 + (MAX_TRAPS * 3) + OVL_SAV_LEN_MONSTERS + 1 + OVL_SAV_POST_DOORS_BYTES + 2) == SAVE_STREAM_BYTES
+    ASSERT (8 + OVL_SAV_PRE_ROOMS_BYTES + 1 + (MAX_ROOMS * 6) + 1 + (MAX_TRAPS * 3) + OVL_SAV_LEN_MONSTERS_V2 + 1 + OVL_SAV_POST_DOORS_BYTES + 2) == SAVE_STREAM_BYTES_V2
 
 ; ============================================================================
 ; Static Strings & Small Scalar Work Variables (zero 128-B buffers in .ovl)
 ; ============================================================================
-ovl_storage_magic:          DB "MORIA01", SAVE_VERSION
+ovl_storage_magic:          DB "M8SV", SAVE_PLATFORM_ID, SAVE_LAYOUT_ID, MAX_MONSTERS, SAVE_VERSION
     ASSERT ($ - ovl_storage_magic) == 8
+ovl_storage_magic_v2:       DB "MORIA01", SAVE_VERSION_V2
+    ASSERT ($ - ovl_storage_magic_v2) == 8
 ovl_storage_slot_tmpl:      DB "SAVE0   SAV"
     ASSERT ($ - ovl_storage_slot_tmpl) == 11
 ovl_storage_slot_tmp_tmpl:  DB "SAVE0   TMP"
@@ -2000,6 +2124,7 @@ ovl_storage_tmp_drv:         DB 0
 ovl_storage_slot_exist_mask: DB 0
 ovl_storage_dma_pos:         DB 0
 ovl_storage_last_huff:       DB 0
+ovl_storage_load_v2:         DB 0
 ovl_storage_hs_tmp_cnt:      DB 0
 ovl_storage_cksum:           DW 0
 

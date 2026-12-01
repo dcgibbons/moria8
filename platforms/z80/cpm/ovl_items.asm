@@ -706,56 +706,26 @@ _p_speed:
     LD   A, 25
     CALL rng_range
     ADD  A, 16
-    LD   E, A
-    LD   D, 0
-    LD   A, (zp_eff_speed)
-    LD   L, A
-    ADD  A, A
-    SBC  A, A
-    LD   H, A
-    ADD  HL, DE
-    LD   DE, 127
-    OR   A
-    PUSH HL
-    SBC  HL, DE
-    POP  HL
-    JR   C, .spd_ok
-    LD   L, 127
-.spd_ok:
-    LD   A, L
-    LD   (zp_eff_speed), A
-    LD   A, HSTR_PIQ_SPEED
-    CALL msg_print_huff
-    SCF
-    RET
+    LD   HL, zp_eff_speed
+    LD   E, HSTR_PIQ_SPEED
+    JR   _p_add_u7_msg
 
 _p_slow:
     LD   A, 25
     CALL rng_range
     ADD  A, 16
-    LD   E, A
-    LD   D, 0
-    LD   A, (zp_eff_speed)
-    LD   L, A
-    ADD  A, A
-    SBC  A, A
-    LD   H, A
-    OR   A
-    SBC  HL, DE
-    LD   A, H
-    CP   0xFF
-    JR   NZ, .chk_neg
-    LD   A, L
-    CP   0x81
-    JR   NC, .slw_ok
-.chk_neg:
-    BIT  7, H
-    JR   Z, .slw_ok
-    LD   L, 0x81                    ; -127 clamp
-.slw_ok:
-    LD   A, L
-    LD   (zp_eff_speed), A
-    LD   A, HSTR_EFF_HASTE_END
+    LD   HL, zp_eff_slow
+    LD   E, HSTR_EFF_HASTE_END
+_p_add_u7_msg:
+    ADD  A, (HL)
+    JR   C, .cap
+    CP   128
+    JR   C, .ok
+.cap:
+    LD   A, 127
+.ok:
+    LD   (HL), A
+    LD   A, E
     CALL msg_print_huff
     SCF
     RET

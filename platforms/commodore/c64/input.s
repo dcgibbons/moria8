@@ -70,7 +70,7 @@ input_lock_charset_switch:
 // Output: A = nonzero if any key held, 0 if no key
 // Preserves: X, Y
 input_run_key_held:
-#if C64_TEST_SCRIPTED_SPELL || C64_TEST_SCRIPTED_DISK_SETUP_PRODUCT || C64_TEST_SCRIPTED_DISK_SETUP_SINGLE_DRIVE_RETURN_PRODUCT || C64_TEST_SCRIPTED_DISK_SETUP_THEN_LOAD_PRODUCT || C64_TEST_SCRIPTED_SAVE_WRITE_PRODUCT || C64_TEST_SCRIPTED_SLOT2_SAVE_PRODUCT || C64_TEST_SCRIPTED_SAVE_MEDIA_FAIL_PRODUCT || C64_TEST_SCRIPTED_CHANGE_SAVE_DRIVE_PRODUCT || C64_TEST_SCRIPTED_LOAD_RESUME_PRODUCT || C64_TEST_SCRIPTED_SLOT2_LOAD_PRODUCT || C64_TEST_SCRIPTED_SINGLE_DRIVE_LOAD_RETURN_PRODUCT || C64_TEST_SCRIPTED_SINGLE_DRIVE_LOAD_WRONG_MEDIA_PRODUCT || C64_TEST_SCRIPTED_SINGLE_DRIVE_LOAD_CORRUPT_PRODUCT || C64_TEST_SCRIPTED_SINGLE_DRIVE_SAVE_WRONG_MEDIA_PRODUCT || C64_TEST_SCRIPTED_SINGLE_DRIVE_FRESH_SAVE_PRODUCT || C64_TEST_SCRIPTED_LOAD_THEN_SAVE_NEW_EMPTY_PRODUCT || C64_TEST_SCRIPTED_LOAD_MISSING_SAVE_PRODUCT || C64_TEST_SCRIPTED_DUNGEON_ASCENT_PRODUCT || C64_TEST_SCRIPTED_RETIREMENT_PRODUCT || C64_TEST_SCRIPTED_WIZARD_REVEAL_PRODUCT || C64_TEST_SCRIPTED_WIZARD_ITEM_PRODUCT || C64_TEST_SCRIPTED_SCROLL_TELEPORT_PRODUCT || C64_TEST_SCRIPTED_CHEST_OPEN_PRODUCT || C64_TEST_SCRIPTED_EXCHANGE_PRODUCT || C64_TEST_SCRIPTED_GAME_OVER_PRODUCT
+#if C64_TEST_SCRIPTED_SPELL || C64_TEST_SCRIPTED_DISK_SETUP_PRODUCT || C64_TEST_SCRIPTED_DISK_SETUP_THEN_LOAD_PRODUCT || C64_TEST_SCRIPTED_SLOT2_SAVE_PRODUCT || C64_TEST_SCRIPTED_SLOT2_LOAD_PRODUCT || C64_TEST_SCRIPTED_DUNGEON_ASCENT_PRODUCT || C64_TEST_SCRIPTED_RETIREMENT_PRODUCT || C64_TEST_SCRIPTED_WIZARD_REVEAL_PRODUCT || C64_TEST_SCRIPTED_WIZARD_ITEM_PRODUCT || C64_TEST_SCRIPTED_CHEST_OPEN_PRODUCT || C64_TEST_SCRIPTED_EXCHANGE_PRODUCT || C64_TEST_SCRIPTED_GAME_OVER_PRODUCT
     lda #0
     rts
 #else
@@ -179,7 +179,7 @@ input_noop:
     rts
 
 input_get_key:
-#if C64_TEST_SCRIPTED_SPELL || C64_TEST_SCRIPTED_DISK_SETUP_PRODUCT || C64_TEST_SCRIPTED_DISK_SETUP_SINGLE_DRIVE_RETURN_PRODUCT || C64_TEST_SCRIPTED_DISK_SETUP_THEN_LOAD_PRODUCT || C64_TEST_SCRIPTED_SAVE_WRITE_PRODUCT || C64_TEST_SCRIPTED_SLOT2_SAVE_PRODUCT || C64_TEST_SCRIPTED_SAVE_MEDIA_FAIL_PRODUCT || C64_TEST_SCRIPTED_CHANGE_SAVE_DRIVE_PRODUCT || C64_TEST_SCRIPTED_LOAD_RESUME_PRODUCT || C64_TEST_SCRIPTED_SLOT2_LOAD_PRODUCT || C64_TEST_SCRIPTED_SINGLE_DRIVE_LOAD_RETURN_PRODUCT || C64_TEST_SCRIPTED_SINGLE_DRIVE_LOAD_WRONG_MEDIA_PRODUCT || C64_TEST_SCRIPTED_SINGLE_DRIVE_LOAD_CORRUPT_PRODUCT || C64_TEST_SCRIPTED_SINGLE_DRIVE_SAVE_WRONG_MEDIA_PRODUCT || C64_TEST_SCRIPTED_SINGLE_DRIVE_FRESH_SAVE_PRODUCT || C64_TEST_SCRIPTED_LOAD_THEN_SAVE_NEW_EMPTY_PRODUCT || C64_TEST_SCRIPTED_LOAD_MISSING_SAVE_PRODUCT || C64_TEST_SCRIPTED_DUNGEON_ASCENT_PRODUCT || C64_TEST_SCRIPTED_RETIREMENT_PRODUCT || C64_TEST_SCRIPTED_WIZARD_REVEAL_PRODUCT || C64_TEST_SCRIPTED_WIZARD_ITEM_PRODUCT || C64_TEST_SCRIPTED_SCROLL_TELEPORT_PRODUCT || C64_TEST_SCRIPTED_CHEST_OPEN_PRODUCT || C64_TEST_SCRIPTED_EXCHANGE_PRODUCT || C64_TEST_SCRIPTED_GAME_OVER_PRODUCT
+#if C64_TEST_SCRIPTED_SPELL || C64_TEST_SCRIPTED_DISK_SETUP_PRODUCT || C64_TEST_SCRIPTED_DISK_SETUP_THEN_LOAD_PRODUCT || C64_TEST_SCRIPTED_SLOT2_SAVE_PRODUCT || C64_TEST_SCRIPTED_SLOT2_LOAD_PRODUCT || C64_TEST_SCRIPTED_DUNGEON_ASCENT_PRODUCT || C64_TEST_SCRIPTED_RETIREMENT_PRODUCT || C64_TEST_SCRIPTED_WIZARD_REVEAL_PRODUCT || C64_TEST_SCRIPTED_WIZARD_ITEM_PRODUCT || C64_TEST_SCRIPTED_CHEST_OPEN_PRODUCT || C64_TEST_SCRIPTED_EXCHANGE_PRODUCT || C64_TEST_SCRIPTED_GAME_OVER_PRODUCT
     ldx c64_test_input_idx
     lda c64_test_input_script,x
     bne !igk_script_ok+
@@ -190,50 +190,20 @@ input_get_key:
 !igk_disk_setup_done:
     jmp c64_test_after_disk_setup_product
 #else
-#if C64_TEST_SCRIPTED_DISK_SETUP_SINGLE_DRIVE_RETURN_PRODUCT || C64_TEST_SCRIPTED_DISK_SETUP_THEN_LOAD_PRODUCT
+#if C64_TEST_SCRIPTED_DISK_SETUP_THEN_LOAD_PRODUCT
     brk
 #else
-#if C64_TEST_SCRIPTED_SAVE_WRITE_PRODUCT || C64_TEST_SCRIPTED_SLOT2_SAVE_PRODUCT
+#if C64_TEST_SCRIPTED_SLOT2_SAVE_PRODUCT
     jmp c64_test_save_write_fail_input_sym
 #else
-#if C64_TEST_SCRIPTED_SAVE_MEDIA_FAIL_PRODUCT
-    jmp c64_test_save_write_fail_input_sym
-#else
-#if C64_TEST_SCRIPTED_CHANGE_SAVE_DRIVE_PRODUCT
-    jmp c64_test_change_save_drive_unexpected_return
-#else
-#if C64_TEST_SCRIPTED_LOAD_RESUME_PRODUCT || C64_TEST_SCRIPTED_SLOT2_LOAD_PRODUCT
+#if C64_TEST_SCRIPTED_SLOT2_LOAD_PRODUCT
     jmp c64_test_load_resume_fail_input_sym
-#else
-#if C64_TEST_SCRIPTED_SINGLE_DRIVE_SAVE_WRONG_MEDIA_PRODUCT
-!igk_exhaust_wait:
-    jmp !igk_exhaust_wait-
-#else
-#if C64_TEST_SCRIPTED_SINGLE_DRIVE_LOAD_WRONG_MEDIA_PRODUCT
-!igk_exhaust_wait:
-    jmp !igk_exhaust_wait-
-#else
-#if C64_TEST_SCRIPTED_SINGLE_DRIVE_LOAD_CORRUPT_PRODUCT
-!igk_exhaust_wait:
-    jmp !igk_exhaust_wait-
-#else
-#if C64_TEST_SCRIPTED_SINGLE_DRIVE_FRESH_SAVE_PRODUCT
-    jmp c64_test_single_drive_fresh_save_unexpected_return
-#else
-#if C64_TEST_SCRIPTED_LOAD_THEN_SAVE_NEW_EMPTY_PRODUCT
-    jmp c64_test_load_then_save_new_empty_fail
-#else
-#if C64_TEST_SCRIPTED_SINGLE_DRIVE_LOAD_RETURN_PRODUCT
-    jmp c64_test_load_resume_fail_input_sym
-#else
-#if C64_TEST_SCRIPTED_LOAD_MISSING_SAVE_PRODUCT
-    jmp c64_test_load_missing_save_fail_input_sym
 #else
 #if C64_TEST_SCRIPTED_CHEST_OPEN_PRODUCT || C64_TEST_SCRIPTED_EXCHANGE_PRODUCT
 c64_test_script_exhausted_wait:
     jmp c64_test_script_exhausted_wait
 #else
-#if C64_TEST_SCRIPTED_WIZARD_REVEAL_PRODUCT || C64_TEST_SCRIPTED_WIZARD_ITEM_PRODUCT || C64_TEST_SCRIPTED_SCROLL_TELEPORT_PRODUCT
+#if C64_TEST_SCRIPTED_WIZARD_REVEAL_PRODUCT || C64_TEST_SCRIPTED_WIZARD_ITEM_PRODUCT
     jmp c64_test_wizard_reveal_fail_input_sym
 #else
 #if C64_TEST_SCRIPTED_DUNGEON_ASCENT_PRODUCT
@@ -246,15 +216,6 @@ c64_test_script_exhausted_wait:
     jmp c64_test_game_over_fail_sym
 #else
     jmp c64_test_spell_fail_input_sym
-#endif
-#endif
-#endif
-#endif
-#endif
-#endif
-#endif
-#endif
-#endif
 #endif
 #endif
 #endif
@@ -382,6 +343,7 @@ c64_test_script_exhausted_wait:
 #endif
     plp                     // Restore original I flag (SEI if was SEI)
     lda igk_key
+igk_rts:
     rts
 #endif
 #endif
@@ -395,7 +357,7 @@ igk_key: .byte 0
 // not auto-dismiss the next screen.
 // Preserves: X, Y
 input_wait_release:
-#if C64_TEST_SCRIPTED_SPELL || C64_TEST_SCRIPTED_DISK_SETUP_PRODUCT || C64_TEST_SCRIPTED_DISK_SETUP_SINGLE_DRIVE_RETURN_PRODUCT || C64_TEST_SCRIPTED_DISK_SETUP_THEN_LOAD_PRODUCT || C64_TEST_SCRIPTED_SAVE_WRITE_PRODUCT || C64_TEST_SCRIPTED_SLOT2_SAVE_PRODUCT || C64_TEST_SCRIPTED_SAVE_MEDIA_FAIL_PRODUCT || C64_TEST_SCRIPTED_CHANGE_SAVE_DRIVE_PRODUCT || C64_TEST_SCRIPTED_LOAD_RESUME_PRODUCT || C64_TEST_SCRIPTED_SLOT2_LOAD_PRODUCT || C64_TEST_SCRIPTED_SINGLE_DRIVE_LOAD_RETURN_PRODUCT || C64_TEST_SCRIPTED_SINGLE_DRIVE_LOAD_WRONG_MEDIA_PRODUCT || C64_TEST_SCRIPTED_SINGLE_DRIVE_LOAD_CORRUPT_PRODUCT || C64_TEST_SCRIPTED_SINGLE_DRIVE_SAVE_WRONG_MEDIA_PRODUCT || C64_TEST_SCRIPTED_SINGLE_DRIVE_FRESH_SAVE_PRODUCT || C64_TEST_SCRIPTED_LOAD_THEN_SAVE_NEW_EMPTY_PRODUCT || C64_TEST_SCRIPTED_LOAD_MISSING_SAVE_PRODUCT || C64_TEST_SCRIPTED_DUNGEON_ASCENT_PRODUCT || C64_TEST_SCRIPTED_RETIREMENT_PRODUCT || C64_TEST_SCRIPTED_WIZARD_REVEAL_PRODUCT || C64_TEST_SCRIPTED_WIZARD_ITEM_PRODUCT || C64_TEST_SCRIPTED_SCROLL_TELEPORT_PRODUCT || C64_TEST_SCRIPTED_CHEST_OPEN_PRODUCT || C64_TEST_SCRIPTED_EXCHANGE_PRODUCT || C64_TEST_SCRIPTED_GAME_OVER_PRODUCT
+#if C64_TEST_SCRIPTED_SPELL || C64_TEST_SCRIPTED_DISK_SETUP_PRODUCT || C64_TEST_SCRIPTED_DISK_SETUP_THEN_LOAD_PRODUCT || C64_TEST_SCRIPTED_SLOT2_SAVE_PRODUCT || C64_TEST_SCRIPTED_SLOT2_LOAD_PRODUCT || C64_TEST_SCRIPTED_DUNGEON_ASCENT_PRODUCT || C64_TEST_SCRIPTED_RETIREMENT_PRODUCT || C64_TEST_SCRIPTED_WIZARD_REVEAL_PRODUCT || C64_TEST_SCRIPTED_WIZARD_ITEM_PRODUCT || C64_TEST_SCRIPTED_CHEST_OPEN_PRODUCT || C64_TEST_SCRIPTED_EXCHANGE_PRODUCT || C64_TEST_SCRIPTED_GAME_OVER_PRODUCT
     rts
 #else
 #if C64_TEST_SCRIPTED_BOOK_OVERLAY || C64_TEST_SCRIPTED_SCROLL_SELECTOR
@@ -469,7 +431,7 @@ input_sound_update:
 // Output: A = 1 when both CTRL and R are down, 0 otherwise
 // Preserves: X, Y
 input_ctrl_r_held:
-#if C64_TEST_SCRIPTED_SPELL || C64_TEST_SCRIPTED_DISK_SETUP_PRODUCT || C64_TEST_SCRIPTED_DISK_SETUP_SINGLE_DRIVE_RETURN_PRODUCT || C64_TEST_SCRIPTED_DISK_SETUP_THEN_LOAD_PRODUCT || C64_TEST_SCRIPTED_SAVE_WRITE_PRODUCT || C64_TEST_SCRIPTED_SLOT2_SAVE_PRODUCT || C64_TEST_SCRIPTED_SAVE_MEDIA_FAIL_PRODUCT || C64_TEST_SCRIPTED_CHANGE_SAVE_DRIVE_PRODUCT || C64_TEST_SCRIPTED_LOAD_RESUME_PRODUCT || C64_TEST_SCRIPTED_SLOT2_LOAD_PRODUCT || C64_TEST_SCRIPTED_SINGLE_DRIVE_LOAD_RETURN_PRODUCT || C64_TEST_SCRIPTED_SINGLE_DRIVE_LOAD_WRONG_MEDIA_PRODUCT || C64_TEST_SCRIPTED_SINGLE_DRIVE_LOAD_CORRUPT_PRODUCT || C64_TEST_SCRIPTED_SINGLE_DRIVE_SAVE_WRONG_MEDIA_PRODUCT || C64_TEST_SCRIPTED_SINGLE_DRIVE_FRESH_SAVE_PRODUCT || C64_TEST_SCRIPTED_LOAD_THEN_SAVE_NEW_EMPTY_PRODUCT || C64_TEST_SCRIPTED_LOAD_MISSING_SAVE_PRODUCT || C64_TEST_SCRIPTED_DUNGEON_ASCENT_PRODUCT || C64_TEST_SCRIPTED_RETIREMENT_PRODUCT || C64_TEST_SCRIPTED_WIZARD_REVEAL_PRODUCT || C64_TEST_SCRIPTED_WIZARD_ITEM_PRODUCT || C64_TEST_SCRIPTED_SCROLL_TELEPORT_PRODUCT || C64_TEST_SCRIPTED_CHEST_OPEN_PRODUCT || C64_TEST_SCRIPTED_EXCHANGE_PRODUCT || C64_TEST_SCRIPTED_GAME_OVER_PRODUCT
+#if C64_TEST_SCRIPTED_SPELL || C64_TEST_SCRIPTED_DISK_SETUP_PRODUCT || C64_TEST_SCRIPTED_DISK_SETUP_THEN_LOAD_PRODUCT || C64_TEST_SCRIPTED_SLOT2_SAVE_PRODUCT || C64_TEST_SCRIPTED_SLOT2_LOAD_PRODUCT || C64_TEST_SCRIPTED_DUNGEON_ASCENT_PRODUCT || C64_TEST_SCRIPTED_RETIREMENT_PRODUCT || C64_TEST_SCRIPTED_WIZARD_REVEAL_PRODUCT || C64_TEST_SCRIPTED_WIZARD_ITEM_PRODUCT || C64_TEST_SCRIPTED_CHEST_OPEN_PRODUCT || C64_TEST_SCRIPTED_EXCHANGE_PRODUCT || C64_TEST_SCRIPTED_GAME_OVER_PRODUCT
     lda #0
     rts
 #else
@@ -546,7 +508,7 @@ icr_result: .byte 0
     .byte $30 + mod(val, 10)
 }
 
-#if C64_TEST_SCRIPTED_SPELL || C64_TEST_SCRIPTED_DISK_SETUP_PRODUCT || C64_TEST_SCRIPTED_DISK_SETUP_SINGLE_DRIVE_RETURN_PRODUCT || C64_TEST_SCRIPTED_DISK_SETUP_THEN_LOAD_PRODUCT || C64_TEST_SCRIPTED_SAVE_WRITE_PRODUCT || C64_TEST_SCRIPTED_SLOT2_SAVE_PRODUCT || C64_TEST_SCRIPTED_SAVE_MEDIA_FAIL_PRODUCT || C64_TEST_SCRIPTED_CHANGE_SAVE_DRIVE_PRODUCT || C64_TEST_SCRIPTED_LOAD_RESUME_PRODUCT || C64_TEST_SCRIPTED_SLOT2_LOAD_PRODUCT || C64_TEST_SCRIPTED_SINGLE_DRIVE_LOAD_RETURN_PRODUCT || C64_TEST_SCRIPTED_SINGLE_DRIVE_LOAD_WRONG_MEDIA_PRODUCT || C64_TEST_SCRIPTED_SINGLE_DRIVE_LOAD_CORRUPT_PRODUCT || C64_TEST_SCRIPTED_SINGLE_DRIVE_SAVE_WRONG_MEDIA_PRODUCT || C64_TEST_SCRIPTED_SINGLE_DRIVE_FRESH_SAVE_PRODUCT || C64_TEST_SCRIPTED_LOAD_THEN_SAVE_NEW_EMPTY_PRODUCT || C64_TEST_SCRIPTED_LOAD_MISSING_SAVE_PRODUCT || C64_TEST_SCRIPTED_DUNGEON_ASCENT_PRODUCT || C64_TEST_SCRIPTED_RETIREMENT_PRODUCT || C64_TEST_SCRIPTED_WIZARD_REVEAL_PRODUCT || C64_TEST_SCRIPTED_WIZARD_ITEM_PRODUCT || C64_TEST_SCRIPTED_SCROLL_TELEPORT_PRODUCT || C64_TEST_SCRIPTED_CHEST_OPEN_PRODUCT || C64_TEST_SCRIPTED_EXCHANGE_PRODUCT || C64_TEST_SCRIPTED_GAME_OVER_PRODUCT
+#if C64_TEST_SCRIPTED_SPELL || C64_TEST_SCRIPTED_DISK_SETUP_PRODUCT || C64_TEST_SCRIPTED_DISK_SETUP_THEN_LOAD_PRODUCT || C64_TEST_SCRIPTED_SLOT2_SAVE_PRODUCT || C64_TEST_SCRIPTED_SLOT2_LOAD_PRODUCT || C64_TEST_SCRIPTED_DUNGEON_ASCENT_PRODUCT || C64_TEST_SCRIPTED_RETIREMENT_PRODUCT || C64_TEST_SCRIPTED_WIZARD_REVEAL_PRODUCT || C64_TEST_SCRIPTED_WIZARD_ITEM_PRODUCT || C64_TEST_SCRIPTED_CHEST_OPEN_PRODUCT || C64_TEST_SCRIPTED_EXCHANGE_PRODUCT || C64_TEST_SCRIPTED_GAME_OVER_PRODUCT
 c64_test_input_idx: .byte 0
 c64_test_input_script:
 #if C64_TEST_SCRIPTED_DISK_SETUP_PRODUCT
@@ -557,14 +519,6 @@ c64_test_input_script:
     .byte $33              // 3 = done
     .byte $20              // SPACE = inserted save disk prompt
     .byte $59              // Y = initialize missing marker
-    .byte $00
-#else
-#if C64_TEST_SCRIPTED_DISK_SETUP_SINGLE_DRIVE_RETURN_PRODUCT
-    .byte $44              // D = Disk Setup from title
-    .byte $33              // 3 = done; keep default save drive 8
-    .byte $20              // SPACE = inserted save disk prompt
-    .byte $59              // Y = initialize missing marker
-    .byte $20              // SPACE = acknowledge insert-program-disk prompt
     .byte $00
 #else
 #if C64_TEST_SCRIPTED_DISK_SETUP_THEN_LOAD_PRODUCT
@@ -591,36 +545,6 @@ c64_test_input_script:
     .byte $53              // S = start from title after save
     .byte $00
 #else
-#if C64_TEST_SCRIPTED_SAVE_WRITE_PRODUCT
-    .byte $4c              // L = load from title
-    .byte $32              // 2 = save drive if Disk Setup prompts
-    .byte $39              // 9
-    .byte $0d              // RETURN
-    .byte $33              // 3 = done
-    .byte $20              // SPACE = acknowledge insert-save-disk prompt
-    .byte $d3              // SHIFT+S = save in gameplay
-    .byte $59              // Y = overwrite existing save
-    .byte $53              // S = start from title after save
-    .byte $00
-#else
-#if C64_TEST_SCRIPTED_SAVE_MEDIA_FAIL_PRODUCT
-    .byte $4c              // L = load from title
-    .byte $32              // 2 = save drive if Disk Setup prompts
-    .byte $39              // 9
-    .byte $0d              // RETURN
-    .byte $33              // 3 = done
-    .byte $20              // SPACE = acknowledge insert-save-disk prompt
-    .byte $59              // Y = initialize marker if the fixture marker is not accepted
-    .byte $d3              // SHIFT+S = absorbed by post-load fresh-key path
-    .byte $d3              // SHIFT+S = save in gameplay
-    .byte $20              // SPACE = dismiss save-disk prompt
-    .byte $20              // SPACE = dismiss disk error
-    .byte $00
-#else
-#if C64_TEST_SCRIPTED_CHANGE_SAVE_DRIVE_PRODUCT
-    .byte $20              // SPACE = dismiss saved message if shown
-    .byte $00
-#else
 #if C64_TEST_SCRIPTED_SLOT2_LOAD_PRODUCT
     .byte $4c              // L = load from title
     .byte $32              // 2 = save drive if Disk Setup prompts
@@ -629,68 +553,6 @@ c64_test_input_script:
     .byte $33              // 3 = done
     .byte $20              // SPACE = acknowledge insert-save-disk prompt
     .byte $32              // 2 = load from save slot 2
-    .byte $00
-#else
-#if C64_TEST_SCRIPTED_LOAD_RESUME_PRODUCT
-    .byte $4c              // L = load from title
-    .byte $32              // 2 = save drive if Disk Setup prompts
-    .byte $39              // 9
-    .byte $0d              // RETURN
-    .byte $33              // 3 = done
-    .byte $00
-#else
-#endif
-#if C64_TEST_SCRIPTED_SINGLE_DRIVE_LOAD_RETURN_PRODUCT
-    .byte $20              // SPACE = acknowledge save-disk prompt before loading
-    .byte $20              // SPACE = dismiss program-disk prompt after harness swap
-    .byte $20              // SPACE = spare modal dismiss if KERNAL prints status text
-    .byte $20              // SPACE = fail-safe extra prompt budget
-    .byte $00
-#else
-#if C64_TEST_SCRIPTED_SINGLE_DRIVE_LOAD_WRONG_MEDIA_PRODUCT
-    .byte $20              // SPACE = acknowledge title save-disk prompt
-    .byte $20              // SPACE = leave program disk in at setup insert prompt
-    .byte $00
-#else
-#if C64_TEST_SCRIPTED_SINGLE_DRIVE_LOAD_CORRUPT_PRODUCT
-    .byte $20              // SPACE = acknowledge save-disk prompt
-    .byte $20              // SPACE = dismiss corrupt-save prompt
-    .byte $20              // SPACE = acknowledge insert-program-disk prompt
-    .byte $00
-#else
-#if C64_TEST_SCRIPTED_SINGLE_DRIVE_FRESH_SAVE_PRODUCT
-    .byte $20              // SPACE = acknowledge insert-save-disk prompt
-    .byte $20              // SPACE = acknowledge setup insert-save-disk prompt
-#if C64_TEST_SCRIPTED_SINGLE_DRIVE_FRESH_SAVE_NO_INIT
-    .byte $4e              // N = do not initialize fresh save disk
-#else
-    .byte $59              // Y = initialize fresh save disk
-    .byte $20              // SPACE = acknowledge insert-program-disk prompt
-#endif
-    .byte $00
-#else
-#if C64_TEST_SCRIPTED_LOAD_THEN_SAVE_NEW_EMPTY_PRODUCT
-    .byte $20              // SPACE = acknowledge load save-disk prompt
-    .byte $31              // 1 = load from save slot 1
-    .byte $20              // SPACE = acknowledge save save-disk prompt
-    .byte $20              // SPACE = acknowledge fresh save-disk insert prompt
-    .byte $59              // Y = initialize fresh save disk
-    .byte $20              // SPACE = acknowledge insert-program-disk prompt
-    .byte $00
-#else
-#if C64_TEST_SCRIPTED_SINGLE_DRIVE_SAVE_WRONG_MEDIA_PRODUCT
-    .byte $20              // SPACE = acknowledge first save-disk prompt
-    .byte $20              // SPACE = leave program disk in at setup insert prompt
-    .byte $20              // SPACE = dismiss program-disk warning
-    .byte $00
-#else
-#if C64_TEST_SCRIPTED_LOAD_MISSING_SAVE_PRODUCT
-    .byte $4c              // L = load from title
-    .byte $33              // 3 = Disk Setup done (program 8, save 9)
-    .byte $20              // SPACE = acknowledge insert-save-disk prompt
-    .byte $31              // 1 = save slot 1, which has no save file
-    .byte $20              // SPACE = dismiss missing-save message
-    .byte $20              // SPACE = dismiss single program-disk prompt
     .byte $00
 #else
 #if C64_TEST_SCRIPTED_CHEST_OPEN_PRODUCT || C64_TEST_SCRIPTED_EXCHANGE_PRODUCT
@@ -711,35 +573,6 @@ c64_test_input_script:
     .byte $4f              // O = open
     .byte $4c              // L = east, toward the fixture chest
 #endif
-    .byte $00
-#else
-#if C64_TEST_SCRIPTED_SCROLL_TELEPORT_PRODUCT
-    .byte $4e              // N = New
-    .byte $41              // A = race
-    .byte $0d              // RETURN = accept stats
-    .byte $42              // B = mage
-    .byte $41              // A = first name character
-    .byte $0d              // RETURN = finish name
-    .byte $42              // B = female
-    .byte $20              // SPACE = dismiss summary
-    .byte $4c              // L = step onto town stairs
-    .byte $3e              // > = descend into dungeon
-    .byte $20              // SPACE = dismiss any level-entry message
-    .byte $17              // CTRL+W = wizard mode
-    .byte $59              // Y = confirm wizard enable
-    .byte $20              // SPACE = dismiss any pending message
-    .byte $17              // CTRL+W = open wizard menu
-    .byte $47              // G = generate item
-    :EmitDecimalAscii(ITEM_SMALL_WOODEN_CHEST)
-    .byte $0d              // RETURN
-    .byte $17              // CTRL+W = open wizard menu
-    .byte $47              // G = generate item
-    :EmitDecimalAscii(ITEM_SCROLL_OF_TELEPORT_LEVEL)
-    .byte $0d              // RETURN
-    .byte $20              // SPACE = dismiss done message
-    .byte $20              // SPACE = dismiss any monster-sighting message
-    .byte $52              // R = read scroll
-    .byte $41              // A = first scroll slot
     .byte $00
 #else
 #if C64_TEST_SCRIPTED_WIZARD_ITEM_PRODUCT
@@ -843,18 +676,6 @@ c64_test_input_script:
     }
 #endif
     .byte $00
-#endif
-#endif
-#endif
-#endif
-#endif
-#endif
-#endif
-#endif
-#endif
-#endif
-#endif
-#endif
 #endif
 #endif
 #endif

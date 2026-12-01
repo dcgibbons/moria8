@@ -1113,20 +1113,19 @@ ep1_slowness:
     jsr rng_range
     clc
     adc #15
-    sta ep1_tmp
-    lda zp_eff_speed
-    sec
-    sbc ep1_tmp
-    bvc !ep1_slow_ok+
-    lda #$80                        // clamp at -128
+    adc zp_eff_slow
+    bcs !ep1_slow_cap+
+    bpl !ep1_slow_ok+
+!ep1_slow_cap:
+    lda #$7f                        // clamp at 127
 !ep1_slow_ok:
-    sta zp_eff_speed
+    sta zp_eff_slow
     ldx #HSTR_PIQ_DIZZY
     jmp huff_print_msg
 
 // Staff of Mass Polymorph: VMS staffs.inc 19 -> spells.inc mass_poly. Every
-// creature nearer than max_sight (Chebyshev, as Moria8 measures monster
-// distance), seen or not, except the win creatures, with no resistance roll.
+// creature nearer than max_sight (VMS distance via monster_distance_to_player),
+// seen or not, except the win creatures, with no resistance roll.
 ep1_mass_polymorph:
     jsr tier_check_transition
     lda #0

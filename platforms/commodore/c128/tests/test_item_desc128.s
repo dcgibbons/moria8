@@ -4,7 +4,6 @@
 
 #import "../../../../core/6502/zeropage.s"
 #import "../../../../core/6502/color.s"
-#import "mmu_macros.s"
 
 .pc = $0801 "BASIC Stub"
 :BasicUpstart2(test_start)
@@ -20,11 +19,13 @@ test_start:
 .pc = $2100 "Test Code"
 
 #import "../screen_vdc.s"
+#import "mmu_macros.s"
 
 .const VDC_ITEM_CAT_LO_BASE     = $1100
 .const VDC_ITEM_CAT_LO_SIZE     = $0f00
 .const VDC_CHARSET_BASE         = $2000
 .const VDC_ITEM_CAT_CELL_OFFSET = $08
+.const VDC_64K_ITEM_CAT_BASE    = $4000
 
 disk_temp:              .byte 0
 disk_status:            .byte 0
@@ -35,6 +36,7 @@ crl_sa:                 .byte 1
 #import "../../../shared/item_catalog/item_cat_data.s"
 .label MAP_BASE = item_cat_data
 
+c128_load_runtime_required:
 c128_load_runtime_prg:
     clc
     rts
@@ -1418,6 +1420,25 @@ test_verify_vdc_cat_boundaries_and_fonts:
     jsr hal_item_cat_read_byte
     cmp item_cat_data + ITMCAT_TOTAL_SIZE - 1
     bne !vdc_verify_fail+
+
+    // 4. Verify linear 64KB VDC map arithmetic when vdc_64k_present = 1.
+    lda #1
+    sta vdc_64k_present
+    lda #<(ITMCAT_TOTAL_SIZE - 1)
+    sta item_cat_off_lo
+    lda #>(ITMCAT_TOTAL_SIZE - 1)
+    sta item_cat_off_hi
+    jsr vdc_item_cat_map_addr
+    pha
+    lda #0
+    sta vdc_64k_present
+    pla
+    cmp #>(VDC_64K_ITEM_CAT_BASE + ITMCAT_TOTAL_SIZE - 1)
+    bne !vdc_verify_fail+
+    tya
+    cmp #<(VDC_64K_ITEM_CAT_BASE + ITMCAT_TOTAL_SIZE - 1)
+    bne !vdc_verify_fail+
+
     sec
     rts
 

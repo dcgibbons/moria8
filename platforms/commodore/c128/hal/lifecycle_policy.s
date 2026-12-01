@@ -44,6 +44,7 @@
 .const hal_platform_overlay_window_hi_max_exclusive = $f0
 #define HAL_PLATFORM_TITLE_SYSINFO_80COL
 #define HAL_PLATFORM_TITLE_SYSINFO_256K_PROBE
+#define HAL_PLATFORM_TITLE_SYSINFO_VDC_PROBE
 #if PLATFORM_PRODUCT_OVERLAY_RUNTIME
 .const hal_platform_item_prompt_overlay_runtime = 1
 #define HAL_PLATFORM_ITEM_ACTIONS_RESTORE_BEFORE_RETURN

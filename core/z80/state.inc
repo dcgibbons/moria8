@@ -204,7 +204,7 @@ zp_eff_confuse:         DS 1
     EXPORT zp_eff_paralyze
 zp_eff_paralyze:        DS 1
     EXPORT zp_eff_speed
-zp_eff_speed:           DS 1
+zp_eff_speed:           DS 1    ; Haste timer (unsigned 0..127)
     EXPORT zp_eff_protect
 zp_eff_protect:         DS 1
     EXPORT zp_eff_invis
@@ -217,8 +217,8 @@ zp_eff_resist:          DS 1
 zp_eff_bless:           DS 1
     EXPORT zp_eff_hero
 zp_eff_hero:            DS 1
-    EXPORT zp_eff_regen
-zp_eff_regen:           DS 1    ; Reserved/retired (Save V2 slot; always 0)
+    EXPORT zp_eff_slow
+zp_eff_slow:            DS 1    ; Slow timer (unsigned 0..127; reuses retired TRN-016 slot)
     EXPORT eff_resist_cold_timer
 eff_resist_cold_timer:  DS 1
     EXPORT zp_eff_see_inv
@@ -344,12 +344,12 @@ trap_type:              DS MAX_TRAPS
 trap_end:
     ASSERT (trap_end - trap_count) == (1 + MAX_TRAPS * 3)
 
-; Active monster table (32 x 12 = 384 B)
+; Active monster table (48 x 12 = 576 B)
     EXPORT monster_table
 monster_table:          DS (MAX_MONSTERS * MONSTER_ENTRY_SIZE)
     EXPORT monster_table_end
 monster_table_end:
-    ASSERT (monster_table_end - monster_table) == 384
+    ASSERT (monster_table_end - monster_table) == (MAX_MONSTERS * MONSTER_ENTRY_SIZE)
 
 ; Contiguous 49-byte door-state header + SoA block
     EXPORT door_state_count
@@ -737,6 +737,18 @@ run_prev_dir:           DS 1
     EXPORT run_count
 run_count:              DS 1
     ASSERT (run_count + 1 - turn_scene_dirty) == 11
+    EXPORT repeat_cmd
+repeat_cmd:             DS 1
+    EXPORT repeat_dir_idx
+repeat_dir_idx:         DS 1
+    EXPORT repeat_target_tile
+repeat_target_tile:     DS 1
+    EXPORT repeat_flags
+repeat_flags:           DS 1
+    EXPORT repeat_old_x
+repeat_old_x:           DS 1
+    EXPORT repeat_old_y
+repeat_old_y:           DS 1
     EXPORT look_cursor_x
 look_cursor_x:          DS 1
     EXPORT look_cursor_y

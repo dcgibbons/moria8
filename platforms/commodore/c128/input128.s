@@ -67,6 +67,7 @@
 #define HAL_INPUT_SELECTABLE_OVERLAY_PREPARE_FOLLOWUP
 #define HAL_INPUT_HELP_FOOTER_USES_ESC_STOP
 #define HAL_INPUT_MORE_WAITS_RELEASE
+#define HAL_INPUT_HAS_KEYPAD_ZERO
 
 // C128 runtime MMU mode used by game loop (all RAM, I/O visible)
 .const INPUT_MMU_ALL_RAM  = $3e
@@ -115,33 +116,14 @@ input_noop:
 // Output: A = PETSCII code of key pressed
 // Preserves: X, Y
 input_get_key:
-#if C128_TEST_SCRIPTED_INPUT || C128_TEST_SCRIPTED_SPELL || C128_TEST_SCRIPTED_PRAYER || C128_TEST_SCRIPTED_SPELL_CANCEL || C128_TEST_SCRIPTED_BOOK_OVERLAY || C128_TEST_SCRIPTED_SPELL_LIST_OVERLAY || C128_TEST_SCRIPTED_SAVE_WRITE_PRODUCT || C128_TEST_SCRIPTED_SAVE_MEDIA_FAIL_PRODUCT || C128_TEST_SCRIPTED_CHANGE_SAVE_DRIVE_PRODUCT || C128_TEST_SCRIPTED_SINGLE_DRIVE_SAVE_WRONG_MEDIA_PRODUCT || C128_TEST_SCRIPTED_SINGLE_DRIVE_LOAD_WRONG_MEDIA_PRODUCT || C128_TEST_SCRIPTED_SINGLE_DRIVE_LOAD_CORRUPT_PRODUCT || C128_TEST_SCRIPTED_SINGLE_DRIVE_LOAD_RETURN_PRODUCT || C128_TEST_SCRIPTED_LOAD_THEN_SAVE_NEW_EMPTY_PRODUCT || C128_TEST_SCRIPTED_SINGLE_DRIVE_FRESH_SAVE_PRODUCT || C128_TEST_SCRIPTED_DISK_SETUP_SINGLE_DRIVE_RETURN_PRODUCT || C128_TEST_SCRIPTED_CHEST_OPEN_PRODUCT || C128_TEST_SCRIPTED_EXCHANGE_PRODUCT
+#if C128_TEST_SCRIPTED_INPUT || C128_TEST_SCRIPTED_SPELL || C128_TEST_SCRIPTED_PRAYER || C128_TEST_SCRIPTED_SPELL_CANCEL || C128_TEST_SCRIPTED_BOOK_OVERLAY || C128_TEST_SCRIPTED_SPELL_LIST_OVERLAY || C128_TEST_SCRIPTED_CHEST_OPEN_PRODUCT || C128_TEST_SCRIPTED_EXCHANGE_PRODUCT
     ldx c128_test_input_idx
     lda c128_test_input_script,x
     bne !igk_script_ok+
-#if C128_TEST_SCRIPTED_SINGLE_DRIVE_SAVE_WRONG_MEDIA_PRODUCT || C128_TEST_SCRIPTED_SINGLE_DRIVE_LOAD_WRONG_MEDIA_PRODUCT
-    lda disk_test_program_warning_seen
-    cmp #1
-    beq !igk_wrong_media_pass+
-#if C128_TEST_SCRIPTED_SINGLE_DRIVE_LOAD_WRONG_MEDIA_PRODUCT
-    jmp c128_test_single_drive_load_wrong_media_unexpected_return
-#else
-    jmp c128_test_single_drive_save_wrong_media_unexpected_return
-#endif
-!igk_wrong_media_pass:
-#if C128_TEST_SCRIPTED_SINGLE_DRIVE_LOAD_WRONG_MEDIA_PRODUCT
-    jmp c128_test_single_drive_load_wrong_media_script_exhausted
-#else
-    jmp c128_test_single_drive_save_wrong_media_script_exhausted
-#endif
-#elif C128_TEST_SCRIPTED_SINGLE_DRIVE_FRESH_SAVE_PRODUCT
-    jmp c128_test_single_drive_fresh_save_unexpected_return
-#elif C128_TEST_SCRIPTED_CHEST_OPEN_PRODUCT
+#if C128_TEST_SCRIPTED_CHEST_OPEN_PRODUCT
     jmp c128_test_chest_open_pass_sym
 #elif C128_TEST_SCRIPTED_EXCHANGE_PRODUCT
     jmp c128_test_exchange_pass_sym
-#elif C128_TEST_SCRIPTED_DISK_SETUP_SINGLE_DRIVE_RETURN_PRODUCT
-    brk
 #elif C128_TEST_SCRIPTED_SPELL || C128_TEST_SCRIPTED_PRAYER
     jmp c128_test_spell_script_exhausted_sym   // every retry fizzled
 #else
@@ -200,7 +182,7 @@ iwr_settle: .byte 0
 // a still-held selection key from the previous screen.
 // Preserves: nothing
 input_wait_release:
-#if C128_TEST_SCRIPTED_INPUT || C128_TEST_SCRIPTED_SPELL || C128_TEST_SCRIPTED_PRAYER || C128_TEST_SCRIPTED_SPELL_CANCEL || C128_TEST_SCRIPTED_BOOK_OVERLAY || C128_TEST_SCRIPTED_SPELL_LIST_OVERLAY || C128_TEST_SCRIPTED_SAVE_WRITE_PRODUCT || C128_TEST_SCRIPTED_SAVE_MEDIA_FAIL_PRODUCT || C128_TEST_SCRIPTED_CHANGE_SAVE_DRIVE_PRODUCT || C128_TEST_SCRIPTED_SINGLE_DRIVE_SAVE_WRONG_MEDIA_PRODUCT || C128_TEST_SCRIPTED_SINGLE_DRIVE_LOAD_WRONG_MEDIA_PRODUCT || C128_TEST_SCRIPTED_SINGLE_DRIVE_LOAD_CORRUPT_PRODUCT || C128_TEST_SCRIPTED_SINGLE_DRIVE_LOAD_RETURN_PRODUCT || C128_TEST_SCRIPTED_LOAD_THEN_SAVE_NEW_EMPTY_PRODUCT || C128_TEST_SCRIPTED_SINGLE_DRIVE_FRESH_SAVE_PRODUCT || C128_TEST_SCRIPTED_DISK_SETUP_SINGLE_DRIVE_RETURN_PRODUCT || C128_TEST_SCRIPTED_CHEST_OPEN_PRODUCT || C128_TEST_SCRIPTED_EXCHANGE_PRODUCT
+#if C128_TEST_SCRIPTED_INPUT || C128_TEST_SCRIPTED_SPELL || C128_TEST_SCRIPTED_PRAYER || C128_TEST_SCRIPTED_SPELL_CANCEL || C128_TEST_SCRIPTED_BOOK_OVERLAY || C128_TEST_SCRIPTED_SPELL_LIST_OVERLAY || C128_TEST_SCRIPTED_CHEST_OPEN_PRODUCT || C128_TEST_SCRIPTED_EXCHANGE_PRODUCT
     rts
 #else
 #if C128_REAL_BOOT_DIAG
@@ -325,55 +307,10 @@ input_sound_update:
     rts
 #endif
 
-#if C128_TEST_SCRIPTED_INPUT || C128_TEST_SCRIPTED_SPELL || C128_TEST_SCRIPTED_PRAYER || C128_TEST_SCRIPTED_SPELL_CANCEL || C128_TEST_SCRIPTED_BOOK_OVERLAY || C128_TEST_SCRIPTED_SPELL_LIST_OVERLAY || C128_TEST_SCRIPTED_SAVE_WRITE_PRODUCT || C128_TEST_SCRIPTED_SAVE_MEDIA_FAIL_PRODUCT || C128_TEST_SCRIPTED_CHANGE_SAVE_DRIVE_PRODUCT || C128_TEST_SCRIPTED_SINGLE_DRIVE_SAVE_WRONG_MEDIA_PRODUCT || C128_TEST_SCRIPTED_SINGLE_DRIVE_LOAD_WRONG_MEDIA_PRODUCT || C128_TEST_SCRIPTED_SINGLE_DRIVE_LOAD_CORRUPT_PRODUCT || C128_TEST_SCRIPTED_SINGLE_DRIVE_LOAD_RETURN_PRODUCT || C128_TEST_SCRIPTED_LOAD_THEN_SAVE_NEW_EMPTY_PRODUCT || C128_TEST_SCRIPTED_SINGLE_DRIVE_FRESH_SAVE_PRODUCT || C128_TEST_SCRIPTED_DISK_SETUP_SINGLE_DRIVE_RETURN_PRODUCT || C128_TEST_SCRIPTED_CHEST_OPEN_PRODUCT || C128_TEST_SCRIPTED_EXCHANGE_PRODUCT
+#if C128_TEST_SCRIPTED_INPUT || C128_TEST_SCRIPTED_SPELL || C128_TEST_SCRIPTED_PRAYER || C128_TEST_SCRIPTED_SPELL_CANCEL || C128_TEST_SCRIPTED_BOOK_OVERLAY || C128_TEST_SCRIPTED_SPELL_LIST_OVERLAY || C128_TEST_SCRIPTED_CHEST_OPEN_PRODUCT || C128_TEST_SCRIPTED_EXCHANGE_PRODUCT
 c128_test_input_idx: .byte 0
 c128_test_input_script:
-#if C128_TEST_SCRIPTED_SAVE_MEDIA_FAIL_PRODUCT
-    .byte $4c              // L = load from title
-    .byte $33              // 3 = Disk Setup done (program 8, save 9)
-    .byte $20              // SPACE = acknowledge insert-save-disk prompt
-    .byte $d3              // SHIFT+S = save in gameplay
-    .byte $59              // Y = overwrite; the write-protected disk fails the write
-    .byte $20              // SPACE = dismiss disk-error prompt
-    .byte $20              // SPACE = dismiss program-disk prompt on return
-#elif C128_TEST_SCRIPTED_CHANGE_SAVE_DRIVE_PRODUCT && !C128_TEST_SCRIPTED_SAVE_WRITE_PRODUCT
-    .byte $20              // SPACE = dismiss saved message if shown
-    .byte $20              // SPACE = tolerate C128 follow-up modal/fresh-key wait
-#elif C128_TEST_SCRIPTED_SAVE_WRITE_PRODUCT
-    .byte $4c              // L = load from title
-    .byte $33              // 3 = Disk Setup done (program 8, save 9)
-    .byte $20              // SPACE = acknowledge insert-save-disk prompt
-    .byte $d3              // SHIFT+S = save in gameplay
-    .byte $59              // Y = overwrite slot 1
-    .byte $20              // SPACE = dismiss "Saving game... -more-"
-#elif C128_TEST_SCRIPTED_SINGLE_DRIVE_SAVE_WRONG_MEDIA_PRODUCT
-    .byte $20              // SPACE = acknowledge initial save-disk prompt
-    .byte $20              // SPACE = leave program disk in at setup insert prompt
-    .byte $20              // SPACE = dismiss program-disk warning
-#elif C128_TEST_SCRIPTED_SINGLE_DRIVE_LOAD_WRONG_MEDIA_PRODUCT
-    .byte $20              // SPACE = acknowledge title save-disk prompt
-    .byte $20              // SPACE = leave program disk in at setup insert prompt
-#elif C128_TEST_SCRIPTED_SINGLE_DRIVE_LOAD_CORRUPT_PRODUCT
-    .byte $20              // SPACE = acknowledge save-disk prompt
-    .byte $20              // SPACE = dismiss corrupt-save prompt
-    .byte $20              // SPACE = acknowledge insert-program-disk prompt
-#elif C128_TEST_SCRIPTED_LOAD_THEN_SAVE_NEW_EMPTY_PRODUCT
-    .byte $20              // SPACE = acknowledge load save-disk prompt
-    .byte $20              // SPACE = acknowledge fresh save-disk prompt
-    .byte $59              // Y = initialize fresh save disk
-    .byte $20              // SPACE = acknowledge insert-program-disk prompt
-#elif C128_TEST_SCRIPTED_SINGLE_DRIVE_LOAD_RETURN_PRODUCT
-    .byte $20              // SPACE = acknowledge insert-save-disk prompt
-#elif C128_TEST_SCRIPTED_SINGLE_DRIVE_FRESH_SAVE_PRODUCT
-    .byte $20              // SPACE = acknowledge insert-save-disk prompt
-#if C128_TEST_SCRIPTED_SINGLE_DRIVE_FRESH_SAVE_NO_INIT
-    .byte $4e              // N = do not initialize fresh save disk
-#else
-    .byte $59              // Y = initialize fresh save disk
-    .byte $20              // SPACE = dismiss save-success prompt
-    .byte $20              // SPACE = acknowledge insert-program-disk prompt
-#endif
-#elif C128_TEST_SCRIPTED_CHEST_OPEN_PRODUCT
+#if C128_TEST_SCRIPTED_CHEST_OPEN_PRODUCT
     .byte $4e              // N = New
     .byte $41              // A = race
     .byte $0d              // RETURN = accept stats
@@ -397,10 +334,6 @@ c128_test_input_script:
     .byte $20              // SPACE = dismiss summary
     .byte $d8              // SHIFT+X: cursed primary, refused (fixture seeded)
     .byte $d8              // SHIFT+X: the swap
-#elif C128_TEST_SCRIPTED_DISK_SETUP_SINGLE_DRIVE_RETURN_PRODUCT
-    .byte $44              // D = Disk Setup from title
-    .byte $33              // 3 = done; keep default save drive 8
-    .byte $20              // SPACE = acknowledge insert-program-disk prompt
 #elif C128_TEST_SCRIPTED_SPELL
     .byte $4e              // N = New
     .byte $41              // A = race
@@ -922,7 +855,7 @@ input_normalize_shifted_symbols_with_state:
 // Output: A = PETSCII code of key pressed
 // Preserves: X, Y
 input_get_key_fast:
-#if C128_TEST_SCRIPTED_INPUT || C128_TEST_SCRIPTED_SPELL || C128_TEST_SCRIPTED_PRAYER || C128_TEST_SCRIPTED_SPELL_CANCEL || C128_TEST_SCRIPTED_BOOK_OVERLAY || C128_TEST_SCRIPTED_SPELL_LIST_OVERLAY || C128_TEST_SCRIPTED_SAVE_WRITE_PRODUCT || C128_TEST_SCRIPTED_SAVE_MEDIA_FAIL_PRODUCT || C128_TEST_SCRIPTED_CHANGE_SAVE_DRIVE_PRODUCT || C128_TEST_SCRIPTED_SINGLE_DRIVE_SAVE_WRONG_MEDIA_PRODUCT || C128_TEST_SCRIPTED_SINGLE_DRIVE_LOAD_WRONG_MEDIA_PRODUCT || C128_TEST_SCRIPTED_SINGLE_DRIVE_LOAD_CORRUPT_PRODUCT || C128_TEST_SCRIPTED_SINGLE_DRIVE_LOAD_RETURN_PRODUCT || C128_TEST_SCRIPTED_LOAD_THEN_SAVE_NEW_EMPTY_PRODUCT || C128_TEST_SCRIPTED_SINGLE_DRIVE_FRESH_SAVE_PRODUCT || C128_TEST_SCRIPTED_DISK_SETUP_SINGLE_DRIVE_RETURN_PRODUCT || C128_TEST_SCRIPTED_CHEST_OPEN_PRODUCT || C128_TEST_SCRIPTED_EXCHANGE_PRODUCT
+#if C128_TEST_SCRIPTED_INPUT || C128_TEST_SCRIPTED_SPELL || C128_TEST_SCRIPTED_PRAYER || C128_TEST_SCRIPTED_SPELL_CANCEL || C128_TEST_SCRIPTED_BOOK_OVERLAY || C128_TEST_SCRIPTED_SPELL_LIST_OVERLAY || C128_TEST_SCRIPTED_CHEST_OPEN_PRODUCT || C128_TEST_SCRIPTED_EXCHANGE_PRODUCT
     jmp input_get_key
 #else
 #if C128_REAL_BOOT_DIAG
@@ -984,11 +917,13 @@ key_map_petscii:
     :EmitBasePetsciiKeyMap()
     // C128 extended keys not covered by shared PETSCII mappings.
     .byte KEY_ESC      // ESC — quit shortcut
+    .byte KEY_KP0      // Keypad 0 — numeric repeat count prefix
 
 key_map_cmd:
     :EmitBaseCommandKeyMap()
     // C128 extended key command mappings
     .byte CMD_QUIT
+    .byte CMD_REPEAT
 
 key_map_end:
 .label key_map_count = key_map_cmd - key_map_petscii

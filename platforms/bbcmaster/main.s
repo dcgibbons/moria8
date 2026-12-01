@@ -1,6 +1,5 @@
 #define HAL_PLATFORM_LEGAL_VIEWER
 #define HELP_TITLE_EXTERNAL
-#define HOME_OVERLAY_SEPARATE
 #define PLAYER_CHARGEN_EXTERNAL
 #define TRAP_TRIGGER_EXTERNAL
 #define TRAP_DAMAGE_EXTERNAL
@@ -104,6 +103,20 @@
 .macro ResidentPlaySegment() {
     .segment BeebPlaySlot
 }
+#define REPEAT_LOOP_SEGMENT_CUSTOM
+.macro RepeatLoopSegment() {
+    .segment Default
+}
+.macro RepeatLoopRestoreSegment() {
+    .segment BeebPlaySlot
+}
+#define REPEAT_PARSE_SEGMENT_CUSTOM
+.macro RepeatParseSegment() {
+    .segment StorageOverlay
+}
+.macro RepeatParseRestoreSegment() {
+    .segment BeebPlaySlot
+}
 
 // Open BeebPlaySlot ($8000) with its 3-byte "M8P" signature so any early
 // BeebPlaySlot contributions land after the signature.
@@ -139,6 +152,7 @@ tsi_krev_cached: .byte 0
 #define SAVE_SLOT_INDEX_EXTERNAL
 #import "reu_stub.s"
 #import "memory_bank.s"
+#define MSG_HISTORY_IN_AUX
 #import "mmu_macros.s"
 #import "screen.s"
 #import "config.s"
@@ -178,8 +192,7 @@ low_helpers_end:
 #undef PLAYER_STAT_HELPERS_EXTERNAL
 
 // The message-history ring buffer lives in BeebAuxData (Bank 6); writes go
-// through mmu_safe_map_write_ptr1.
-#define MSG_HISTORY_IN_AUX
+// through mmu_safe_map_write_ptr1 (`MSG_HISTORY_IN_AUX` defined before `mmu_macros.s`).
 .macro MsgHistorySegment() {
     .segment BeebAuxData
 }
@@ -249,11 +262,20 @@ cmb_in_way_str:
 
 #import "../../core/6502/recall_defs.s"
 #import "monster_catalog_beeb.s"
+#define CATALOG_RECALL_SEGMENT_CUSTOM
+.macro CatalogRecallSegment() {
+    .segment DeathOverlay
+}
+.macro CatalogRecallRestoreSegment() {
+    .segment Default
+}
 #import "../../core/6502/monster_catalog.s"
+#undef CATALOG_RECALL_SEGMENT_CUSTOM
 #import "../../core/6502/tier_manager.s"
 #import "../../core/6502/monster_ai.s"
 #import "../../core/6502/scene_dirty.s"
 #import "../../core/6502/scene_force.s"
+#define MONSTER_BREATH_OVERLAY
 #import "../../core/6502/monster_magic.s"
 .macro ChestSummonsSegment() {
     .segment BeebPlaySlot
@@ -1034,6 +1056,7 @@ ovl_modal_misc_end:
 
 // Relocated spell helpers (EFF_FIND_DOORS_EXTERNAL / EFF_DESTROY_TRAPS_DOORS_EXTERNAL)
 #import "../../core/6502/eff_doors_traps_cold.s"
+#import "../../core/6502/monster_breath_ball.s"
 
 ovl_help_end:
 .print "Help overlay: " + (ovl_help_end - $a800) + " bytes"
