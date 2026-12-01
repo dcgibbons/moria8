@@ -9,7 +9,8 @@
 	buildcpm diskcpm cpm-runner runcpm testcpm testcpm-smoke testcpm-runtime testcpm-memory-contract testcpm-memory-contract-selftest \
 	artifact artifact-checksums artifacts \
 	playtest-check playtest-check-only playtest-queue playtest-queue-status playtest-queue-rebuild playtest-queue-stop-balrog playtest-queue-records-rebuild playtest-subqueue playtest-subqueue-cancel playtest-strategy-evidence playtest-ab playtest-smoke playtest-tour playtest-gate playtest-m0-report playtest-session playtest-qualify playtest-disk \
-	playtest-regress playtest-repro playtest-dashboard playtest-publish playtest-selftest
+	playtest-regress playtest-repro playtest-dashboard playtest-publish playtest-selftest \
+	webplay-selftest webplay-stage webplay-publish webplay-serve
 
 # Python tools and harnesses must not leave __pycache__ in source directories.
 export PYTHONDONTWRITEBYTECODE := 1
@@ -254,6 +255,25 @@ playtest-dashboard:
 # the caller's environment. PLAYTEST_PUBLISH_ARGS: --once, --no-push, --every N.
 playtest-publish:
 	$(PLAYTEST_PY) -m moria_playtest.publish $(PLAYTEST_PUBLISH_ARGS)
+
+# Static Commander X16 web player (play.moria8.org):
+# X16EMU_WASM_ZIP, WEBPLAY_PUBLISH_TARGET, and WEBPLAY_PUBLISH_KEY come from
+# the caller's environment.
+X16EMU_WASM_ZIP ?=
+WEBPLAY_PUBLISH_TARGET ?=
+WEBPLAY_PUBLISH_KEY ?=
+
+webplay-selftest:
+	python3 -B tools/webplay_stage.py --selftest
+
+webplay-stage: cartridgecx16
+	python3 -B tools/webplay_stage.py stage
+
+webplay-publish: webplay-stage
+	python3 -B tools/webplay_stage.py publish --no-stage
+
+webplay-serve: webplay-stage
+	python3 -m http.server 8766 --bind 127.0.0.1 --directory build/webplay
 
 # The continuous queue (§23.4): the service (a systemd user unit runs
 # `make -s playtest-queue`; it fetches, so it runs outside the network

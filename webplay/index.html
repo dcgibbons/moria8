@@ -1,0 +1,724 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#080704">
+  <meta name="description" content="Play Moria8 online in your browser — the Commander X16 80-column cartridge edition running in WebAssembly with local browser saves.">
+  <meta property="og:type" content="website">
+  <meta property="og:site_name" content="Moria8">
+  <meta property="og:title" content="Moria8 — Play Online (Commander X16)">
+  <meta property="og:description" content="Descend into the Dungeons of Moria right in your browser on the Commander X16 80-column cartridge edition.">
+  <meta property="og:url" content="https://play.moria8.org/">
+  <meta property="og:image" content="https://play.moria8.org/og-image.png">
+  <meta property="og:image:width" content="1200">
+  <meta property="og:image:height" content="630">
+  <meta name="twitter:card" content="summary_large_image">
+  <title>Moria8 — Play Online (Commander X16)</title>
+  <link rel="canonical" href="https://play.moria8.org/">
+  <link rel="icon" href="favicon.svg" type="image/svg+xml">
+  <link rel="icon" href="favicon.ico" sizes="48x48">
+  <link rel="icon" href="favicon-32.png" sizes="32x32" type="image/png">
+  <link rel="apple-touch-icon" href="apple-touch-icon.png">
+  <style>
+    :root {
+      color-scheme: dark;
+      --black: #080704;
+      --black-soft: #0e0c08;
+      --panel: #151108;
+      --panel-light: #1c160a;
+      --gold: #ffd93d;
+      --gold-hot: #fff171;
+      --amber: #c57900;
+      --amber-dark: #704000;
+      --paper: #f0e5bd;
+      --muted: #aaa07c;
+      --dim: #9a9172;
+      --ok: #6cc070;
+      --danger: #e0603c;
+      --line: rgba(255, 217, 61, 0.26);
+      --mono: "SFMono-Regular", Consolas, "Liberation Mono", Menlo, monospace;
+    }
+
+    * { box-sizing: border-box; }
+
+    html, body {
+      margin: 0;
+      padding: 0;
+      min-height: 100%;
+      background:
+        radial-gradient(circle at 50% -15%, rgba(197, 121, 0, 0.18), transparent 34rem),
+        var(--black);
+      color: var(--paper);
+      font-family: var(--mono);
+      font-size: 0.92rem;
+      line-height: 1.5;
+    }
+
+    body::before {
+      position: fixed;
+      z-index: 20;
+      inset: 0;
+      background: repeating-linear-gradient(
+        to bottom,
+        rgba(255, 255, 255, 0.018) 0,
+        rgba(255, 255, 255, 0.018) 1px,
+        transparent 1px,
+        transparent 4px
+      );
+      content: "";
+      pointer-events: none;
+    }
+
+    a { color: inherit; text-underline-offset: 0.22em; }
+    a:hover { color: var(--gold-hot); }
+    a:focus-visible, button:focus-visible {
+      outline: 2px solid var(--gold-hot);
+      outline-offset: 2px;
+    }
+
+    .site-header {
+      position: sticky;
+      top: 0;
+      z-index: 10;
+      background: rgba(8, 7, 4, 0.92);
+      border-bottom: 1px solid var(--line);
+      backdrop-filter: blur(8px);
+    }
+
+    .shell {
+      width: min(100% - 2rem, 66rem);
+      margin-inline: auto;
+    }
+
+    .header-inner {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 0.75rem 1.25rem;
+      padding: 0.7rem 0;
+    }
+
+    .brand {
+      display: flex;
+      align-items: baseline;
+      gap: 0.75rem;
+      flex-wrap: wrap;
+    }
+
+    .site-mark {
+      font-weight: 900;
+      letter-spacing: 0.12em;
+      text-decoration: none;
+      color: var(--gold);
+      font-size: 1rem;
+    }
+
+    .brand-sub {
+      color: var(--muted);
+      font-size: 0.78rem;
+    }
+
+    nav {
+      display: flex;
+      align-items: center;
+      gap: 1.1rem;
+      font-size: 0.82rem;
+      color: var(--muted);
+    }
+
+    nav a { text-decoration: none; }
+    nav a.nav-live {
+      display: inline-flex;
+      align-items: center;
+      gap: 0.4rem;
+      color: var(--danger);
+    }
+
+    .live-dot {
+      display: inline-block;
+      width: 0.55rem;
+      height: 0.55rem;
+      border-radius: 50%;
+      background: var(--danger);
+    }
+
+    main {
+      padding: 0.9rem 0 1.4rem;
+      display: grid;
+      gap: 0.75rem;
+    }
+
+    .toolbar {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 0.5rem 0.75rem;
+      background: var(--panel);
+      border: 1px solid var(--line);
+      padding: 0.55rem 0.75rem;
+    }
+
+    .btn-group {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 0.45rem;
+    }
+
+    button {
+      background: var(--panel-light);
+      color: var(--paper);
+      border: 1px solid var(--line);
+      padding: 0.35rem 0.68rem;
+      font: inherit;
+      font-size: 0.78rem;
+      cursor: pointer;
+      transition: border-color 0.12s ease, color 0.12s ease, background 0.12s ease;
+    }
+
+    button:hover {
+      border-color: var(--gold);
+      color: var(--gold-hot);
+    }
+
+    button.active {
+      border-color: var(--ok);
+      color: var(--ok);
+    }
+
+    button.danger:hover {
+      border-color: var(--danger);
+      color: #ff9c80;
+    }
+
+    .keys-drawer {
+      background: var(--panel);
+      border: 1px solid var(--line);
+      padding: 0.75rem 0.95rem;
+      font-size: 0.78rem;
+      color: var(--muted);
+    }
+
+    .keys-drawer[hidden] { display: none; }
+
+    .keys-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(14rem, 1fr));
+      gap: 0.45rem 1.25rem;
+    }
+
+    .keys-grid b { color: var(--gold); font-weight: 700; }
+    .keys-grid code {
+      color: var(--paper);
+      background: var(--black-soft);
+      border: 1px solid rgba(255, 217, 61, 0.14);
+      padding: 0.05rem 0.3rem;
+    }
+
+    .stage-wrap {
+      position: relative;
+      background: #000;
+      border: 1px solid var(--line);
+      display: flex;
+      justify-content: center;
+      align-items: center;
+      overflow: hidden;
+    }
+
+    .stage-wrap:focus-within {
+      border-color: var(--gold);
+      box-shadow: 0 0 0 1px rgba(255, 217, 61, 0.35);
+    }
+
+    canvas#canvas {
+      display: block;
+      width: 100%;
+      max-width: 960px;
+      aspect-ratio: 4 / 3;
+      image-rendering: pixelated;
+      outline: none;
+      background: #000;
+    }
+
+    .stage-wrap.fullscreen {
+      width: 100vw;
+      height: 100vh;
+      border: none;
+    }
+
+    .stage-wrap.fullscreen canvas#canvas {
+      max-width: none;
+      width: auto;
+      height: 100vh;
+      max-height: 100vh;
+    }
+
+    #overlay-status {
+      position: absolute;
+      inset: 0;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 0.6rem;
+      background: rgba(8, 7, 4, 0.92);
+      color: var(--paper);
+      font-size: 0.85rem;
+      pointer-events: none;
+    }
+
+    #overlay-status.hidden { display: none; }
+    progress { width: 16rem; accent-color: var(--gold); }
+
+    .status-bar {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      align-items: center;
+      gap: 0.5rem 1rem;
+      font-size: 0.78rem;
+      color: var(--muted);
+    }
+
+    .pill {
+      display: inline-block;
+      padding: 0.15rem 0.55rem;
+      border: 1px solid var(--line);
+      background: var(--panel);
+      color: var(--paper);
+    }
+
+    .pill.ok {
+      border-color: rgba(108, 192, 112, 0.45);
+      color: var(--ok);
+    }
+
+    footer {
+      border-top: 1px solid var(--line);
+      padding: 0.85rem 0 1.4rem;
+      color: var(--dim);
+      font-size: 0.76rem;
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      gap: 0.5rem 1.25rem;
+    }
+
+    footer .links {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 0.9rem;
+    }
+  </style>
+</head>
+<body>
+  <header class="site-header">
+    <div class="shell header-inner">
+      <div class="brand">
+        <a class="site-mark" href="https://moria8.org/">◆ MORIA8</a>
+        <span class="brand-sub">Commander X16 · Online Edition</span>
+      </div>
+      <nav aria-label="Play navigation">
+        <a href="https://moria8.org/">Home</a>
+        <a href="https://moria8.org/monsters.html">Compendium</a>
+        <a class="nav-live" href="https://playtest.moria8.org/"><span class="live-dot" aria-hidden="true"></span>Live</a>
+      </nav>
+    </div>
+  </header>
+
+  <main class="shell">
+    <div class="toolbar">
+      <div class="btn-group">
+        <button id="btn-audio" type="button">Sound: Off</button>
+        <button id="btn-fs" type="button">Fullscreen</button>
+        <button id="btn-keys" type="button" aria-expanded="false" aria-controls="keys-drawer">Keys</button>
+        <button id="btn-reset" type="button">Reset</button>
+      </div>
+      <div class="btn-group">
+        <button id="btn-export" type="button">Export Saves (.zip)</button>
+        <button id="btn-import" type="button">Import Saves</button>
+        <button id="btn-clear" type="button" class="danger">Clear Saves</button>
+        <input id="import-input" type="file" multiple accept=".zip,*" hidden>
+      </div>
+    </div>
+
+    <section id="keys-drawer" class="keys-drawer" hidden aria-label="Commander X16 Moria8 quick key reference">
+      <div class="keys-grid">
+        <div><b>Move:</b> <code>H J K L Y U B N</code> or Arrows / <code>1–9</code></div>
+        <div><b>Run:</b> <code>Shift+dir</code> or <code>.</code> then dir</div>
+        <div><b>Stairs:</b> <code>&lt;</code> up · <code>&gt;</code> down</div>
+        <div><b>Actions:</b> <code>O</code> open · <code>C</code> close · <code>S</code> search · <code>G</code>/<code>,</code> pick up</div>
+        <div><b>Gear &amp; Magic:</b> <code>I</code> inv · <code>E</code> equip · <code>W</code> wield · <code>M</code> cast · <code>P</code> pray</div>
+        <div><b>Save &amp; Meta:</b> <code>Shift+S</code> save &amp; quit · <code>?</code> help · <code>Shift+V</code> info</div>
+      </div>
+    </section>
+
+    <div id="stage-wrap" class="stage-wrap">
+      <canvas id="canvas" tabindex="1" oncontextmenu="event.preventDefault()"></canvas>
+      <div id="overlay-status">
+        <div id="status-text">Initializing browser saves &amp; loading Commander X16…</div>
+        <progress id="progress" value="0" max="100" hidden></progress>
+      </div>
+    </div>
+
+    <div class="status-bar">
+      <div>Focus: <span id="focus-pill" class="pill">Click screen to capture keys</span></div>
+      <div>Browser Saves: <span id="saves-pill" class="pill">checking…</span></div>
+    </div>
+  </main>
+
+  <footer class="shell">
+    <div>
+      Moria8 __MORIA8_VERSION__ · Powered by Commander X16 (<code>x16emu</code>).
+      Saves stay locally in your browser; use Export/Import to move characters to another device or real hardware.
+    </div>
+    <div class="links">
+      <a href="LICENSE">License (GPLv3)</a>
+      <a href="SOURCE-OFFER">Source Offer</a>
+      <a href="https://github.com/dcgibbons/moria8">GitHub</a>
+    </div>
+  </footer>
+
+  <script src="webassembly/jszip.min.js"></script>
+  <script>
+    const DB_NAME = "moria8_cx16_saves_v1";
+    const STORE_NAME = "files";
+    const SAVE_DIR = "/saves";
+    const CRT_URL = "moria8-cx16.crt?v=__MORIA8_CRT_HASH__";
+
+    const canvas = document.getElementById("canvas");
+    const stageWrap = document.getElementById("stage-wrap");
+    const overlayStatus = document.getElementById("overlay-status");
+    const statusText = document.getElementById("status-text");
+    const progressEl = document.getElementById("progress");
+    const focusPill = document.getElementById("focus-pill");
+    const savesPill = document.getElementById("saves-pill");
+    const btnAudio = document.getElementById("btn-audio");
+    const btnKeys = document.getElementById("btn-keys");
+    const keysDrawer = document.getElementById("keys-drawer");
+    const importInput = document.getElementById("import-input");
+
+    let audioCtx = null;
+    let audioOn = false;
+    let dbPromise = null;
+    let lastSnapshotDigest = "";
+
+    function openSaveDb() {
+      if (dbPromise) return dbPromise;
+      dbPromise = new Promise((resolve, reject) => {
+        const req = indexedDB.open(DB_NAME, 1);
+        req.onupgradeneeded = () => {
+          const db = req.result;
+          if (!db.objectStoreNames.contains(STORE_NAME)) {
+            db.createObjectStore(STORE_NAME, { keyPath: "name" });
+          }
+        };
+        req.onsuccess = () => resolve(req.result);
+        req.onerror = () => reject(req.error);
+      });
+      return dbPromise;
+    }
+
+    async function loadSavesFromDb() {
+      const db = await openSaveDb();
+      return new Promise((resolve, reject) => {
+        const tx = db.transaction(STORE_NAME, "readonly");
+        const req = tx.objectStore(STORE_NAME).getAll();
+        req.onsuccess = () => resolve(req.result || []);
+        req.onerror = () => reject(req.error);
+      });
+    }
+
+    async function replaceSavesInDb(records) {
+      const db = await openSaveDb();
+      return new Promise((resolve, reject) => {
+        const tx = db.transaction(STORE_NAME, "readwrite");
+        const store = tx.objectStore(STORE_NAME);
+        store.clear();
+        for (const rec of records) {
+          store.put(rec);
+        }
+        tx.oncomplete = () => resolve();
+        tx.onerror = () => reject(tx.error);
+      });
+    }
+
+    function readMemfsSaves() {
+      if (typeof FS === "undefined") return [];
+      let names;
+      try {
+        names = FS.readdir(SAVE_DIR);
+      } catch {
+        return [];
+      }
+      const records = [];
+      for (const name of names) {
+        if (name === "." || name === "..") continue;
+        const full = SAVE_DIR + "/" + name;
+        try {
+          const st = FS.stat(full);
+          if (!FS.isFile(st.mode)) continue;
+          const data = FS.readFile(full);
+          records.push({ name, data: new Uint8Array(data), mtime: Number(st.mtime || 0) });
+        } catch (e) {
+          console.warn("Could not read save file", full, e);
+        }
+      }
+      records.sort((a, b) => a.name.localeCompare(b.name));
+      return records;
+    }
+
+    function digestRecords(records) {
+      return records.map(r => {
+        let h = 2166136261;
+        for (let i = 0; i < r.data.length; i++) {
+          h ^= r.data[i];
+          h = Math.imul(h, 16777619);
+        }
+        return `${r.name}:${r.data.length}:${h >>> 0}`;
+      }).join("|");
+    }
+
+    function renderSaveBadge(records) {
+      if (!records.length) {
+        savesPill.textContent = "none yet";
+        savesPill.classList.remove("ok");
+      } else {
+        savesPill.textContent = records.map(r => `${r.name} (${r.data.length} B)`).join(", ");
+        savesPill.classList.add("ok");
+      }
+    }
+
+    async function syncSavesToDb(force = false) {
+      const records = readMemfsSaves();
+      const digest = digestRecords(records);
+      if (!force && digest === lastSnapshotDigest) return;
+      lastSnapshotDigest = digest;
+      await replaceSavesInDb(records);
+      renderSaveBadge(records);
+    }
+
+    function toggleAudio() {
+      try {
+        const AC = window.AudioContext || window.webkitAudioContext;
+        if (!audioCtx && AC) audioCtx = new AC();
+        if (!audioCtx) return;
+        if (!audioOn) {
+          audioCtx.resume().then(() => {
+            if (typeof Module !== "undefined" && Module.ccall) {
+              Module.ccall("j2c_start_audio", "void", ["bool"], [true]);
+            }
+            audioOn = true;
+            btnAudio.textContent = "Sound: On";
+            btnAudio.classList.add("active");
+          });
+        } else {
+          audioCtx.suspend().then(() => {
+            if (typeof Module !== "undefined" && Module.ccall) {
+              Module.ccall("j2c_start_audio", "void", ["bool"], [false]);
+            }
+            audioOn = false;
+            btnAudio.textContent = "Sound: Off";
+            btnAudio.classList.remove("active");
+          });
+        }
+      } catch (e) {
+        console.warn("Audio toggle error:", e);
+      }
+      canvas.focus();
+    }
+
+    btnAudio.addEventListener("click", toggleAudio);
+
+    btnKeys.addEventListener("click", () => {
+      const opening = keysDrawer.hidden;
+      keysDrawer.hidden = !opening;
+      btnKeys.setAttribute("aria-expanded", String(opening));
+      btnKeys.classList.toggle("active", opening);
+      canvas.focus();
+    });
+
+    document.getElementById("btn-fs").addEventListener("click", () => {
+      if (document.fullscreenElement) {
+        document.exitFullscreen();
+      } else {
+        stageWrap.requestFullscreen?.().catch(() => {
+          stageWrap.classList.toggle("fullscreen");
+        });
+      }
+      canvas.focus();
+    });
+
+    document.addEventListener("fullscreenchange", () => {
+      stageWrap.classList.toggle("fullscreen", document.fullscreenElement === stageWrap);
+      canvas.focus();
+    });
+
+    document.getElementById("btn-reset").addEventListener("click", () => {
+      if (typeof Module !== "undefined" && Module.ccall) {
+        Module.ccall("j2c_reset", "void", []);
+      }
+      canvas.focus();
+    });
+
+    document.getElementById("btn-export").addEventListener("click", async () => {
+      await syncSavesToDb(true);
+      const records = readMemfsSaves();
+      if (!records.length) {
+        alert("No save files yet. Play and press Shift+S in-game first.");
+        canvas.focus();
+        return;
+      }
+      const zip = new JSZip();
+      for (const rec of records) {
+        zip.file(rec.name, rec.data);
+      }
+      const blob = await zip.generateAsync({ type: "blob" });
+      const a = document.createElement("a");
+      a.href = URL.createObjectURL(blob);
+      a.download = "moria8-cx16-saves.zip";
+      a.click();
+      setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+      canvas.focus();
+    });
+
+    document.getElementById("btn-import").addEventListener("click", () => {
+      importInput.value = "";
+      importInput.click();
+    });
+
+    importInput.addEventListener("change", async () => {
+      const files = Array.from(importInput.files || []);
+      if (!files.length) return;
+      let count = 0;
+      try {
+        FS.mkdirTree(SAVE_DIR);
+        for (const file of files) {
+          if (file.name.toLowerCase().endsWith(".zip")) {
+            const zip = await JSZip.loadAsync(await file.arrayBuffer());
+            for (const [entryPath, entry] of Object.entries(zip.files)) {
+              if (entry.dir) continue;
+              const baseName = entryPath.split("/").pop();
+              if (!baseName) continue;
+              const bytes = await entry.async("uint8array");
+              FS.writeFile(SAVE_DIR + "/" + baseName, bytes);
+              count++;
+            }
+          } else {
+            const baseName = file.name.split("/").pop();
+            const bytes = new Uint8Array(await file.arrayBuffer());
+            FS.writeFile(SAVE_DIR + "/" + baseName, bytes);
+            count++;
+          }
+        }
+        await syncSavesToDb(true);
+        if (count > 0 && confirm(`Imported ${count} save file(s). Reset the Commander X16 so Title L)oad sees them?`)) {
+          if (typeof Module !== "undefined" && Module.ccall) {
+            Module.ccall("j2c_reset", "void", []);
+          }
+        }
+      } catch (e) {
+        alert("Failed to import save file(s): " + e.message);
+      }
+      canvas.focus();
+    });
+
+    document.getElementById("btn-clear").addEventListener("click", async () => {
+      if (!confirm("Delete all browser-stored Commander X16 Moria8 saves?")) {
+        canvas.focus();
+        return;
+      }
+      for (const rec of readMemfsSaves()) {
+        try { FS.unlink(SAVE_DIR + "/" + rec.name); } catch {}
+      }
+      await replaceSavesInDb([]);
+      lastSnapshotDigest = "";
+      renderSaveBadge([]);
+      canvas.focus();
+    });
+
+    canvas.addEventListener("keydown", (e) => {
+      if (["Space", "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "Tab", "Slash", "Quote"].includes(e.code) || e.key === "/" || e.key === "'") {
+        e.preventDefault();
+      }
+    });
+    canvas.addEventListener("focus", () => {
+      focusPill.textContent = "Keyboard captured";
+      focusPill.classList.add("ok");
+    });
+    canvas.addEventListener("blur", () => {
+      focusPill.textContent = "Click screen to capture keys";
+      focusPill.classList.remove("ok");
+    });
+    canvas.addEventListener("pointerdown", () => {
+      canvas.focus();
+    });
+
+    window.addEventListener("pagehide", () => { syncSavesToDb(false); });
+    document.addEventListener("visibilitychange", () => {
+      if (document.visibilityState === "hidden") syncSavesToDb(false);
+    });
+
+    var Module = {
+      arguments: ["-keymap", "en-us", "-rtc", "-cart", "/rom/moria8-cx16.crt", "-fsroot", SAVE_DIR, "-startin", SAVE_DIR],
+      preRun: [
+        function () {
+          ENV.SDL_EMSCRIPTEN_KEYBOARD_ELEMENT = "#canvas";
+          FS.mkdirTree("/rom");
+          FS.mkdirTree(SAVE_DIR);
+          FS.createPreloadedFile("/rom", "moria8-cx16.crt", CRT_URL, true, false);
+
+          addRunDependency("load-indexeddb-saves");
+          loadSavesFromDb().then((records) => {
+            for (const rec of records) {
+              FS.writeFile(SAVE_DIR + "/" + rec.name, rec.data);
+            }
+            lastSnapshotDigest = digestRecords(records);
+            renderSaveBadge(records);
+          }).catch((err) => {
+            console.warn("IndexedDB restore skipped:", err);
+            renderSaveBadge([]);
+          }).finally(() => {
+            removeRunDependency("load-indexeddb-saves");
+          });
+        }
+      ],
+      postRun: [
+        function () {
+          overlayStatus.classList.add("hidden");
+          canvas.focus();
+          setInterval(() => { syncSavesToDb(false); }, 1000);
+        }
+      ],
+      canvas: (function () {
+        canvas.addEventListener("webglcontextlost", (e) => {
+          alert("WebGL context lost. Please reload the page.");
+          e.preventDefault();
+        }, false);
+        return canvas;
+      })(),
+      print: (txt) => console.log("[x16emu]", txt),
+      printErr: (txt) => console.warn("[x16emu]", txt),
+      setStatus: function (text) {
+        if (!text) {
+          overlayStatus.classList.add("hidden");
+          return;
+        }
+        statusText.textContent = text;
+        const m = text.match(/([^(]+)\((\d+(?:\.\d+)?)\/(\d+)\)/);
+        if (m) {
+          progressEl.hidden = false;
+          progressEl.value = parseFloat(m[2]);
+          progressEl.max = parseFloat(m[3]);
+        } else {
+          progressEl.hidden = true;
+        }
+      }
+    };
+  </script>
+  <script async src="x16emu.js"></script>
+</body>
+</html>
