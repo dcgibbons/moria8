@@ -527,13 +527,13 @@ darken_rooms:
     ldy #FLAG_LIT
 !dr_mask:
     sty dg_tile_scratch         // $00 = dark (clear FLAG_LIT), FLAG_LIT = lit (set FLAG_LIT)
-    :HalMapRowRoomLitInit(dg_tile_scratch)
+    :HalMapRowRoomLitInit(dg_tile_scratch, FLAG_LIT)
 
 !dr_row_loop:
     ldx dg_scan_row_start
     jsr dg_set_row_ptr
 
-    :HalMapRowRoomLitSpan(dr_start_col, dr_end_col, dg_tile_scratch)
+    :HalMapRowRoomLitSpan(dr_start_col, dr_end_col, dg_tile_scratch, FLAG_LIT)
     inc dg_scan_row_start
     lda dg_scan_row_start
     cmp dg_scan_row_end

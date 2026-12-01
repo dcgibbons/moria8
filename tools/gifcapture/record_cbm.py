@@ -51,6 +51,7 @@ from moria_playtest.session import load_brain  # noqa: E402
 from moria_playtest.vice import write_png  # noqa: E402
 from moria_playtest.view import build_view  # noqa: E402
 from moria_playtest.worker import Worker  # noqa: E402
+from vice_config import vice_busdevice_flag, vice_config  # noqa: E402
 
 FPS = 10
 ACTION_MIN_FRAMES = 46
@@ -596,7 +597,6 @@ def _choose_menu(g, label: str) -> str:
 def record_c64_clip1() -> dict:
     """Record C64 clip 1 (boot art + title + character creation + entering town, no wizard mode)."""
     from rec import Game, encode
-    from vice_config import vice_config
 
     workdir = WORK / "c64" / "clip1_frames"
     cmd = [
@@ -615,7 +615,7 @@ def record_c64_clip1() -> dict:
         "-drive8truedrive",
         "-drive8type",
         "1541",
-        "+busdevice8",
+        vice_busdevice_flag("x64sc", 8),
         "-autostartprgmode",
         "1",
         "-autostart",

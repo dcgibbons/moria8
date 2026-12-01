@@ -20,12 +20,12 @@ from vice_config import vice_config  # noqa: E402  (VICE -config file with a ver
 def build_vice_command(args: argparse.Namespace) -> list[str]:
     command = [
         args.vice,
+        "-console",
         "-config",
         vice_config(args.vice),
         "-default",
         "+saveres",
         "+autostart-delay-random",
-        "-console",
         "-nativemonitor",
         "-warp",
         "+sound",

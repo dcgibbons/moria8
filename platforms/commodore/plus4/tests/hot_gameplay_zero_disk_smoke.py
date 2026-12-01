@@ -41,7 +41,7 @@ from item_ids import (  # noqa: E402
     ITEM_PAGE_SPELLBOOK_BEGINNERS_MAGICK,
     ITEM_SLOT_SPELLBOOK_BEGINNERS_MAGICK,
 )
-from vice_config import vice_config  # noqa: E402
+from vice_config import vice_busdevice_flag, vice_config  # noqa: E402
 from vice_connector import (  # noqa: E402
     VICEConnector,
     allocate_free_port,
@@ -286,12 +286,12 @@ def main() -> int:
     port = allocate_free_port()
     command = [
         args.vice,
+        "-console",
         "-config",
         vice_config(args.vice),
         "-default",
         "+saveres",
         "+autostart-delay-random",
-        "-console",
         "-nativemonitor",
         "-warp",
         "+sound",
@@ -307,7 +307,7 @@ def main() -> int:
         "-attach8rw",
         "-8",
         str(args.boot_d64),
-        "+busdevice9",
+        vice_busdevice_flag(args.vice, 9),
         "-drive9type",
         "0",
         "-autostart",

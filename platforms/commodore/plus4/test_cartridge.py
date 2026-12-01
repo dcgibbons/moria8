@@ -115,9 +115,10 @@ class Experiment:
 
         command = [
             args.vice,
+            "-console",
             "-config", vice_config(args.vice),
             "-default", "+saveres", "+autostart-delay-random",
-            "-console", "-nativemonitor", "-warp",
+            "-nativemonitor", "-warp",
             "+sound", "-sounddev", "dummy", "+confirmonexit",
             *media_args,
             "-ntsc" if args.ntsc else "-pal",

@@ -142,10 +142,13 @@ def parse_symbols(sym_path: Path) -> dict[str, int]:
     return syms
 
 
-def andy_mos_bytes() -> str:
+def andy_mos_bytes(allow_missing: bool = False) -> str:
     """The corpus bytes at ANDY $8800-$882F, where the MOS mode change keeps
     its ECF patterns (screen.s screen_init), as a Lua table."""
-    data = (ROOT / "build" / "bbcmaster" / "beeb.huffdata").read_bytes()
+    huff_path = ROOT / "build" / "bbcmaster" / "beeb.huffdata"
+    if allow_missing and not huff_path.is_file():
+        return "{" + ",".join(["0"] * 0x30) + "}"
+    data = huff_path.read_bytes()
     load = data[0] | data[1] << 8
     return "{" + ",".join(str(b) for b in data[2 + 0x8800 - load:2 + 0x8830 - load]) + "}"
 
@@ -190,7 +193,7 @@ def fast_boot_entries(disk_path: Path, boot_sym_path: Path) -> list[tuple[int, i
     return entries
 
 
-def build_lua_script(scenario: str, syms: dict[str, int]) -> str:
+def build_lua_script(scenario: str, syms: dict[str, int], allow_missing_huff: bool = False) -> str:
     kbdbuf = syms.get("beeb_kbdbuf", 0x1000)
     kbdbuf_len = syms.get("beeb_kbdbuf_len", 0x1001)
     current_ovl = syms.get("current_overlay", 0x0E10)
@@ -1636,7 +1639,7 @@ function run()
     assert_line("buy_play_goes_on", in_town() and prog:read_u8(TURN_ADDR) ~= turn_b)
     manager.machine:exit()
 end
-""".replace("ANDY_MOS_BYTES", andy_mos_bytes())
+""".replace("ANDY_MOS_BYTES", andy_mos_bytes(allow_missing=allow_missing_huff))
     elif scenario == "equip_flags":
         body = """
 function run()
@@ -2545,7 +2548,7 @@ def selftest() -> int:
             f"MONEXT on {SSD_IMAGE.name} mismatch: {len(actual_monext)} B vs {len(expected_monext)} B"
         )
     for sc in SCENARIOS:
-        lua = build_lua_script(sc, syms)
+        lua = build_lua_script(sc, syms, allow_missing_huff=True)
         assert "assert_line(" in lua and "coroutine.resume" in lua and "SCENARIO_DONE" in lua
         assert "PLAYER_X_ADDR = 0x002B" in lua
         assert "DLVL_ADDR = 0x0034" in lua

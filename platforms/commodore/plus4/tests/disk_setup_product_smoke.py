@@ -16,7 +16,7 @@ if str(C128_TESTS_DIR) not in sys.path:
 
 from vice_connector import MonitorTestResult, VICEConnector, normalize_addr, parse_vs_symbols
 sys.path.insert(0, str(Path(__file__).resolve().parents[4] / "tools"))
-from vice_config import vice_config  # noqa: E402  (VICE -config file with a version tag)
+from vice_config import vice_busdevice_flag, vice_config  # noqa: E402  (VICE -config file with a version tag)
 
 MEM_DUMP_RE = re.compile(r">\S+:\S+\s+([0-9a-fA-F]{2})")
 
@@ -28,12 +28,12 @@ PLUS4_OVL_STORAGE = 12
 def build_vice_command(args: argparse.Namespace) -> list[str]:
     command = [
         args.vice,
+        "-console",
         "-config",
         vice_config(args.vice),
         "-default",
         "+saveres",
         "+autostart-delay-random",
-        "-console",
         "-nativemonitor",
         "-warp",
         "+sound",
@@ -53,14 +53,14 @@ def build_vice_command(args: argparse.Namespace) -> list[str]:
     ]
     if args.save_d64:
         command.extend([
-            "-busdevice9",
+            vice_busdevice_flag(args.vice, 9, enable=True),
             "-attach9rw",
             "-9",
             str(args.save_d64),
         ])
     else:
         command.extend([
-            "+busdevice9",
+            vice_busdevice_flag(args.vice, 9),
             "-drive9type",
             "0",
         ])

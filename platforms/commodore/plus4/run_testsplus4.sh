@@ -3,7 +3,7 @@
 
 set -u
 
-REPO_ROOT="${REPO_ROOT:-$(git rev-parse --show-toplevel 2>/dev/null || pwd)}"
+REPO_ROOT="${REPO_ROOT:-$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)}"
 
 java() {
     if [ "$1" = "-jar" ]; then
@@ -753,10 +753,10 @@ run_catalog_spawn_smoke() {
         echo "quit"
     } > "$mon_file"
     plus4_run_with_unit_timeout "$log_file" \
-        "$VICE" -config "$(python3 -B "$REPO_ROOT/tools/vice_config.py" "$VICE")" \
-        -default +saveres +autostart-delay-random -console -nativemonitor -warp +sound -sounddev dummy \
+        "$VICE" -console -config "$(python3 -B "$REPO_ROOT/tools/vice_config.py" "$VICE")" \
+        -default +saveres +autostart-delay-random -nativemonitor -warp +sound -sounddev dummy \
         -drive8truedrive -drive8type 1541 -attach8rw -8 "$DUNGEON_ENTRY_BOOT_D64" \
-        +busdevice9 -drive9type 0 +busdevice10 -drive10type 0 \
+        "$(python3 -B "$REPO_ROOT/tools/vice_config.py" --busdevice "$VICE" 9 off)" -drive9type 0 "$(python3 -B "$REPO_ROOT/tools/vice_config.py" --busdevice "$VICE" 10 off)" -drive10type 0 \
         -autostart "$DUNGEON_ENTRY_BOOT_D64" \
         -moncommands "$mon_file" -monlogname "$log_file" -monlog \
         -limitcycles 900000000 +remotemonitor +binarymonitor > /dev/null 2>&1
@@ -2288,8 +2288,8 @@ PY
     fi
 
     plus4_run_with_unit_timeout "$log_file" \
-        "$VICE" -config "$(python3 -B "$REPO_ROOT/tools/vice_config.py" "$VICE")" \
-        -default +saveres +autostart-delay-random -console -nativemonitor -warp -autostartprgmode 1 \
+        "$VICE" -console -config "$(python3 -B "$REPO_ROOT/tools/vice_config.py" "$VICE")" \
+        -default +saveres +autostart-delay-random -nativemonitor -warp -autostartprgmode 1 \
         -autostart "$main_prg" -moncommands "$mon_file" -monlogname "$log_file" -monlog \
         -limitcycles 50000000 +sound -sounddev dummy +remotemonitor +binarymonitor > /dev/null 2>&1
     if [ "$UNIT_TIMED_OUT" -ne 0 ]; then

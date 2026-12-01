@@ -1,7 +1,7 @@
 // test_repeat_prefix.s — C64 TRN-020 numeric repeat prefix ('0') regression suite.
 // Drives real input_get_command -> repeat_parse_prefix -> main_loop ->
 // repeat_continue_check -> player_try_move / do_search / cmd_autorest / cmd_open.
-// Results at $0400..$0407 (8 cases): $01 = PASS, $00 = FAIL.
+// Results at $0400..$0408 (9 cases): $01 = PASS, $00 = FAIL.
 
 #define REPEAT_PREFIX_INLINE
 
@@ -17,7 +17,7 @@ bootstrap:
     jmp test_start
 
 test_finish:
-    ldx #7
+    ldx #8
 !copy:
     lda tc_results,x
     sta $0400,x
@@ -221,7 +221,10 @@ mad_dmg_hi: .byte 0
 }
 .macro ChestRouteRestoreSegment() {
 }
+#define LOAD_RESUME_RESET_EXTERNAL
 #define GAME_LOOP_HAS_LOAD_RESUME_GAME
+tramp_load_resume_reset:
+    jmp load_resume_reset
 #import "../../../../core/6502/load_resume_reset_cold.s"
 #import "../../../../core/6502/turn.s"
 #import "../../../../core/6502/generation_busy.s"
@@ -229,7 +232,7 @@ mad_dmg_hi: .byte 0
 #import "../../../../core/6502/game_loop.s"
 
 // Test state & spies
-tc_results:             .fill 8, $ff
+tc_results:             .fill 9, $ff
 test_case_idx:          .byte 0
 test_key_idx:           .byte 0
 test_key_len:           .byte 0
@@ -731,6 +734,55 @@ test_start:
 !c7_fail:
     lda #0
     sta tc_results + 7
+
+    // Case 8: load_resume_reset clears transient latches without A=#1 clobber from repeat_stop
+    jsr reset_case
+    lda #$55
+    sta regen_frac_lo
+    lda #3
+    sta md_count
+    lda #1
+#if HAL_PLATFORM_LEVELUP_MAGIC_USES_TRAMPOLINE
+    sta levelup_magic_pending
+#endif
+    sta auto_rest_active
+    sta zp_disturb
+    lda #7
+    sta auto_rest_turns
+    lda #2
+    sta zp_run_dir
+    lda #CMD_SEARCH
+    sta repeat_cmd
+    lda #$80
+    sta repeat_flags
+    lda #3
+    sta repeat_dir_idx
+    lda #9
+    sta zp_input_count
+    jsr load_resume_reset
+    lda regen_frac_lo
+    ora md_count
+#if HAL_PLATFORM_LEVELUP_MAGIC_USES_TRAMPOLINE
+    ora levelup_magic_pending
+#endif
+    ora auto_rest_active
+    ora auto_rest_turns
+    ora zp_disturb
+    ora repeat_cmd
+    ora repeat_flags
+    bne !c8_fail+
+    lda zp_run_dir
+    and repeat_dir_idx
+    cmp #$ff
+    bne !c8_fail+
+    lda zp_input_count
+    cmp #1
+    bne !c8_fail+
+    lda #1
+    .byte $2c
+!c8_fail:
+    lda #0
+    sta tc_results + 8
 
     jmp test_finish
 

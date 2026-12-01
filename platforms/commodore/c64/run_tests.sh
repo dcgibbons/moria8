@@ -652,7 +652,7 @@ run_test_in() {
 
     local tty_log="$prg_dir/tty.log"
     c64_run_vice_with_timeout "$tty_log" \
-        "$VICE" -warp -config "$VICE_CONFIG" -default +saveres +autostart-delay-random -console -nativemonitor -autostartprgmode 1 \
+        "$VICE" -console -warp -config "$VICE_CONFIG" -default +saveres +autostart-delay-random -nativemonitor -autostartprgmode 1 \
         -autostart "$prg_file" -moncommands "$mon_file" \
         -limitcycles "$cycles" +sound -sounddev dummy \
         +remotemonitor +binarymonitor
@@ -758,7 +758,7 @@ run_sound_monitor_test() {
     }
 
     script -q "$log_file" \
-        "$VICE" -warp -config "$VICE_CONFIG" -default +saveres +autostart-delay-random -console -nativemonitor -autostartprgmode 1 \
+        "$VICE" -console -warp -config "$VICE_CONFIG" -default +saveres +autostart-delay-random -nativemonitor -autostartprgmode 1 \
         -autostart "$prg_file" -moncommands "$mon_file" \
         -limitcycles "$cycles" +sound -sounddev dummy \
         +remotemonitor +binarymonitor > /dev/null 2>&1
@@ -885,7 +885,7 @@ run_scripted_spell_cast_smoke() {
     } > "$mon_file"
 
     script -q "$tty_log" \
-        "$VICE" -warp -config "$VICE_CONFIG" -default +saveres +autostart-delay-random -console -nativemonitor -autostartprgmode 1 \
+        "$VICE" -console -warp -config "$VICE_CONFIG" -default +saveres +autostart-delay-random -nativemonitor -autostartprgmode 1 \
         -autostart "$scripted_d64" -moncommands "$mon_file" \
         -limitcycles 700000000 +sound -sounddev dummy \
         +remotemonitor +binarymonitor > /dev/null 2>&1
@@ -991,7 +991,7 @@ run_scripted_book_overlay_smoke() {
     } > "$mon_file"
 
     script -q "$tty_log" \
-        "$VICE" -warp -config "$VICE_CONFIG" -default +saveres +autostart-delay-random -console -nativemonitor -autostartprgmode 1 \
+        "$VICE" -console -warp -config "$VICE_CONFIG" -default +saveres +autostart-delay-random -nativemonitor -autostartprgmode 1 \
         -autostart "$scripted_d64" -moncommands "$mon_file" \
         -limitcycles 700000000 +sound -sounddev dummy \
         +remotemonitor +binarymonitor > /dev/null 2>&1
@@ -1097,7 +1097,7 @@ run_scripted_scroll_selector_smoke() {
     } > "$mon_file"
 
     script -q "$tty_log" \
-        "$VICE" -warp -config "$VICE_CONFIG" -default +saveres +autostart-delay-random -console -nativemonitor -autostartprgmode 1 \
+        "$VICE" -console -warp -config "$VICE_CONFIG" -default +saveres +autostart-delay-random -nativemonitor -autostartprgmode 1 \
         -autostart "$scripted_d64" -moncommands "$mon_file" \
         -limitcycles 700000000 +sound -sounddev dummy \
         +remotemonitor +binarymonitor > /dev/null 2>&1
@@ -1202,7 +1202,7 @@ run_scripted_spell_list_overlay_smoke() {
     } > "$mon_file"
 
     script -q "$tty_log" \
-        "$VICE" -warp -config "$VICE_CONFIG" -default +saveres +autostart-delay-random -console -nativemonitor -autostartprgmode 1 \
+        "$VICE" -console -warp -config "$VICE_CONFIG" -default +saveres +autostart-delay-random -nativemonitor -autostartprgmode 1 \
         -autostart "$scripted_d64" -moncommands "$mon_file" \
         -limitcycles 700000000 +sound -sounddev dummy \
         +remotemonitor +binarymonitor > /dev/null 2>&1
@@ -1329,7 +1329,7 @@ run_scripted_dungeon_target_spell_smoke() {
 
     rm -f "$SUITE_DIR/${name}_exit.png"    # never name a stale screen
     script -q "$tty_log" \
-        "$VICE" -warp -config "$VICE_CONFIG" -default +saveres +autostart-delay-random -console -nativemonitor -autostartprgmode 1 \
+        "$VICE" -console -warp -config "$VICE_CONFIG" -default +saveres +autostart-delay-random -nativemonitor -autostartprgmode 1 \
         -reu -reusize 512 \
         -autostart "$scripted_d64" -moncommands "$mon_file" \
         -limitcycles 700000000 +sound -sounddev dummy \
@@ -1447,7 +1447,7 @@ run_scripted_element_divisor_smoke() {
     } > "$mon_file"
 
     script -q "$tty_log" \
-        "$VICE" -warp -config "$VICE_CONFIG" -default +saveres +autostart-delay-random -console -nativemonitor -autostartprgmode 1 \
+        "$VICE" -console -warp -config "$VICE_CONFIG" -default +saveres +autostart-delay-random -nativemonitor -autostartprgmode 1 \
         -autostart "$scripted_d64" -moncommands "$mon_file" \
         -limitcycles 300000000 +sound -sounddev dummy \
         +remotemonitor +binarymonitor > /dev/null 2>&1
@@ -1592,7 +1592,7 @@ run_scripted_ego_damage_smoke() {
     } > "$mon_file"
 
     script -q "$tty_log" \
-        "$VICE" -warp -config "$VICE_CONFIG" -default +saveres +autostart-delay-random -console -nativemonitor -autostartprgmode 1 \
+        "$VICE" -console -warp -config "$VICE_CONFIG" -default +saveres +autostart-delay-random -nativemonitor -autostartprgmode 1 \
         -autostart "$scripted_d64" -moncommands "$mon_file" \
         -limitcycles 300000000 +sound -sounddev dummy \
         +remotemonitor +binarymonitor > /dev/null 2>&1
@@ -1706,7 +1706,7 @@ run_scripted_detect_evil_smoke() {
     } > "$mon_file"
 
     script -q "$tty_log" \
-        "$VICE" -warp -config "$VICE_CONFIG" -default +saveres +autostart-delay-random -console -nativemonitor -autostartprgmode 1 \
+        "$VICE" -console -warp -config "$VICE_CONFIG" -default +saveres +autostart-delay-random -nativemonitor -autostartprgmode 1 \
         -autostart "$scripted_d64" -moncommands "$mon_file" \
         -limitcycles 700000000 +sound -sounddev dummy \
         +remotemonitor +binarymonitor > /dev/null 2>&1
@@ -1802,7 +1802,7 @@ run_dungeon_ascent_product_smoke() {
     } > "$mon_file"
 
     script -q "$tty_log" \
-        "$VICE" -warp -config "$VICE_CONFIG" -default +saveres +autostart-delay-random -console -nativemonitor -autostartprgmode 1 \
+        "$VICE" -console -warp -config "$VICE_CONFIG" -default +saveres +autostart-delay-random -nativemonitor -autostartprgmode 1 \
         -8 "$scripted_d64" -autostart "$scripted_d64" \
         -moncommands "$mon_file" \
         -limitcycles 900000000 +sound -sounddev dummy \
@@ -1918,7 +1918,7 @@ run_catalog_spawn_product_smoke() {
     } > "$mon_file"
     local reu_args=()
     [ "$reu" = 1 ] && reu_args=(-reu -reusize 512)
-    "$VICE" -warp -config "$VICE_CONFIG" -default +saveres +autostart-delay-random -console -nativemonitor -autostartprgmode 1 \
+    "$VICE" -console -warp -config "$VICE_CONFIG" -default +saveres +autostart-delay-random -nativemonitor -autostartprgmode 1 \
         "${reu_args[@]}" -8 "$scripted_d64" -autostart "$scripted_d64" \
         -moncommands "$mon_file" -monlogname "$log_file" -monlog \
         -limitcycles 900000000 +sound -sounddev dummy \
@@ -2044,7 +2044,7 @@ run_wizard_reveal_product_smoke() {
     } > "$mon_file"
 
     script -q "$tty_log" \
-        "$VICE" -warp -config "$VICE_CONFIG" -default +saveres +autostart-delay-random -console -nativemonitor -autostartprgmode 1 \
+        "$VICE" -console -warp -config "$VICE_CONFIG" -default +saveres +autostart-delay-random -nativemonitor -autostartprgmode 1 \
         -8 "$scripted_d64" -autostart "$scripted_d64" \
         -moncommands "$mon_file" \
         -limitcycles 900000000 +sound -sounddev dummy \
@@ -2165,7 +2165,7 @@ run_wizard_item_product_smoke() {
     } > "$mon_file"
 
     script -q "$tty_log" \
-        "$VICE" -warp -config "$VICE_CONFIG" -default +saveres +autostart-delay-random -console -nativemonitor -autostartprgmode 1 \
+        "$VICE" -console -warp -config "$VICE_CONFIG" -default +saveres +autostart-delay-random -nativemonitor -autostartprgmode 1 \
         -8 "$scripted_d64" -autostart "$scripted_d64" \
         -moncommands "$mon_file" \
         -limitcycles 900000000 +sound -sounddev dummy \
@@ -2834,7 +2834,7 @@ run_save_write_product_smoke_impl() {
 
     rm -f "$SUITE_DIR/${name}_exit.png"    # never name a stale screen
     script -q "$tty_log" \
-        "$VICE" -warp -config "$VICE_CONFIG" -default +saveres +autostart-delay-random -console -nativemonitor -autostartprgmode 1 \
+        "$VICE" -console -warp -config "$VICE_CONFIG" -default +saveres +autostart-delay-random -nativemonitor -autostartprgmode 1 \
         -drive9type 1541 -8 "$scripted_d64" -attach9rw -9 "$save_d64" -autostart "$scripted_d64" \
         -moncommands "$mon_file" \
         -limitcycles 900000000 +sound -sounddev dummy \
@@ -3258,7 +3258,7 @@ PY
     fi
 
     script -q "$tty_log" \
-        "$VICE" -warp -config "$VICE_CONFIG" -default +saveres +autostart-delay-random -console -nativemonitor -autostartprgmode 1 \
+        "$VICE" -console -warp -config "$VICE_CONFIG" -default +saveres +autostart-delay-random -nativemonitor -autostartprgmode 1 \
         -autostart "$main_prg" -moncommands "$mon_file" \
         -limitcycles 50000000 +sound -sounddev dummy \
         +remotemonitor +binarymonitor > /dev/null 2>&1
@@ -3344,7 +3344,7 @@ run_test "rng"    "tests/test_rng.s"    "0400 0409" 10
 run_test "memory" "tests/test_memory.s" "0400 0406" 7
 run_test "config" "tests/test_config.s" "0400 0400" 1
 run_test "input"  "tests/test_input.s"  "0400 0410" 17
-run_test "repeat_prefix" "tests/test_repeat_prefix.s" "0400 0407" 8 500000000
+run_test "repeat_prefix" "tests/test_repeat_prefix.s" "0400 0408" 9 500000000
 run_test "main_loop" "tests/test_main_loop.s" "0400 043a" 59 500000000
 run_test "run_visibility_bank" "tests/test_run_visibility_bank.s" "0400 0400" 1 500000000
 run_test "turn" "tests/test_turn.s" "0400 0426" 39 500000000
@@ -3706,7 +3706,7 @@ check_static_contract "overcast_faint_more_contract" "../../../core/6502/player_
 check_static_contract "paralysis_final_tick_message_contract" "../../../core/6502/game_loop.s" \
     "lda zp_eff_paralyze|||beq !not_paralyzed+|||cmp #1|||bne !paralyzed_tick+|||jsr msg_clear|||!paralyzed_tick:|||jsr turn_post_action"
 check_static_contract "earthquake_trampoline_no_hidden_kernal_load_contract" "main.s" \
-    "tramp_eff_earthquake:|||sei|||lda #BANK_NO_KERNAL|||sta \$01|||jsr eff_earthquake_banked|||jmp c64_banked_ret|||tramp_item_exchange:"
+    "tramp_eff_earthquake:|||sei|||lda #BANK_NO_KERNAL|||sta \$01|||jsr eff_earthquake_banked|||jmp c64_banked_ret|||tramp_mbb_vuln_floor:"
 check_static_contract "c64_banked_ret_restores_bank_contract" "main.s" \
     "c64_banked_ret:|||pla|||sta \$01|||plp|||rts"
 check_static_contract "chest_loot_gen_overlay_no_hidden_kernal_contract" "../../../core/6502/chest_loot.s" \

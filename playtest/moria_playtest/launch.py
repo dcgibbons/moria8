@@ -187,9 +187,27 @@ def sha256(path: Path) -> str:
 @lru_cache(maxsize=None)
 def vice_version(exe: str) -> str:
     """The installed VICE's version, as its config files must name it."""
-    out = subprocess.run([exe, "--version"], capture_output=True, text=True, timeout=30).stdout
+    try:
+        out = subprocess.run([exe, "--version"], capture_output=True, text=True, timeout=30).stdout
+    except (OSError, subprocess.SubprocessError):
+        return ""
     match = re.search(r"VICE (\d+(?:\.\d+)+)", out)
     return match.group(1) if match else ""
+
+
+_BUSDEVICE_FLAG_RE = re.compile(r"^([+-])busdevice(\d+)$")
+
+
+def normalize_vice_arg(exe: str, arg: str) -> str:
+    """Rewrite `-busdevice<N>`/`+busdevice<N>` to `virtualdev` on VICE < 3.10."""
+    match = _BUSDEVICE_FLAG_RE.match(arg)
+    if not match:
+        return arg
+    parts = [int(p) for p in vice_version(exe).split(".")[:2] if p.isdigit()]
+    ver = tuple(parts)
+    if ver and ver < (3, 10):
+        return f"{match.group(1)}virtualdev{match.group(2)}"
+    return arg
 
 
 def write_vice_config(exe: str, workdir: Path) -> Path:
@@ -245,8 +263,8 @@ class ViceProcess:
                     boot_copy = self.workdir / f"cpm-boot{src.suffix}"
                     shutil.copyfile(src, boot_copy)
                     roms[i + 1] = str(boot_copy)
-        self.args = [exe, *(config if a == "VICE_CONFIG" else a for a in self.target.resource_args),
-                     *roms, *self.extra_args,
+        self.args = [exe, *(normalize_vice_arg(exe, config if a == "VICE_CONFIG" else a) for a in self.target.resource_args),
+                     *roms, *(normalize_vice_arg(exe, a) for a in self.extra_args),
                      "-binarymonitor", "-binarymonitoraddress", f"127.0.0.1:{self.port}"]
         if self.target.backend == "cpm_c128":
             self.args += ["-9", str(self.disk)]

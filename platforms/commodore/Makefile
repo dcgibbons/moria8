@@ -300,7 +300,7 @@ disk128: $(DISK128_IMAGES)
 diskplus4: $(DISKPLUS4_IMAGE)
 
 run: $(DISK64_IMAGE)
-	$(VICE64) -drive8truedrive -drive8type 1541 +busdevice8 $(RUN_FLAGS64) -autostart $(DISK64_IMAGE)
+	$(VICE64) -drive8truedrive -drive8type 1541 $$(python3 -B ../../tools/vice_config.py --busdevice "$(VICE64)" 8 off) $(RUN_FLAGS64) -autostart $(DISK64_IMAGE)
 
 run64: run
 
@@ -310,7 +310,7 @@ run64-cart: cartridge64
 	$(VICE64) +easyflashcrtwrite -sound $(VICE_SOUND_ARGS) -cartcrt "$(OUT)/test/c64/moria8-c64.crt"
 
 run128: $(DISK128_IMAGE)
-	$(VICE128) -drive8truedrive -drive8type 1571 +busdevice8 $(RUN_FLAGS128) $(DISK128_IMAGE)
+	$(VICE128) -drive8truedrive -drive8type 1571 $$(python3 -B ../../tools/vice_config.py --busdevice "$(VICE128)" 8 off) $(RUN_FLAGS128) $(DISK128_IMAGE)
 
 run128-cart: cartridge128
 	$(VICE128) -80col -VDC16KB -sound $(VICE_SOUND_ARGS) -cartcrt $(OUT)/moria8-c128.crt

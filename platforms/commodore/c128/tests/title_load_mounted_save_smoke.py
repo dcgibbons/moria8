@@ -17,12 +17,12 @@ from vice_config import vice_config  # noqa: E402  (VICE -config file with a ver
 def run_vice(args: argparse.Namespace, moncommands: Path, monlog: Path) -> int:
     command = [
         args.vice,
+        "-console",
         "-config",
         vice_config(args.vice),
         "-default",
         "+saveres", "-VDC16KB",
         "+autostart-delay-random",
-        "-console",
         "-nativemonitor",
         "-warp",
         "-80col",

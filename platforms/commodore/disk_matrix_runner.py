@@ -35,7 +35,7 @@ import check_save_schema  # noqa: E402
 import disk_media_probe  # noqa: E402
 from disk_test_catalog import PLATFORMS, SCENARIOS, Scenario  # noqa: E402
 from item_ids import ITEM_PAGE_DAGGER, ITEM_SLOT_DAGGER  # noqa: E402
-from vice_config import vice_config  # noqa: E402
+from vice_config import vice_busdevice_flag, vice_config  # noqa: E402
 from vice_connector import VICEConnector, allocate_free_port  # noqa: E402
 
 SCENARIOS_BY_ID: dict[str, Scenario] = {s.scenario_id: s for s in SCENARIOS}
@@ -584,12 +584,12 @@ class MonitorSession:
     def _build_command(self) -> list[str]:
         cmd = [
             self.vice_bin,
+            "-console",
             "-config",
             vice_config(self.vice_bin),
             "-default",
             "+saveres",
             "+autostart-delay-random",
-            "-console",
             "-nativemonitor",
             "-warp",
             "+sound",
@@ -618,7 +618,7 @@ class MonitorSession:
                 str(self.drive9_disk),
             ])
         else:
-            cmd.extend(["+busdevice9", "-drive9type", "0"])
+            cmd.extend([vice_busdevice_flag(self.vice_bin, 9), "-drive9type", "0"])
         if self.drive10_disk is not None:
             cmd.extend([
                 "-drive10truedrive",
@@ -629,7 +629,7 @@ class MonitorSession:
                 str(self.drive10_disk),
             ])
         else:
-            cmd.extend(["+busdevice10", "-drive10type", "0"])
+            cmd.extend([vice_busdevice_flag(self.vice_bin, 10), "-drive10type", "0"])
         if self.fast_prg_boot:
             prg = self.adapter.product_prg()
             assert prg is not None

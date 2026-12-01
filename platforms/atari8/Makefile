@@ -64,7 +64,7 @@ ATARI8_CART_SYMS_INC  = $(OUTATARI8_CART)/cartridge_product_symbols.inc
 ATARI8_CAT_TEST_PRG   = $(OUTATARI8_CART)/catalog-test.prg
 ATARI8_CAR            = $(OUT)/moria8-atari8.car
 
-MAME           ?= mame
+MAME           ?= $(or $(shell command -v mame 2>/dev/null),$(wildcard /usr/games/mame),mame)
 ATARI8_MACHINE ?= a800xl
 ATARI8ROMS     ?=
 REQUIRE_ALL_ROMS ?= 0
@@ -185,7 +185,7 @@ test-memory-contract: build test-memory-contract-selftest
 
 test-runtime: disk
 	@if [ -n "$(ATARI8ROMS)" ]; then \
-		python3 -B harness_smoke.py --rompath "$(ATARI8ROMS)" --disk "$(ATARI8_ATR)" --sym "$(OUTATARI8)/main.sym" --all; \
+		python3 -B harness_smoke.py --rompath "$(ATARI8ROMS)" --disk "$(ATARI8_ATR)" --sym "$(OUTATARI8)/main.sym" --mame "$(MAME)" --all; \
 	elif [ "$(strip $(REQUIRE_ALL_ROMS))" = "1" ]; then \
 		echo "ERROR: ATARI8ROMS not set and REQUIRE_ALL_ROMS=1" >&2; exit 1; \
 	else \
@@ -194,7 +194,7 @@ test-runtime: disk
 
 test-fast-smoke: disk
 	@if [ -n "$(ATARI8ROMS)" ]; then \
-		python3 -B harness_smoke.py --rompath "$(ATARI8ROMS)" --disk "$(ATARI8_ATR)" --sym "$(OUTATARI8)/main.sym" --fast-smoke; \
+		python3 -B harness_smoke.py --rompath "$(ATARI8ROMS)" --disk "$(ATARI8_ATR)" --sym "$(OUTATARI8)/main.sym" --mame "$(MAME)" --fast-smoke; \
 	elif [ "$(strip $(REQUIRE_ALL_ROMS))" = "1" ]; then \
 		echo "ERROR: ATARI8ROMS not set and REQUIRE_ALL_ROMS=1" >&2; exit 1; \
 	else \

@@ -717,9 +717,10 @@ PLUS4_ENTRIES: Tuple[TrampolineEntry, ...] = (
     _gen("plus4", "tramp_monster_breath_player", "ay_dispatch", overlay="OVL_DEATH", target="monster_cast_breath_ovl", dispatcher="plus4_disp_death"),
     _gen("plus4", "tramp_monster_breath", "ay_dispatch", overlay="OVL_CHEST", target="mbb_finish_and_ball", dispatcher="plus4_disp_chest"),
     _gen("plus4", "tramp_monster_pack_damage", "ay_dispatch", overlay="OVL_TOWN", target="mbb_inven_damage", dispatcher="plus4_disp_town"),
-    # Generated: ay_dispatch -> plus4_ovl_sr_dispatch (8)
+    # Generated: ay_dispatch -> plus4_ovl_sr_dispatch (9)
     _gen("plus4", "tramp_ui_inv_display", "ay_dispatch", overlay="OVL_UI", target="ui_inv_display", dispatcher="plus4_disp_ui"),
     _gen("plus4", "tramp_repeat_parse_prefix", "ay_dispatch", overlay="OVL_STARTUP", target="repeat_parse_prefix", dispatcher="plus4_disp_start"),
+    _gen("plus4", "tramp_rpp_arm_command", "ay_dispatch", overlay="OVL_SPELL", target="rpp_arm_command", dispatcher="plus4_disp_spell"),
     _gen("plus4", "tramp_item_init_identification", "ay_dispatch", overlay="OVL_DEATH", target="item_init_identification", dispatcher="plus4_disp_death"),
     _gen("plus4", "tramp_item_gain_spell", "ay_dispatch", overlay="OVL_UI", target="item_gain_spell", dispatcher="plus4_disp_ui"),
     _gen("plus4", "tramp_spell_list_display", "ay_dispatch", overlay="OVL_UI", target="spell_list_display", dispatcher="plus4_disp_ui"),

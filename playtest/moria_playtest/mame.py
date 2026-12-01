@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import os
 import select
+import shutil
 import signal
 import subprocess
 import time
@@ -26,6 +27,20 @@ from .vice import StopInfo
 
 BRIDGE = Path(__file__).with_name("mame_bridge.lua")
 REG_IDS = {"PC": 0, "A": 1, "X": 2, "Y": 3, "SP": 4}
+_GAMES_MAME = Path("/usr/games/mame")
+
+
+def find_mame() -> str:
+    """Resolve MAME executable via $MAME, PATH, or Debian/Ubuntu /usr/games/mame."""
+    override = os.environ.get("MAME", "").strip()
+    if override:
+        return override
+    found = shutil.which("mame")
+    if found:
+        return found
+    if _GAMES_MAME.is_file() and os.access(_GAMES_MAME, os.X_OK):
+        return str(_GAMES_MAME)
+    return "mame"
 
 
 class BridgeClosed(Exception):
@@ -70,7 +85,7 @@ class MameProcess:
         cfg = self.workdir / "mame"
         cfg.mkdir(exist_ok=True)
         port = self.target
-        self.args = ["mame", port.mame_machine, *rom_args,
+        self.args = [find_mame(), port.mame_machine, *rom_args,
                      *(arg for kind in ("cfg", "nvram", "state", "snapshot", "diff", "comment", "input")
                        for arg in (f"-{kind}_directory", str(cfg))),
                      *(("-cart1", str(self.cartridge)) if self.cartridge is not None else ()),

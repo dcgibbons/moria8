@@ -142,12 +142,12 @@ def main() -> int:
     vice = subprocess.Popen(
         [
             args.vice,
+            "-console",
             "-config",
             vice_config(args.vice),
             "-default",
             "+saveres",
             "+autostart-delay-random",
-            "-console",
             "-nativemonitor",
             "-warp",
             "+sound",

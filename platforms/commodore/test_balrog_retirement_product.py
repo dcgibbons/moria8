@@ -34,7 +34,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "tools"))
 from catalog_disk import consts  # noqa: E402
-from vice_config import vice_config  # noqa: E402
+from vice_config import vice_busdevice_flag, vice_config  # noqa: E402
 from vice_connector import VICEConnector, allocate_free_port  # noqa: E402
 
 
@@ -122,8 +122,8 @@ def run_port(args: argparse.Namespace, output: Path) -> None:
     mon = VICEConnector(port=endpoint, timeout=0.2)
     deadline = time.monotonic() + 30
     command = [
-        args.vice, "-config", vice_config(args.vice), "-default", "+saveres",
-        "+autostart-delay-random", "-console", "-nativemonitor", "-warp",
+        args.vice, "-console", "-config", vice_config(args.vice), "-default", "+saveres",
+        "+autostart-delay-random", "-nativemonitor", "-warp",
         "+sound", "-sounddev", "dummy", "+confirmonexit",
     ]
     if port == "c128":
@@ -136,7 +136,7 @@ def run_port(args: argparse.Namespace, output: Path) -> None:
         "-drive9truedrive", "-drive9type", "1541",
     ]
     if port == "plus4":
-        command.append("-busdevice9")
+        command.append(vice_busdevice_flag(args.vice, 9, enable=True))
     command += [
         "-attach9rw", "-9", str(save_d64),
         "-remotemonitor", "-remotemonitoraddress", f"127.0.0.1:{endpoint}",

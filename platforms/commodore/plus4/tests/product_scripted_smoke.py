@@ -17,7 +17,7 @@ if str(C128_TESTS_DIR) not in sys.path:
 
 from vice_connector import MonitorTestResult, VICEConnector, allocate_free_port, normalize_addr, parse_vs_symbols
 sys.path.insert(0, str(Path(__file__).resolve().parents[4] / "tools"))
-from vice_config import vice_config  # noqa: E402  (VICE -config file with a version tag)
+from vice_config import vice_busdevice_flag, vice_config  # noqa: E402  (VICE -config file with a version tag)
 
 BYTE_DUMP_RE = re.compile(r"C:([0-9A-Fa-f]{4})\s+([0-9A-Fa-f]{2})")
 SCREEN_EXPECT_RE = re.compile(r"^([^:]+):([0-9]+):([0-9]+)$")
@@ -29,12 +29,12 @@ REGISTER_PC_RE = re.compile(r"(?:\.;|\.C:)([0-9A-Fa-f]{4})")
 def build_vice_command(args: argparse.Namespace) -> list[str]:
     command = [
         args.vice,
+        "-console",
         "-config",
         vice_config(args.vice),
         "-default",
         "+saveres",
         "+autostart-delay-random",
-        "-console",
         "-nativemonitor",
         "-warp",
         "+sound",
@@ -65,7 +65,7 @@ def build_vice_command(args: argparse.Namespace) -> list[str]:
             str(args.drive9_type),
         ])
         if args.enable_drive9_bus:
-            command.append("-busdevice9")
+            command.append(vice_busdevice_flag(args.vice, 9, enable=True))
         command.extend([
             "-attach9rw",
             "-9",
@@ -73,7 +73,7 @@ def build_vice_command(args: argparse.Namespace) -> list[str]:
         ])
     else:
         command.extend([
-            "+busdevice9",
+            vice_busdevice_flag(args.vice, 9),
             "-drive9type",
             "0",
         ])
@@ -82,14 +82,14 @@ def build_vice_command(args: argparse.Namespace) -> list[str]:
             "-drive10truedrive",
             "-drive10type",
             str(args.drive10_type),
-            "-busdevice10",
+            vice_busdevice_flag(args.vice, 10, enable=True),
             "-attach10rw",
             "-10",
             str(args.save10_d64),
         ])
     else:
         command.extend([
-            "+busdevice10",
+            vice_busdevice_flag(args.vice, 10),
             "-drive10type",
             "0",
         ])

@@ -58,8 +58,8 @@ def run(args: argparse.Namespace, output: Path, mode: str = "title") -> None:
     endpoint = allocate_free_port()
     mon = VICEConnector(port=endpoint, timeout=0.2)
     deadline = time.monotonic() + 30
-    command = [vice, "-config", vice_config(vice), "-default", "+saveres",
-               "+autostart-delay-random", "-console", "-nativemonitor", "-warp",
+    command = [vice, "-console", "-config", vice_config(vice), "-default", "+saveres",
+               "+autostart-delay-random", "-nativemonitor", "-warp",
                "+sound", "-sounddev", "dummy", "+confirmonexit",
                "-8", str(image), "-remotemonitor", "-remotemonitoraddress",
                f"127.0.0.1:{endpoint}"]

@@ -337,12 +337,12 @@ def build_vice_command(
 ) -> list[str]:
     command = [
         vice,
+        "-console",
         "-config",
         vice_config(vice),
         "-default",
         "+saveres", "-VDC16KB",
         "+autostart-delay-random",
-        "-console",
         "-nativemonitor",
         "-warp",
         "-80col",

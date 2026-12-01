@@ -55,7 +55,55 @@ def vice_config(exe: str) -> str:
     return str(path)
 
 
+def vice_busdevice_flag(exe: str, unit: int, *, enable: bool = False) -> str:
+    """Return the VICE bus/virtual device CLI flag for `unit` (e.g. 8..11).
+
+    VICE 3.10 renamed `-virtualdev<N>`/`+virtualdev<N>` to `-busdevice<N>`/`+busdevice<N>`.
+    """
+    prefix = "-" if enable else "+"
+    parts = [int(p) for p in vice_version(exe).split(".")[:2] if p.isdigit()]
+    ver = tuple(parts)
+    name = "busdevice" if (not ver or ver >= (3, 10)) else "virtualdev"
+    return f"{prefix}{name}{unit}"
+
+
+def run_selftest() -> int:
+    real_vice_version = vice_version
+    try:
+        mock_versions = {
+            "vice38": "3.8",
+            "vice39": "3.9.1",
+            "vice310": "3.10",
+            "vice311": "3.11",
+            "viceunk": "",
+        }
+        globals()["vice_version"] = lambda exe: mock_versions[exe]  # type: ignore[assignment]
+        assert vice_busdevice_flag("vice38", 8) == "+virtualdev8"
+        assert vice_busdevice_flag("vice38", 9, enable=True) == "-virtualdev9"
+        assert vice_busdevice_flag("vice39", 10) == "+virtualdev10"
+        assert vice_busdevice_flag("vice310", 8) == "+busdevice8"
+        assert vice_busdevice_flag("vice310", 9, enable=True) == "-busdevice9"
+        assert vice_busdevice_flag("vice311", 8) == "+busdevice8"
+        assert vice_busdevice_flag("viceunk", 8) == "+busdevice8"
+    finally:
+        globals()["vice_version"] = real_vice_version
+    print("PASS vice_config.py --selftest")
+    return 0
+
+
 if __name__ == "__main__":
-    if len(sys.argv) != 2:
-        sys.exit("usage: vice_config.py <vice executable>")
-    print(vice_config(sys.argv[1]))
+    if len(sys.argv) == 2 and sys.argv[1] == "--selftest":
+        sys.exit(run_selftest())
+    elif len(sys.argv) == 2:
+        print(vice_config(sys.argv[1]))
+    elif len(sys.argv) in (4, 5) and sys.argv[1] == "--busdevice":
+        try:
+            unit = int(sys.argv[3])
+        except ValueError:
+            sys.exit(f"invalid unit {sys.argv[3]!r}: expected integer (e.g. 8..11)")
+        mode = sys.argv[4] if len(sys.argv) == 5 else "off"
+        if mode not in ("on", "off"):
+            sys.exit("usage: vice_config.py --busdevice <vice executable> <unit> [on|off]")
+        print(vice_busdevice_flag(sys.argv[2], unit, enable=(mode == "on")))
+    else:
+        sys.exit("usage: vice_config.py --selftest | <vice executable> | --busdevice <vice executable> <unit> [on|off]")

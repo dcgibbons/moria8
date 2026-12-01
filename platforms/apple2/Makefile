@@ -20,6 +20,7 @@ else
 KICKASS_RESOLVED = $(KICKASS)
 endif
 JAVA        ?= ../../tools/kickass_java.sh
+MAME        ?= $(or $(shell command -v mame 2>/dev/null),$(wildcard /usr/games/mame),mame)
 SHA256      ?= $(if $(SHASUM),$(SHASUM) -a 256,$(if $(shell command -v sha256sum 2>/dev/null),sha256sum,shasum -a 256))
 
 AC_VERSION  ?= 13.2
@@ -125,7 +126,7 @@ run: $(A2_DISK_IMAGE)
 		"$(MAME_OUTPUT_ROOT)/inp" "$(MAME_OUTPUT_ROOT)/sta" \
 		"$(MAME_OUTPUT_ROOT)/snap" "$(MAME_OUTPUT_ROOT)/diff" \
 		"$(MAME_OUTPUT_ROOT)/comments" "$(MAME_OUTPUT_ROOT)/share"
-	mame apple2ee -rompath "$(A2ROMS)" -window -nomaximize \
+	$(MAME) apple2ee -rompath "$(A2ROMS)" -window -nomaximize \
 		-cfg_directory "$(MAME_OUTPUT_ROOT)/cfg" \
 		-nvram_directory "$(MAME_OUTPUT_ROOT)/nvram" \
 		-input_directory "$(MAME_OUTPUT_ROOT)/inp" \
@@ -157,7 +158,7 @@ endif
 else
 	@failed=""; for s in $$(python3 -B -c "import sys; sys.path.insert(0,'.'); import harness_smoke as h; print(' '.join(h.SCENARIOS))"); do \
 		echo "=== apple2 scenario: $$s ==="; \
-		python3 -B harness_smoke.py "$$s" || failed="$$failed $$s"; \
+		python3 -B harness_smoke.py "$$s" --mame "$(MAME)" || failed="$$failed $$s"; \
 	done; \
 	if [ -n "$$failed" ]; then echo "FAILED apple2 scenarios:$$failed"; exit 1; fi
 endif
@@ -177,31 +178,37 @@ endif
 ac:
 	@mkdir -p "$(AC_DIR)"
 	@echo "Downloading AppleCommander $(AC_VERSION) ($(AC_ASSET))..."
-	@curl -sL "$(AC_URL)" -o "$(AC_DIR)/ac.zip"
-	@echo "$(AC_SHA256)  $(AC_DIR)/ac.zip" | $(SHA256) -c -
-	@rm -rf "$(AC_DIR)/.extract" && mkdir -p "$(AC_DIR)/.extract"
-	@unzip -o "$(AC_DIR)/ac.zip" -d "$(AC_DIR)/.extract"
-	@rm -f "$(AC_DIR)/ac.zip"
-	@bin=$$(find "$(AC_DIR)/.extract" -type f -name 'ac-*' | head -1); \
-	 test -n "$$bin" || { rm -rf "$(AC_DIR)/.extract"; echo "no binary found in AppleCommander archive"; exit 1; }; \
-	 cp "$$bin" "$(AC_HOST_BIN)"; chmod +x "$(AC_HOST_BIN)"; \
-	 cp "$(AC_HOST_BIN)" "$(AC_BIN)"; chmod +x "$(AC_BIN)"; \
-	 rm -rf "$(AC_DIR)/.extract"
+	@stage="$(AC_DIR)/.stage.$$$$"; \
+	 trap 'rm -rf "$$stage"' EXIT; \
+	 mkdir -p "$$stage/extract"; \
+	 curl -fsSL "$(AC_URL)" -o "$$stage/ac.zip"; \
+	 echo "$(AC_SHA256)  $$stage/ac.zip" | $(SHA256) -c -; \
+	 unzip -oq "$$stage/ac.zip" -d "$$stage/extract"; \
+	 bin=$$(find "$$stage/extract" -type f -name 'ac-*' | head -1); \
+	 test -n "$$bin" || { echo "no binary found in AppleCommander archive"; exit 1; }; \
+	 cp "$$bin" "$$stage/ac.host.new"; chmod +x "$$stage/ac.host.new"; \
+	 cp "$$stage/ac.host.new" "$$stage/ac.new"; chmod +x "$$stage/ac.new"; \
+	 mv -f "$$stage/ac.host.new" "$(AC_HOST_BIN)"; \
+	 mv -f "$$stage/ac.new" "$(AC_BIN)"
 
 ensure-ac:
 	@test -x "$(AC_HOST_BIN)" || $(MAKE) --no-print-directory ac
-	@cmp -s "$(AC_HOST_BIN)" "$(AC_BIN)" || { cp "$(AC_HOST_BIN)" "$(AC_BIN)" && chmod +x "$(AC_BIN)"; }
+	@cmp -s "$(AC_HOST_BIN)" "$(AC_BIN)" || { cp "$(AC_HOST_BIN)" "$(AC_BIN).tmp.$$$$" && chmod +x "$(AC_BIN).tmp.$$$$" && mv -f "$(AC_BIN).tmp.$$$$" "$(AC_BIN)"; }
 
 prodos: ensure-ac
 	@mkdir -p "$(dir $(PRODOS))"
 	@echo "Downloading ProDOS $(PRODOS_VERSION)..."
-	@curl -sL "$(PRODOS_URL)" -o "$(dir $(PRODOS))prodos.po"
-	@echo "$(PRODOS_SHA256)  $(dir $(PRODOS))prodos.po" | $(SHA256) -c -
-	@"$(AC_BIN)" -g "$(dir $(PRODOS))prodos.po" PRODOS > "$(PRODOS)"
-	@dd if="$(dir $(PRODOS))prodos.po" of="$(BOOTBLOCKS)" bs=512 count=2 2>/dev/null
-	@rm -f "$(dir $(PRODOS))prodos.po"
+	@stage="$(dir $(PRODOS)).stage.$$$$"; \
+	 trap 'rm -rf "$$stage"' EXIT; \
+	 mkdir -p "$$stage"; \
+	 curl -fsSL "$(PRODOS_URL)" -o "$$stage/prodos.po"; \
+	 echo "$(PRODOS_SHA256)  $$stage/prodos.po" | $(SHA256) -c -; \
+	 "$(AC_BIN)" -g "$$stage/prodos.po" PRODOS > "$$stage/PRODOS.new"; \
+	 dd if="$$stage/prodos.po" of="$$stage/bootblocks.new" bs=512 count=2 2>/dev/null; \
+	 mv -f "$$stage/PRODOS.new" "$(PRODOS)"; \
+	 mv -f "$$stage/bootblocks.new" "$(BOOTBLOCKS)"
 
-ensure-prodos:
+ensure-prodos: ensure-ac
 	@test -f "$(PRODOS)" -a -f "$(BOOTBLOCKS)" || $(MAKE) --no-print-directory prodos
 
 # ── Assembly ──────────────────────────────────────────────

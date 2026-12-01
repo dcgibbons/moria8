@@ -156,8 +156,9 @@
     .segment Default
 }
 #define REPEAT_ARM_SEGMENT_CUSTOM
+#define REPEAT_ARM_USE_TRAMPOLINE
 .macro RepeatArmSegment() {
-    .segment Default
+    .segment SpellOverlay
 }
 .macro RepeatArmRestoreSegment() {
     .segment StartupOverlay
@@ -670,10 +671,10 @@ plus4_high_bss_end:
 .macro ChestLootRestoreSegment() {
     .segment Default
 }
-// Scripted chest-open fixture parks in the CHEST overlay on Plus/4: the GEN
-// window has no room beside place_secrets and the loot generator.
+// Scripted chest-open fixture parks in the UI overlay on Plus/4: CHEST and
+// GEN have no room beside place_secrets and the breath-ball/loot engines.
 .macro ChestFixtureSegment() {
-    .segment ChestOverlay
+    .segment UiOverlay
 }
 .macro ChestFixtureRestoreSegment() {
     .segment Default
@@ -2614,56 +2615,12 @@ ovl_help_end:
     #import "../../../core/6502/player_gain_spell_impl.s"
     #import "../../../core/6502/player_magic_browse_cold.s"
     #import "../../../core/6502/player_magic_learn_op.s"
-ovl_ui_end:
-.print "UI overlay: " + (ovl_ui_end - $e000) + " bytes at $E000-$" + toHexString(ovl_ui_end)
-.assert "UI overlay fits in $E000-$EFFF", ovl_ui_end <= $F000, true
-
-// ============================================================
-// Item actions overlay — low-frequency read/aim/use/refuel commands
-// ============================================================
-.segment ItemActionsOverlay
-    #define SCROLL_P3_ROUTER_ENABLED
-    #define PLAYER_RECALC_EQUIPMENT_EXTERNAL
-    #import "../../../core/6502/item_actions_overlay.s"
-    #import "../../../core/6502/item_exchange.s"
-    #import "../../../core/6502/ranged_fire.s"
-    #import "../../../core/6502/throw.s"
-    #import "../../../core/6502/player_item_commands.s"
-    #import "../../../core/6502/player_gain_stat_helpers.s"
-    #import "../../../core/6502/player_adjust_equipment_stat.s"
-    #undef PLAYER_RECALC_EQUIPMENT_EXTERNAL
-ovl_items_end:
-.print "Items overlay: " + (ovl_items_end - $e000) + " bytes at $E000-$" + toHexString(ovl_items_end)
-.assert "Items overlay fits in $E000-$EFFF", ovl_items_end <= $F000, true
-.assert "Gain-stat helpers co-locate with eff_gain_stat in ItemActionsOverlay", eff_potion_gain_stat >= $e000 && eff_potion_gain_stat < ovl_items_end && player_step_healthy_sum_y >= $e000 && player_step_healthy_sum_y < ovl_items_end && player_apply_stat_delta_y >= $e000 && player_apply_stat_delta_y < ovl_items_end, true
-
-// ============================================================
-// Dungeon generation overlay — town + dungeon generation at $E000
-// ============================================================
-// This segment produces the configured OVL.GEN PRG (loaded from disk as OVL.GEN).
-// Loaded on demand whenever stairs are used or a new game starts.
-// Shared constants and data tables stay in dungeon_data.s (main segment).
-.segment DungeonGenOverlay
-    #import "../../../core/6502/special_rooms.s"
-    #import "../../../core/6502/dungeon_gen.s"
-ovl_gen_end:
-.assert "Special rooms run in OVL.GEN", assign_special_room >= $e000 && spawn_nest_gold < ovl_gen_end, true
-.assert "find_special_room is outside the $E000 window (the CHEST-loaded picker calls it)", find_special_room >= $f000, true
-.print "DungeonGen overlay: " + (ovl_gen_end - $e000) + " bytes at $E000-$" + toHexString(ovl_gen_end)
-.assert "DungeonGen overlay fits in $E000-$EFFF", ovl_gen_end <= $F000, true
-
-// ============================================================
-// Chest overlay — chest open/disarm/bash handlers at $E000 (cold disk load)
-// ============================================================
-.segment ChestOverlay
-    #import "../../../core/6502/chest.s"
-    #import "../../../core/6502/item_spawn_cold.s"
 #if PLUS4_TEST_SCRIPTED_BALROG_PRODUCT
 // balrog_product_setup — Deterministic Balrog-kill fixture for scripted
 // product smokes: a one-HP, permanently stunned Balrog east of the player on
 // clear floor, with the player strong enough that every bump attack hits.
 // Runs from level_change_generate_current under the scripted define only.
-// Parks in the CHEST overlay: GEN has no room beside place_secrets.
+// Parks in the UI overlay: CHEST and GEN have no room beside place_secrets.
 balrog_product_setup:
     jsr item_init_floor
     jsr monster_init_table
@@ -2759,6 +2716,50 @@ balrog_product_setup:
     :MapWrite_ptr0_y()
     rts
 #endif
+ovl_ui_end:
+.print "UI overlay: " + (ovl_ui_end - $e000) + " bytes at $E000-$" + toHexString(ovl_ui_end)
+.assert "UI overlay fits in $E000-$EFFF", ovl_ui_end <= $F000, true
+
+// ============================================================
+// Item actions overlay — low-frequency read/aim/use/refuel commands
+// ============================================================
+.segment ItemActionsOverlay
+    #define SCROLL_P3_ROUTER_ENABLED
+    #define PLAYER_RECALC_EQUIPMENT_EXTERNAL
+    #import "../../../core/6502/item_actions_overlay.s"
+    #import "../../../core/6502/item_exchange.s"
+    #import "../../../core/6502/ranged_fire.s"
+    #import "../../../core/6502/throw.s"
+    #import "../../../core/6502/player_item_commands.s"
+    #import "../../../core/6502/player_gain_stat_helpers.s"
+    #import "../../../core/6502/player_adjust_equipment_stat.s"
+    #undef PLAYER_RECALC_EQUIPMENT_EXTERNAL
+ovl_items_end:
+.print "Items overlay: " + (ovl_items_end - $e000) + " bytes at $E000-$" + toHexString(ovl_items_end)
+.assert "Items overlay fits in $E000-$EFFF", ovl_items_end <= $F000, true
+.assert "Gain-stat helpers co-locate with eff_gain_stat in ItemActionsOverlay", eff_potion_gain_stat >= $e000 && eff_potion_gain_stat < ovl_items_end && player_step_healthy_sum_y >= $e000 && player_step_healthy_sum_y < ovl_items_end && player_apply_stat_delta_y >= $e000 && player_apply_stat_delta_y < ovl_items_end, true
+
+// ============================================================
+// Dungeon generation overlay — town + dungeon generation at $E000
+// ============================================================
+// This segment produces the configured OVL.GEN PRG (loaded from disk as OVL.GEN).
+// Loaded on demand whenever stairs are used or a new game starts.
+// Shared constants and data tables stay in dungeon_data.s (main segment).
+.segment DungeonGenOverlay
+    #import "../../../core/6502/special_rooms.s"
+    #import "../../../core/6502/dungeon_gen.s"
+ovl_gen_end:
+.assert "Special rooms run in OVL.GEN", assign_special_room >= $e000 && spawn_nest_gold < ovl_gen_end, true
+.assert "find_special_room is outside the $E000 window (the CHEST-loaded picker calls it)", find_special_room >= $f000, true
+.print "DungeonGen overlay: " + (ovl_gen_end - $e000) + " bytes at $E000-$" + toHexString(ovl_gen_end)
+.assert "DungeonGen overlay fits in $E000-$EFFF", ovl_gen_end <= $F000, true
+
+// ============================================================
+// Chest overlay — chest open/disarm/bash handlers at $E000 (cold disk load)
+// ============================================================
+.segment ChestOverlay
+    #import "../../../core/6502/chest.s"
+    #import "../../../core/6502/item_spawn_cold.s"
 ovl_chest_end:
 .print "Chest overlay: " + (ovl_chest_end - $e000) + " bytes at $E000-$" + toHexString(ovl_chest_end)
 .assert "Chest overlay fits in $E000-$EFFF", ovl_chest_end <= $F000, true
@@ -2827,7 +2828,7 @@ plus4_title_finish_menu_ovl:
 ovl_title_end:
 .print "Title overlay: " + (ovl_title_end - $e000) + " bytes at $E000-$" + toHexString(ovl_title_end)
 .assert "Title overlay fits in $E000-$EFFF", ovl_title_end <= $F000, true
-.assert "Plus/4 hot gameplay entries stay resident (< MAP_BASE / $F000-$FBFF) while cold bodies live in $E000 overlays", run_initialize < MAP_BASE && door_try_open < MAP_BASE && door_try_close < MAP_BASE && door_pick_roll < MAP_BASE && player_disarm_get_effective_chance < MAP_BASE && item_pickup < MAP_BASE && tramp_trap_trigger < MAP_BASE && trap_trigger >= $f000 && trap_trigger < banked_code_end && hal_player_recalc_pflags < MAP_BASE && player_recalc_pflags_equipment >= $e000 && player_recalc_pflags_equipment < ovl_modal_misc_end && tramp_load_resume_reset < MAP_BASE && load_resume_reset >= $e000 && load_resume_reset < ovl_storage_end && calc_dig_ability >= $e000 && calc_dig_ability < ovl_title_end && eff_earthquake >= $e000 && eff_earthquake < ovl_modal_misc_end && eff_map_area >= $e000 && eff_map_area < ovl_title_end && player_cast_spell < MAP_BASE && player_pray < MAP_BASE && pm_build_known_list_from_book < MAP_BASE && calc_spell_failure >= $e000 && calc_spell_failure < ovl_spell_end && ui_inv_select_display >= $e000 && ui_inv_select_display < ovl_ui_end && eff_wall_to_mud >= $e000 && eff_wall_to_mud < ovl_spell_end && eff_find_traps >= $e000 && eff_find_traps < ovl_spell_end && eff_destroy_traps_doors >= $e000 && eff_destroy_traps_doors < ovl_spell_end && eff_identify_prompt >= $e000 && eff_identify_prompt < ovl_spell_end && eff_detect_evil_only >= $e000 && eff_detect_evil_only < ovl_spell_end && item_spawn_level < MAP_BASE && item_spawn_level_gen >= $e000 && item_spawn_level_gen < ovl_chest_end && re_equip >= $e000 && re_equip < ovl_chest_end && roll_armour_ego >= $e000 && roll_armour_ego < ovl_chest_end && tramp_item_drop < MAP_BASE && item_drop >= $e000 && item_drop < ovl_help_end && tramp_help_cmd_body < MAP_BASE && plus4_help_cmd_body >= $e000 && plus4_help_cmd_body < ovl_help_end, true
+.assert "Plus/4 hot gameplay entries stay resident (< MAP_BASE / $F000-$FBFF) while cold bodies live in $E000 overlays", run_initialize < MAP_BASE && door_try_open < MAP_BASE && door_try_close < MAP_BASE && door_pick_roll < MAP_BASE && player_disarm_get_effective_chance < MAP_BASE && item_pickup < MAP_BASE && tramp_trap_trigger < MAP_BASE && trap_trigger >= $f000 && trap_trigger < banked_code_end && hal_player_recalc_pflags < MAP_BASE && player_recalc_pflags_equipment >= $e000 && player_recalc_pflags_equipment < ovl_modal_misc_end && tramp_load_resume_reset < MAP_BASE && load_resume_reset >= $e000 && load_resume_reset < ovl_storage_end && tramp_rpp_arm_command < MAP_BASE && rpp_arm_command >= $e000 && rpp_arm_command < ovl_spell_end && calc_dig_ability >= $e000 && calc_dig_ability < ovl_title_end && eff_earthquake >= $e000 && eff_earthquake < ovl_modal_misc_end && eff_map_area >= $e000 && eff_map_area < ovl_title_end && player_cast_spell < MAP_BASE && player_pray < MAP_BASE && pm_build_known_list_from_book < MAP_BASE && calc_spell_failure >= $e000 && calc_spell_failure < ovl_spell_end && ui_inv_select_display >= $e000 && ui_inv_select_display < ovl_ui_end && eff_wall_to_mud >= $e000 && eff_wall_to_mud < ovl_spell_end && eff_find_traps >= $e000 && eff_find_traps < ovl_spell_end && eff_destroy_traps_doors >= $e000 && eff_destroy_traps_doors < ovl_spell_end && eff_identify_prompt >= $e000 && eff_identify_prompt < ovl_spell_end && eff_detect_evil_only >= $e000 && eff_detect_evil_only < ovl_spell_end && item_spawn_level < MAP_BASE && item_spawn_level_gen >= $e000 && item_spawn_level_gen < ovl_chest_end && re_equip >= $e000 && re_equip < ovl_chest_end && roll_armour_ego >= $e000 && roll_armour_ego < ovl_chest_end && tramp_item_drop < MAP_BASE && item_drop >= $e000 && item_drop < ovl_help_end && tramp_help_cmd_body < MAP_BASE && plus4_help_cmd_body >= $e000 && plus4_help_cmd_body < ovl_help_end, true
 
 // Cold legal modal: workspace is reserved but not emitted to disk.
 .segment LegalOverlay

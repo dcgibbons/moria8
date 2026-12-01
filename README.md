@@ -48,9 +48,10 @@ See the [Build & Dependency Guide](docs/BUILDING.md) for per-host package lists
 (`python3 -B tools/check_deps.py` or `gmake check-deps` on macOS) to verify your host
 environment up front.
 
-- macOS or Linux host, GNU `make` 4.3+ (`gmake` via Homebrew on macOS), `curl`, `unzip`, `zip`, `sha256sum`/`shasum`,
+- macOS or Linux host, GNU `make` 4.3+ (`gmake` via Homebrew on macOS), `git`, `curl`, `unzip`, `zip`, `sha256sum`/`shasum`,
   Java 11+ (for Kick Assembler, auto-downloaded and SHA256-pinned into
   `tools/kickass/` unless `KICKASS=/path/to/KickAss.jar` is set), Python 3.10+,
+  `iproute2` (Linux, for parallel `tools/isolated.sh` test isolation),
   and **Pillow** (`PIL`, **required on Linux** for `tools/png_to_ppm.py` C64/C128
   boot art conversion; optional on macOS via built-in `sips`)
 - **Apple IIe disk packaging:** AppleCommander (`ac`) and ProDOS 2.4.3 kernel /
@@ -59,7 +60,8 @@ environment up front.
   (override with `AC_BIN`, `PRODOS`, and `BOOTBLOCKS`)
 - **Commodore disk packaging & testing:** VICE 3.8+ (3.10+ recommended; `c1541` for
   `make disk*`; `cartconv`, `x64sc`, `x128`, and `xplus4` for `run*` and `test*`
-  / `test*-cartridge` targets)
+  / `test*-cartridge` targets; see [docs/BUILDING.md](docs/BUILDING.md) for Debian
+  `contrib` and Debian/Ubuntu VICE ROM setup)
 - **Apple IIe / Atari 8-bit / BBC Master 128 emulation:** MAME (`apple2ee`,
   `a800xl` / `a130xe`, `bbcm`) with non-redistributable system ROM paths
   supplied in `A2ROMS`, `ATARI8ROMS`, and `BBCMROMS` (MAME runtime suites warn
