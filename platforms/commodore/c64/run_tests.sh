@@ -3343,7 +3343,7 @@ run_test "math"   "tests/test_math.s"   "0400 0410" 17
 run_test "rng"    "tests/test_rng.s"    "0400 0409" 10
 run_test "memory" "tests/test_memory.s" "0400 0406" 7
 run_test "config" "tests/test_config.s" "0400 0400" 1
-run_test "input"  "tests/test_input.s"  "0400 040f" 16
+run_test "input"  "tests/test_input.s"  "0400 0410" 17
 run_test "repeat_prefix" "tests/test_repeat_prefix.s" "0400 0407" 8 500000000
 run_test "main_loop" "tests/test_main_loop.s" "0400 043a" 59 500000000
 run_test "run_visibility_bank" "tests/test_run_visibility_bank.s" "0400 0400" 1 500000000
@@ -3666,7 +3666,7 @@ check_static_contract "nest_gold_restores_generation_overlay_contract" "main.s" 
 check_static_contract "special_room_monsters_restore_generation_overlay_contract" "../../../build/trampolines/c64_trampolines.inc" \
     "tramp_spawn_special_room_monsters:|||lda #OVL_DUNGEON_GEN|||jsr overlay_load|||jsr spawn_special_room_monsters"
 check_static_contract "c64_input_restores_bank_before_irq_contract" "input.s" \
-    "input_get_key:|||jsr KERNAL_GETIN|||sta igk_key|||sei|||pla|||sta \$01|||jsr c64_install_ram_irq_vectors|||plp|||lda igk_key"
+    "input_get_key:|||jsr KERNAL_GETIN|||cmp #\$61|||bcc !igk_store+|||cmp #\$7b|||bcs !igk_store+|||eor #\$a0|||sta igk_key|||sei|||pla|||sta \$01|||jsr c64_install_ram_irq_vectors|||plp|||lda igk_key"
 check_static_contract "inventory_overlay_fresh_key_contract" "../../../core/6502/player_items.s" \
     "show_inv_and_select:|||jsr input_prepare_selectable_overlay_key|||jsr tramp_ui_inv_select_display|||jsr input_get_followup_key"
 check_static_contract "inventory_overlay_items_reload_contract" "../../../core/6502/player_items.s" \
