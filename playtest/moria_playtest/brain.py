@@ -548,7 +548,7 @@ INVULNERABILITY = "Potion of Invulnerability"   # #285: no damage at all, breath
 PROTECT_SCROLL = "Scroll of Protect from Evil"  # #38: an evil creature's blows repelled at or below the level
 PROTECT_EVIL = "Protection from Evil"           # ... the Priest's prayer (Chants and Blessings)
 EXTRA_ITEMS = (SUPER_HEROISM, INVULNERABILITY, PROTECT_SCROLL)   # counted in Brain.extra
-INVULN_TURNS = 14        # 10 + randint(10) turns: the shortest, less the turn the potion takes (balrog_damage)
+INVULN_TURNS = 14        # expected attack turns, rounded down: 11-20 timer turns less the drinking turn
 INVULN_RESERVE = 3       # carried Balrog-bound, bought rich
 INVULN_MAX = 30          # ... and no more for a fighter's blows (invuln_reserve): 12 lb of potions
 SUPER_HEROISM_RESERVE = 2   # carried from SCOUT_FROM deep, bought rich: drunk as the Balrog comes
@@ -2489,7 +2489,7 @@ class Brain:
         armour or ring and the Resist Heat timer: its 1000 breath as 111):
         fight it as a Priest does. Orb of Draining in line first (3d6 + level,
         doubled on the evil since 2026-11-12: about 101 for 7 mana, a full
-        161 about 2,300 against its 1,537 average), then Dispel Evil (up to
+        161 about 2,300 against its fixed 3,000 HP), then Dispel Evil (up to
         3 x level for 20), then Holy Word (up to 4 x level for 32). Short of
         BALROG_FIGHT_TURNS of its resisted worst, a heal (Holy Word: 1000 HP
         and 3 turns invulnerable, else Heal), else the escapes decide

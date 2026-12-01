@@ -714,6 +714,24 @@ class BalrogQueueTest(unittest.TestCase):
         service.graduate(queue.Queue("deep", service.home, "e2"))   # a new epoch, no successes yet
         self.assertEqual(queue.Balrog(service.home).state["order"], [f"c64/{combo}"])
 
+    def test_explicit_enrollment_adds_missing_combinations_without_resetting_wins(self) -> None:
+        service = self.service(4, 2)
+        service.balrog.graduate("c64", "human-warrior", {"level1": True})
+        service.balrog.state["items"]["c64/human-warrior"]["won"] = 1
+        service.balrog.save()
+        with mock.patch.object(queue, "HOME", service.home):
+            self.assertEqual(queue.main(["enroll-balrog", "--platforms", "c64", "--characters",
+                                         "gnome-priest,halfling-mage"]), 0)
+        self.assertNotIn("c64/gnome-priest", service.balrog.state["items"])
+        service.enroll_balrog()
+        service.enroll_balrog()
+        items = queue.Balrog(service.home).state["items"]
+        self.assertEqual(len(items), 3)
+        self.assertEqual(items["c64/human-warrior"]["won"], 1)
+        self.assertEqual(items["c64/gnome-priest"]["won"], 0)
+        self.assertTrue(items["c64/halfling-mage"]["graduated"]["level1"])
+        self.assertFalse((service.home / "enroll-balrog").exists())
+
     def test_its_workers_come_out_of_the_total(self) -> None:
         service = self.service(4, 2)
         q = queue.Queue("deep", service.home)
@@ -3197,6 +3215,49 @@ class BalrogEncounterTest(unittest.TestCase):
         view.creatures[(3, 3)] = Creature("B", 100)
         self.assertTrue(queue.balrog_in_view(view))
 
+    def test_sighting_on_level_arrival_preserves_the_recovery_snapshot(self) -> None:
+        from types import SimpleNamespace
+        from moria_playtest import launch, session, worker
+        from moria_playtest.view import Creature
+        with tempfile.TemporaryDirectory() as tmp:
+            run = Path(tmp) / "runs/r1"
+            run.mkdir(parents=True)
+            snaps = run / "snapshots"
+            snaps.mkdir()
+            queue.write_json(run / "job.json", {
+                "id": "r1", "queue": "balrog", "platform": "c64", "character": "human-warrior",
+                "goal": "balrog", "seed": 7, "step_budget": 200, "build": "b", "commit": "c",
+                "dirty": False, "started": 1,
+            })
+            def snapshot(name, state):
+                snap = worker.Snapshot(snaps / (name + ".vsf"), state)
+                snap.path.write_bytes(b"recovery")
+                snap.save_brain()
+                return snap
+            emulator = mock.Mock(worker_id=0, snapshot=mock.Mock(side_effect=snapshot))
+            def play(character):
+                character.result.steps = 100
+                character.snapshot = snapshot("balrog-7-s100-dl50", {"step": 100})
+                obs = SimpleNamespace(dlvl=50, clvl=40, hp=300, mhp=400)
+                view = SimpleNamespace(pos=(10, 10), creatures={(11, 10): Creature("B", 100, "Balrog")})
+                try:
+                    character.noticed(obs, view)
+                    return character.result
+                finally:
+                    character.log.close()
+            port = dataclasses.replace(queue.PORTS["c64"], graduate_save=False)
+            with (mock.patch.dict(queue.PORTS, {"c64": port}),
+                  mock.patch.object(launch.Build, "shipping"), mock.patch.object(launch, "check_disk"),
+                  mock.patch.object(launch, "build_identity", return_value={}),
+                  mock.patch.object(worker, "Worker", return_value=emulator),
+                  mock.patch.object(session.Character, "play", play)):
+                self.assertEqual(queue.run_one(run), 0)
+            result = json.loads((run / "result.json").read_text())
+            self.assertEqual(result["outcome"], "budget", result.get("findings"))
+            self.assertEqual((snaps / "balrog-7-s100-dl50.vsf").read_bytes(), b"recovery")
+            encounter = json.loads((Path(tmp) / "encounters/r1-s100/encounter.json").read_text())
+            self.assertNotEqual(encounter["snapshot"], "balrog-7-s100-dl50.vsf")
+
     def test_an_encounter_keeps_the_snapshot_its_brain_and_the_facts(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             home = Path(tmp)
@@ -3380,4 +3441,128 @@ class BotSnapshotTest(unittest.TestCase):
             out = home / "bots" / bot_id
             self.assertTrue((out / "playtest" / "moria_playtest" / "brain.py").is_file())
             self.assertFalse(any(p.suffix == ".pyc" or "__pycache__" in p.parts for p in out.rglob("*")))
+
+
+class QueueDiagnosticsTest(unittest.TestCase):
+    def test_spell_evidence_excludes_inherited_casts_and_old_messages(self) -> None:
+        from types import SimpleNamespace
+        from moria_playtest.session import Character
+        character = Character.__new__(Character)
+        character.cast_baseline = {"Orb": {"cast": 100, "failed": 10, "effect": 90, "evidence": "old"},
+                                   "Portal": {"cast": 10, "effect": 10, "evidence": "old"}}
+        character.brain = SimpleNamespace(magic=SimpleNamespace(ledger={
+            "Orb": {"cast": 103, "failed": 11, "effect": 92, "evidence": "old"},
+            "Portal": {"cast": 10, "effect": 10, "evidence": "old"},
+            "Frost Ball": {"cast": 1, "effect": 1, "evidence": "new hit"},
+        }))
+        got = character.casts_this_run()
+        self.assertEqual(got["Orb"], {"cast": 3, "failed": 1, "effect": 2})
+        self.assertNotIn("Portal", got)
+        self.assertEqual(got["Frost Ball"]["evidence"], "new hit")
+
+    @staticmethod
+    def observation(step: int):
+        from types import SimpleNamespace
+        from moria_playtest.game import Mode
+        return SimpleNamespace(step=step, mode=Mode.COMMAND, stage="command", dlvl=5,
+                               pos=(10, 10), hp=100, rows=[""] * 25,
+                               summary=lambda: {"step": step})
+
+    def test_resumed_throughput_counts_only_this_runs_steps(self) -> None:
+        from types import SimpleNamespace
+        from moria_playtest.recorder import CharacterLog, SessionLog
+        with tempfile.TemporaryDirectory() as tmp:
+            home = Path(tmp)
+            with mock.patch("moria_playtest.recorder.time.monotonic", return_value=0):
+                log = CharacterLog(SessionLog(home, {}), 0, 7, "balrog")
+                log.decision(self.observation(15_000_000), {"layer": "explore"})
+            try:
+                game = SimpleNamespace(colors=lambda: b"", port=SimpleNamespace(name="c64"))
+                with mock.patch("moria_playtest.recorder.time.monotonic", return_value=5):
+                    log.status(game, self.observation(15_000_100), 15_000_100, {})
+                status = json.loads((home / "status-w0.json").read_text())
+                self.assertEqual(status["steps"], 15_000_100)
+                self.assertEqual(status["run_steps"], 100)
+                self.assertEqual(status["steps_per_s"], 20)
+            finally:
+                log.close()
+
+    def test_live_trace_becomes_readable_without_closing_it(self) -> None:
+        import zlib
+        from moria_playtest.recorder import CharacterLog, SessionLog
+        with tempfile.TemporaryDirectory() as tmp:
+            with mock.patch("moria_playtest.recorder.time.monotonic", return_value=0):
+                log = CharacterLog(SessionLog(Path(tmp), {}), 0, 7, "balrog")
+            try:
+                with mock.patch("moria_playtest.recorder.time.monotonic", return_value=2):
+                    log.decision(self.observation(1), {"layer": "explore"})
+                partial = zlib.decompressobj(31).decompress((log.dir / "trace.jsonl.gz").read_bytes())
+                self.assertIn(b'"step": 1', partial)
+            finally:
+                log.close()
+
+    def test_queue_sigterm_closes_trace_and_stops_worker(self) -> None:
+        import gzip
+        import subprocess
+        import sys
+        import textwrap
+        script = textwrap.dedent('''
+            import os, signal, sys
+            from pathlib import Path
+            from types import SimpleNamespace
+            from moria_playtest import queue
+            from moria_playtest.game import Mode
+            from moria_playtest.recorder import CharacterLog, SessionLog
+            from moria_playtest.session import Character
+            home = Path(sys.argv[1])
+            character = Character.__new__(Character)
+            character.log = CharacterLog(SessionLog(home, {}), 0, 7, "balrog")
+            character.keep_worker = False
+            character.worker = SimpleNamespace(stop=lambda: (home / "stopped").touch())
+            def start():
+                obs = SimpleNamespace(step=15000000, mode=Mode.COMMAND, stage="command",
+                                      dlvl=5, pos=(10,10), hp=100, rows=[""]*25)
+                character.log.decision(obs, {"layer": "explore"})
+                os.kill(os.getpid(), signal.SIGTERM)
+            character.start = start
+            queue.run_one = lambda _: character.play()
+            queue.main(["run", str(home)])
+        ''')
+        with tempfile.TemporaryDirectory() as tmp:
+            done = subprocess.run([sys.executable, "-c", script, tmp], capture_output=True,
+                                  text=True, timeout=5)
+            self.assertEqual(done.returncode, 143, done.stderr)
+            self.assertTrue((Path(tmp) / "stopped").exists())
+            with gzip.open(Path(tmp) / "w0/balrog/7/trace.jsonl.gz", "rt") as trace:
+                self.assertEqual(json.loads(trace.readline())["step"], 15_000_000)
+
+    def test_interrupted_disk_save_worker_closes_its_retained_emulator_and_monitor(self) -> None:
+        from moria_playtest import graduate, launch, session, worker
+        with tempfile.TemporaryDirectory() as tmp:
+            run = Path(tmp) / "runs/r1"
+            run.mkdir(parents=True)
+            queue.write_json(run / "job.json", {
+                "id": "r1", "queue": "balrog", "platform": "c64", "character": "human-warrior",
+                "goal": "balrog", "seed": 7, "step_budget": 100, "build": "b", "commit": "c",
+                "dirty": False, "started": 1,
+            })
+            emulator = mock.Mock(worker_id=0)
+            monitor = mock.Mock()
+            def interrupted(character):
+                character.log.close()
+                raise SystemExit(143)
+            with (mock.patch.object(launch.Build, "shipping"),
+                  mock.patch.object(launch, "check_disk"), mock.patch.object(launch, "build_identity", return_value={}),
+                  mock.patch.object(graduate, "fresh_disk", return_value=run / "save.d64"),
+                  mock.patch.object(graduate, "TextMonitor", return_value=monitor),
+                  mock.patch.object(launch, "allocate_port", return_value=12345),
+                  mock.patch.object(worker, "Worker", return_value=emulator),
+                  mock.patch.object(session.Character, "play", interrupted)):
+                with self.assertRaises(SystemExit):
+                    queue.run_one(run)
+            emulator.stop.assert_called_once()
+            monitor.close.assert_called_once()
+            evidence = json.loads((run / "item-coverage.json").read_text())
+            self.assertEqual(evidence["items"], {})
+            self.assertEqual(evidence["build"], "b")
 

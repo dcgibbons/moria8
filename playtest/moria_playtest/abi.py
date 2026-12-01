@@ -63,6 +63,8 @@ CONSTS: dict[str, tuple[str, int]] = {
     "PL_RACE": ("core/6502/player.s", 17),
     "PL_CLASS": ("core/6502/player.s", 18),
     "PL_LEVEL": ("core/6502/player.s", 19),
+    "PL_SPELLS_LEARNT_0": ("core/6502/player.s", 61),
+    "PL_SPELLS_FORGOTTEN_0": ("core/6502/player.s", 69),
     "PL_DLEVEL": ("core/6502/player.s", 20),
     "PL_HP_LO": ("core/6502/player.s", 33),
     "PL_MHP_LO": ("core/6502/player.s", 35),

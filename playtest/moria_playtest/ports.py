@@ -564,6 +564,8 @@ CPM = Port(
         "PL_RACE": ("core/z80/defs.inc", 17),
         "PL_CLASS": ("core/z80/defs.inc", 18),
         "PL_LEVEL": ("core/z80/defs.inc", 19),
+        "PL_SPELLS_LEARNT_0": ("core/z80/defs.inc", 61),
+        "PL_SPELLS_FORGOTTEN_0": ("core/z80/defs.inc", 69),
         "PL_DLEVEL": ("core/z80/defs.inc", 20),
         "PL_HP_LO": ("core/z80/defs.inc", 33),
         "PL_MHP_LO": ("core/z80/defs.inc", 35),

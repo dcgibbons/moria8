@@ -67,7 +67,8 @@ STATUS = re.compile(r"HP:\s*(-?\d+)/(\d+)\s+MP:\s*(\d+)/(\d+)")
 KILLER = re.compile(r"[Tt]he ([A-Z][\w'-]*(?:,? (?!the\b)[\w'-]+)*?) "
                     r"(?:hits|bites|touches|stings|claws|crushes|kicks|casts|breathes|gazes|spits|butts|crawls"
                     r"|poisons|confuses|paralyzes|frightens)")
-_cache: dict[tuple[str, float], Any] = {}
+_cache: dict[tuple, Any] = {}
+_file_cache_keys: dict[tuple[str, str], tuple] = {}
 
 
 def read_json(path: Path) -> Any:
@@ -88,8 +89,12 @@ def cached(path: Path, build):
     if key not in _cache:
         # One entry per file and builder: every change used to add one, and
         # the publisher, which runs for days, grew to 7.8 GB (2026-10-31).
-        for stale in [k for k in _cache if k[:2] == key[:2]]:
-            del _cache[stale]
+        # Index by file and reader: scanning every other cached file on each
+        # miss made a cold coverage scan quadratic in the retained run count.
+        previous = _file_cache_keys.get(key[:2])
+        if previous is not None:
+            _cache.pop(previous, None)
+        _file_cache_keys[key[:2]] = key
         _cache[key] = build(path)
     return _cache[key]
 
@@ -276,37 +281,84 @@ def coverage_creatures() -> list[str]:
     return names
 
 
-def coverage(home: Path) -> dict[str, Any]:
-    """The coverage panel (maintainer, 2026-11-23: "I want to know that every
-    spell/prayer has been used, every item, and every monster has been
-    encountered - in that priority"): over the build and Balrog queues'
-    runs, each spell and prayer every class learns with the runs that cast
-    it and that saw its effect; each catalog item with its uses by verb
-    (``queue.features``: runs/*/uses.json); each catalog creature with the
-    runs that met it and slew it (``monster_stats``)."""
-    from . import queue as q
+def coverage(home: Path, *, platform: str = "", build: str = "", klass: str = "") -> dict[str, Any]:
+    """Build/Balrog evidence, optionally scoped to an exact build, port and class.
+
+    Legacy spell ledgers and name-only item selections remain explicit.
+    They cannot fill a current-build spell cell or a catalog-ID effect cell.
+    """
+    from .item_coverage import COUNTERS
+    scoped = bool(platform or build or klass)
+    def selected(record: dict[str, Any]) -> bool:
+        return (record.get("queue") in (*COVERAGE_QUEUES, "scenario")
+                and (not platform or record.get("platform") == platform)
+                and (not build or record.get("build") == build)
+                and (not klass or record.get("character", "").rsplit("-", 1)[-1] == klass))
+    runs = [r for r in cached(home / "runs.jsonl", queue_records) or [] if selected(r)]
+    scenarios = [r for path in home.glob("scenarios/*/result.json")
+                 if (r := cached(path, read_json)) and selected(r)]
+    run_ids = {r["id"] for r in runs}
+    catalog_path = home / "builds" / build / "platforms/shared/item_catalog/item_catalog_spec.json" if build else None
+    if catalog_path is not None and not catalog_path.exists():
+        catalog_path = None
+    catalog = knowledge.item_catalog(catalog_path)
+    catalog_signature = knowledge.item_catalog_signature(catalog_path)
     spells: dict[str, dict[str, Any]] = {}
-    for klass in CLASSES:
-        for name, level in knowledge.spells(klass).items():
-            entry = spells.setdefault(name, {"classes": {}, "cast": 0, "effect": 0})
-            entry["classes"][klass] = level
-    for record in queue_records(home / "runs.jsonl"):
-        if record.get("queue") not in COVERAGE_QUEUES:
+    for caster in CLASSES:
+        if klass and caster != klass:
             continue
-        # Runs, not casts: a Balrog run's ledger carries its checkpoints'
-        # (the brain is restored with it), so summed casts count each again.
+        for name, level in knowledge.spells(caster).items():
+            entry = spells.setdefault(name, {"classes": {}, "cast": 0, "effect": 0,
+                "run_cast": 0, "run_effect": 0, "scenario_cast": 0, "scenario_effect": 0,
+                "legacy_cast": 0, "legacy_effect": 0, "by_class": {}})
+            entry["classes"][caster] = level
+            entry["by_class"][caster] = {"cast": 0, "effect": 0, "run_cast": 0, "run_effect": 0,
+                                         "legacy_cast": 0, "legacy_effect": 0,
+                                         "scenario_cast": 0, "scenario_effect": 0}
+    dimensions: dict[tuple[str, str, str], int] = {}
+    for record in (*runs, *scenarios):
+        caster = record.get("character", "").rsplit("-", 1)[-1]
+        dimension = (record.get("platform") or "", record.get("build") or "", caster)
+        dimensions[dimension] = dimensions.get(dimension, 0) + 1
+        legacy = (record.get("features") or {}).get("casts_scope") != "run"
         for name, cast in ((record.get("features") or {}).get("casts") or {}).items():
-            if name in spells:
-                spells[name]["cast"] += bool(cast.get("cast", 0))
-                spells[name]["effect"] += bool(cast.get("effect", 0))
-    kinds = [k for k in knowledge.item_kinds().values() if k.category not in NOT_USED]
+            if name not in spells:
+                continue
+            entry = spells[name]
+            cell = entry["by_class"].get(caster)
+            for key in ("cast", "effect"):
+                value = int(bool(cast.get(key, 0)))
+                if record.get("queue") == "scenario":
+                    if key == "effect" and not record.get("passed"):
+                        value = 0
+                    entry["scenario_" + key] += value
+                    if cell is not None:
+                        cell["scenario_" + key] += value
+                    continue
+                if legacy:
+                    entry["legacy_" + key] += value
+                    if cell is not None:
+                        cell["legacy_" + key] += value
+                else:
+                    entry["run_" + key] += value
+                    if cell is not None:
+                        cell["run_" + key] += value
+                if not legacy or not build:
+                    entry[key] += value
+                    if cell is not None:
+                        cell[key] += value
+    named = {item.name: item for item in reversed(list(catalog.values()))}
+    kinds = [k for k in named.values() if k.category not in NOT_USED]
     longest = sorted((k.name for k in kinds), key=len, reverse=True)
     items = {k.name: {"category": k.category[5:].lower(), "uses": {}} for k in kinds}
     unknown: dict[str, int] = {}
     matched: dict[str, str | None] = {}
+    runs_with_uses = 0
     for path in home.glob("runs/*/uses.json"):
-        if not any(f"-{name}-" in path.parent.name for name in COVERAGE_QUEUES):
+        if ((scoped and path.parent.name not in run_ids)
+                or (not scoped and not any(f"-{name}-" in path.parent.name for name in COVERAGE_QUEUES))):
             continue
+        runs_with_uses += 1
         for used, verbs in (cached(path, read_json) or {}).items():
             if used not in matched:
                 matched[used] = next((n for n in longest if used == n or used.startswith(n + " ")), None)
@@ -317,12 +369,55 @@ def coverage(home: Path) -> dict[str, Any]:
             counts = items[name]["uses"]
             for verb, n in verbs.items():
                 counts[verb] = counts.get(verb, 0) + n
-    stats = monster_stats(home)["creatures"]
-    monsters = {name: {"met": sum((stats.get(name) or {}).get("met", {}).values()),
-                       "slain": sum((stats.get(name) or {}).get("slain", {}).values())}
+    items_by_id = {str(item.id): {"name": item.name, "category": item.category[5:].lower(),
+                    **dict.fromkeys(COUNTERS, 0), "egos": {}, "verbs": {},
+                    "natural": dict.fromkeys(COUNTERS, 0), "controlled": dict.fromkeys(COUNTERS, 0)}
+                   for item in catalog.values() if item.category not in NOT_USED}
+    unidentified_ids: dict[str, Any] = {}
+    foreign_catalogs: dict[str, int] = {}
+    outcome_logs = 0
+    for path in (*home.glob("runs/*/item-coverage.json"), *home.glob("scenarios/*/item-coverage.json")):
+        evidence = cached(path, read_json) or {}
+        if not selected(evidence):
+            continue
+        outcome_logs += 1
+        if evidence.get("catalog") != catalog_signature:
+            signature = evidence.get("catalog") or "unknown"
+            foreign_catalogs[signature] = foreign_catalogs.get(signature, 0) + 1
+            continue
+        for item_id, counts in evidence.get("items", {}).items():
+            if item_id not in items_by_id:
+                unidentified_ids[item_id] = counts
+                continue
+            entry = items_by_id[item_id]
+            source = "controlled" if evidence.get("queue") == "scenario" else "natural"
+            for key in COUNTERS:
+                count = counts.get(key, 0)
+                if source == "controlled" and key == "effect_verified" and not evidence.get("passed"):
+                    count = 0
+                entry[key] += count
+                entry[source][key] += count
+            for key in ("egos", "verbs"):
+                for name, count in counts.get(key, {}).items():
+                    entry[key][name] = entry[key].get(name, 0) + count
+    stats: dict[str, dict[str, int]] = {}
+    for run_id in run_ids:
+        events = home / "runs" / run_id / "events.jsonl"
+        for field, names in (("slain", cached(events, kill_counts) or {}), ("met", cached(events, met_names) or [])):
+            for name in names:
+                entry = stats.setdefault(name, {"met": 0, "slain": 0})
+                entry[field] += 1
+    monsters = {name: {"met": stats.get(name, {}).get("met", 0),
+                       "slain": stats.get(name, {}).get("slain", 0)}
                 for name in coverage_creatures()}
-    return {"spells": spells, "items": items, "unidentified": unknown, "monsters": monsters,
-            "runs_with_uses": sum(1 for _ in home.glob("runs/*/uses.json")), "queues": list(COVERAGE_QUEUES)}
+    return {"spells": spells, "items": items, "items_by_id": items_by_id, "unidentified_ids": unidentified_ids,
+            "catalog": catalog_signature, "foreign_catalogs": foreign_catalogs,
+            "unidentified": unknown, "monsters": monsters, "runs_with_uses": runs_with_uses,
+            "runs_with_item_outcomes": outcome_logs,
+            "controlled_scenarios": len(scenarios),
+            "queues": list(COVERAGE_QUEUES), "scope": {"platform": platform, "build": build, "class": klass},
+            "scopes": [{"platform": p, "build": b, "class": c, "records": n}
+                       for (p, b, c), n in sorted(dimensions.items())]}
 
 
 def balrog_kills(home: Path, since: str = "") -> dict[str, Any]:
@@ -1042,12 +1137,23 @@ def goal_summary(sub: dict[str, Any], counted: frozenset[str] | set[str]) -> dic
 
 def queue() -> dict[str, Any]:
     from . import queue as q
+    from . import qualification
     home = q.HOME
     config = q.load_config()
     service = read_json(home / "service.json") or {}
     state = read_json(q.state_path(home, config["goal"], config.get("epoch", ""))) or {}
     running = read_json(home / "running.json") or {}
     since = config.get("stats_since", "")
+    balrog_state = read_json(home / "state-balrog.json") or {"items": {}, "order": []}
+    balrog_ports = config.get("balrog_platforms") or sorted({k.split("/", 1)[0] for k in balrog_state["items"]})
+    qualified = qualification.report(home, qualification.current_builds(home, balrog_ports))
+    campaign = {}
+    if config.get("qualification_enabled"):
+        campaigns = q.QualificationCampaigns(home)
+        campaign = {**campaigns.view(), "enabled": True,
+                    "planned_total": len(config.get("qualification_platforms") or config.get("build_platforms") or []) * len(CHARACTERS)}
+        pinned = campaigns.balrog()
+        balrog_state = pinned.state if pinned else {"items": {}, "order": []}
     runs = queue_runs(home, config["goal"], q.COUNTED, config.get("epoch", ""), since)
     def summary(path: Path) -> dict[str, Any]:
         sub = cached(path, read_json) or {}
@@ -1078,7 +1184,9 @@ def queue() -> dict[str, Any]:
             if state.get("slowest_success") else config["start_budget"],
             "platforms": state.get("platforms", {}),
             "live": [queue_live(home, run_id, job) for run_id, job in running.items()],
-            "subqueues": subs, "archived": archived, "balrog": read_json(home / "state-balrog.json") or {"items": {}, "order": []},
+            "subqueues": subs, "archived": archived, "balrog": balrog_state,
+            "balrog_qualification": qualified,
+            "qualification_campaign": campaign,
             "balrog_kills": balrog_kills(home, since),
             "monsters": monster_stats(home, since),
             "coverage": coverage(home),
@@ -1141,6 +1249,11 @@ def make_handler() -> type[BaseHTTPRequestHandler]:
                 kind = "application/json"
             elif url.path == "/api/queue":
                 body = json.dumps(queue(), default=str).encode()
+                kind = "application/json"
+            elif url.path == "/api/coverage":
+                from .queue import HOME
+                body = json.dumps(coverage(HOME, platform=query.get("platform", ""), build=query.get("build", ""),
+                                           klass=query.get("class", "")), default=str).encode()
                 kind = "application/json"
             elif url.path == "/api/queue_run":
                 body = json.dumps(queue_run(query.get("id", "")), default=str).encode()

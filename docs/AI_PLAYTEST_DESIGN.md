@@ -3570,3 +3570,130 @@ Frail casters (Gnome and Halfling Mages, Gnome Priests) die on DL1-3 at
 clvl 1-4 in both ab3 arms: Kobolds, small vermin and traps (a 2d6 pit or
 rockfall kills a 6-9 HP character at full HP). That is the long tail of
 criterion 1.
+
+### 23.12 Post-Balrog evidence and controlled scenarios
+
+The historical campaign proved that the enrolled characters could win after
+checkpoint handovers. It did not establish fresh-start win rates, qualification
+of the current game/bot pair, or complete feature coverage. Report those claims
+separately. Enrollment includes every legal combination; historical winner
+latches remain intact while exact-build and fresh-start evidence is counted.
+
+Item evidence preserves catalog and ego IDs and the catalog fingerprint. A
+selection is an attempt; consumption, charge expenditure, and equipment changes
+are observations, not proof of the item's effect. Spell counts subtract inherited
+checkpoint ledgers. Controlled scenarios have their own provenance and never
+qualify as natural Balrog wins. Interrupted runs retain flushed traces and item
+evidence, and throughput measures only work performed in this process.
+
+Change record for controlled coverage scenarios: scope is the Python harness
+and documentation, with no production gameplay, RNG algorithm, layout, banking,
+or ownership changes. Fixtures resolve running-build symbols, keep monster-table
+and map occupancy consistent, and dispatch through real command/modal prompts.
+Monster deletion cases check matching/nonmatching records, the last slot,
+occupancy, XP, and winner state; turn cases check modal return and timer state.
+Memory-layout, assembly byte/cycle budgets, and production rendering changes are
+N/A because no game sources change. Unit tests protect evidence provenance;
+bounded emulator scenarios provide port-specific production-path evidence.
+Failed scenarios retain observations but cannot publish verified effects.
+
+Run a controlled case with the same frozen game artifacts the queue uses:
+
+```sh
+timeout 30s tools/isolated.sh env PYTHONPATH=playtest python3 -m moria_playtest.coverage_scenarios c64 build/coverage-example --build BUILD_ID --case spells
+```
+
+Use a new output directory each time. CP/M uses stdio and needs no isolation
+wrapper. Cases are `invulnerability`, `spells`, `interactions`, and `devices`.
+To retain evidence in the dashboard, put the output beneath
+`var/moria8/scenarios/`. The results record the source build and catalog hash;
+spell and item tables distinguish controlled evidence from natural runs.
+The initial bounded checks cover C64, C128, and CP/M; this is not an all-port
+or cartridge qualification claim.
+
+Preparation telemetry counts shop/restock decisions, actual store entries, and
+completed DL1-to-town restocking trips by the missing supply. A step toward a
+store is not another store visit. Counters reset at process handover and appear
+in live status and completed-run features; traces include current/max mana.
+Use those measurements before reducing safety reserves. The final historical
+Priest run spent roughly 79% of decisions shopping/restocking, with 233 shallow
+returns; that cost alone does not prove a broken loop.
+
+The Priest Orb budget remains an optimistic attack-resource estimate: it does
+not share mana with healing, resistance upkeep, escape, or hostile mana drain.
+An independent simulation/replay comparison must account for Holy Word's
+healing and protection before replacing readiness with a turn cap. This change
+does not claim that the observed kit was impossible, or alter readiness on
+that unproven premise. Remaining coverage work includes device immunities,
+monster recall/lore transitions, rejected haggle offers, durable high-score
+reload, and broader port/variant coverage. Existing storage, chest, Home, and
+second-book tests still provide focused evidence; neither wins nor aggregate
+name counts prove every branch of those features.
+
+### 23.13 Smoke and pinned Balrog qualification
+
+Maintainer decision, 2026-11-30: retain quick smoke checks beside full
+target × legal race/class Balrog qualification. New game builds have new
+qualification matrices; older wins remain evidence only for their own games.
+Finish a pinned campaign while smoke follows newer builds, then choose the
+newest smoke-passing game without accumulating an intermediate-build backlog.
+The first campaign is armed for the next game change after
+`qualification_after_commit`, so the announced large merge is the first target.
+
+The default live allocation is four smoke workers and 26 qualification workers
+out of 30. The configured 14 targets each have 31 legal characters: 434 cells.
+Qualification distributes slots across targets, with at most one run per cell.
+A death or budget-out leaves the cell pending; only the Balrog goal's reached
+outcome completes it. Same-game checkpoints and bot handovers are allowed and
+remain distinguishable from fresh-start wins. Neither old winner latches nor
+compatible saves from another game build enter a fresh campaign.
+
+The service fetches committed `origin/main` and builds that commit in its
+existing source snapshot mechanism. It does not fast-forward, check out, or
+require a clean bot working branch. Bot and documentation changes retain game
+coverage under `game_changed`; bot versions remain attached to every run.
+The internal run labels `build` and `balrog` are retained for existing records,
+while the dashboard labels the queues Smoke and Balrog qualification. New
+qualification records additionally carry their `campaign` game ID.
+
+Smoke continues trying every legal character on each target. To admit a new
+game to qualification, every target must have a current-game level-10 success,
+and no attempted cell may have a game finding or runner error. This admission
+gate is separate from completing all short attempts. Older-build outcomes
+cannot fill it. A smoke failure on a newer game never invalidates an older
+pinned campaign's credit.
+
+`qualification.json` names the active and newest candidate games and stores
+campaign metadata. `campaigns/<game>/state-balrog.json` owns that campaign's
+enrollment, wins, and checkpoints. Completion and supersession retain the old
+state. Qualification run artifacts, winner evidence, referenced checkpoints,
+and pinned/completed game builds are protected from ordinary 14-day retention;
+they require deliberate archive/pruning rather than disappearing mid-campaign.
+The completed historical C64 campaign is independently preserved in
+`var/moria8/archive/2026-11-30-balrog-31-combinations/`.
+
+Game findings and runner errors block the affected qualification target, stop
+its sibling runs, and produce `Needs you:` diagnostics in the service log and
+dashboard. Bot deaths and ordinary progress findings do not count as wins and
+do not block the other targets. Recovery controls use requests applied by the
+owning service, without racing its live state:
+
+```sh
+PYTHONPATH=playtest python3 -m moria_playtest.queue qualification
+PYTHONPATH=playtest python3 -m moria_playtest.queue qualification --retry-target cpm
+PYTHONPATH=playtest python3 -m moria_playtest.queue qualification --supersede
+```
+
+Retry a target after inspecting/fixing a bot or infrastructure cause on the
+same game. Supersede a known-bad or intentionally abandoned game campaign to
+wait for a different, smoke-passing game; its incomplete progress stays visible
+in the campaign index. This is an explicit exception to finishing the pin.
+
+Verification covers smoke provenance, death versus win completion, admission,
+pin persistence across restart, candidate replacement, fresh enrollment,
+same-game bot handover, rejection of compatible cross-game saves, target
+blocking/recovery, slot allocation/fairness, upstream commit selection without
+branch mutation, and retention. Production gameplay, memory layouts, banking,
+and RNG rules do not change. The inherited pending-spell coverage defect is
+also fixed: a restored cast's completion is excluded before recording new
+run evidence, while subsequent casts remain counted.

@@ -1,0 +1,257 @@
+import tempfile
+import unittest
+from pathlib import Path
+from unittest import mock
+
+from moria_playtest import queue
+
+
+class CampaignFixture:
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.home = Path(self.tmp.name)
+        self.campaigns = queue.QualificationCampaigns(self.home)
+        self.ports = ["c64", "cpm"]
+        self.changed = mock.patch.object(queue, "game_changed", side_effect=lambda a, b: a != b)
+        self.changed.start()
+        self.addCleanup(self.changed.stop)
+
+    def build(self, game):
+        p = self.home / "builds" / game
+        p.mkdir(parents=True, exist_ok=True)
+        queue.write_json(p / "build.json", {"id": game, "commit": game, "platforms": self.ports})
+        return game
+
+    def refresh(self, game, ready=True, inflight=False, after="baseline"):
+        self.build(game)
+        return self.campaigns.refresh(game, self.ports, {"ready": ready, "targets": {}}, after, inflight)
+
+    def win_all(self):
+        active = self.campaigns.balrog()
+        for item in active.state["items"].values():
+            item["won"] = 1
+        active.save()
+
+
+class CampaignTest(CampaignFixture, unittest.TestCase):
+    def test_waits_for_next_game_and_smoke_then_enrolls_every_legal_combination(self):
+        self.assertFalse(self.refresh("baseline"))
+        self.assertFalse(self.refresh("merge", ready=False))
+        self.assertTrue(self.refresh("merge"))
+        state = self.campaigns.balrog().state
+        self.assertEqual(len(state["items"]), 2 * len(queue.CHARACTERS))
+        self.assertTrue(all(not i.get("start") and not i["won"] for i in state["items"].values()))
+
+    def test_pin_survives_new_build_and_service_restart_until_complete(self):
+        self.refresh("one")
+        self.assertFalse(self.refresh("two"))
+        self.assertEqual(self.campaigns.view()["game"], "one")
+        self.assertEqual(self.campaigns.view()["candidate"]["game"], "two")
+        self.campaigns = queue.QualificationCampaigns(self.home)
+        self.assertEqual(self.campaigns.view()["game"], "one")
+        self.win_all()
+        self.assertFalse(self.refresh("three", inflight=True))
+        self.assertTrue(self.refresh("three"))
+        self.assertEqual(self.campaigns.view()["game"], "three")
+        self.assertEqual(self.campaigns.view()["passed"], 0)
+        self.assertTrue(self.campaigns.state["campaigns"]["one"]["completed"])
+        self.assertNotIn("two", self.campaigns.state["campaigns"])
+
+    def test_docs_or_bot_updates_do_not_start_another_game_campaign(self):
+        self.refresh("one")
+        self.win_all()
+        with mock.patch.object(queue, "game_changed", return_value=False):
+            self.assertFalse(self.refresh("one-bot-new"))
+        self.assertEqual(self.campaigns.view()["game"], "one")
+
+    def test_initial_merge_baseline_does_not_exempt_a_later_game_revert(self):
+        self.refresh("merge")
+        self.win_all()
+        self.assertTrue(self.refresh("baseline"))
+        self.assertEqual(self.campaigns.view()["game"], "baseline")
+
+    def test_game_finding_blocks_only_its_target(self):
+        self.refresh("merge")
+        self.campaigns.block("cpm", "r1", "monster/map invariant")
+        state = self.campaigns.balrog()
+        self.assertIsNone(state.take(platforms=["cpm"]))
+        self.assertIsNotNone(state.take(platforms=["c64"]))
+        self.assertEqual(self.campaigns.view()["blocked"]["cpm"]["run"], "r1")
+        self.campaigns.retry_target("cpm")
+        self.assertIsNotNone(self.campaigns.balrog().take(platforms=["cpm"]))
+
+    def test_superseding_preserves_old_progress_but_waits_for_a_different_game(self):
+        self.refresh("bad")
+        self.campaigns.block("cpm", "r1", "invariant")
+        self.campaigns.supersede()
+        self.assertIsNone(self.campaigns.state["active"])
+        self.assertTrue(self.campaigns.state["campaigns"]["bad"]["superseded"])
+        self.assertFalse(self.refresh("bad"))
+        self.assertTrue(self.refresh("fixed"))
+        self.assertEqual(self.campaigns.view()["passed"], 0)
+
+    def test_current_game_smoke_requires_success_and_rejects_infra_failures(self):
+        smoke = queue.BuildQueue(self.home)
+        b = "merge-bot-one"
+        chars = list(queue.CHARACTERS)
+        smoke.take("c64", b)
+        smoke.finish({"id": "r1", "platform": "c64", "character": chars[0],
+                      "build": b, "outcome": "died"})
+        self.assertFalse(smoke.smoke_status(b, ["c64"])["ready"])
+        smoke.finish({"id": "r2", "platform": "c64", "character": chars[1],
+                      "build": b, "outcome": "reached"})
+        self.assertTrue(smoke.smoke_status(b, ["c64"])["ready"])
+        smoke.finish({"id": "r3", "platform": "c64", "character": chars[2],
+                      "build": b, "outcome": "error"})
+        self.assertFalse(smoke.smoke_status(b, ["c64"])["ready"])
+        smoke.retry_smoke("c64", b)
+        self.assertFalse(smoke.smoke_status(b, ["c64"])["ready"])
+        self.assertEqual(smoke.take("c64", b), chars[2])
+        smoke.finish({"id": "retry", "platform": "c64", "character": chars[2],
+                      "build": b, "outcome": "reached"})
+        self.assertTrue(smoke.smoke_status(b, ["c64"])["ready"])
+        smoke.coverage("c64", "newgame")
+        self.assertFalse(smoke.smoke_status("newgame", ["c64"])["ready"])
+        smoke.finish({"id": "late", "platform": "c64", "character": chars[0],
+                      "build": b, "outcome": "reached"})
+        self.assertFalse(smoke.smoke_status("newgame", ["c64"])["ready"])
+
+
+class PendingCastTest(unittest.TestCase):
+    def test_inherited_pending_cast_does_not_fill_current_run_effect_coverage(self):
+        from types import SimpleNamespace
+        from moria_playtest.brain import Brain
+        from moria_playtest.game import Mode
+        from moria_playtest.goals import GOALS
+        from moria_playtest.session import Character
+        c = Character.__new__(Character)
+        c.brain = Brain(GOALS["balrog"])
+        name = "Cure Light Wounds"
+        c.brain.magic.ledger[name] = {"cast": 1, "failed": 0, "effect": 0, "evidence": ""}
+        c.brain.magic.casting = {"name": name, "hp": 10, "pos": [10, 10], "messages": "", "signature": (0, 0, 0)}
+        c.begin_cast_coverage()
+        obs = SimpleNamespace(mode=Mode.COMMAND, hp=20, pos=(10, 10), rows=["You feel better.", ""])
+        c.brain.magic.watch_cast(obs, (0, 0, 0))
+        c.record_cast_progress()
+        self.assertEqual(c.casts_this_run(), {})
+        c.brain.magic.ledger[name]["cast"] += 1
+        c.brain.magic.ledger[name]["effect"] += 1
+        self.assertEqual(c.casts_this_run()[name], {"cast": 1, "failed": 0, "effect": 1})
+
+
+class CampaignServiceTest(CampaignFixture, unittest.TestCase):
+    def service(self):
+        config = self.home / "queue.json"
+        queue.write_json(config, {"qualification_enabled": True, "qualification_platforms": self.ports,
+                                 "platforms": [], "build_platforms": self.ports,
+                                 "balrog_focus_min_clvl": 0})
+        return queue.Service(self.home, config)
+
+    def test_starts_on_pinned_game_and_distributes_workers_across_targets(self):
+        self.refresh("one")
+        service = self.service()
+        service.ci_build = self.build("two")
+        def start(job):
+            job["pid"], job["paused"] = 0, False
+            service.running[job["id"]] = job
+        service.start = start
+        for _ in range(4):
+            self.assertTrue(service.start_balrog())
+        self.assertEqual({j["build"] for j in service.running.values()}, {"one"})
+        self.assertEqual({j["campaign"] for j in service.running.values()}, {"one"})
+        self.assertEqual(sorted(j["platform"] for j in service.running.values()), ["c64", "c64", "cpm", "cpm"])
+
+    def test_compatible_checkpoint_from_another_game_is_never_used(self):
+        self.refresh("one")
+        active = self.campaigns.balrog()
+        active.state["items"]["c64/human-warrior"]["start"] = {"build": "old", "clvl": 39, "run": "old"}
+        active.save()
+        service = self.service()
+        jobs = []
+        service.start = jobs.append
+        with mock.patch.object(queue, "start_loads", return_value=True):
+            self.assertTrue(service.start_balrog())
+        self.assertNotIn("resume", jobs[0])
+
+    def test_legacy_main_queue_graduates_cannot_seed_a_campaign(self):
+        from moria_playtest.graduate import BRAIN
+        self.refresh("one")
+        service = self.service()
+        saved = self.home / "runs/main/graduate"
+        saved.mkdir(parents=True)
+        (saved / BRAIN).with_suffix(".brain.pickle").write_bytes(b"legacy brain")
+        service.balrog_start({"id": "main", "platform": "c64", "character": "human-warrior",
+                              "build": "different-game", "ended": 1})
+        self.assertNotIn("start", service.balrog.state["items"]["c64/human-warrior"])
+
+    def test_town_rotation_ignores_newer_game_but_accepts_same_game_bot(self):
+        queue.write_json(self.home / "service.json", {"qualification": {"active": "one", "build": "one-bot-new"},
+                         "build_queue_build": "two-bot-new"})
+        self.assertEqual(queue.rotate_due("balrog", 0, 500, "one-bot-old", "c64", self.home, campaign="one"),
+                         "one-bot-new")
+        queue.write_json(self.home / "service.json", {"qualification": {"active": "one", "build": "two-bot-new"}})
+        self.assertIsNone(queue.rotate_due("balrog", 0, 500, "one-bot-old", "c64", self.home, campaign="one"))
+
+    def test_smoke_keeps_four_slots_while_26_qualification_jobs_stay_pinned(self):
+        self.refresh("one")
+        service = self.service()
+        service.config.update(workers=30, build_workers=4, qualification_workers=26)
+        service.ci_build = self.build("two")
+        def start(job):
+            job["pid"], job["paused"] = 0, False
+            service.running[job["id"]] = job
+        service.start = start
+        service.schedule(queue.Queue("deep", self.home), {})
+        jobs = list(service.running.values())
+        self.assertEqual(len(jobs), 30)
+        self.assertEqual(sum(j["queue"] == "build" for j in jobs), 4)
+        self.assertEqual(sum(j["queue"] == "balrog" for j in jobs), 26)
+        self.assertEqual({j["build"] for j in jobs if j["queue"] == "balrog"}, {"one"})
+
+    def test_smoke_builds_committed_upstream_even_with_a_dirty_working_branch(self):
+        service = self.service()
+        service.ci_build = self.build("old")
+        self.build("merge")
+        with (mock.patch.object(queue, "git", return_value="merge") as git,
+              mock.patch.object(queue, "snapshot_build", return_value="merge") as snapshot,
+              mock.patch.object(queue, "with_bot", side_effect=lambda b, h: b)):
+            service.refresh_ci()
+        git.assert_called_with("rev-parse", "origin/main")
+        snapshot.assert_called_once_with(self.ports, "commit", self.home, commit="merge")
+
+    def test_upstream_fetch_never_fast_forwards_the_working_branch_in_campaign_mode(self):
+        service = self.service()
+        with (mock.patch.object(queue, "git", return_value="merge"),
+              mock.patch.object(queue, "fast_forward") as fast_forward):
+            service.refresh_build(force=True)
+        fast_forward.assert_not_called()
+        self.assertEqual(service.build_state["head"], "merge")
+
+    def test_retention_keeps_pinned_games_and_completed_campaign_winning_runs(self):
+        self.refresh("one")
+        active = self.campaigns.balrog()
+        item = next(iter(active.state["items"].values()))
+        item["won"], item["wins"] = 1, [{"id": "win"}]
+        active.save()
+        run = self.home / "runs/win"
+        run.mkdir(parents=True)
+        queue.write_json(run / "result.json", {"ended": 1, "build": "one"})
+        service = self.service()
+        service.sweep()
+        self.assertTrue(run.exists())
+        self.assertTrue((self.home / "builds/one/build.json").exists())
+
+    def test_dashboard_does_not_show_legacy_wins_as_the_new_campaign(self):
+        from moria_playtest import dashboard
+        legacy = queue.Balrog(self.home)
+        legacy.join("c64")
+        for item in legacy.state["items"].values():
+            item["won"] = 1
+        legacy.save()
+        service = self.service()
+        with (mock.patch.object(queue, "HOME", self.home),
+              mock.patch.object(queue, "load_config", return_value=service.config)):
+            data = dashboard.queue()
+        self.assertEqual(data["balrog"]["items"], {})
+        self.assertEqual(data["qualification_campaign"]["planned_total"], 2 * len(queue.CHARACTERS))

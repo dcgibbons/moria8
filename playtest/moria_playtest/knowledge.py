@@ -8,6 +8,7 @@ memory. The brain uses it the way a player uses experience: to tell whether
 from __future__ import annotations
 
 import json
+import hashlib
 import re
 from dataclasses import dataclass
 from functools import lru_cache
@@ -729,25 +730,27 @@ class ItemKind:
         return self.category == "ICAT_WEAPON" and self.missile_type == 0 and self.dice > 0
 
 
+@lru_cache(maxsize=16)
+def item_catalog(path: Path | None = None) -> dict[int, ItemKind]:
+    """Every catalog ID, including distinct entries that share a display name."""
+    spec = json.loads((path or ITEM_CATALOG_SPEC).read_text())
+    return {item["id"]: ItemKind(item["id"], item["name"], ICAT_NAMES.get(item["cat"], ""),
+                               item["dice"], item["sides"], item["weight"], item["missile_type"])
+            for item in spec["items"]}
+
+
+@lru_cache(maxsize=16)
+def item_catalog_signature(path: Path | None = None) -> str | None:
+    source = path or ITEM_CATALOG_SPEC
+    return hashlib.sha256(source.read_bytes()).hexdigest() if source.exists() else None
+
+
 @lru_cache(maxsize=1)
 def item_kinds() -> dict[str, ItemKind]:
-    """Item name -> kind, from the shipped item catalog spec: what a player
-    knows of weapon dice, missile types, and weights from the manual."""
-    spec = json.loads(ITEM_CATALOG_SPEC.read_text())
+    """Player knowledge by name; coverage uses item_catalog to retain identity."""
     kinds: dict[str, ItemKind] = {}
-    for item in spec["items"]:
-        kinds.setdefault(
-            item["name"],
-            ItemKind(
-                item["id"],
-                item["name"],
-                ICAT_NAMES.get(item["cat"], ""),
-                item["dice"],
-                item["sides"],
-                item["weight"],
-                item["missile_type"],
-            ),
-        )
+    for item in item_catalog().values():
+        kinds.setdefault(item.name, item)
     return kinds
 
 
