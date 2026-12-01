@@ -77,6 +77,9 @@ tools/sjasmplus/
 tools/runcpm/
 tools/ctools/
 
+# Commander X16 WebAssembly emulator (auto-downloaded by make webplay-stage)
+tools/x16emu-wasm/
+
 # Python cache
 __pycache__/
 

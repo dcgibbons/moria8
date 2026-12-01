@@ -1,0 +1,1204 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#080704">
+  <meta name="description" content="Play Moria8 online in your browser — the Commander X16 80-column cartridge edition running in WebAssembly with local browser saves.">
+  <meta property="og:type" content="website">
+  <meta property="og:site_name" content="Moria8">
+  <meta property="og:title" content="Moria8 — Play Online (Commander X16)">
+  <meta property="og:description" content="Descend into the Dungeons of Moria right in your browser on the Commander X16 80-column cartridge edition.">
+  <meta property="og:url" content="https://play.moria8.org/">
+  <meta property="og:image" content="https://play.moria8.org/og-image.png">
+  <meta property="og:image:width" content="1200">
+  <meta property="og:image:height" content="630">
+  <meta name="twitter:card" content="summary_large_image">
+  <title>Moria8 — Play Online (Commander X16)</title>
+  <link rel="canonical" href="https://play.moria8.org/">
+  <link rel="icon" href="favicon.svg" type="image/svg+xml">
+  <link rel="icon" href="favicon.ico" sizes="48x48">
+  <link rel="icon" href="favicon-32.png" sizes="32x32" type="image/png">
+  <link rel="apple-touch-icon" href="apple-touch-icon.png">
+  <style>
+    :root {
+      color-scheme: dark;
+      --black: #080704;
+      --black-soft: #0e0c08;
+      --panel: #151108;
+      --panel-light: #1c160a;
+      --gold: #ffd93d;
+      --gold-hot: #fff171;
+      --amber: #c57900;
+      --amber-dark: #704000;
+      --paper: #f0e5bd;
+      --muted: #aaa07c;
+      --dim: #9a9172;
+      --ok: #6cc070;
+      --danger: #e0603c;
+      --line: rgba(255, 217, 61, 0.26);
+      --mono: "SFMono-Regular", Consolas, "Liberation Mono", Menlo, monospace;
+      --chrome-reserve: 10.25rem;
+    }
+
+    * { box-sizing: border-box; }
+
+    html, body {
+      margin: 0;
+      padding: 0;
+      min-height: 100%;
+      background:
+        radial-gradient(circle at 50% -15%, rgba(197, 121, 0, 0.18), transparent 34rem),
+        var(--black);
+      color: var(--paper);
+      font-family: var(--mono);
+      font-size: 0.92rem;
+      line-height: 1.5;
+    }
+
+    body::before {
+      position: fixed;
+      z-index: 20;
+      inset: 0;
+      background: repeating-linear-gradient(
+        to bottom,
+        rgba(255, 255, 255, 0.018) 0,
+        rgba(255, 255, 255, 0.018) 1px,
+        transparent 1px,
+        transparent 4px
+      );
+      content: "";
+      pointer-events: none;
+    }
+
+    a { color: inherit; text-underline-offset: 0.22em; }
+    a:hover { color: var(--gold-hot); }
+    a:focus-visible, button:focus-visible {
+      outline: 2px solid var(--gold-hot);
+      outline-offset: 2px;
+    }
+
+    .site-header {
+      background: rgba(8, 7, 4, 0.92);
+      border-bottom: 1px solid var(--line);
+    }
+
+    .shell {
+      width: min(100% - 1.5rem, 54rem);
+      margin-inline: auto;
+    }
+
+    .header-inner {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 0.45rem 1rem;
+      padding: 0.45rem 0;
+    }
+
+    .brand {
+      display: flex;
+      align-items: baseline;
+      gap: 0.75rem;
+      flex-wrap: wrap;
+    }
+
+    .site-mark {
+      font-weight: 900;
+      letter-spacing: 0.12em;
+      text-decoration: none;
+      color: var(--gold);
+      font-size: 1rem;
+    }
+
+    .brand-sub {
+      color: var(--muted);
+      font-size: 0.78rem;
+    }
+
+    nav {
+      display: flex;
+      align-items: center;
+      gap: 1.1rem;
+      font-size: 0.82rem;
+      color: var(--muted);
+    }
+
+    nav a { text-decoration: none; }
+    nav a.nav-live {
+      display: inline-flex;
+      align-items: center;
+      gap: 0.4rem;
+      color: var(--danger);
+    }
+
+    .live-dot {
+      display: inline-block;
+      width: 0.55rem;
+      height: 0.55rem;
+      border-radius: 50%;
+      background: var(--danger);
+    }
+
+    main {
+      padding: 0.5rem 0 1rem;
+      display: grid;
+      gap: 0.45rem;
+    }
+
+    .toolbar {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 0.35rem 0.6rem;
+      background: var(--panel);
+      border: 1px solid var(--line);
+      padding: 0.38rem 0.55rem;
+    }
+
+    .btn-group {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 0.35rem;
+    }
+
+    button {
+      background: var(--panel-light);
+      color: var(--paper);
+      border: 1px solid var(--line);
+      padding: 0.28rem 0.55rem;
+      font: inherit;
+      font-size: 0.76rem;
+      cursor: pointer;
+      touch-action: manipulation;
+      transition: border-color 0.12s ease, color 0.12s ease, background 0.12s ease;
+    }
+
+    button:hover {
+      border-color: var(--gold);
+      color: var(--gold-hot);
+    }
+
+    button.active {
+      border-color: var(--ok);
+      color: var(--ok);
+    }
+
+    button.danger:hover {
+      border-color: var(--danger);
+      color: #ff9c80;
+    }
+
+    .keys-drawer {
+      background: var(--panel);
+      border: 1px solid var(--line);
+      padding: 0.65rem 0.85rem;
+      font-size: 0.76rem;
+      color: var(--muted);
+    }
+
+    .keys-drawer[hidden] { display: none; }
+
+    .keys-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(14rem, 1fr));
+      gap: 0.4rem 1.15rem;
+    }
+
+    .keys-grid b { color: var(--gold); font-weight: 700; }
+    .keys-grid code {
+      color: var(--paper);
+      background: var(--black-soft);
+      border: 1px solid rgba(255, 217, 61, 0.14);
+      padding: 0.05rem 0.3rem;
+    }
+
+    .stage-wrap {
+      position: relative;
+      background: #000;
+      border: 1px solid var(--line);
+      display: flex;
+      justify-content: center;
+      align-items: center;
+      overflow: hidden;
+    }
+
+    .stage-wrap:focus-within {
+      border-color: var(--gold);
+      box-shadow: 0 0 0 1px rgba(255, 217, 61, 0.35);
+    }
+
+    canvas#canvas {
+      display: block;
+      width: min(100%, 800px, calc((100vh - var(--chrome-reserve)) * 4 / 3));
+      width: min(100%, 800px, calc((100dvh - var(--chrome-reserve)) * 4 / 3));
+      max-width: 100%;
+      max-height: calc(100vh - var(--chrome-reserve));
+      max-height: calc(100dvh - var(--chrome-reserve));
+      height: auto;
+      aspect-ratio: 4 / 3;
+      image-rendering: auto;
+      outline: none;
+      background: #000;
+      touch-action: manipulation;
+    }
+
+    .stage-wrap.fullscreen {
+      position: fixed;
+      inset: 0;
+      z-index: 50;
+      width: 100vw;
+      height: 100vh;
+      height: 100dvh;
+      border: none;
+    }
+
+    .stage-wrap.fullscreen canvas#canvas {
+      width: min(100vw, calc(100vh * 4 / 3));
+      width: min(100vw, calc(100dvh * 4 / 3));
+      max-width: 100vw;
+      max-height: 100vh;
+      max-height: 100dvh;
+      height: auto;
+    }
+
+    .mobile-kbd {
+      position: absolute;
+      left: 0;
+      top: 0;
+      width: 1px;
+      height: 1px;
+      opacity: 0;
+      font-size: 16px;
+      border: 0;
+      padding: 0;
+      margin: 0;
+      pointer-events: none;
+      background: transparent;
+      color: transparent;
+      caret-color: transparent;
+    }
+
+    .mobile-controls {
+      display: none;
+      gap: 0.45rem;
+      background: var(--panel);
+      border: 1px solid var(--line);
+      padding: 0.45rem 0.5rem;
+      user-select: none;
+      -webkit-user-select: none;
+    }
+
+    body.pad-force-show .mobile-controls { display: grid; }
+    body.pad-force-hide .mobile-controls { display: none; }
+
+    .mobile-strip {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 0.3rem;
+    }
+
+    .mobile-pad-row {
+      display: grid;
+      grid-template-columns: auto 1fr;
+      gap: 0.5rem;
+      align-items: start;
+    }
+
+    .dpad-wrap {
+      display: flex;
+      align-items: stretch;
+      gap: 0.35rem;
+    }
+
+    .dpad-grid {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(2.3rem, 2.7rem));
+      gap: 0.25rem;
+    }
+
+    .actions-grid {
+      display: grid;
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+      gap: 0.25rem;
+    }
+
+    .mobile-controls button {
+      min-height: 2.2rem;
+      padding: 0.25rem 0.45rem;
+      text-align: center;
+      font-size: 0.74rem;
+      line-height: 1.15;
+      touch-action: manipulation;
+      user-select: none;
+      -webkit-user-select: none;
+    }
+
+    .mobile-controls .run-btn {
+      min-width: 2.8rem;
+    }
+
+    .mobile-controls .key-cap {
+      display: block;
+      color: var(--gold);
+      font-weight: 700;
+    }
+
+    .mobile-controls .key-sub {
+      display: block;
+      color: var(--muted);
+      font-size: 0.62rem;
+    }
+
+    #overlay-status {
+      position: absolute;
+      inset: 0;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 0.6rem;
+      background: rgba(8, 7, 4, 0.92);
+      color: var(--paper);
+      font-size: 0.85rem;
+      pointer-events: none;
+    }
+
+    #overlay-status.hidden { display: none; }
+    progress { width: 16rem; accent-color: var(--gold); }
+
+    .status-bar {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      align-items: center;
+      gap: 0.4rem 0.85rem;
+      font-size: 0.76rem;
+      color: var(--muted);
+    }
+
+    .pill {
+      display: inline-block;
+      padding: 0.15rem 0.55rem;
+      border: 1px solid var(--line);
+      background: var(--panel);
+      color: var(--paper);
+    }
+
+    .pill.ok {
+      border-color: rgba(108, 192, 112, 0.45);
+      color: var(--ok);
+    }
+
+    footer {
+      border-top: 1px solid var(--line);
+      padding: 0.6rem 0 1rem;
+      color: var(--dim);
+      font-size: 0.76rem;
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      gap: 0.5rem 1.25rem;
+    }
+
+    footer .links {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 0.9rem;
+    }
+
+    @media (pointer: coarse), (max-width: 720px) {
+      .mobile-controls { display: grid; }
+    }
+
+    @media (max-width: 720px) {
+      .shell { width: min(100% - 0.75rem, 54rem); }
+      .mobile-pad-row { grid-template-columns: 1fr; }
+    }
+
+    @media (max-height: 520px) {
+      :root { --chrome-reserve: 6.5rem; }
+      .header-inner { padding: 0.25rem 0; gap: 0.3rem 0.75rem; }
+      main { padding: 0.25rem 0 0.75rem; gap: 0.3rem; }
+      .toolbar { padding: 0.25rem 0.45rem; gap: 0.25rem 0.45rem; }
+    }
+  </style>
+</head>
+<body>
+  <header class="site-header">
+    <div class="shell header-inner">
+      <div class="brand">
+        <a class="site-mark" href="https://moria8.org/">◆ MORIA8</a>
+        <span class="brand-sub">Commander X16 · Online Edition</span>
+      </div>
+      <nav aria-label="Play navigation">
+        <a href="https://moria8.org/">Home</a>
+        <a href="https://moria8.org/monsters.html">Compendium</a>
+        <a class="nav-live" href="https://playtest.moria8.org/"><span class="live-dot" aria-hidden="true"></span>Live</a>
+      </nav>
+    </div>
+  </header>
+
+  <main class="shell">
+    <div class="toolbar">
+      <div class="btn-group">
+        <button id="btn-audio" type="button">Sound: Off</button>
+        <button id="btn-fs" type="button">Fullscreen</button>
+        <button id="btn-keys" type="button" aria-expanded="false" aria-controls="keys-drawer">Keys</button>
+        <button id="btn-kbd" type="button">Keyboard</button>
+        <button id="btn-pad" type="button" aria-expanded="false" aria-controls="mobile-controls">Keypad</button>
+        <button id="btn-reset" type="button">Reset</button>
+      </div>
+      <div class="btn-group">
+        <button id="btn-export" type="button">Export Saves (.zip)</button>
+        <button id="btn-import" type="button">Import Saves</button>
+        <button id="btn-clear" type="button" class="danger">Clear Saves</button>
+        <input id="import-input" type="file" multiple accept=".zip,*" hidden>
+      </div>
+    </div>
+
+    <section id="keys-drawer" class="keys-drawer" hidden aria-label="Commander X16 Moria8 quick key reference">
+      <div class="keys-grid">
+        <div><b>Move:</b> <code>H J K L Y U B N</code> or Arrows / <code>1–9</code></div>
+        <div><b>Run:</b> <code>Shift+dir</code> or <code>.</code> then dir</div>
+        <div><b>Stairs:</b> <code>&lt;</code> up · <code>&gt;</code> down</div>
+        <div><b>Actions:</b> <code>O</code> open · <code>C</code> close · <code>S</code> search · <code>G</code>/<code>,</code> pick up</div>
+        <div><b>Gear &amp; Magic:</b> <code>I</code> inv · <code>E</code> equip · <code>W</code> wield · <code>M</code> cast · <code>P</code> pray</div>
+        <div><b>Save &amp; Meta:</b> <code>Shift+S</code> save &amp; quit · <code>?</code> help · <code>Shift+V</code> info</div>
+      </div>
+    </section>
+
+    <div id="stage-wrap" class="stage-wrap">
+      <canvas id="canvas" tabindex="1" oncontextmenu="event.preventDefault()"></canvas>
+      <input id="mobile-kbd" class="mobile-kbd" type="text"
+        inputmode="text" autocomplete="off" autocorrect="off"
+        autocapitalize="none" spellcheck="false" enterkeyhint="send"
+        aria-label="Mobile keyboard input for Commander X16">
+      <div id="overlay-status">
+        <div id="status-text">Initializing browser saves &amp; loading Commander X16…</div>
+        <progress id="progress" value="0" max="100" hidden></progress>
+      </div>
+    </div>
+
+    <section id="mobile-controls" class="mobile-controls" aria-label="Touch controls">
+      <div class="mobile-strip">
+        <button type="button" data-action="kbd">Kbd</button>
+        <button type="button" data-special="Escape">Esc</button>
+        <button type="button" data-special="Enter">Enter</button>
+        <button type="button" data-char=" ">Space</button>
+        <button type="button" data-toggle="ctrl">Ctrl</button>
+        <button type="button" data-char="S" title="Shift+S: Save and Quit">Save</button>
+        <button type="button" data-char="&lt;">&lt;</button>
+        <button type="button" data-char="&gt;">&gt;</button>
+        <button type="button" data-char="?">?</button>
+      </div>
+      <div class="mobile-pad-row">
+        <div class="dpad-wrap">
+          <div class="dpad-grid" aria-label="Movement keys">
+            <button type="button" data-dir="y" aria-label="Northwest (Y)">↖ Y</button>
+            <button type="button" data-dir="k" aria-label="North (K)">↑ K</button>
+            <button type="button" data-dir="u" aria-label="Northeast (U)">↗ U</button>
+            <button type="button" data-dir="h" aria-label="West (H)">← H</button>
+            <button type="button" data-char="5" title="Rest 1 turn">5</button>
+            <button type="button" data-dir="l" aria-label="East (L)">L →</button>
+            <button type="button" data-dir="b" aria-label="Southwest (B)">↙ B</button>
+            <button type="button" data-dir="j" aria-label="South (J)">↓ J</button>
+            <button type="button" data-dir="n" aria-label="Southeast (N)">↘ N</button>
+          </div>
+          <button type="button" class="run-btn" data-toggle="run">Run</button>
+        </div>
+        <div class="actions-grid" aria-label="Action keys">
+          <button type="button" data-char="o"><span class="key-cap">O</span><span class="key-sub">Open</span></button>
+          <button type="button" data-char="c"><span class="key-cap">C</span><span class="key-sub">Close</span></button>
+          <button type="button" data-char="s"><span class="key-cap">S</span><span class="key-sub">Search</span></button>
+          <button type="button" data-char="g"><span class="key-cap">G</span><span class="key-sub">Get</span></button>
+          <button type="button" data-char="i"><span class="key-cap">I</span><span class="key-sub">Inv</span></button>
+          <button type="button" data-char="e"><span class="key-cap">E</span><span class="key-sub">Equip</span></button>
+          <button type="button" data-char="m"><span class="key-cap">M</span><span class="key-sub">Cast</span></button>
+          <button type="button" data-char="p"><span class="key-cap">P</span><span class="key-sub">Pray</span></button>
+        </div>
+      </div>
+    </section>
+
+    <div class="status-bar">
+      <div>Focus: <span id="focus-pill" class="pill">Click screen to capture keys</span></div>
+      <div>Browser Saves: <span id="saves-pill" class="pill">checking…</span></div>
+    </div>
+  </main>
+
+  <footer class="shell">
+    <div>
+      Moria8 __MORIA8_VERSION__ · Powered by Commander X16 (<code>x16emu</code>).
+      Saves stay locally in your browser; use Export/Import to move characters to another device or real hardware.
+    </div>
+    <div class="links">
+      <a href="LICENSE">License (GPLv3)</a>
+      <a href="SOURCE-OFFER">Source Offer</a>
+      <a href="https://github.com/dcgibbons/moria8">GitHub</a>
+    </div>
+  </footer>
+
+  <script src="webassembly/jszip.min.js"></script>
+  <script>
+    const DB_NAME = "moria8_cx16_saves_v1";
+    const STORE_NAME = "files";
+    const SAVE_DIR = "/saves";
+    const CRT_URL = "moria8-cx16.crt?v=__MORIA8_CRT_HASH__";
+
+    const canvas = document.getElementById("canvas");
+    const mobileKbd = document.getElementById("mobile-kbd");
+    const mobileControls = document.getElementById("mobile-controls");
+    const stageWrap = document.getElementById("stage-wrap");
+    const overlayStatus = document.getElementById("overlay-status");
+    const statusText = document.getElementById("status-text");
+    const progressEl = document.getElementById("progress");
+    const focusPill = document.getElementById("focus-pill");
+    const savesPill = document.getElementById("saves-pill");
+    const btnAudio = document.getElementById("btn-audio");
+    const btnKeys = document.getElementById("btn-keys");
+    const btnKbd = document.getElementById("btn-kbd");
+    const btnPad = document.getElementById("btn-pad");
+    const keysDrawer = document.getElementById("keys-drawer");
+    const importInput = document.getElementById("import-input");
+
+    let audioCtx = null;
+    let audioOn = false;
+    let dbPromise = null;
+    let lastSnapshotDigest = "";
+    let ctrlArmed = false;
+    let runArmed = false;
+
+    const KBD_SENTINEL = " ";
+    const SPECIAL_KEYS = {
+      Enter: { key: "Enter", code: "Enter", keyCode: 13 },
+      Escape: { key: "Escape", code: "Escape", keyCode: 27 },
+      Backspace: { key: "Backspace", code: "Backspace", keyCode: 8 },
+      Tab: { key: "Tab", code: "Tab", keyCode: 9 },
+      ArrowUp: { key: "ArrowUp", code: "ArrowUp", keyCode: 38 },
+      ArrowDown: { key: "ArrowDown", code: "ArrowDown", keyCode: 40 },
+      ArrowLeft: { key: "ArrowLeft", code: "ArrowLeft", keyCode: 37 },
+      ArrowRight: { key: "ArrowRight", code: "ArrowRight", keyCode: 39 },
+    };
+    const US_KEY_MAP = (() => {
+      const m = { " ": { key: " ", code: "Space", keyCode: 32, shift: false } };
+      for (let c = 65; c <= 90; c++) {
+        const up = String.fromCharCode(c);
+        const lo = up.toLowerCase();
+        m[lo] = { key: lo, code: "Key" + up, keyCode: c, shift: false };
+        m[up] = { key: up, code: "Key" + up, keyCode: c, shift: true };
+      }
+      const shiftedDigits = ")!@#$%^&*(";
+      for (let d = 0; d <= 9; d++) {
+        const keyCode = 48 + d;
+        const code = "Digit" + d;
+        m[String(d)] = { key: String(d), code, keyCode, shift: false };
+        m[shiftedDigits[d]] = { key: shiftedDigits[d], code, keyCode, shift: true };
+      }
+      const punct = [
+        ["-", "_", "Minus", 189],
+        ["=", "+", "Equal", 187],
+        ["[", "{", "BracketLeft", 219],
+        ["]", "}", "BracketRight", 221],
+        ["\\", "|", "Backslash", 220],
+        [";", ":", "Semicolon", 186],
+        ["'", "\"", "Quote", 222],
+        ["`", "~", "Backquote", 192],
+        [",", "<", "Comma", 188],
+        [".", ">", "Period", 190],
+        ["/", "?", "Slash", 191],
+      ];
+      for (const [unshifted, shifted, code, keyCode] of punct) {
+        m[unshifted] = { key: unshifted, code, keyCode, shift: false };
+        m[shifted] = { key: shifted, code, keyCode, shift: true };
+      }
+      return m;
+    })();
+
+    const isCoarsePointer = () => Boolean(window.matchMedia?.("(pointer: coarse)").matches);
+
+    function focusCanvas() {
+      canvas.focus({ preventScroll: true });
+      updateFocusPill();
+    }
+
+    function resetMobileKbd() {
+      mobileKbd.value = KBD_SENTINEL;
+      try {
+        mobileKbd.setSelectionRange(1, 1);
+      } catch {}
+    }
+
+    function openMobileKeyboard() {
+      resetMobileKbd();
+      mobileKbd.focus({ preventScroll: true });
+      updateFocusPill();
+    }
+
+    function updateFocusPill() {
+      if (document.activeElement === mobileKbd) {
+        focusPill.textContent = "Mobile keyboard active";
+        focusPill.classList.add("ok");
+      } else if (document.activeElement === canvas) {
+        focusPill.textContent = "Keyboard captured";
+        focusPill.classList.add("ok");
+      } else {
+        focusPill.textContent = isCoarsePointer()
+          ? "Tap screen for keyboard"
+          : "Click screen to capture keys";
+        focusPill.classList.remove("ok");
+      }
+      btnKbd.classList.toggle("active", document.activeElement === mobileKbd);
+    }
+
+    function syncKeypadExpanded() {
+      const shown = getComputedStyle(mobileControls).display !== "none";
+      btnPad.setAttribute("aria-expanded", String(shown));
+      btnPad.classList.toggle("active", shown);
+    }
+
+    function setCtrlArmed(next) {
+      ctrlArmed = next;
+      const btn = mobileControls.querySelector('[data-toggle="ctrl"]');
+      if (btn) btn.classList.toggle("active", ctrlArmed);
+    }
+
+    function setRunArmed(next) {
+      runArmed = next;
+      const btn = mobileControls.querySelector('[data-toggle="run"]');
+      if (btn) btn.classList.toggle("active", runArmed);
+    }
+
+    const keyQueue = [];
+    let drainingKeys = false;
+
+    function waitKeyDelay(minMs, minFrames = 2) {
+      return new Promise((resolve) => {
+        const start = performance.now();
+        let frames = 0;
+        function step(now) {
+          frames++;
+          if (frames >= minFrames && (now - start) >= minMs) {
+            resolve();
+          } else {
+            requestAnimationFrame(step);
+          }
+        }
+        requestAnimationFrame(step);
+      });
+    }
+
+    function makeKeyInit(spec, ctrl, shift) {
+      return {
+        key: spec.key,
+        code: spec.code,
+        keyCode: spec.keyCode,
+        which: spec.keyCode,
+        location: spec.location || 0,
+        ctrlKey: ctrl,
+        shiftKey: shift,
+        bubbles: true,
+        cancelable: true,
+      };
+    }
+
+    async function drainKeyQueue() {
+      if (drainingKeys) return;
+      drainingKeys = true;
+      try {
+        while (keyQueue.length) {
+          const item = keyQueue.shift();
+          const ctrl = Boolean(item.ctrl);
+          const shift = Boolean(item.shift);
+          if (ctrl) {
+            canvas.dispatchEvent(new KeyboardEvent("keydown", makeKeyInit({ key: "Control", code: "ControlLeft", keyCode: 17, location: 1 }, true, false)));
+          }
+          if (shift) {
+            canvas.dispatchEvent(new KeyboardEvent("keydown", makeKeyInit({ key: "Shift", code: "ShiftLeft", keyCode: 16, location: 1 }, ctrl, true)));
+          }
+          canvas.dispatchEvent(new KeyboardEvent("keydown", makeKeyInit(item, ctrl, shift)));
+          await waitKeyDelay(32, 2);
+          canvas.dispatchEvent(new KeyboardEvent("keyup", makeKeyInit(item, ctrl, shift)));
+          if (shift) {
+            canvas.dispatchEvent(new KeyboardEvent("keyup", makeKeyInit({ key: "Shift", code: "ShiftLeft", keyCode: 16, location: 1 }, ctrl, false)));
+          }
+          if (ctrl) {
+            canvas.dispatchEvent(new KeyboardEvent("keyup", makeKeyInit({ key: "Control", code: "ControlLeft", keyCode: 17, location: 1 }, false, false)));
+          }
+          await waitKeyDelay(24, 2);
+        }
+      } finally {
+        drainingKeys = false;
+      }
+    }
+
+    function enqueueKey(spec) {
+      keyQueue.push(spec);
+      drainKeyQueue();
+    }
+
+    function enqueueSpecial(name, ctrl = false) {
+      const base = SPECIAL_KEYS[name];
+      if (!base) return false;
+      enqueueKey({ ...base, ctrl: Boolean(ctrl), shift: false });
+      return true;
+    }
+
+    function sendCharToEmu(ch, forceCtrl = false) {
+      const mapped = US_KEY_MAP[ch];
+      if (!mapped) return false;
+      if (forceCtrl) {
+        const lower = ch.length === 1 ? ch.toLowerCase() : ch;
+        const base = US_KEY_MAP[lower] || mapped;
+        enqueueKey({ key: lower, code: base.code, keyCode: base.keyCode, ctrl: true, shift: false });
+      } else {
+        enqueueKey({ ...mapped, ctrl: false });
+      }
+      return true;
+    }
+
+    function openSaveDb() {
+      if (dbPromise) return dbPromise;
+      dbPromise = new Promise((resolve, reject) => {
+        const req = indexedDB.open(DB_NAME, 1);
+        req.onupgradeneeded = () => {
+          const db = req.result;
+          if (!db.objectStoreNames.contains(STORE_NAME)) {
+            db.createObjectStore(STORE_NAME, { keyPath: "name" });
+          }
+        };
+        req.onsuccess = () => resolve(req.result);
+        req.onerror = () => reject(req.error);
+      });
+      return dbPromise;
+    }
+
+    async function loadSavesFromDb() {
+      const db = await openSaveDb();
+      return new Promise((resolve, reject) => {
+        const tx = db.transaction(STORE_NAME, "readonly");
+        const req = tx.objectStore(STORE_NAME).getAll();
+        req.onsuccess = () => resolve(req.result || []);
+        req.onerror = () => reject(req.error);
+      });
+    }
+
+    async function replaceSavesInDb(records) {
+      const db = await openSaveDb();
+      return new Promise((resolve, reject) => {
+        const tx = db.transaction(STORE_NAME, "readwrite");
+        const store = tx.objectStore(STORE_NAME);
+        store.clear();
+        for (const rec of records) {
+          store.put(rec);
+        }
+        tx.oncomplete = () => resolve();
+        tx.onerror = () => reject(tx.error);
+      });
+    }
+
+    function readMemfsSaves() {
+      if (typeof FS === "undefined") return [];
+      let names;
+      try {
+        names = FS.readdir(SAVE_DIR);
+      } catch {
+        return [];
+      }
+      const records = [];
+      for (const name of names) {
+        if (name === "." || name === "..") continue;
+        const full = SAVE_DIR + "/" + name;
+        try {
+          const st = FS.stat(full);
+          if (!FS.isFile(st.mode)) continue;
+          const data = FS.readFile(full);
+          records.push({ name, data: new Uint8Array(data), mtime: Number(st.mtime || 0) });
+        } catch (e) {
+          console.warn("Could not read save file", full, e);
+        }
+      }
+      records.sort((a, b) => a.name.localeCompare(b.name));
+      return records;
+    }
+
+    function digestRecords(records) {
+      return records.map(r => {
+        let h = 2166136261;
+        for (let i = 0; i < r.data.length; i++) {
+          h ^= r.data[i];
+          h = Math.imul(h, 16777619);
+        }
+        return `${r.name}:${r.data.length}:${h >>> 0}`;
+      }).join("|");
+    }
+
+    function renderSaveBadge(records) {
+      if (!records.length) {
+        savesPill.textContent = "none yet";
+        savesPill.classList.remove("ok");
+      } else {
+        savesPill.textContent = records.map(r => `${r.name} (${r.data.length} B)`).join(", ");
+        savesPill.classList.add("ok");
+      }
+    }
+
+    async function syncSavesToDb(force = false) {
+      const records = readMemfsSaves();
+      const digest = digestRecords(records);
+      if (!force && digest === lastSnapshotDigest) return;
+      lastSnapshotDigest = digest;
+      await replaceSavesInDb(records);
+      renderSaveBadge(records);
+    }
+
+    function toggleAudio() {
+      try {
+        const AC = window.AudioContext || window.webkitAudioContext;
+        if (!audioCtx && AC) audioCtx = new AC();
+        if (!audioCtx) return;
+        if (!audioOn) {
+          audioCtx.resume().then(() => {
+            if (typeof Module !== "undefined" && Module.ccall) {
+              Module.ccall("j2c_start_audio", "void", ["bool"], [true]);
+            }
+            audioOn = true;
+            btnAudio.textContent = "Sound: On";
+            btnAudio.classList.add("active");
+          });
+        } else {
+          audioCtx.suspend().then(() => {
+            if (typeof Module !== "undefined" && Module.ccall) {
+              Module.ccall("j2c_start_audio", "void", ["bool"], [false]);
+            }
+            audioOn = false;
+            btnAudio.textContent = "Sound: Off";
+            btnAudio.classList.remove("active");
+          });
+        }
+      } catch (e) {
+        console.warn("Audio toggle error:", e);
+      }
+      focusCanvas();
+    }
+
+    btnAudio.addEventListener("click", toggleAudio);
+
+    btnKeys.addEventListener("click", () => {
+      const opening = keysDrawer.hidden;
+      keysDrawer.hidden = !opening;
+      btnKeys.setAttribute("aria-expanded", String(opening));
+      btnKeys.classList.toggle("active", opening);
+      focusCanvas();
+    });
+
+    let kbdWasFocusedOnDown = false;
+    btnKbd.addEventListener("pointerdown", () => {
+      kbdWasFocusedOnDown = (document.activeElement === mobileKbd);
+    });
+    btnKbd.addEventListener("click", () => {
+      if (kbdWasFocusedOnDown) {
+        mobileKbd.blur();
+      } else {
+        openMobileKeyboard();
+      }
+      kbdWasFocusedOnDown = false;
+    });
+
+    const keypadMediaQuery = window.matchMedia?.("(pointer: coarse), (max-width: 720px)");
+
+    btnPad.addEventListener("click", () => {
+      const currentlyShown = getComputedStyle(mobileControls).display !== "none";
+      const nextShown = !currentlyShown;
+      const defaultShown = Boolean(keypadMediaQuery?.matches);
+      document.body.classList.toggle("pad-force-show", nextShown && !defaultShown);
+      document.body.classList.toggle("pad-force-hide", !nextShown && defaultShown);
+      syncKeypadExpanded();
+      if (!isCoarsePointer()) focusCanvas();
+    });
+
+    function handleTouchControl(btn) {
+      if (btn.dataset.action === "kbd") {
+        openMobileKeyboard();
+        return;
+      }
+      if (btn.dataset.toggle === "ctrl") {
+        setCtrlArmed(!ctrlArmed);
+        return;
+      }
+      if (btn.dataset.toggle === "run") {
+        setRunArmed(!runArmed);
+        return;
+      }
+      if (btn.dataset.special) {
+        enqueueSpecial(btn.dataset.special, ctrlArmed);
+        setCtrlArmed(false);
+        return;
+      }
+      if (btn.dataset.dir) {
+        const ch = runArmed ? btn.dataset.dir.toUpperCase() : btn.dataset.dir;
+        setRunArmed(false);
+        sendCharToEmu(ch, ctrlArmed);
+        setCtrlArmed(false);
+        return;
+      }
+      if (btn.dataset.char !== undefined) {
+        sendCharToEmu(btn.dataset.char, ctrlArmed);
+        setCtrlArmed(false);
+      }
+    }
+
+    mobileControls.addEventListener("pointerdown", (e) => {
+      const btn = e.target.closest("button");
+      if (!btn) return;
+      e.preventDefault();
+      handleTouchControl(btn);
+    });
+    mobileControls.addEventListener("click", (e) => {
+      if (e.detail !== 0) return;
+      const btn = e.target.closest("button");
+      if (!btn) return;
+      handleTouchControl(btn);
+    });
+
+    document.getElementById("btn-fs").addEventListener("click", () => {
+      if (document.fullscreenElement) {
+        document.exitFullscreen();
+      } else {
+        stageWrap.requestFullscreen?.().catch(() => {
+          stageWrap.classList.toggle("fullscreen");
+        });
+      }
+      if (!isCoarsePointer()) focusCanvas();
+    });
+
+    document.addEventListener("fullscreenchange", () => {
+      stageWrap.classList.toggle("fullscreen", document.fullscreenElement === stageWrap);
+      if (!isCoarsePointer()) focusCanvas();
+    });
+
+    document.getElementById("btn-reset").addEventListener("click", () => {
+      if (typeof Module !== "undefined" && Module.ccall) {
+        Module.ccall("j2c_reset", "void", []);
+      }
+      if (!isCoarsePointer()) focusCanvas();
+    });
+
+    document.getElementById("btn-export").addEventListener("click", async () => {
+      await syncSavesToDb(true);
+      const records = readMemfsSaves();
+      if (!records.length) {
+        alert("No save files yet. Play and press Shift+S in-game first.");
+        focusCanvas();
+        return;
+      }
+      const zip = new JSZip();
+      for (const rec of records) {
+        zip.file(rec.name, rec.data);
+      }
+      const blob = await zip.generateAsync({ type: "blob" });
+      const a = document.createElement("a");
+      a.href = URL.createObjectURL(blob);
+      a.download = "moria8-cx16-saves.zip";
+      a.click();
+      setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+      focusCanvas();
+    });
+
+    document.getElementById("btn-import").addEventListener("click", () => {
+      importInput.value = "";
+      importInput.click();
+    });
+
+    importInput.addEventListener("change", async () => {
+      const files = Array.from(importInput.files || []);
+      if (!files.length) return;
+      let count = 0;
+      try {
+        FS.mkdirTree(SAVE_DIR);
+        for (const file of files) {
+          if (file.name.toLowerCase().endsWith(".zip")) {
+            const zip = await JSZip.loadAsync(await file.arrayBuffer());
+            for (const [entryPath, entry] of Object.entries(zip.files)) {
+              if (entry.dir) continue;
+              const baseName = entryPath.split("/").pop();
+              if (!baseName) continue;
+              const bytes = await entry.async("uint8array");
+              FS.writeFile(SAVE_DIR + "/" + baseName, bytes);
+              count++;
+            }
+          } else {
+            const baseName = file.name.split("/").pop();
+            const bytes = new Uint8Array(await file.arrayBuffer());
+            FS.writeFile(SAVE_DIR + "/" + baseName, bytes);
+            count++;
+          }
+        }
+        await syncSavesToDb(true);
+        if (count > 0 && confirm(`Imported ${count} save file(s). Reset the Commander X16 so Title L)oad sees them?`)) {
+          if (typeof Module !== "undefined" && Module.ccall) {
+            Module.ccall("j2c_reset", "void", []);
+          }
+        }
+      } catch (e) {
+        alert("Failed to import save file(s): " + e.message);
+      }
+      focusCanvas();
+    });
+
+    document.getElementById("btn-clear").addEventListener("click", async () => {
+      if (!confirm("Delete all browser-stored Commander X16 Moria8 saves?")) {
+        focusCanvas();
+        return;
+      }
+      for (const rec of readMemfsSaves()) {
+        try { FS.unlink(SAVE_DIR + "/" + rec.name); } catch {}
+      }
+      await replaceSavesInDb([]);
+      lastSnapshotDigest = "";
+      renderSaveBadge([]);
+      focusCanvas();
+    });
+
+    function flushMobileInput(raw, inputType) {
+      if (inputType === "deleteContentBackward" || raw.length === 0) {
+        enqueueSpecial("Backspace");
+        setCtrlArmed(false);
+        resetMobileKbd();
+        return;
+      }
+      if (inputType === "insertLineBreak" || inputType === "insertParagraph") {
+        enqueueSpecial("Enter");
+        setCtrlArmed(false);
+        resetMobileKbd();
+        return;
+      }
+      const added = raw.startsWith(KBD_SENTINEL) ? raw.slice(KBD_SENTINEL.length) : raw;
+      resetMobileKbd();
+      for (const ch of added) {
+        if (ch === "\n" || ch === "\r") {
+          enqueueSpecial("Enter");
+        } else {
+          sendCharToEmu(ch, ctrlArmed);
+        }
+        if (ctrlArmed) setCtrlArmed(false);
+      }
+    }
+
+    mobileKbd.addEventListener("focus", () => {
+      resetMobileKbd();
+      updateFocusPill();
+    });
+    mobileKbd.addEventListener("blur", updateFocusPill);
+    mobileKbd.addEventListener("keydown", (e) => {
+      if (e.isComposing || e.keyCode === 229 || e.key === "Unidentified") return;
+      if (SPECIAL_KEYS[e.key]) {
+        e.preventDefault();
+        enqueueSpecial(e.key, ctrlArmed || e.ctrlKey);
+        setCtrlArmed(false);
+        return;
+      }
+      if ((e.ctrlKey || ctrlArmed) && e.key.length === 1) {
+        e.preventDefault();
+        sendCharToEmu(e.key, true);
+        setCtrlArmed(false);
+        resetMobileKbd();
+      }
+    });
+    mobileKbd.addEventListener("input", (e) => {
+      flushMobileInput(mobileKbd.value, e.inputType || "");
+    });
+    mobileKbd.addEventListener("compositionend", () => {
+      if (mobileKbd.value !== KBD_SENTINEL) {
+        flushMobileInput(mobileKbd.value, "");
+      }
+    });
+
+    canvas.addEventListener("keydown", (e) => {
+      if (["Space", "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "Tab", "Slash", "Quote"].includes(e.code) || e.key === "/" || e.key === "'") {
+        e.preventDefault();
+      }
+    });
+    canvas.addEventListener("focus", updateFocusPill);
+    canvas.addEventListener("blur", updateFocusPill);
+    canvas.addEventListener("pointerdown", (e) => {
+      if (e.pointerType === "touch") {
+        e.preventDefault();
+        openMobileKeyboard();
+      } else {
+        focusCanvas();
+      }
+    });
+
+    updateFocusPill();
+    syncKeypadExpanded();
+    window.addEventListener("resize", syncKeypadExpanded);
+
+    window.addEventListener("pagehide", () => { syncSavesToDb(false); });
+    document.addEventListener("visibilitychange", () => {
+      if (document.visibilityState === "hidden") syncSavesToDb(false);
+    });
+
+    var Module = {
+      arguments: ["-keymap", "en-us", "-rtc", "-cart", "/rom/moria8-cx16.crt", "-fsroot", SAVE_DIR, "-startin", SAVE_DIR],
+      preRun: [
+        function () {
+          ENV.SDL_EMSCRIPTEN_KEYBOARD_ELEMENT = "#canvas";
+          FS.mkdirTree("/rom");
+          FS.mkdirTree(SAVE_DIR);
+          FS.createPreloadedFile("/rom", "moria8-cx16.crt", CRT_URL, true, false);
+
+          addRunDependency("load-indexeddb-saves");
+          loadSavesFromDb().then((records) => {
+            for (const rec of records) {
+              FS.writeFile(SAVE_DIR + "/" + rec.name, rec.data);
+            }
+            lastSnapshotDigest = digestRecords(records);
+            renderSaveBadge(records);
+          }).catch((err) => {
+            console.warn("IndexedDB restore skipped:", err);
+            renderSaveBadge([]);
+          }).finally(() => {
+            removeRunDependency("load-indexeddb-saves");
+          });
+        }
+      ],
+      postRun: [
+        function () {
+          overlayStatus.classList.add("hidden");
+          if (!isCoarsePointer()) focusCanvas();
+          updateFocusPill();
+          setInterval(() => { syncSavesToDb(false); }, 1000);
+        }
+      ],
+      canvas: (function () {
+        canvas.addEventListener("webglcontextlost", (e) => {
+          alert("WebGL context lost. Please reload the page.");
+          e.preventDefault();
+        }, false);
+        return canvas;
+      })(),
+      print: (txt) => console.log("[x16emu]", txt),
+      printErr: (txt) => console.warn("[x16emu]", txt),
+      setStatus: function (text) {
+        if (!text) {
+          overlayStatus.classList.add("hidden");
+          return;
+        }
+        statusText.textContent = text;
+        const m = text.match(/([^(]+)\((\d+(?:\.\d+)?)\/(\d+)\)/);
+        if (m) {
+          progressEl.hidden = false;
+          progressEl.value = parseFloat(m[2]);
+          progressEl.max = parseFloat(m[3]);
+        } else {
+          progressEl.hidden = true;
+        }
+      }
+    };
+  </script>
+  <script async src="x16emu.js"></script>
+</body>
+</html>

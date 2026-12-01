@@ -98,11 +98,11 @@ input_run_key_held:
     sta $01
 
     lda CIA1_PORTA
-    sta irk_save_pra
+    pha
     lda CIA1_DDRA
-    sta irk_save_ddra
+    pha
     lda CIA1_DDRB
-    sta irk_save_ddrb
+    pha
 
     lda #$ff
     sta CIA1_DDRA
@@ -127,12 +127,12 @@ input_run_key_held:
 !irk_store:
     sta irk_result
 
-    lda irk_save_pra
-    sta CIA1_PORTA
-    lda irk_save_ddra
-    sta CIA1_DDRA
-    lda irk_save_ddrb
+    pla
     sta CIA1_DDRB
+    pla
+    sta CIA1_DDRA
+    pla
+    sta CIA1_PORTA
 
     pla
     sta $01
@@ -155,9 +155,6 @@ input_run_cancel_check:
     jsr input_run_key_held
     jmp input_run_process_sample
 
-irk_save_pra:  .byte 0
-irk_save_ddra: .byte 0
-irk_save_ddrb: .byte 0
 irk_result: .byte 0
 
 .label hal_input_get_key = input_get_key
@@ -333,6 +330,14 @@ c64_test_script_exhausted_wait:
     lda KBDBUF_COUNT        // Keyboard buffer count (filled by IRQ handler)
     beq !igk_poll-          // No key yet, keep polling
     jsr KERNAL_GETIN        // Read key ($CC set to non-zero = blink suppressed)
+    // Normalize MEGA65 Open ROMs shifted-letter PETSCII ($61-$7A -> $C1-$DA).
+    // Stock C64 KERNAL never emits $61-$7A from GETIN.
+    cmp #$61
+    bcc !igk_store+
+    cmp #$7b
+    bcs !igk_store+
+    eor #$a0                // $61-$7A ^ $A0 == $C1-$DA (C/D-flag safe)
+!igk_store:
     sta igk_key
 !igk_done:
     sei

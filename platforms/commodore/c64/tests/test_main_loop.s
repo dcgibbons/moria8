@@ -2260,8 +2260,9 @@ test_start:
     sta tc_results + 28
     jmp !t30+
 
-    // Test 30: real input_get_command ignores an unmapped key, then
-    // lowercase f dispatches to learn/gain.
+    // Test 30: real input_get_command ignores an unmapped key, then raw $66
+    // from the shared input_tables.s entry dispatches to learn/gain via stub
+    // (C64 input_get_key normalizes $61-$7A -> $C1-$DA before lookup; see test_input.s Test 16).
 !t30:
     jsr restore_real_input_get_command
     jsr reset_state

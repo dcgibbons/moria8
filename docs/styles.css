@@ -1251,6 +1251,11 @@ footer {
   animation: live-pulse 1.6s ease-out infinite;
 }
 
+.site-header nav a.nav-play {
+  color: var(--gold);
+  font-weight: 700;
+}
+
 .site-header nav a.nav-live {
   display: inline-flex;
   align-items: center;

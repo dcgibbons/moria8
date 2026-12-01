@@ -50,7 +50,7 @@ test_start:
     ldx #$ff
     txs
 
-    ldx #15
+    ldx #16
     lda #$ff
 !clr:
     sta $0400,x
@@ -459,7 +459,8 @@ test_start:
 !t11_done:
 
     // ==========================================
-    // Test 12: lowercase f maps to learn, not fire
+    // Test 12: raw $66 in shared input_tables.s maps to CMD_GAIN
+    // (C64 input_get_key normalizes $61-$7A -> $C1-$DA before lookup; see Test 16)
     // ==========================================
     lda #$66               // f
     jsr petscii_to_command
@@ -546,7 +547,7 @@ test_start:
     and #$04
     bne !t15_fail+
     lda #$01
-    sta $040e
+    sta $040f
     jmp !t15_done+
 !t15_fail_pop:
     pla
@@ -555,7 +556,64 @@ test_start:
     lda #BANK_NO_BASIC
     sta $01
     lda #$00
-    sta $040e
+    sta $040f
 !t15_done:
 
+    // ==========================================
+    // Test 16: input_get_key normalizes MEGA65 Open ROMs shifted-letter
+    // PETSCII ($61-$7A -> $C1-$DA) end-to-end through KERNAL_GETIN while
+    // leaving boundary/stock codes untouched and routing $66 -> CMD_FIRE.
+    // ==========================================
+    sei
+    lda #BANK_NO_BASIC
+    sta $01
+    lda #0
+    sta KBDBUF_COUNT
+
+    lda #$60
+    jsr t16_get_key
+    cmp #$60
+    bne !t16_fail+
+    lda #$7b
+    jsr t16_get_key
+    cmp #$7b
+    bne !t16_fail+
+    lda #$51                // unshifted Q
+    jsr t16_get_key
+    cmp #$51
+    bne !t16_fail+
+    lda #$d1                // stock C64 Shift+Q
+    jsr t16_get_key
+    cmp #$d1
+    bne !t16_fail+
+
+    lda #$61                // Open ROMs Shift+A
+    jsr t16_get_key
+    cmp #$c1
+    bne !t16_fail+
+    lda #$7a                // Open ROMs Shift+Z
+    jsr t16_get_key
+    cmp #$da
+    bne !t16_fail+
+    lda #$66                // Open ROMs Shift+F -> CMD_FIRE (not CMD_GAIN)
+    jsr t16_get_key
+    jsr petscii_to_command
+    cmp #CMD_FIRE
+    bne !t16_fail+
+
+    lda #$01
+    sta $0410
+    jmp !t16_done+
+!t16_fail:
+    lda #$00
+    sta $0410
+    jmp !t16_done+
+
+t16_get_key:
+    sta $0277
+    lda #1
+    sta KBDBUF_COUNT
+    jmp input_get_key
+
+!t16_done:
     brk
