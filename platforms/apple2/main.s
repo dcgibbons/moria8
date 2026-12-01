@@ -842,6 +842,10 @@ hal_msg_print_indirect_aux:
     sta zp_ptr0_hi
     jmp msg_print
 
+// Shared 16-bit to-hit roller + high byte stay in resident Default (< $7C00)
+// to preserve A2PlaySlot ($7C00-$9FFF) headroom.
+#import "../../core/6502/tohit_roll.s"
+
 // ============================================================
 // A2PlaySlot segment — play payload (C128 play-class composition).
 // Signature "M8P" (a2_play_start, above) validated by a2_require_play after
@@ -1632,6 +1636,7 @@ program_end:
 .print "Resident Default: " + (program_end - $0a00) + " bytes ($" + toHexString(program_end) + ")"
 .assert "Resident image fits always-region", program_end <= $7c00, true
 .assert "Ego call trampolines stay resident", tramp_roll_ego_type < $7c00 && tramp_ego_get_ac_bonus < $7c00, true
+.assert "16-bit tohit_roll stays resident below A2PlaySlot", cmb_tohit_hi < $7c00 && combat_roll_tohit < $7c00, true
 .assert "Death overlay owns royal_screen", royal_screen >= $a400 && royal_screen < ovl_death_end, true
 .assert "Phase 4 evicted trampolines stay resident while targets live in overlays", re_equip_entry < $7c00 && re_equip >= $a400 && re_equip < ovl_modal_misc_end && hal_player_recalc_pflags < $7c00 && player_recalc_pflags_equipment >= $a400 && player_recalc_pflags_equipment < ovl_modal_misc_end && run_initialize < $7c00 && run_initialize_impl >= $a400 && run_initialize_impl < ovl_modal_misc_end && item_spawn_level < $7c00 && item_spawn_level_gen >= $a400 && item_spawn_level_gen < ovl_gen_end && tramp_item_pickup < $7c00 && item_pickup >= $a400 && item_pickup < ovl_items_end && title_load_game_ovl >= $a400 && title_load_game_ovl < ovl_storage_end && title_enter_menu_ovl >= $a400 && title_enter_menu_ovl < ovl_title_end, true
 

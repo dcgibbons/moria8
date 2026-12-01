@@ -323,7 +323,7 @@ tw_roll_damage:
 // throw_calc_tohit — BOW-based to-hit at 75%
 // Like combat_calc_tohit but uses BTH_BOW (offset 4) instead of BTH (offset 3)
 // Then applies 75% multiplier (*3/4)
-// Output: zp_combat_tohit
+// Output: cmb_tohit_hi:zp_combat_tohit
 // Clobbers: A, X, Y, zp_math_a/b, zp_temp0
 // ============================================================
 throw_calc_tohit:
@@ -334,26 +334,21 @@ throw_calc_tohit:
     lda #4                          // BTH_BOW offset in class_properties
     ldx #1                          // BOW level adj offset
     jsr combat_calc_tohit_common
-    // Apply 75%: tohit = tohit * 3 / 4
+    // Apply 75%: exact 16-bit floor(tohit * 3 / 4), then subtract rf_dist
     lda zp_combat_tohit
-    sta zp_temp0
-    asl                         // *2
-    bcs !tct_cap_75+            // Overflow on *2
-    clc
-    adc zp_temp0                // *3
-    bcc !tct_div4+
-!tct_cap_75:
-    lda #255                    // Cap intermediate at 255
-!tct_div4:
-    lsr                         // /2
-    lsr                         // /4 → 75%
-    sec
-    sbc rf_dist                 // VMS tbth - cur_dis
-    bcs !tct_dist_ok+
-    lda #0
-!tct_dist_ok:
+    ldx cmb_tohit_hi
+    asl zp_combat_tohit             // * 2 (cmb_tohit_hi <= 5 < 128, so rol leaves C=0)
+    rol cmb_tohit_hi
+    adc zp_combat_tohit             // C=0 from rol -> lo * 3
     sta zp_combat_tohit
-    rts
+    txa
+    adc cmb_tohit_hi                // A:zp_combat_tohit = tohit * 3
+    lsr
+    ror zp_combat_tohit             // / 2
+    lsr
+    ror zp_combat_tohit             // / 4 -> A:zp_combat_tohit = floor(tohit * 3 / 4)
+    sta cmb_tohit_hi
+    jmp rf_sub_dist
 
 // ============================================================
 // tw_msg_item_prefix — Start building "THE <item>" in combat_msg_buf

@@ -277,7 +277,7 @@ bash_monster:
     lda #0
     sta bash_hit_alive
 
-    // To-hit: STR/6 + 25 + level * class melee BTH per level
+    // To-hit: STR/6 + 25 + level * class melee BTH per level (16-bit)
     lda zp_player_str
     sta zp_math_a
     lda #0
@@ -294,14 +294,14 @@ bash_monster:
     tax
     lda class_level_adj,x
     ldx zp_player_lvl
-    jsr math_multiply           // zp_math_a = level * BTH per level (<= 160)
+    jsr math_multiply           // zp_math_b:zp_math_a = level * BTH per level
     lda zp_math_a
     clc
     adc zp_combat_tohit
-    bcc !bash_tohit_ok+
-    lda #255
-!bash_tohit_ok:
     sta zp_combat_tohit
+    lda zp_math_b
+    adc #0
+    sta cmb_tohit_hi
 
 !bash_blow:
     ldx cmb_type

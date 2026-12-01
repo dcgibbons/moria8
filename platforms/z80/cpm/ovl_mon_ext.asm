@@ -522,7 +522,7 @@ _me_eff_ac:
     LD   A, 255
     RET
 
-; _me_check_hit — VMS monster hit check: clamp(atk_bth[B] + 3*cr_level, 0, 255).
+; _me_check_hit — VMS monster hit check: 16-bit max(0, atk_bth[B] + 3*cr_level).
 ; Input:  B = adtype
 ; Output: CF = 1 hit, CF = 0 miss
 _me_check_hit:
@@ -562,28 +562,27 @@ _me_check_hit:
     ADD  HL, DE
     BIT  7, H
     JR   Z, .pos
-    LD   B, 0
-    JR   .roll
+    LD   HL, 0
 .pos:
-    LD   A, H
-    OR   A
-    JR   Z, .u8
-    LD   B, 255
-    JR   .roll
-.u8:
-    LD   B, L
-.roll:
-    POP  DE                     ; D = defense byte (rng_range preserves DE)
+    POP  DE                     ; D = defense byte (preserved by rng_range/_mc_rng_range_16)
     LD   A, 20
     CALL rng_range
     OR   A
     JR   Z, .miss               ; natural 1 always misses
     CP   19
     JR   Z, .hit                ; natural 20 always hits
-    LD   A, B
+    LD   A, H
+    OR   A
+    JR   NZ, .roll16
+    LD   A, L
     CP   2
     JR   C, .miss               ; core/6502: tohit < 2 always misses
-    CALL rng_range              ; 0..bth-1
+.roll16:
+    CALL _mc_rng_range_16       ; HL in [0..bth-1], preserves D
+    LD   A, H
+    OR   A
+    JR   NZ, .hit               ; >= 256 > u8 D
+    LD   A, L
     CP   D                      ; r >= def <=> (r+1) > def (unsigned)
     JR   NC, .hit
 .miss:

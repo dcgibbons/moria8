@@ -1234,6 +1234,7 @@ for line in sym:
     labels[m.group(2)] = int(m.group(1), 16)
 
 contract_patterns = {
+    "default_payload": re.compile(r':C128AuditDefault\("([^"]+)",\s*([A-Za-z_][A-Za-z0-9_]*)\s*\)'),
     "below_io_hole": re.compile(r':C128AuditBelowIo\("([^"]+)",\s*([A-Za-z_][A-Za-z0-9_]*)\s*\)'),
     "out_of_io_hole": re.compile(r':C128AuditOutOfIo\("([^"]+)",\s*([A-Za-z_][A-Za-z0-9_]*)\s*,\s*\$(\w+)\s*\)'),
     "runtime_low_bank0": re.compile(r':C128AuditRuntimeLow\("([^"]+)",\s*([A-Za-z_][A-Za-z0-9_]*)\s*\)'),
@@ -1272,6 +1273,7 @@ if not contracts:
     raise SystemExit(1)
 
 required_labels = [
+    "program_end",
     "banked_code_end",
     "runtime_projectile_data_start",
     "runtime_projectile_data_end",
@@ -1369,7 +1371,13 @@ for kind, _display, symbol, arg in contracts:
         missing.append(symbol)
         continue
     addr = labels[symbol]
-    if kind == "below_io_hole":
+    if kind == "default_payload":
+        end = labels.get("program_end")
+        if end is None:
+            missing.append("program_end")
+        elif not (0x1C01 <= addr < end and end <= 0xAF00):
+            bad.append((symbol, addr, kind))
+    elif kind == "below_io_hole":
         if addr >= 0xD000:
             bad.append((symbol, addr, kind))
     elif kind == "out_of_io_hole":

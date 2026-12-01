@@ -891,7 +891,7 @@ cmb_hit_count:          DS 1
     EXPORT cmb_blow_count
 cmb_blow_count:         DS 1
     EXPORT cmb_total_tohit
-cmb_total_tohit:        DS 1
+cmb_total_tohit:        DS 2
     EXPORT cmb_target_lit
 cmb_target_lit:         DS 1
 

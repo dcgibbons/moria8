@@ -2373,7 +2373,7 @@ ovl_actions_bash_monster:
     LD   A, (cmb_slot)
     CALL monster_wake               ; MF_AWAKE=1, MX_SLEEP_CUR=0
 
-    ; Compute base bash to-hit: min(255, STR/6 + 25 + level * class_bth)
+    ; Compute base bash to-hit: 16-bit STR/6 + 25 + level * class_bth
     LD   A, (player_data + PL_STR_CUR)
     LD   L, A
     LD   H, 0
@@ -2401,13 +2401,7 @@ ovl_actions_bash_monster:
     LD   (cmb_any_hit), A           ; save level * class_bth (<= 160) for crit
     LD   D, 0
     ADD  HL, DE
-    LD   A, H
-    OR   A
-    LD   A, L
-    JR   Z, .th_ok
-    LD   A, 0xFF
-.th_ok:
-    LD   (cmb_total_tohit), A
+    LD   (cmb_total_tohit), HL
 
     ; Blows: DEX < 19 -> 1, < 118 -> 2, 118 -> 3
     LD   A, (player_data + PL_DEX_CUR)
@@ -2426,16 +2420,23 @@ ovl_actions_bash_monster:
     ; d20 attack roll: 1 always misses, 20 always hits
     LD   A, 20
     CALL rng_range
-    INC  A
-    CP   1
+    OR   A
     JR   Z, .miss
-    CP   20
+    CP   19
     JR   Z, .hit
-    LD   A, (cmb_total_tohit)
+    LD   HL, (cmb_total_tohit)
+    LD   A, H
+    OR   A
+    JR   NZ, .roll16
+    LD   A, L
     CP   2
     JR   C, .miss
-    CALL rng_range                  ; [0..tohit-1]
-    LD   E, A
+.roll16:
+    CALL _mc_rng_range_16           ; HL in [0..tohit-1]
+    LD   A, H
+    OR   A
+    JR   NZ, .hit                   ; >= 256 > u8 cr_ac
+    LD   E, L
     LD   A, (cmb_type)
     LD   C, A
     LD   B, 0

@@ -15,7 +15,7 @@ test_bootstrap:
     :BankOutBasic()
     jmp test_start
 test_exit_trampoline:
-    ldx #15
+    ldx #16
 !tc_copy:
     lda tc_results,x
     sta $0400,x
@@ -126,7 +126,7 @@ press_key_str:
     .text "PRESS ANY KEY" ; .byte 0
 
 // Test scratch
-tc_results: .fill 16, $ff
+tc_results: .fill 17, $ff
 tt_base: .byte 0
 tt_seen: .byte 0
 tt_count: .byte 0
@@ -751,6 +751,52 @@ test_start:
     lda #$00
     sta tc_results+15
 !t16_done:
+
+    // ==========================================
+    // Test 17: High-level throw_calc_tohit does not clamp intermediate *3 at 255
+    // Case A: Warrior(0), Human(0), lvl=40, PL_TOHIT=20 -> BOW BTH = 55+60+160 = 275;
+    //         75% = floor(275*3/4) = 206 ($00CE), beating the old 63 cap.
+    // Case B: Ranger(4), Human(0), lvl=40, PL_TOHIT=50 -> BOW BTH = 72+150+160 = 382;
+    //         75% = floor(382*3/4) = 286 ($011E), exceeding 255 as well.
+    // ==========================================
+    lda #CLASS_WARRIOR
+    sta player_data + PL_CLASS
+    lda #RACE_HUMAN
+    sta player_data + PL_RACE
+    lda #40
+    sta zp_player_lvl
+    sta player_data + PL_LEVEL
+    lda #20
+    sta player_data + PL_TOHIT
+    lda #0
+    sta tw_save_to_hit
+    sta rf_dist
+    sta zp_eff_bless
+    sta zp_eff_hero
+    jsr throw_calc_tohit
+    lda zp_combat_tohit
+    cmp #<206
+    bne !t17_fail+
+    lda cmb_tohit_hi
+    cmp #>206
+    bne !t17_fail+
+
+    lda #CLASS_RANGER
+    sta player_data + PL_CLASS
+    lda #50
+    sta player_data + PL_TOHIT
+    jsr throw_calc_tohit
+    lda zp_combat_tohit
+    cmp #<286
+    bne !t17_fail+
+    lda cmb_tohit_hi
+    cmp #>286
+    bne !t17_fail+
+    lda #$01
+    .byte $2c
+!t17_fail:
+    lda #$00
+    sta tc_results+16
 
     jmp test_exit_trampoline
 

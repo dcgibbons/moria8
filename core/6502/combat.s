@@ -1,5 +1,6 @@
 #importonce
 #import "numeric_format.s"
+#import "tohit_roll.s"
 // combat.s — Player melee combat
 //
 // Bump-to-attack: to-hit rolls, damage, monster death, XP awards, level-up.
@@ -99,7 +100,7 @@ player_attack_monster:
     sta (zp_ptr0),y
 
     // Calculate to-hit chance and number of blows
-    jsr combat_calc_tohit       // → zp_combat_tohit
+    jsr combat_calc_tohit       // → cmb_tohit_hi:zp_combat_tohit
     jsr combat_calc_blows       // → zp_combat_blows
     lda zp_combat_blows
     sta cmb_blow_count
@@ -242,7 +243,7 @@ cct_lvl_offset: .byte 0
 cct_bonus_mult: .byte 3
 
 // combat_calc_tohit — Compute melee hit chance (entry point)
-// Output: zp_combat_tohit = hit chance (capped at 255)
+// Output: cmb_tohit_hi:zp_combat_tohit = 16-bit hit chance
 // Clobbers: A, X, Y, zp_math_a/b, zp_temp0
 combat_calc_tohit:
     jsr combat_calc_melee_total_tohit_bonus
@@ -251,7 +252,7 @@ combat_calc_tohit:
     jmp combat_calc_tohit_common
 
 // combat_calc_bow_tohit — Compute ranged launcher hit chance.
-// Output: zp_combat_tohit = hit chance (capped at 255)
+// Output: cmb_tohit_hi:zp_combat_tohit = 16-bit hit chance
 #if !COMBAT_COMMON_HELPERS_EXTERNAL
 combat_calc_bow_tohit:
     lda player_data + PL_TOHIT
@@ -307,14 +308,16 @@ combat_calc_melee_total_tohit_bonus:
     rts
 #endif
 
-// combat_calc_tohit_common — Shared hit chance calculation
+// combat_calc_tohit_common — Shared 16-bit hit chance calculation
 // Input: A = class property offset (3=melee BTH, 4=bow BTH_BOW)
 //        X = level adj offset (0=melee BTH/lvl, 1=bow BTH_BOW/lvl)
-// Output: zp_combat_tohit = hit chance (capped at 255)
+// Output: cmb_tohit_hi:zp_combat_tohit = unsigned 16-bit hit chance
 // Clobbers: A, X, Y, zp_math_a/b, zp_temp0
 combat_calc_tohit_common:
     sta cct_bth_offset
     stx cct_lvl_offset
+    lda #0
+    sta cmb_tohit_hi
 
     // Get class BTH/BTH_BOW
     lda player_data + PL_CLASS
@@ -339,7 +342,7 @@ combat_calc_tohit_common:
     adc #1                      // BOW field
 !cct_race_index:
     tax
-    lda race_properties,x       // Race BTH (signed)
+    lda race_properties,x       // Race BTH (signed); saturate [0, 255] matching Z80 (table max 92)
     bmi !cct_race_neg+
     clc
     adc zp_combat_tohit
@@ -347,27 +350,19 @@ combat_calc_tohit_common:
     lda #255
     bne !cct_race_done+
 !cct_race_neg:
-    eor #$ff
     clc
-    adc #1                      // abs(race BTH)
-    sta zp_temp0
-    lda zp_combat_tohit
-    sec
-    sbc zp_temp0
+    adc zp_combat_tohit         // C=1 iff base >= |race|
     bcs !cct_race_done+
     lda #0                      // Floor at 0
 !cct_race_done:
     sta zp_combat_tohit
 
-    // Blessing and heroism directly improve BTH/BOW in Umoria.
+    // Blessing (+5) and heroism (+12) keep class+race+buff <= 109 (< 255).
     lda zp_eff_bless
     beq !cct_no_bless+
     lda zp_combat_tohit
     clc
     adc #5
-    bcc !cct_store_bless+
-    lda #255
-!cct_store_bless:
     sta zp_combat_tohit
 !cct_no_bless:
     lda zp_eff_hero
@@ -375,9 +370,6 @@ combat_calc_tohit_common:
     lda zp_combat_tohit
     clc
     adc #12
-    bcc !cct_store_hero+
-    lda #255
-!cct_store_hero:
     sta zp_combat_tohit
 !cct_status_done:
 
@@ -394,42 +386,40 @@ combat_calc_tohit_common:
     sta cct_bonus_mult
 !cct_lit_ok:
 
-    // Add signed total_to_hit * multiplier.
+    // Add signed total_to_hit * multiplier in 16 bits.
     lda cmb_total_tohit
-    // Check sign — PL_TOHIT can be negative (signed)
     bmi !cct_neg_tohit+
 
     ldx cct_bonus_mult
-    jsr math_multiply
-    lda zp_math_b
-    bne !cct_pos_sat+
-    lda zp_math_a
+    jsr math_multiply           // zp_math_b:zp_math_a = bonus * mult
+    lda zp_combat_tohit
     clc
-    adc zp_combat_tohit
-    bcc !cct_tohit_ok+
-!cct_pos_sat:
-    lda #255                    // Cap at 255
-    bne !cct_tohit_ok+
+    adc zp_math_a
+    sta zp_combat_tohit
+    lda zp_math_b
+    adc #0
+    sta cmb_tohit_hi
+    jmp !cct_lvl_bth+
 
 !cct_neg_tohit:
     eor #$ff
     clc
     adc #1                      // abs(total_to_hit)
     ldx cct_bonus_mult
-    jsr math_multiply
+    jsr math_multiply           // zp_math_b:zp_math_a = |bonus| * mult
     lda zp_math_b
-    bne !cct_neg_floor+
+    bne !cct_neg_floor+         // |bonus|*mult >= 256 > base (<= 109) -> floor 0
     lda zp_combat_tohit
     sec
     sbc zp_math_a
-    bcs !cct_tohit_ok+
+    bcs !cct_neg_store+
 !cct_neg_floor:
-    lda #0                      // Floor at 0
-
-!cct_tohit_ok:
+    lda #0
+!cct_neg_store:
     sta zp_combat_tohit
 
-    // Add player_level * class level adj
+!cct_lvl_bth:
+    // Add player_level * class level adj (16-bit)
     lda player_data + PL_CLASS
     ldx #CLASS_LVL_SIZE
     jsr math_multiply           // A = class * 5
@@ -438,22 +428,23 @@ combat_calc_tohit_common:
     tax
     lda class_level_adj,x       // BTH per level
     ldx zp_player_lvl
-    jsr math_multiply           // zp_math_a = level * bth_per_level
+    jsr math_multiply           // zp_math_b:zp_math_a = level * bth_per_level
     lda cct_lvl_offset
     bne !cct_level_full+
     lda cmb_target_light_valid
     beq !cct_level_full+
     lda cmb_target_lit
     bne !cct_level_full+
-    lsr zp_math_a
+    lsr zp_math_b
+    ror zp_math_a
 !cct_level_full:
-    lda zp_math_a
+    lda zp_combat_tohit
     clc
-    adc zp_combat_tohit
-    bcc !cct_done+
-    lda #255                    // Cap at 255
-!cct_done:
+    adc zp_math_a
     sta zp_combat_tohit
+    lda cmb_tohit_hi
+    adc zp_math_b
+    sta cmb_tohit_hi
     rts
 
 // combat_calc_blows — Calculate number of blows per round
@@ -566,40 +557,7 @@ combat_calc_blows:
 // Scratch for combat_calc_blows
 ccb_wt_save: .byte 0           // Saved weapon weight
 
-// combat_roll_tohit — Roll d20 to determine if attack hits
-// Input:  zp_combat_tohit = hit chance
-//         zp_combat_atk = monster AC
-// Output: carry set = hit, carry clear = miss
-// Clobbers: A, X, zp_temp3, zp_temp4
-combat_roll_tohit:
-    // Roll d20 (1-20)
-    lda #20
-    jsr rng_range               // [0,19]
-    clc
-    adc #1                      // [1,20]
-
-    // Natural 1 = always miss
-    cmp #1
-    beq !crt_miss+
-
-    // Natural 20 = always hit
-    cmp #20
-    beq !crt_hit+
-
-    // Normal roll: rng_range(hit_chance) >= monster_ac → hit
-    lda zp_combat_tohit
-    cmp #2                      // Need at least 2 to have a valid range
-    bcc !crt_miss+              // tohit too low
-    jsr rng_range               // [0, tohit-1]
-    cmp zp_combat_atk           // >= AC?
-    bcs !crt_hit+
-
-!crt_miss:
-    clc
-    rts
-!crt_hit:
-    sec
-    rts
+// (combat_roll_tohit lives in core/6502/tohit_roll.s)
 
 // combat_roll_damage — Roll weapon or unarmed damage, then apply ego damage.
 // PL_TODMG is added after criticals by combat_add_damage_bonus.

@@ -4058,6 +4058,8 @@ c128_resident_persist_end:
 #define GAME_LOOP_NAV_STRINGS_EXTERNAL
 #define GAME_LOOP_NO_STAIRS_STR_EXTERNAL
 #define GAME_LOOP_LOW_DATA_EXTERNAL
+.segment Default
+#import "../../../core/6502/tohit_roll.s"
 .segment C128ResidentPlay
 #define C128_PRODUCT_PLAY_SEGMENT
 #import "../../../core/6502/dungeon_los.s"

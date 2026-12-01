@@ -1119,15 +1119,15 @@ _im_fire:
     ; Bow To-Hit: BOW base + race + level*bow_lev + dex_adj + wpn_hit + ammo_hit - dist
     PUSH BC
     PUSH DE
-    CALL _im_calc_bow_tohit         ; A = clamped u8 tohit (w/ dist in D)
-    LD   E, A
+    CALL _im_calc_bow_tohit         ; HL = 16-bit tohit (w/ dist in D)
+    PUSH HL
     LD   A, (cmb_type)
     LD   L, A
     LD   H, 0
     LD   BC, cr_ac
     ADD  HL, BC
     LD   B, (HL)                    ; B = cr_ac
-    LD   A, E                       ; A = tohit
+    POP  HL                         ; HL = 16-bit tohit
     CALL _im_roll_d20_and_hit       ; CF=1 hit
     POP  DE
     POP  BC                         ; C = launcher idx
@@ -1301,37 +1301,34 @@ _im_throw:
     LD   (cmb_type), A
     POP  DE                         ; D = dist
 
-    ; Throw tohit = min(255, combat_calc_tohit_common(BOW) * 3) / 4 - dist (6502 throw.s:338)
+    ; Throw tohit = floor(combat_calc_tohit_common(BOW) * 3 / 4) - dist (6502 throw.s)
     PUSH DE
     LD   A, (fi_add_to_hit)
-    CALL _im_calc_bow_tohit_base    ; A = u8 combat_calc_tohit_common(BOW)
-    LD   L, A
-    LD   H, 0
+    CALL _im_calc_bow_tohit_base    ; HL = 16-bit combat_calc_tohit_common(BOW)
     LD   D, H
     LD   E, L
     ADD  HL, HL                     ; *2
     ADD  HL, DE                     ; *3
-    LD   A, H
+    SRL  H
+    RR   L                          ; /2
+    SRL  H
+    RR   L                          ; /4 -> floor(HL * 3 / 4)
+    POP  DE                         ; D = dist
+    LD   E, D
+    LD   D, 0
     OR   A
-    LD   A, L
-    JR   Z, .th_u8_cap
-    LD   A, 255
-.th_u8_cap:
-    SRL  A
-    SRL  A                          ; /4 -> *3/4 (max 63)
-    POP  DE
-    SUB  D                          ; - dist
-    JR   NC, .th_u8
-    XOR  A
-.th_u8:
-    LD   E, A
+    SBC  HL, DE
+    JR   NC, .th_u16
+    LD   HL, 0
+.th_u16:
+    PUSH HL
     LD   A, (cmb_type)
     LD   C, A
     LD   B, 0
     LD   HL, cr_ac
     ADD  HL, BC
     LD   B, (HL)
-    LD   A, E
+    POP  HL
     CALL _im_roll_d20_and_hit
     JR   C, .th_hit
 
@@ -2452,14 +2449,17 @@ _im_calc_bow_tohit:
     ADD  A, (HL)
     CALL _im_calc_bow_tohit_base
     POP  DE
-    SUB  D                          ; - dist
+    LD   E, D
+    LD   D, 0
+    OR   A
+    SBC  HL, DE                     ; - dist
     RET  NC
-    XOR  A
+    LD   HL, 0
     RET
 
 ; _im_calc_bow_tohit_base — 6502 combat_calc_tohit_common(BTH_BOW=4, adj=1)
 ; Input: A = signed extra to-hit (ammo/item [+ launcher]); adds PL_TOHIT internally
-; Output: A = u8 to-hit (0..255)
+; Output: HL = unsigned 16-bit to-hit
 _im_calc_bow_tohit_base:
     LD   HL, player_data + PL_TOHIT
     ADD  A, (HL)
@@ -2471,18 +2471,16 @@ _im_calc_bow_tohit_base:
     CALL mul_de_a
     LD   DE, class_properties + 4   ; BTH_BOW
     ADD  HL, DE
-    LD   B, (HL)                    ; B = class bow
+    LD   C, (HL)                    ; C = class bow (preserved by mul_de_a)
     LD   A, (player_data + PL_RACE)
     LD   E, A
     LD   D, 0
     LD   A, RACE_PROP_SIZE
-    PUSH BC
     CALL mul_de_a
-    POP  BC
     LD   DE, race_properties + 8    ; race BOW (signed)
     ADD  HL, DE
     LD   A, (HL)
-    ADD  A, B
+    ADD  A, C
     BIT  7, (HL)
     JR   NZ, .race_neg
     JR   NC, .race_ok
@@ -2492,26 +2490,20 @@ _im_calc_bow_tohit_base:
     JR   C, .race_ok
     XOR  A
 .race_ok:
-    LD   B, A
+    LD   C, A
     LD   A, (zp_eff_bless)
     OR   A
     JR   Z, .no_bl
-    LD   A, B
+    LD   A, C
     ADD  A, 5
-    JR   NC, .bl_ok
-    LD   A, 255
-.bl_ok:
-    LD   B, A
+    LD   C, A
 .no_bl:
     LD   A, (zp_eff_hero)
     OR   A
     JR   Z, .no_hr
-    LD   A, B
+    LD   A, C
     ADD  A, 12
-    JR   NC, .hr_ok
-    LD   A, 255
-.hr_ok:
-    LD   B, A
+    LD   C, A
 .no_hr:
     POP  AF                         ; signed total_tohit
     BIT  7, A
@@ -2519,36 +2511,26 @@ _im_calc_bow_tohit_base:
     LD   E, A
     LD   D, 0
     LD   A, 3
-    PUSH BC
-    CALL mul_de_a                   ; HL = 3 * total_tohit
-    POP  BC
-    LD   A, H
-    OR   A
-    JR   NZ, .sat255
-    LD   A, B
-    ADD  A, L
-    JR   NC, .th_ok
-.sat255:
-    LD   A, 255
+    CALL mul_de_a                   ; HL = 3 * total_tohit (preserves C)
+    LD   E, C
+    LD   D, 0
+    ADD  HL, DE
     JR   .th_ok
 .neg_th:
     NEG
     LD   E, A
     LD   D, 0
     LD   A, 3
-    PUSH BC
     CALL mul_de_a
-    POP  BC
-    LD   A, H
+    EX   DE, HL
+    LD   L, C
+    LD   H, 0
     OR   A
-    JR   NZ, .sat0
-    LD   A, B
-    SUB  L
+    SBC  HL, DE
     JR   NC, .th_ok
-.sat0:
-    XOR  A
+    LD   HL, 0
 .th_ok:
-    LD   B, A
+    PUSH HL
     LD   A, (player_data + PL_CLASS)
     LD   E, A
     ADD  A, A
@@ -2558,49 +2540,42 @@ _im_calc_bow_tohit_base:
     LD   D, 0
     LD   HL, class_level_adj + 1
     ADD  HL, DE
-    LD   E, (HL)
-    LD   D, 0
+    LD   E, (HL)                    ; D is still 0
     LD   A, (player_data + PL_LEVEL)
-    PUSH BC
-    CALL mul_de_a                   ; HL = level * bow_adj
-    POP  BC
-    LD   A, H
-    OR   A
-    JR   NZ, .ret255
-    LD   A, B
-    ADD  A, L
-    RET  NC
-.ret255:
-    LD   A, 255
+    CALL mul_de_a                   ; HL = level * bow_adj (16-bit)
+    POP  DE
+    ADD  HL, DE
     RET
 
+; _im_roll_d20_and_hit — d20 + 16-bit range roll against B = cr_ac
+; Input: HL = 16-bit tohit, B = cr_ac
+; Output: CF=1 hit, CF=0 miss
 _im_roll_d20_and_hit:
-    PUSH BC
-    PUSH AF
     LD   A, 20
-    CALL rng_range
-    INC  A
-    CP   1
-    JR   Z, .miss
-    CP   20
-    JR   Z, .hit
-    POP  AF
-    POP  BC
+    CALL rng_range                  ; preserves BC, DE, HL
+    OR   A
+    JR   Z, .miss                   ; 0 (+1 = nat 1)
+    CP   19
+    JR   Z, .hit                    ; 19 (+1 = nat 20)
+    LD   A, H
+    OR   A
+    JR   NZ, .roll16
+    LD   A, L
     CP   2
-    JR   C, .miss_np
-    CALL rng_range
+    JR   C, .miss
+.roll16:
+    CALL _mc_rng_range_16           ; HL in [0..tohit-1], preserves BC
+    LD   A, H
+    OR   A
+    JR   NZ, .hit                   ; >= 256 > u8 B
+    LD   A, L
     CP   B
     CCF
     RET
 .miss:
-    POP  AF
-    POP  BC
-.miss_np:
     OR   A
     RET
 .hit:
-    POP  AF
-    POP  BC
     SCF
     RET
 

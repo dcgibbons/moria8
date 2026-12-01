@@ -304,10 +304,30 @@ Acceptance target:
 
 ### Audit byte-clamped rolls that could use the 16-bit helpers
 
-The monster door bash roll showed `math_multiply` + `rng_range_word` make
-16-bit probability math cheap (~25 bytes). `tunnel_spawn_gold` and
-`spawn_nest_gold` have been converted to 16-bit (`math_multiply` +
-`rng_range_word` on 6502, `_mc_rng_range_16` on Z80/CP/M). Larger remaining
-candidates (`monster_initial_sleep`, 1-byte ZP effect timers, and
-`combat_roll_tohit`) remain deferred pending Plus/4 `$C800` resident headroom.
+**Audited & resolved 2026-12-01 (`MON-050`):**
+
+- **Converted to 16-bit (`math_multiply` + `rng_range_word` / `_mc_rng_range_16`):**
+  - Gold spawns: `tunnel_spawn_gold` and `spawn_nest_gold`.
+  - Throw 75% to-hit fix: `throw_calc_tohit` (`core/6502/throw.s`) and `_im_throw`
+    (`platforms/z80/cpm/ovl_item_mgt.asm`), fixing `min(255, tohit * 3) >> 2`
+    which silently capped all throws (`tohit >= 86`) at `63`.
+  - Player & monster to-hit (`combat_calc_tohit_common`, `combat_roll_tohit` via
+    shared `core/6502/tohit_roll.s`, `bash_monster`, `rf_calc_tohit`,
+    `mon_atk_calc_tohit`, `mon_atk_roll_tohit`, and Z80 `ovl_{modal,item_mgt,actions,mon_ext}.asm`),
+    fixing endgame player BTH `> 255` and Balrog (`cr_level = 100`) `ATK_NORMAL`
+    (`360`) / `ATK_FIRE` (`310`) / `ATK_EAT_CHARGES` (`315`) saturation.
+- **Audited and intentionally kept 8-bit:**
+  - `monster_initial_sleep` (`MON-004`): `cr_sleep` stores `min(255, sleep // 10)`
+    and `MX_SLEEP_CUR` is a 1-byte field in `monster_table` and M8SV saves.
+    Across all 279 creatures, **zero dungeon monsters** exceed `sleep_byte = 99`
+    (max initial roll `124 < 255`); only two town NPCs (`Mean Looking Mercenary`,
+    `Battle Scarred Veteran`, `25000 -> 255`) can saturate, while C128 `128.runtime`
+    has only `9 B` free.
+  - ZP status-effect timers (`$50-$5E`): clean 8-bit saturation (`255`, or `127`
+    for haste/slow); widening needs `+15 B` ZP (safe zone `$02-$8F` is full) and
+    an M8SV V4 save-schema bump.
+  - `cmb_damage` single-blow damage cap (`255`): deferred — triggered only by rare
+    `5x+20` criticals stacked with `2x-4x` slay multipliers (`~260-300 -> 255`),
+    while `ego_items.s` lives in tight banks (`Plus4 4.bank` `4 B`, `ATARI.BNK`
+    `14 B`, `64.bank` `32 B`).
 

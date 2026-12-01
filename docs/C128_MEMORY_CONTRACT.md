@@ -1763,3 +1763,19 @@ runtime test: `item_desc128`, `vdc_scroll_delta128`, `c128_vdc16k_smoke`, `c128_
 - **Bank 1 Small-Overlay Cache (`platforms/commodore/c128/memory128.s`, `main.s`, `run_tests128.sh`, `tools/c128_cache_survival_check.py`):**
   - Expanded `BANK1_OVERLAY_DISARM_BASE..END` from `3` pages (`$9d00-$9fff`) to `5` pages (`$9b00-$9fff`, `1,280 B`, `C128_OVERLAY_DISARM_CACHE_PAGES = 5`), claiming 2 of the 5 unused pages from `BANK1_OVERLAY_MODAL` (`$9800-$9aff`) so `DisarmOverlay` (`128.disarm`, cached in Bank 1) hosts `repeat_prefix_cold.s` (`TRN-020`) with zero disk swaps on `'0'` / `KP0`.
   - Refactored `C128OverlayComputeTrampoline` in `platforms/commodore/c128/main.s` through shared `c128_ovl_compute_dispatch` below `$AF00` so `Default` (`< $AF00`) and `128.play` (`$AF00-$CFFF`) stay within their bounds on both disk and cartridge builds.
+
+---
+
+## C128 16-Bit To-Hit Placement (`MON-050`, 2026-12-01)
+
+```text
+symbol/payload and linked segment: `combat_roll_tohit` and `cmb_tohit_hi` (`core/6502/tohit_roll.s`) imported in `.segment Default` before `.segment C128ResidentPlay` (`platforms/commodore/c128/main.s`); audited in `platforms/commodore/c128/io_contracts.s` via `C128AuditDefault`.
+PRG load header: `moria128.prg` (`$1C01` BASIC stub / Bank 0 `Default < $AF00`).
+source and destination spans: Resident in Bank 0 `Default` (`$1C01-$AEFF`), writable `cmb_tohit_hi` at linked Bank 0 address `< $AF00` (no copy or relocation).
+source/destination bank and lifetime: Bank 0 `Default` permanent session lifetime (`#importonce`).
+MMU/$01 configuration at load, copy, execution and return: Runs under active Bank 0 gameplay MMU with Bank 0 RAM visible (`rng_range`/`rng_range_word` resident `< $AF00`); Bank 0 `$E000-$EFFF` overlays (`ovl.items`, Bank 1-cached) invoke `combat_roll_tohit` via standard JSR below `$AF00`.
+common-RAM and interrupt/vector assumptions: N/A (normal gameplay MMU, zero IRQ vector or common-RAM relocation).
+KERNAL transition path: N/A (pure in-RAM arithmetic/RNG, no KERNAL calls).
+overlapping owners and guarding assertions: `main.s` `program_end <= $AF00`, `128.play <= $D000`, `ovl.items <= $F000`, `io_contracts.s` `C128AuditDefault("combat_roll_tohit", combat_roll_tohit)` and `C128AuditDefault("cmb_tohit_hi", cmb_tohit_hi)`.
+production runtime test: `make build128`, `check_c128_payloads.py --both`, `test128-fast-smoke`, and `make playtest-tour PORT=c128`.
+```

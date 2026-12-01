@@ -8,6 +8,7 @@
 
 #import "player_save.s"
 #import "element_resist.s"
+#import "tohit_roll.s"
 
 // ============================================================
 // Base to-hit by attack type (VMS Moria 4.8 creature.inc make_attack)
@@ -146,7 +147,7 @@ monster_attack_player:
     cmp #ATK_AGGRAVATE
     beq !map_do_aggravate+      // Aggravation always hits, no roll
 
-    jsr mon_atk_calc_tohit      // -> zp_combat_tohit, then the roll
+    jsr mon_atk_calc_tohit      // -> cmb_tohit_hi:zp_combat_tohit, then the roll
     bcc !map_next_slot+         // miss -> next slot
 
     lda mat_sides
@@ -256,9 +257,9 @@ mon_atk_hit:
     clc
     rts
 
-// mon_atk_calc_tohit — Compute monster's hit chance, then roll it
-// hit_chance = signed base_to_hit[atk_type] + cr_level * 3, clamped [0, 255]
-// Output: zp_combat_tohit; carry set = hit (mon_atk_roll_tohit)
+// mon_atk_calc_tohit — Compute monster's 16-bit hit chance, then roll it
+// hit_chance = max(0, signed base_to_hit[atk_type] + cr_level * 3)
+// Output: cmb_tohit_hi:zp_combat_tohit; carry set = hit (mon_atk_roll_tohit)
 mon_atk_calc_tohit:
     lda #0
     sta zp_temp1
@@ -277,65 +278,43 @@ mon_atk_calc_tohit:
     bne !mact_nonneg+
     sec                         // ATK_LOSE_STR (2): bth = -3
     sbc #3
-    bcs !mact_chk_cap+
+    bcs !mact_store+
     dec zp_temp1
-    bpl !mact_chk_cap+
+    bpl !mact_store+
     lda #0                      // Signed sum < 0 -> floor at 0
+    sta zp_temp1
     beq !mact_store+
 !mact_nonneg:
     cpx #25
-    bcs !mact_chk_cap+
+    bcs !mact_store+
     clc
     adc mon_atk_base_tohit,x
-    bcc !mact_chk_cap+
+    bcc !mact_store+
     inc zp_temp1
-!mact_chk_cap:
-    ldy zp_temp1
-    beq !mact_store+
-    lda #255                    // Sum >= 256 -> cap at 255
 !mact_store:
     sta zp_combat_tohit
+    lda zp_temp1
+    sta cmb_tohit_hi
     // Fall through: roll the hit
 
-// mon_atk_roll_tohit — d20 roll with natural 1/20 rules
-// Input: zp_combat_tohit = hit chance
+// mon_atk_roll_tohit — d20 + 16-bit range roll against player AC / level
+// Input: cmb_tohit_hi:zp_combat_tohit = hit chance
 // Output: carry set = hit, carry clear = miss
 mon_atk_roll_tohit:
-    lda #20
-    jsr rng_range               // [0,19]
-    cmp #19
-    beq !mart_hit+              // 19 (+1 = natural 20) -> always hit
-    ora #0
-    beq !mart_miss+             // 0 (+1 = natural 1) -> always miss
-
     // VMS creature.inc:318-323: Steal Gold (12) and Steal Item (13) roll
     // against py.misc.lev (zp_player_lvl) rather than player AC.
-    lda zp_combat_tohit
-    cmp #2
-    bcc !mart_miss+             // tohit too low
-    jsr rng_range               // [0, tohit-1]
-    pha
     lda mat_atk_type
     sec
     sbc #ATK_STEAL_GOLD
     cmp #2                      // 12 (STEAL_GOLD) or 13 (STEAL_ITEM)
     bcs !mart_vs_ac+
     lda zp_player_lvl
-    bcc !mart_cmp+
+    bcc !mart_roll+
 !mart_vs_ac:
     jsr mon_atk_effective_ac
-!mart_cmp:
-    sta mat_eff_ac
-    pla
-    cmp mat_eff_ac              // >= AC / level?
-    bcs !mart_hit+
-
-!mart_miss:
-    clc
-    rts
-!mart_hit:
-    sec
-    rts
+!mart_roll:
+    sta zp_combat_atk
+    jmp combat_roll_tohit
 .assert "ATK_STEAL_ITEM follows ATK_STEAL_GOLD", ATK_STEAL_ITEM, ATK_STEAL_GOLD + 1
 
 // mon_atk_apply_damage — Subtract damage from player HP
@@ -390,8 +369,6 @@ mon_atk_ac_reduce:
 !macr_ok:
     sta zp_combat_dmg
     rts
-
-mat_eff_ac: .byte 0
 
 // mon_atk_effective_ac — Player AC with active bless (+2 AC) adjustment.
 mon_atk_effective_ac:
