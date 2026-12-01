@@ -3343,7 +3343,7 @@ run_test "math"   "tests/test_math.s"   "0400 0410" 17
 run_test "rng"    "tests/test_rng.s"    "0400 0409" 10
 run_test "memory" "tests/test_memory.s" "0400 0406" 7
 run_test "config" "tests/test_config.s" "0400 0400" 1
-run_test "input"  "tests/test_input.s"  "0400 040e" 15
+run_test "input"  "tests/test_input.s"  "0400 040f" 16
 run_test "repeat_prefix" "tests/test_repeat_prefix.s" "0400 0407" 8 500000000
 run_test "main_loop" "tests/test_main_loop.s" "0400 043a" 59 500000000
 run_test "run_visibility_bank" "tests/test_run_visibility_bank.s" "0400 0400" 1 500000000

@@ -558,4 +558,72 @@ test_start:
     sta $040e
 !t15_done:
 
+    // ==========================================
+    // Test 16: input_normalize_kernal_key normalizes MEGA65 Open ROMs
+    // shifted-letter PETSCII ($61-$7A -> $C1-$DA), leaves boundaries intact,
+    // preserves X/Y, and feeds shifted commands cleanly into petscii_to_command.
+    // ==========================================
+    lda #$60
+    jsr input_normalize_kernal_key
+    cmp #$60
+    bne !t16_fail+
+    lda #$7b
+    jsr input_normalize_kernal_key
+    cmp #$7b
+    bne !t16_fail+
+    lda #$51                // unshifted Q
+    jsr input_normalize_kernal_key
+    cmp #$51
+    bne !t16_fail+
+    lda #$d1                // stock C64 Shift+Q
+    jsr input_normalize_kernal_key
+    cmp #$d1
+    bne !t16_fail+
+
+    lda #$61                // Open ROMs Shift+A
+    jsr input_normalize_kernal_key
+    cmp #$c1
+    bne !t16_fail+
+    lda #$66                // Open ROMs Shift+F
+    jsr input_normalize_kernal_key
+    jsr petscii_to_command
+    cmp #CMD_FIRE
+    bne !t16_fail+
+    lda #$6b                // Open ROMs Shift+K
+    jsr input_normalize_kernal_key
+    jsr petscii_to_command
+    cmp #CMD_RUN_N
+    bne !t16_fail+
+    lda #$73                // Open ROMs Shift+S
+    jsr input_normalize_kernal_key
+    jsr petscii_to_command
+    cmp #CMD_SAVE
+    bne !t16_fail+
+    lda #$7a                // Open ROMs Shift+Z
+    jsr input_normalize_kernal_key
+    cmp #$da
+    bne !t16_fail+
+
+    ldx #$33
+    ldy #$77
+    lda #$71                // Open ROMs Shift+Q
+    jsr input_normalize_kernal_key
+    cmp #$d1
+    bne !t16_fail+
+    cpx #$33
+    bne !t16_fail+
+    cpy #$77
+    bne !t16_fail+
+    jsr petscii_to_command
+    cmp #CMD_QUIT
+    bne !t16_fail+
+
+    lda #$01
+    sta $040f
+    jmp !t16_done+
+!t16_fail:
+    lda #$00
+    sta $040f
+!t16_done:
+
     brk

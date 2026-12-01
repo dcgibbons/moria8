@@ -98,11 +98,11 @@ input_run_key_held:
     sta $01
 
     lda CIA1_PORTA
-    sta irk_save_pra
+    pha
     lda CIA1_DDRA
-    sta irk_save_ddra
+    pha
     lda CIA1_DDRB
-    sta irk_save_ddrb
+    pha
 
     lda #$ff
     sta CIA1_DDRA
@@ -127,12 +127,12 @@ input_run_key_held:
 !irk_store:
     sta irk_result
 
-    lda irk_save_pra
-    sta CIA1_PORTA
-    lda irk_save_ddra
-    sta CIA1_DDRA
-    lda irk_save_ddrb
+    pla
     sta CIA1_DDRB
+    pla
+    sta CIA1_DDRA
+    pla
+    sta CIA1_PORTA
 
     pla
     sta $01
@@ -155,9 +155,6 @@ input_run_cancel_check:
     jsr input_run_key_held
     jmp input_run_process_sample
 
-irk_save_pra:  .byte 0
-irk_save_ddra: .byte 0
-irk_save_ddrb: .byte 0
 irk_result: .byte 0
 
 .label hal_input_get_key = input_get_key
@@ -333,6 +330,7 @@ c64_test_script_exhausted_wait:
     lda KBDBUF_COUNT        // Keyboard buffer count (filled by IRQ handler)
     beq !igk_poll-          // No key yet, keep polling
     jsr KERNAL_GETIN        // Read key ($CC set to non-zero = blink suppressed)
+    jsr input_normalize_kernal_key
     sta igk_key
 !igk_done:
     sei
@@ -351,6 +349,21 @@ igk_rts:
 #endif
 #endif
 igk_key: .byte 0
+
+// input_normalize_kernal_key — Normalize MEGA65 Open ROMs shifted-letter
+// PETSCII alias ($61-$7A) to stock C64 KERNAL's $C1-$DA range.
+// Stock C64 KERNAL never emits $61-$7A from GETIN.
+// Input:  A = raw PETSCII from KERNAL GETIN
+// Output: A = normalized PETSCII
+// Preserves: X, Y
+input_normalize_kernal_key:
+    cmp #$61
+    bcc !ink_done+
+    cmp #$7b
+    bcs !ink_done+
+    adc #$60                // Carry is guaranteed clear by `cmp #$7b; bcs`
+!ink_done:
+    rts
 
 // input_wait_release — Drain pending buffered keys and wait until no key is pending
 // Used before one-shot "press any key" prompts so a prior selection key does
