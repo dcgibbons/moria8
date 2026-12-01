@@ -10,7 +10,7 @@
 	artifact artifact-checksums artifacts \
 	playtest-check playtest-check-only playtest-queue playtest-queue-status playtest-queue-rebuild playtest-queue-stop-balrog playtest-queue-records-rebuild playtest-subqueue playtest-subqueue-cancel playtest-strategy-evidence playtest-ab playtest-smoke playtest-tour playtest-gate playtest-m0-report playtest-session playtest-qualify playtest-disk \
 	playtest-regress playtest-repro playtest-dashboard playtest-publish playtest-selftest \
-	webplay-selftest webplay-stage webplay-publish webplay-serve
+	webplay-selftest webplay-stats-selftest webplay-stage webplay-publish webplay-serve
 
 # Python tools and harnesses must not leave __pycache__ in source directories.
 export PYTHONDONTWRITEBYTECODE := 1
@@ -263,7 +263,10 @@ X16EMU_WASM_ZIP ?=
 WEBPLAY_PUBLISH_TARGET ?=
 WEBPLAY_PUBLISH_KEY ?=
 
-webplay-selftest:
+webplay-stats-selftest:
+	python3 -B tools/webplay_stats.py --selftest
+
+webplay-selftest: webplay-stats-selftest
 	python3 -B tools/webplay_stage.py --selftest
 
 webplay-stage: cartridgecx16

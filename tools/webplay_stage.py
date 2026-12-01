@@ -27,6 +27,7 @@ DEFAULT_WASM_CACHE = ROOT / "tools" / "x16emu-wasm" / f"x16emu_wasm-{X16EMU_WASM
 DEFAULT_STAGE_DIR = ROOT / "build" / "webplay"
 DEFAULT_CRT_PATH = ROOT / "build" / "moria8-cx16.crt"
 DEFAULT_TEMPLATE_PATH = ROOT / "webplay" / "index.html"
+DEFAULT_STATS_TEMPLATE_PATH = ROOT / "webplay" / "stats.html"
 DEFAULT_VERSION_PATH = ROOT / "version.json"
 
 WASM_EXTRACT_MEMBERS = (
@@ -97,10 +98,21 @@ def read_cx16_version(version_path: Path) -> str:
     return ver if ver.startswith("v") else f"v{ver}"
 
 
+def render_template(src_path: Path, dest_path: Path, version: str, crt_hash: str) -> None:
+    """Substitute webplay template placeholders and write ``dest_path``."""
+    html = src_path.read_text(encoding="utf-8")
+    html = html.replace("__MORIA8_VERSION__", version)
+    html = html.replace("__MORIA8_CRT_HASH__", crt_hash)
+    if "__MORIA8_" in html:
+        raise ValueError(f"Unreplaced template placeholder remains in rendered {dest_path.name}")
+    dest_path.write_text(html, encoding="utf-8")
+
+
 def stage(
     stage_dir: Path = DEFAULT_STAGE_DIR,
     crt_path: Path = DEFAULT_CRT_PATH,
     template_path: Path = DEFAULT_TEMPLATE_PATH,
+    stats_template_path: Path = DEFAULT_STATS_TEMPLATE_PATH,
     version_path: Path = DEFAULT_VERSION_PATH,
     wasm_zip: Path | None = None,
     expected_sha256: str = X16EMU_WASM_SHA256,
@@ -111,6 +123,8 @@ def stage(
         raise FileNotFoundError(f"Missing cartridge image (run `make cartridgecx16`): {crt_path}")
     if not template_path.is_file():
         raise FileNotFoundError(f"Missing webplay template: {template_path}")
+    if not stats_template_path.is_file():
+        raise FileNotFoundError(f"Missing webplay stats template: {stats_template_path}")
 
     archive_path = ensure_wasm_zip(wasm_zip, expected_sha256=expected_sha256)
     version = read_cx16_version(version_path)
@@ -138,12 +152,8 @@ def stage(
     for name in COMPLIANCE_FILES:
         shutil.copy2(root / "data" / name, stage_dir / name)
 
-    html = template_path.read_text(encoding="utf-8")
-    html = html.replace("__MORIA8_VERSION__", version)
-    html = html.replace("__MORIA8_CRT_HASH__", crt_hash)
-    if "__MORIA8_" in html:
-        raise ValueError("Unreplaced template placeholder remains in rendered index.html")
-    (stage_dir / "index.html").write_text(html, encoding="utf-8")
+    render_template(template_path, stage_dir / "index.html", version, crt_hash)
+    render_template(stats_template_path, stage_dir / "stats.html", version, crt_hash)
 
     return {"stage_dir": str(stage_dir), "version": version, "crt_hash": crt_hash}
 
@@ -224,7 +234,10 @@ def run_selftest() -> None:
         assert "v2.1.0" in rendered
         assert f"moria8-cx16.crt?v={expected_hash}" in rendered
         assert "__MORIA8_" not in rendered
-        for rel in (*WASM_EXTRACT_MEMBERS, "moria8-cx16.crt", *DOC_ASSET_FILES, *COMPLIANCE_FILES):
+        rendered_stats = (out_dir / "stats.html").read_text(encoding="utf-8")
+        assert "v2.1.0" in rendered_stats
+        assert "__MORIA8_" not in rendered_stats
+        for rel in (*WASM_EXTRACT_MEMBERS, "moria8-cx16.crt", "index.html", "stats.html", *DOC_ASSET_FILES, *COMPLIANCE_FILES):
             assert (out_dir / rel).is_file(), f"Missing staged file: {rel}"
 
         # 3. Missing WEBPLAY_PUBLISH_TARGET fails explicitly.

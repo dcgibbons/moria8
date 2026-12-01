@@ -1,0 +1,552 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#080704">
+  <meta name="description" content="Aggregate browser gameplay statistics for Moria8 Online (Commander X16 WebAssembly edition).">
+  <title>Moria8 — Online Player Statistics</title>
+  <link rel="canonical" href="https://play.moria8.org/stats.html">
+  <link rel="icon" href="favicon.svg" type="image/svg+xml">
+  <link rel="icon" href="favicon.ico" sizes="48x48">
+  <link rel="icon" href="favicon-32.png" sizes="32x32" type="image/png">
+  <link rel="apple-touch-icon" href="apple-touch-icon.png">
+  <style>
+    :root {
+      color-scheme: dark;
+      --black: #080704;
+      --black-soft: #0e0c08;
+      --panel: #151108;
+      --panel-light: #1c160a;
+      --gold: #ffd93d;
+      --gold-hot: #fff171;
+      --amber: #c57900;
+      --paper: #f0e5bd;
+      --muted: #aaa07c;
+      --dim: #9a9172;
+      --ok: #6cc070;
+      --danger: #e0603c;
+      --line: rgba(255, 217, 61, 0.26);
+      --mono: "SFMono-Regular", Consolas, "Liberation Mono", Menlo, monospace;
+    }
+
+    * { box-sizing: border-box; }
+
+    html, body {
+      margin: 0;
+      padding: 0;
+      min-height: 100%;
+      background:
+        radial-gradient(circle at 50% -15%, rgba(197, 121, 0, 0.18), transparent 34rem),
+        var(--black);
+      color: var(--paper);
+      font-family: var(--mono);
+      font-size: 0.92rem;
+      line-height: 1.5;
+    }
+
+    body::before {
+      position: fixed;
+      z-index: 20;
+      inset: 0;
+      background: repeating-linear-gradient(
+        to bottom,
+        rgba(255, 255, 255, 0.018) 0,
+        rgba(255, 255, 255, 0.018) 1px,
+        transparent 1px,
+        transparent 4px
+      );
+      content: "";
+      pointer-events: none;
+    }
+
+    a { color: inherit; text-underline-offset: 0.22em; }
+    a:hover { color: var(--gold-hot); }
+    a:focus-visible, button:focus-visible {
+      outline: 2px solid var(--gold-hot);
+      outline-offset: 2px;
+    }
+
+    .site-header {
+      background: rgba(8, 7, 4, 0.92);
+      border-bottom: 1px solid var(--line);
+    }
+
+    .shell {
+      width: min(100% - 1.5rem, 54rem);
+      margin-inline: auto;
+    }
+
+    .header-inner {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 0.45rem 1rem;
+      padding: 0.45rem 0;
+    }
+
+    .brand {
+      display: flex;
+      align-items: baseline;
+      gap: 0.75rem;
+      flex-wrap: wrap;
+    }
+
+    .site-mark {
+      font-weight: 900;
+      letter-spacing: 0.12em;
+      text-decoration: none;
+      color: var(--gold);
+      font-size: 1rem;
+    }
+
+    .brand-sub {
+      color: var(--muted);
+      font-size: 0.78rem;
+    }
+
+    nav {
+      display: flex;
+      align-items: center;
+      gap: 1.1rem;
+      font-size: 0.82rem;
+      color: var(--muted);
+    }
+
+    nav a { text-decoration: none; }
+    nav a.active { color: var(--gold); }
+    nav a.nav-live {
+      display: inline-flex;
+      align-items: center;
+      gap: 0.4rem;
+      color: var(--danger);
+    }
+
+    .live-dot {
+      display: inline-block;
+      width: 0.55rem;
+      height: 0.55rem;
+      border-radius: 50%;
+      background: var(--danger);
+    }
+
+    main {
+      padding: 1rem 0 1.5rem;
+      display: grid;
+      gap: 0.9rem;
+    }
+
+    .top-bar {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      align-items: center;
+      gap: 0.6rem 1rem;
+      background: var(--panel);
+      border: 1px solid var(--line);
+      padding: 0.65rem 0.85rem;
+    }
+
+    h1 {
+      margin: 0;
+      font-size: 1rem;
+      color: var(--gold);
+      letter-spacing: 0.04em;
+    }
+
+    .subtitle {
+      color: var(--muted);
+      font-size: 0.76rem;
+    }
+
+    .range-group {
+      display: flex;
+      gap: 0.4rem;
+    }
+
+    button {
+      background: var(--panel-light);
+      color: var(--paper);
+      border: 1px solid var(--line);
+      padding: 0.28rem 0.65rem;
+      font: inherit;
+      font-size: 0.76rem;
+      cursor: pointer;
+    }
+
+    button:hover {
+      border-color: var(--gold);
+      color: var(--gold-hot);
+    }
+
+    button.active {
+      border-color: var(--gold);
+      color: var(--gold-hot);
+      background: rgba(197, 121, 0, 0.2);
+    }
+
+    .cards {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(10.5rem, 1fr));
+      gap: 0.6rem;
+    }
+
+    .card {
+      background: var(--panel);
+      border: 1px solid var(--line);
+      padding: 0.65rem 0.8rem;
+    }
+
+    .card-label {
+      color: var(--muted);
+      font-size: 0.72rem;
+      text-transform: uppercase;
+      letter-spacing: 0.06em;
+    }
+
+    .card-val {
+      font-size: 1.35rem;
+      font-weight: 700;
+      color: var(--gold);
+      margin-top: 0.15rem;
+    }
+
+    .card-val.ok { color: var(--ok); }
+
+    .grid-2 {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(21rem, 1fr));
+      gap: 0.85rem;
+    }
+
+    .panel {
+      background: var(--panel);
+      border: 1px solid var(--line);
+      padding: 0.8rem 0.9rem;
+    }
+
+    .panel h2 {
+      margin: 0 0 0.65rem;
+      font-size: 0.85rem;
+      color: var(--gold);
+      text-transform: uppercase;
+      letter-spacing: 0.07em;
+    }
+
+    .bar-list {
+      display: grid;
+      gap: 0.45rem;
+    }
+
+    .bar-row {
+      display: grid;
+      grid-template-columns: 6.5rem 1fr 4.8rem;
+      align-items: center;
+      gap: 0.6rem;
+      font-size: 0.78rem;
+    }
+
+    .bar-name {
+      color: var(--paper);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .bar-track {
+      height: 0.68rem;
+      background: var(--black-soft);
+      border: 1px solid rgba(255, 217, 61, 0.14);
+      overflow: hidden;
+    }
+
+    .bar-fill {
+      height: 100%;
+      background: linear-gradient(90deg, var(--amber), var(--gold));
+      min-width: 0;
+      transition: width 0.2s ease;
+    }
+
+    .bar-meta {
+      text-align: right;
+      color: var(--muted);
+      font-size: 0.74rem;
+      white-space: nowrap;
+    }
+
+    .daily-chart {
+      display: grid;
+      grid-template-columns: repeat(30, minmax(0, 1fr));
+      align-items: end;
+      gap: 3px;
+      height: 6.5rem;
+      padding: 0.45rem 0.35rem 0.25rem;
+      background: var(--black-soft);
+      border: 1px solid rgba(255, 217, 61, 0.14);
+    }
+
+    .daily-col {
+      display: flex;
+      flex-direction: column;
+      justify-content: flex-end;
+      height: 100%;
+    }
+
+    .daily-bar {
+      width: 100%;
+      background: linear-gradient(180deg, var(--gold), var(--amber));
+      min-height: 2px;
+    }
+
+    .daily-bar.empty {
+      background: rgba(255, 217, 61, 0.12);
+    }
+
+    .daily-axis {
+      display: flex;
+      justify-content: space-between;
+      margin-top: 0.35rem;
+      font-size: 0.72rem;
+      color: var(--muted);
+    }
+
+    .status-note {
+      background: var(--panel);
+      border: 1px solid var(--line);
+      padding: 0.75rem 0.9rem;
+      color: var(--muted);
+      font-size: 0.8rem;
+    }
+
+    footer {
+      border-top: 1px solid var(--line);
+      padding: 0.65rem 0 1.2rem;
+      color: var(--dim);
+      font-size: 0.76rem;
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      gap: 0.5rem 1.25rem;
+    }
+
+    footer .links {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 0.9rem;
+    }
+  </style>
+</head>
+<body>
+  <header class="site-header">
+    <div class="shell header-inner">
+      <div class="brand">
+        <a class="site-mark" href="./">◆ MORIA8</a>
+        <span class="brand-sub">Commander X16 · Online Edition</span>
+      </div>
+      <nav aria-label="Stats navigation">
+        <a href="./">Play</a>
+        <a class="active" href="stats.html">Stats</a>
+        <a href="https://moria8.org/">Home</a>
+        <a href="https://moria8.org/monsters.html">Compendium</a>
+        <a class="nav-live" href="https://playtest.moria8.org/"><span class="live-dot" aria-hidden="true"></span>Live</a>
+      </nav>
+    </div>
+  </header>
+
+  <main class="shell">
+    <section class="top-bar">
+      <div>
+        <h1>Online Gameplay Statistics</h1>
+        <div id="updated-text" class="subtitle">Loading aggregate stats…</div>
+      </div>
+      <div class="range-group" role="group" aria-label="Time window">
+        <button id="btn-all" class="active" type="button">All Time</button>
+        <button id="btn-30d" type="button">Last 30 Days</button>
+      </div>
+    </section>
+
+    <div id="status-note" class="status-note" hidden></div>
+
+    <section class="cards" aria-label="Headline totals">
+      <div class="card"><div class="card-label">Sessions</div><div id="val-sessions" class="card-val">—</div></div>
+      <div class="card"><div class="card-label">Play Hours</div><div id="val-hours" class="card-val">—</div></div>
+      <div class="card"><div class="card-label">Completed Runs</div><div id="val-runs" class="card-val">—</div></div>
+      <div class="card"><div class="card-label">Victories</div><div id="val-wins" class="card-val ok">—</div></div>
+      <div class="card"><div class="card-label">Deepest Level</div><div id="val-depth" class="card-val">—</div></div>
+      <div class="card"><div class="card-label">Highest Level</div><div id="val-level" class="card-val">—</div></div>
+      <div class="card"><div class="card-label">Highest Score</div><div id="val-score" class="card-val">—</div></div>
+    </section>
+
+    <section class="grid-2">
+      <div class="panel">
+        <h2>Race Popularity</h2>
+        <div id="bars-races" class="bar-list"></div>
+      </div>
+      <div class="panel">
+        <h2>Class Popularity</h2>
+        <div id="bars-classes" class="bar-list"></div>
+      </div>
+    </section>
+
+    <section class="grid-2">
+      <div class="panel">
+        <h2>Max Depth Reached</h2>
+        <div id="bars-depths" class="bar-list"></div>
+      </div>
+      <div class="panel">
+        <h2>Daily Sessions (Last 30 Days)</h2>
+        <div id="daily-chart" class="daily-chart" aria-label="Daily session bars"></div>
+        <div id="daily-axis" class="daily-axis">
+          <span>30d ago</span>
+          <span>Today (UTC)</span>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="shell">
+    <div>
+      Moria8 __MORIA8_VERSION__ · Aggregate anonymous gameplay stats from <code>play.moria8.org</code> (no cookies, IPs, or player names; wizard-mode saves excluded).
+    </div>
+    <div class="links">
+      <a href="./">Back to Game</a>
+      <a href="LICENSE">License (GPLv3)</a>
+      <a href="SOURCE-OFFER">Source Offer</a>
+      <a href="https://github.com/dcgibbons/moria8">GitHub</a>
+    </div>
+  </footer>
+
+  <script>
+    const btnAll = document.getElementById("btn-all");
+    const btn30d = document.getElementById("btn-30d");
+    const updatedText = document.getElementById("updated-text");
+    const statusNote = document.getElementById("status-note");
+
+    let statsData = null;
+    let currentRange = "all_time";
+
+    function fmtNum(n) {
+      return Number(n || 0).toLocaleString("en-US");
+    }
+
+    function renderBarList(containerId, items, totalFn) {
+      const container = document.getElementById(containerId);
+      container.replaceChildren();
+      const counts = items.map(totalFn);
+      const maxVal = Math.max(1, ...counts);
+      const sumVal = counts.reduce((a, b) => a + b, 0);
+
+      for (let i = 0; i < items.length; i++) {
+        const item = items[i];
+        const count = counts[i];
+        const pctWidth = Math.round((count / maxVal) * 100);
+        const sharePct = sumVal > 0 ? Math.round((count / sumVal) * 100) : 0;
+
+        const row = document.createElement("div");
+        row.className = "bar-row";
+
+        const nameEl = document.createElement("div");
+        nameEl.className = "bar-name";
+        nameEl.textContent = item.name || item.label;
+
+        const trackEl = document.createElement("div");
+        trackEl.className = "bar-track";
+        const fillEl = document.createElement("div");
+        fillEl.className = "bar-fill";
+        fillEl.style.width = `${pctWidth}%`;
+        trackEl.appendChild(fillEl);
+
+        const metaEl = document.createElement("div");
+        metaEl.className = "bar-meta";
+        metaEl.textContent = `${fmtNum(count)} (${sharePct}%)`;
+
+        row.append(nameEl, trackEl, metaEl);
+        container.appendChild(row);
+      }
+    }
+
+    function renderDaily(daily) {
+      const chart = document.getElementById("daily-chart");
+      const axis = document.getElementById("daily-axis");
+      chart.replaceChildren();
+      const maxSess = Math.max(1, ...daily.map(d => Number(d.sessions || 0)));
+
+      for (const day of daily) {
+        const col = document.createElement("div");
+        col.className = "daily-col";
+        const bar = document.createElement("div");
+        const cnt = Number(day.sessions || 0);
+        bar.className = cnt > 0 ? "daily-bar" : "daily-bar empty";
+        bar.style.height = cnt > 0 ? `${Math.max(6, Math.round((cnt / maxSess) * 100))}%` : "2px";
+        bar.title = `${day.date}: ${cnt} session(s), ${day.active_hours} h, ${day.runs} run(s)`;
+        col.appendChild(bar);
+        chart.appendChild(col);
+      }
+
+      if (daily.length) {
+        axis.replaceChildren();
+        const left = document.createElement("span");
+        left.textContent = daily[0].date;
+        const right = document.createElement("span");
+        right.textContent = `${daily[daily.length - 1].date} (UTC)`;
+        axis.append(left, right);
+      }
+    }
+
+    function render() {
+      if (!statsData) return;
+      const win = statsData[currentRange] || statsData.all_time;
+      document.getElementById("val-sessions").textContent = fmtNum(win.sessions);
+      document.getElementById("val-hours").textContent = `${Number(win.active_hours || 0).toFixed(1)} h`;
+      document.getElementById("val-runs").textContent = fmtNum(win.completed_runs);
+      document.getElementById("val-wins").textContent = fmtNum(win.victories);
+      document.getElementById("val-depth").textContent = win.deepest_dlvl > 0 ? `DL ${win.deepest_dlvl}` : "Town";
+      document.getElementById("val-level").textContent = win.highest_level > 0 ? `LV ${win.highest_level}` : "—";
+      document.getElementById("val-score").textContent = fmtNum(win.highest_score);
+
+      const combine = (item) => Number(item.runs || 0) + Number(item.saves || 0);
+      renderBarList("bars-races", statsData.races || [], combine);
+      renderBarList("bars-classes", statsData.classes || [], combine);
+      renderBarList("bars-depths", statsData.depth_buckets || [], combine);
+      renderDaily(statsData.daily_30d || []);
+
+      if (statsData.generated_at) {
+        updatedText.textContent = `Updated ${statsData.generated_at.replace("T", " ").replace("Z", " UTC")}`;
+      }
+    }
+
+    btnAll.addEventListener("click", () => {
+      currentRange = "all_time";
+      btnAll.classList.add("active");
+      btn30d.classList.remove("active");
+      render();
+    });
+
+    btn30d.addEventListener("click", () => {
+      currentRange = "last_30d";
+      btn30d.classList.add("active");
+      btnAll.classList.remove("active");
+      render();
+    });
+
+    async function loadStats() {
+      for (const url of ["stats.json", "/api/stats.json"]) {
+        try {
+          const resp = await fetch(url, { cache: "no-store" });
+          if (!resp.ok) continue;
+          statsData = await resp.json();
+          statusNote.hidden = true;
+          render();
+          return;
+        } catch {}
+      }
+      updatedText.textContent = "Stats feed unavailable";
+      statusNote.hidden = false;
+      statusNote.textContent = "No aggregate statistics feed is available from this host yet.";
+    }
+
+    loadStats();
+  </script>
+</body>
+</html>
