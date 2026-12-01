@@ -45,6 +45,7 @@
   header .grow { flex: 1; }
   .pill { padding: 1px 8px; border: 1px solid var(--line); border-radius: 10px; color: var(--muted); white-space: nowrap; font-size: 12px; }
   .pill b { color: var(--gold); font-weight: normal; }
+  .pill-play { border-color: rgba(255, 217, 61, 0.55); color: var(--gold); }
   .pill-live { display: inline-flex; align-items: center; gap: 6px; border-color: rgba(224, 96, 60, 0.55); color: var(--red); }
   .live-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--red); display: inline-block; }
   input[type="search"], select, button {
@@ -229,6 +230,7 @@
   </label>
   <span class="grow"></span>
   <span class="pill">showing <b id="hshown">279</b> / 279</span>
+  <a class="pill pill-play" href="https://play.moria8.org/">play online</a>
   <a class="pill pill-live" href="https://playtest.moria8.org/"><span class="live-dot" aria-hidden="true"></span>live playtest</a>
   <a class="pill" href="index.html">← moria8.org</a>
 </header>
