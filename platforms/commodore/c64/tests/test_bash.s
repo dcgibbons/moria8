@@ -769,7 +769,7 @@ test_start:
         lda #ITEM_PAGE_SMALL_SHIELD
         sta inv_ego + EQUIP_SHIELD
     }
-    lda #50
+    lda #60
     sta zp_player_lvl
     sta player_data + PL_LEVEL
     lda #CLASS_WARRIOR
@@ -793,6 +793,13 @@ test_start:
     bne !t9_loop-
     jmp !t9_fail+
 !t9_killed:
+    // MON-050: verify 16-bit bash to-hit > 255 (18/6 + 25 + 60*4 = 268 = $010C)
+    lda zp_combat_tohit
+    cmp #<268
+    bne !t9_fail+
+    lda cmb_tohit_hi
+    cmp #>268
+    bne !t9_fail+
     lda zp_game_flags
     and #GAME_FLAG_WINNER
     beq !t9_fail+

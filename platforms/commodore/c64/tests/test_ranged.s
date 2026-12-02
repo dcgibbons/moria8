@@ -516,6 +516,21 @@ test_start:
     jsr rf_calc_tohit
     lda zp_combat_tohit
     bne !t13_fail+
+    lda cmb_tohit_hi
+    bne !t13_fail+
+    // 16-bit $0100 borrow: lvl 40 Human Ranger PL_TOHIT=10 -> 72+160+30=262, -10=252 ($00FC)
+    lda #40
+    sta zp_player_lvl
+    lda #10
+    sta player_data + PL_TOHIT
+    lda #10
+    sta rf_dist
+    jsr rf_calc_tohit
+    lda zp_combat_tohit
+    cmp #252
+    bne !t13_fail+
+    lda cmb_tohit_hi
+    bne !t13_fail+
     lda #$01
     sta tc_results+12
     jmp !t13_done+

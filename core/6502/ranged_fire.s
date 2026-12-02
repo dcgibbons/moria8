@@ -257,7 +257,7 @@ proj_crit_and_damage:
     jmp combat_apply_damage
 
 // rf_calc_tohit — The shot's hit chance for the squares flown (rf_dist)
-// Output: zp_combat_tohit
+// Output: cmb_tohit_hi:zp_combat_tohit
 // Clobbers: A, X, Y, zp_math_a/b, zp_temp0
 rf_calc_tohit:
     // To-hit: the full missile skill with the player's, ammunition's and
@@ -271,13 +271,18 @@ rf_calc_tohit:
     lda #4                      // BTH_BOW offset in class_properties
     ldx #1                      // BOW level adj offset
     jsr combat_calc_tohit_common
+rf_sub_dist:
     lda zp_combat_tohit
     sec
     sbc rf_dist
+    sta zp_combat_tohit
+    lda cmb_tohit_hi
+    sbc #0
     bcs !rf_dist_ok+
     lda #0
-!rf_dist_ok:
     sta zp_combat_tohit
+!rf_dist_ok:
+    sta cmb_tohit_hi
     rts
 
 // rf_roll_damage — The shot's damage before a critical hit: the ammunition's

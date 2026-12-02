@@ -128,6 +128,7 @@ work16 behavior review; this ledger is their durable approval provenance.
 | MON-047 | Accepted | Project maintainer, 2026-11-01 / 2026-11-28 (Backlog #1 & #2) | (1) Effective player AC `>= 200` (base `PL_AC` + bless `+2`, saturated at `255`) short-circuits AC damage reduction directly to `0` (`cmp #200; bcs !macr_zero+` in `core/6502/monster_attack.s::mon_atk_ac_reduce`, `CP 200 / JR C, .ok / LD HL, 0 / RET` in `platforms/z80/cpm/ovl_mon_ext.asm::_me_reduce_by_ac`); truncation rounding `floor((AC * dmg) / 200)` for `AC <= 199` is retained unchanged (quotient `<= 253` provably fits in 8 bits for `dmg <= 255`). (2) `0dN` monster melee attacks explicitly bypass dice rolling (`beq !mah_zero_dice+` in `core/6502/monster_attack.s::mon_atk_hit`, `LD A, D; OR A; JR Z, .dmg_zero` in `platforms/z80/cpm/ovl_mon_ext.asm::ovl_mon_ext_attack` alongside `roll_dice_bc`'s `B == 0` guard), zeroing `zp_combat_dmg`/`mad_dmg_hi` (6502) and `HL` (Z80) without calling `math_dice`/`rng_range` or wrapping 256 iterations. | maintainer note 2026-11-01 (`docs/BACKLOG.md`); C64 `test_monster_attack.s` t29–t30 & t56–t62; CP/M `harness_smoke.py::scenario_monster_attacks_and_magic` | silent 8-bit quotient overflow for `AC >= 200`; implicit 256-iteration `math_dice` wrap for `0d0` attacks |
 | MON-049 | Accepted | Project maintainer, 2026-11-30 (Backlog #3 — Faithful breath) | Extends `MON-025` to full VMS/Umoria 5x5 radius-2 LOS-checked breath ball and elemental pack damage (`core/6502/monster_breath_ball.s`, `platforms/z80/cpm/ovl_mon_ext.asm`): (1) On non-fatal breath to the player, sweeps all 21 radius-2 squares centered on the player (5x5 minus the 4 corners), LOS-checked from player, interior bounds `[1..MAP_COLS-2, 1..MAP_ROWS-2]`. (2) Fire (`MS_BREATH_FIRE`) and Acid (`MS_BREATH_ACID`) destroy open and closed doors (`TILE_FLOOR`, clearing `door_state` and bumping dirty counts); non-Fire/Acid stop on closed doors. (3) Open/destroyed squares inside the viewport flash `*` via `screen_flash_at` (6502) / reverse `screen_put_char` (Z80), destroy vulnerable floor items (`MS_BREATH_GAS` skips; respects `EGO_DEFENDER`, `EGO_RESIST`, `EGO_MAGI` [non-lightning], and matching `EGO_RESIST_*`), and hit bystander monsters (excluding caster) for `floor(base / (dist + 1))` scaled `2x` by `cr_cdefense` and `/4` if `MSF_BREATH` matches or is Multi-Hued (`MS_BREATH_ALL`). Hit bystanders wake (`monster_wake`); kills remove the monster, stage drops immediately (`chest_fulfill_loot`), award **0 player XP**, and trigger `GAME_FLAG_WINNER` if a bystander Balrog dies. (4) `inven_damage` runs on non-fatal breath across carried pack slots `21..0` downward (`inv_consume_one` safe, worn slots `22..33` untouched; skipped when player has permanent resistance or active Frost/Fire potion timer) at Umoria/VMS rates (Lightning 3%, Gas 0%, Acid 2%, Frost 4%, Fire 2%) printing verbatim pack messages. (5) Accepted intentional 8-bit contracts per `BACKLOG.md` #3: Hold Person retains `"The <name> paralyzes you."` / `"You are unaffected."` without a status-line `Paralysed` indicator (`MON-011`) and marks Recall spell bit 0 (`Spl: Yes / None`); elemental melee touches (`ATK_FIRE`/`COLD`/`ACID`/`LIGHT`) intentionally omit `inven_damage` (`MON-028`). | explicit maintainer direction 2026-11-30 ("Proceed With #1, #2, #3, #4, and #5"); pinned VMS `spells.inc` `breath`, `misc.inc` `inven_damage`; C64 `test_breath_ball.s` t0–t9; CP/M `harness_smoke.py::scenario_monster_attacks_and_magic`; all 8-port builds, static checks & `playtest-tour` | player-only single-target breath (`MON-025` deviation) |
 | MON-048 | Accepted | Project maintainer, 2026-11-29 (Backlog #4) | `monster_distance_to_player` (`core/6502/monster.s`), `_mai_dist_to_player` (`core/z80/monster_ai.asm`), and `ovl_spell_eff_dist_to_player` (`platforms/z80/cpm/ovl_spell_eff.asm`) compute VMS/Umoria `min(255, max(dx, dy) + floor(min(dx, dy) / 2))` for `monster_in_awareness` (wake/AI radius `cr_aaf & $7f`), `monster_can_cast` (`MAX_CAST_RANGE = 8`), `ep1_mass_polymorph` / `ovl_spell_eff_mass_polymorph` (`< MONS_MAX_SIGHT`), and `ovl_spell_eff_sub_sleep_adj` (`< 2`). Visibility (`monster_update_visibility_one`), infravision, projectile range, group-wake (`wake_group_nearby` / `_mai_wake_check`), and Mass Genocide (`irs_p3_mass_genocide` / `ovl_spell_eff_sub_mass_geno`) stay Chebyshev. | maintainer direction 2026-11-29 (Backlog #4); pinned VMS `moria.inc`/`creature.inc` `distance`; C64 `test_monster.s` t25–t27 & `test_monster_magic3.s` t28; CP/M `harness_smoke.py::scenario_monster_attacks_and_magic` | Chebyshev `monster_distance_to_player` (`MON-017`, `MON-042`, wake-pressure note) |
+| MON-050 | Accepted | Project maintainer, 2026-12-01 (Data Width audit) | Widen player and monster melee/ranged/bash/throw hit-chance computation and `d20`/range rolling to unsigned 16 bits (`cmb_tohit_hi:zp_combat_tohit` via shared `combat_roll_tohit` + `rng_range_word` in `core/6502/tohit_roll.s`; 16-bit `HL` / `cmb_total_tohit` DW + `_mc_rng_range_16` on Z80 across `ovl_{modal,item_mgt,actions,mon_ext}.asm`) without `255` clamping, and fix `throw_calc_tohit` / `_im_throw` to compute exact 16-bit `floor(tohit * 3 / 4) - rf_dist` (eliminating the `min(255, tohit * 3) >> 2` `63`-cap bug). Restores exact VMS/Umoria endgame player BTH (`> 255`), Balrog `cr_level=100` to-hit (`ATK_NORMAL` `360`, `ATK_FIRE` `310`, `ATK_EAT_CHARGES` `315`), and high-level throwing accuracy across all 8 ports; any intermediate `16-bit roll >= 256` immediately beats 8-bit AC/level defenders. `monster_initial_sleep` remains compact 8-bit (`MON-004`). | explicit user direction 2026-12-01 ("proceed with #1 and #2 and #3."); pinned VMS/Umoria `test_hit` / `playerTestHit` (`randint(i) > ac`); C64 `test_combat.s` t24/t36/t47, `test_throw.s` t17, `test_ranged.s` t13, `test_bash.s` t9, `test_monster_attack2.s` t3/t35; CP/M `harness_smoke.py` (`scenario_monster_ai_combat_and_drops` melee `470 >= 256`, `scenario_item_mgt_ranged_throw_and_egos` throw `441 >= 256` + ranged `'Fl'` `529 >= 256` + bash `444 >= 256`, `scenario_monster_attacks_and_magic` `3m2` Balrog `360 >= 256`); 8-port builds, memory contracts & `playtest-tour`s | `MON-032` `255` clamp on `mon_atk_calc_tohit`; 8-bit `255` clamp on `combat_calc_tohit_common`/`combat_roll_tohit`/`bash_monster`/`throw_calc_tohit` |
 
 ## Conditional Verification Matrix
 
@@ -269,6 +270,7 @@ Additional scripted integration checks:
 | Equipment `18/xx` stat stepping (`in_statt`/`de_statt` via `player_step_equip_stat_y`) & runtime `de_statp` stat drains (`player_drain_stat_y` / `decrement_stat` vs chargen `chargen_decrement_stat`) across `17/18/19`, `87/88`, `108/109`, `117/118`, ring at `18` and `18/95`, `player_stat_res` drains, Gain Stat w/ worn gear, and `player_calc_hp` CON sync (MON-044, 6502 ports) | C64 `test_player.s` Tests 4, 10, 11 (incl. `11g`), 12 (Tests 11–12 fail pre-fix), `test_item.s` t51, `test_item_effects_vms.s` t3E/t3F, `test_ego.s` t22/t24, `test_item_exchange.s`, and `test_monster_attack2.s` t17–t20; shipped product overlay smokes `platforms/commodore/test_gain_stat_product.py` (`c64`, `c128`, `plus4`) | `TEST_FILTER='^(player\|ego\|item\|item_effects_vms\|item_exchange\|monster_attack2)$' make test64`; `make -C platforms/commodore test64-gain-stat test128-gain-stat testplus4-gain-stat`; all 7 6502 ports + 5 cartridges build & pass `make test` and `make playtest-gate` |
 | Z80/CP/M `18/xx` equipment stat stepping (`player_step_equip_stat_c`, `player_healthy_c`), `de_statp` runtime stat drains (`player_drain_stat_a`), restore w/ gear (`player_restore_stat_a`), Gain Stat w/ gear (`_p_gain_stat`), and residual saturation (`MON-044`) | `platforms/z80/cpm/harness_smoke.py` scenarios `save_v2_roundtrip_and_checksum` (`res=50` at `118`, `res=0xFE` at `3`), `monster_attacks_and_magic`, `item_mgt_ranged_throw_and_egos`, `items_potions_scrolls_wands_staves` | `make testcpm`; `make testcpm-memory-contract`; `python3 -B tools/report_memory_budgets.py --port cpm` |
 | VMS/Umoria monster distance `min(255, max(dx,dy)+floor(min(dx,dy)/2))` across `monster_distance_to_player`, `_mai_dist_to_player`, and `ovl_spell_eff_dist_to_player`, while keeping visibility/group-wake/Mass Genocide Chebyshev (`MON-048`) | C64 `test_monster.s` t25–t27 & `test_monster_magic3.s` t28; CP/M `harness_smoke.py::scenario_monster_attacks_and_magic` | `TEST_FILTER='^(monster|monster_magic|monster_magic3)$' make test64`; `make testcpm`; all 7 6502 ports + CP/M build & static checks PASS |
+| 16-bit player & monster to-hit (`> 255`) and throw `floor(tohit * 3 / 4) - dist` across `core/6502/{tohit_roll,combat,monster_attack,bash,ranged_fire,throw}.s` and Z80 `ovl_{modal,item_mgt,actions,mon_ext}.asm` (`MON-050`) | C64 `test_combat.s` t24/t36/t47, `test_throw.s` t17, `test_ranged.s` t13, `test_bash.s` t9, `test_monster_attack2.s` t3/t35; CP/M `harness_smoke.py` (`>= 256` in melee `470`, throw `441`, ranged `529`, bash `444`, Balrog `360`) | `TEST_JOBS=4 tools/isolated.sh make -C platforms/commodore test64 test128`; `tools/isolated.sh make -C platforms/apple2 test-runtime`; `make -C platforms/z80/cpm test-runtime` (`27/27`); `make playtest-tour PORT=<port>` across all 7 6502 ports |
 
 ## Change Record — Phase 5 Full 279-Species VMS Monster Parity (2026-11-16)
 
@@ -992,5 +994,79 @@ Final verification:
   `make -j8 build` (all 8 ports + 5 cartridges), `make -j8 disk`, `make test-prebuild`,
   C64 `make test64` filtered (`monster_attack` 62/62, `monster_attack2` 34/34, `main.s` 563/0 asserts),
   and `make buildcpm diskcpm testcpm` (`27/27` scenarios) all PASS on the integrated working tree.
+```
+
+## Change Record — 16-Bit To-Hit & Throw 75% Fix (`MON-050`, 2026-12-01)
+
+```text
+Problem and success criteria:
+  (1) `throw_calc_tohit` (`core/6502/throw.s`) and `_im_throw` (`platforms/z80/cpm/ovl_item_mgt.asm`)
+      clamped `tohit * 3` to 255 before `>> 2`, silently capping all throws with `tohit >= 86` at `63`.
+  (2) Player melee/ranged/bash (`combat_calc_tohit_common`, `bash_monster`) and monster melee
+      (`mon_atk_calc_tohit`, `_me_check_hit`) saturated BTH at 255 despite endgame player BTH > 255
+      and Balrog (`cr_level = 100`) to-hit reaching `360` (`ATK_NORMAL`), `310` (`ATK_FIRE`), `315`.
+  Success: exact unsigned 16-bit BTH computation, `floor(tohit * 3 / 4) - dist` for throws, and
+  16-bit `rng_range_word` / `_mc_rng_range_16` to-hit rolling across all 7 6502 ports + CP/M Z80.
+State being changed:
+  - 6502 shared: new `core/6502/tohit_roll.s` (`cmb_tohit_hi` + shared `combat_roll_tohit`); updated
+    `combat.s`, `monster_attack.s`, `bash.s`, `ranged_fire.s` (shared `rf_sub_dist`), `throw.s`.
+  - Platform placement: `platforms/commodore/c128/main.s` (`Default < $AF00`, audited in
+    `io_contracts.s`); `platforms/apple2/main.s` (`Default < $7C00`, preserving `a2.play`).
+  - Z80 CP/M: `core/z80/state.inc` (`cmb_total_tohit: DS 2`), `ovl_{modal,item_mgt,actions,mon_ext}.asm`.
+  - Regression coverage: C64 `test_{combat,throw,ranged,bash,monster_attack,monster_attack2}.s` +
+    CP/M `harness_smoke.py` (`>= 256` cases across all 4 overlays; also fixed latent
+    `scenario_spells_prayers_and_detect_lifecycle` fizzle-desync checking `"Dir"` before `"l"`).
+Search scope and terms:
+  `rg -n "combat_calc_tohit|combat_roll_tohit|zp_combat_tohit|mon_atk_calc_tohit|cmb_total_tohit|_me_check_hit"`.
+Relevant readers/writers found and known exclusions:
+  `combat_calc_tohit`, `combat_calc_bow_tohit`, `rf_calc_tohit`, `throw_calc_tohit`, `bash_monster`,
+  `mon_atk_calc_tohit`/`mon_atk_roll_tohit`; `monster_initial_sleep` (`MON-004`), `$50-$5E` timers,
+  and single-blow `cmb_damage` stay 8-bit (`docs/BACKLOG.md`).
+Initialization, reset and persistence points:
+  Transient per-swing/per-shot scratch (`cmb_tohit_hi` / `cmb_total_tohit`) overwritten on every
+  to-hit calculation; M8SV V3 save format unchanged.
+Affected production sequence through the changed transition:
+  `combat_calc_*` / `bash_monster` / `rf_calc_tohit` / `throw_calc_tohit` / `mon_atk_calc_tohit` ->
+  16-bit `cmb_tohit_hi:zp_combat_tohit` (or Z80 `HL`) -> `combat_roll_tohit` / `_mc_rng_range_16`.
+Contract decision or selected upstream oracle with source locations:
+  `MON-050` (Accepted, 2026-12-01); pinned VMS/Umoria `test_hit` / `playerTestHit`.
+Intentional Moria8 deviations:
+  None in hit formulas (`< 2` misses outside natural 20; 8-bit AC/level defenders compared directly
+  after `roll_hi != 0` immediate win).
+Input/intermediate widths, signedness, carry, range and overflow policy:
+  `class + race` saturates `[0, 255]`, `class + race + buffs <= 109`, signed bonus x3/x1 computed in
+  16 bits (negative floored to 0), `throw` `* 3` max `<= 4530` (in-game `<= 1950`, no 16-bit overflow),
+  `rf_sub_dist` floors underflow (`0:0`), monster `ATK_LOSE_STR` `-3` floors underflow (`0:0`).
+RNG reduction and bias, if applicable:
+  Unchanged d20 `1`-miss / `20`-hit followed by unbiased `rng_range_word` (6502) / `_mc_rng_range_16` (Z80).
+Affected platforms, overlays, banks and owners:
+  All 7 6502 ports + 5 carts and CP/M 2.2 Z80 (`MORIA8.DAT` overlays).
+Required production-path tests:
+  All 8-port builds + `disk`s + `*-memory-contract`, `make check-hal-boundaries`,
+  `check_overlay_calls.py --check-sym`, `check_c128_payloads.py --both`, C64 `test64`,
+  C128 `test128`, `apple2 test-runtime`, CP/M `test-runtime` (27/27), and `playtest-tour`
+  across all 7 6502 ports.
+Known behavior explicitly out of scope:
+  `monster_initial_sleep`, `$50-$5E` timers, and single-blow `cmb_damage`.
+Unresolved uncertainty and risk:
+  Tight post-change budgets enforced by assembly `.assert`s and media checks: C128 `ovl.items`
+  (`7 B` free, `$EFF9 <= $F000`), C128 `titleart` test variant `Default` (`33 B` free,
+  `$AEDF < $AF00`; `main_vic40probe` `128.play` has `79 B` free), Atari8 `OVL.ITM`
+  (`18 B` free, `$EFEE <= $F000`), `moria8-atari8.atr` (`0` free sectors, `1,023/1,023`),
+  `moria8-atari8.car` (`202 B` free), BBC Master `Default` (`32 B` free, `$7FE0 <= $8000`),
+  and CP/M `ovl_mon_ext.ovl` (`88 B` free). Any `+8 B` growth in item combat/throw/bash code
+  will trip C128 `ovl.items`.
+Final verification:
+  `make -j8 -O build`, `make check-hal-boundaries`, `check_overlay_calls.py --check-sym`
+  (0 violations, 12 targets), all 8 port shipping disks + `*-memory-contract` +
+  `check_c128_payloads.py --both` (24/24 disk & cart), `make -C platforms/z80/cpm test-runtime`
+  (27/27 scenarios incl. melee `470`, throw `441`, ranged `'Fl'` `529`, bash `444`, Balrog
+  `360 >= 256`), `tools/isolated.sh make -C platforms/apple2 test-runtime` (PASS), C128
+  `test128` (149/149 suites PASS incl. `test128-cartridge`, `test128-legal`, `test128-gain-stat`),
+  and all 7 6502 `make playtest-tour`s PASS. C64 `test64` passed 233/239 at `TEST_JOBS=4`
+  (all 193/193 unit suites PASS incl. all 22 `TestUnused` suites; 6 `disk_matrix_runner` save
+  scenarios timed out at `29.5s` under host loadavg `~36`; serial rerun passed 2 more, leaving
+  4 save-disk scenarios hitting the `29.5s` VICE kill timer under loadavg `~36`; zero save/disk
+  code touched by `MON-050`).
 ```
 

@@ -799,3 +799,12 @@ To accommodate the 80-col expanded Character Sheet (`core/6502/ui_character.s`) 
   - Relocated `crl_field_idx` + `catalog_recall_match_and_fill` (`368 B` via `:CatalogRecallSegment()`) from `Default` into Aux-cached `UiOverlay` (`ovl.ui` `$A400-$A966`, `cache.ovl.ui` **665 B free**), called from `recall_view_body` (`A2PlaySlot`, **59 B free**) via `CATALOG_RECALL_EXTERNAL` / generated `tramp_catalog_recall_match_and_fill` (`a2_ovl_dispatch` -> `OVL_UI`).
   - Save Format V3 (`$23`, `17,356 B` stream, `"M8SV\x04\x02\x30\x23"`) + count bounds checks remain inside `ovl.storage` (`$A400-$B908`, **247 B free**); `Default` (`moria8a2.prg`) sits at `$0A00-$7AB7` (**328 B free** `< $7C00`).
 - **Verification:** `make buildapple2 diskapple2 testapple2-memory-contract` (`35/35` contract checks PASS), `check_overlay_calls.py --check-sym`, `gen_trampolines.py --check`, `report_memory_budgets.py`.
+
+---
+
+## 16-Bit To-Hit Resident Placement (`2026-12-01`, `MON-050`)
+
+- **Resident `Default` placement (`platforms/apple2/main.s`, `core/6502/tohit_roll.s`):**
+  - Pre-imported `core/6502/tohit_roll.s` (`combat_roll_tohit` + `cmb_tohit_hi`) inside `.segment Default` before `.segment A2PlaySlot` so `OVL.ITEMS` and `A2PlaySlot` share one resident Bank 0 copy without consuming `A2PlaySlot` headroom.
+  - Current budgets (`report_memory_budgets.py`): `Default` (`moria8a2.prg`) ends at `$7B35` (**203 B free** `< $7C00`), `A2PlaySlot` (`a2.play`) ends at `$9FB9` (**71 B free** `< $A000`), and `OVL.ITEMS` (`ovl.items`) ends at `$B974` (**140 B free** `< $BA00`).
+- **Verification:** `make -C platforms/apple2 disk test-memory-contract` (`35/35`), `tools/isolated.sh make -C platforms/apple2 test-runtime`, and `make playtest-tour PORT=apple2`.

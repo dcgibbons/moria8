@@ -18,7 +18,7 @@ test_bootstrap:
     :BankOutBasic()
     jmp test_start
 test_exit_trampoline:
-    ldx #45
+    ldx #46
 !tc_copy:
     lda tc_results,x
     sta $0400,x
@@ -164,7 +164,7 @@ press_key_str:
 // Test scratch
 tc_loop:    .byte 0
 tc_ok:      .byte 0
-tc_results: .fill 46, $ff      // Result buffer (copied to $0400 at end)
+tc_results: .fill 47, $ff      // Result buffer (copied to $0400 at end)
 
 // Refresh Phase-4 wield_* cache without overwriting explicit PL_TOHIT/PL_TODMG setups.
 tc_equip_weapon:
@@ -1017,9 +1017,9 @@ test_start:
     jmp !t24+
 
     // ==========================================
-    // Test 24: combat_calc_tohit saturates large positive PL_TOHIT
+    // Test 24: combat_calc_tohit keeps 16-bit precision past 255
     // Warrior level 1, TOHIT=100:
-    // 70 + 300 + 4 would exceed 255, so result must cap at 255.
+    // 70 + 300 + 4 = 374 ($0176).
     // ==========================================
 !t24:
     lda #CLASS_WARRIOR
@@ -1033,7 +1033,10 @@ test_start:
     jsr combat_calc_tohit
 
     lda zp_combat_tohit
-    cmp #255
+    cmp #<374
+    bne !t24_fail+
+    lda cmb_tohit_hi
+    cmp #>374
     bne !t24_fail+
     lda #$01
     sta tc_results + 23
@@ -1046,7 +1049,7 @@ test_start:
     // Test 25: combat_calc_tohit floors large negative PL_TOHIT before
     // the per-level class bonus is added back.
     // Warrior level 1, TOHIT=-100:
-    // 70 - 300 floors to 0, then +4 level bonus = 4.
+    // 70 - 300 floors to 0, then +4 level bonus = 4 ($0004).
     // ==========================================
 !t25:
     lda #CLASS_WARRIOR
@@ -1061,6 +1064,8 @@ test_start:
 
     lda zp_combat_tohit
     cmp #4
+    bne !t25_fail+
+    lda cmb_tohit_hi
     bne !t25_fail+
     lda #$01
     sta tc_results + 24
@@ -1508,6 +1513,27 @@ test_start:
     lda zp_combat_tohit
     cmp #39
     bne !t36_fail+
+    lda cmb_tohit_hi
+    bne !t36_fail+
+    // Unlit high-level (lvl 100, PL_TOHIT=50): 70/2 + 50 + (100*4)/2 = 285 ($011D)
+    lda #100
+    sta zp_player_lvl
+    sta player_data + PL_LEVEL
+    lda #50
+    sta player_data + PL_TOHIT
+    lda #1
+    sta cmb_target_light_valid
+    lda #0
+    sta cmb_target_lit
+    jsr combat_calc_tohit
+    lda #0
+    sta cmb_target_light_valid
+    lda zp_combat_tohit
+    cmp #<285
+    bne !t36_fail+
+    lda cmb_tohit_hi
+    cmp #>285
+    bne !t36_fail+
     lda #$01
     sta tc_results + 35
     jmp !t37+
@@ -1832,6 +1858,42 @@ test_start:
     lda #1
 !t46_store:
     sta tc_results + 45
+
+    // Test 47: 16-bit combat_roll_tohit ($0190 = 400 vs AC 250 -> ~38.8% hit rate;
+    // 8-bit cap/truncation to 255 or 144 hits only ~5-7%). Pin RNG and run 80 trials; require >= 12.
+    lda #$12
+    sta zp_rng_0
+    lda #$34
+    sta zp_rng_1
+    lda #$56
+    sta zp_rng_2
+    lda #$78
+    sta zp_rng_3
+    lda #<400
+    sta zp_combat_tohit
+    lda #>400
+    sta cmb_tohit_hi
+    lda #250
+    sta zp_combat_atk
+    lda #80
+    sta tc_loop
+    lda #0
+    sta tc_ok
+!t47_loop:
+    jsr combat_roll_tohit
+    bcc !t47_next+
+    inc tc_ok
+!t47_next:
+    dec tc_loop
+    bne !t47_loop-
+    lda tc_ok
+    cmp #12
+    bcc !t47_fail+
+    lda #1
+    .byte $2c
+!t47_fail:
+    lda #0
+    sta tc_results + 46
 
 !tests_done:
     jmp test_exit_trampoline

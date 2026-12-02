@@ -13,7 +13,7 @@ test_bootstrap:
     :BankOutBasic()
     jmp test_start
 test_exit_trampoline:
-    ldx #33
+    ldx #34
 !tc_copy:
     lda tc_results,x
     sta $0400,x
@@ -136,7 +136,7 @@ tc_cnt2:    .byte 0
 tc_max:     .byte 0
 tc_wt_lo:   .byte 0
 tc_wt_hi:   .byte 0
-tc_results: .fill 34, $00
+tc_results: .fill 35, $00
 
 // Custom test creature row 26 ("orc" name pointer)
 tc_mon_name: .text "orc" ; .byte 0
@@ -483,7 +483,7 @@ test_start:
     inc tc_results + 2
 
     // =========================================================
-    // Test 3: Signed BTH for ATK_LOSE_STR (2): -3 + lvl*3 clamped [0, 255]
+    // Test 3: Signed BTH for ATK_LOSE_STR (2): -3 + lvl*3 (16-bit floored at 0)
     // =========================================================
 !t3:
     jsr tc_reset_state
@@ -494,10 +494,14 @@ test_start:
     jsr mon_atk_calc_tohit
     lda zp_combat_tohit
     bne !t4+
+    lda cmb_tohit_hi
+    bne !t4+
     lda #1
     sta cr_level + 26
     jsr mon_atk_calc_tohit
     lda zp_combat_tohit
+    bne !t4+
+    lda cmb_tohit_hi
     bne !t4+
     lda #2
     sta cr_level + 26
@@ -515,7 +519,10 @@ test_start:
     sta cr_level + 26
     jsr mon_atk_calc_tohit
     lda zp_combat_tohit
-    cmp #255
+    cmp #<297
+    bne !t4+
+    lda cmb_tohit_hi
+    cmp #>297
     bne !t4+
     inc tc_results + 3
 
@@ -1772,7 +1779,9 @@ test_start:
     ldx #<tc_str_drn_str
     ldy #>tc_str_drn_str
     jsr tc_match_row0_exact
-    bcc !done+
+    bcs !+
+    jmp !done+
+!:
 
     // 2..5: DEX (15), CON (16), INT (17), WIS (18)
     ldx #0
@@ -1788,7 +1797,9 @@ test_start:
     lda tc_drn_msg_hi,y
     tay
     jsr tc_match_row0_exact
-    bcc !done+
+    bcs !+
+    jmp !done+
+!:
     ldx tc_loop
     inx
     cpx #4
@@ -1804,8 +1815,49 @@ test_start:
     ldx #<tc_str_drn_exp
     ldy #>tc_str_drn_exp
     jsr tc_match_row0_exact
-    bcc !done+
+    bcs !+
+    jmp !done+
+!:
     inc tc_results + 33
+
+    // Test 35 (tc_results+34): 16-bit monster to-hit past 255 (Balrog lvl=100 ATK_NORMAL -> 360 = $0168)
+    jsr tc_reset_state
+    lda #$12
+    sta zp_rng_0
+    lda #$34
+    sta zp_rng_1
+    lda #$56
+    sta zp_rng_2
+    lda #$78
+    sta zp_rng_3
+    lda #ATK_NORMAL
+    sta mat_atk_type
+    lda #100
+    sta cr_level + 26
+    jsr mon_atk_calc_tohit
+    lda zp_combat_tohit
+    cmp #<360
+    bne !done+
+    lda cmb_tohit_hi
+    cmp #>360
+    bne !done+
+    lda #250
+    sta zp_player_ac
+    lda #0
+    sta tc_cnt1
+    lda #80
+    sta tc_loop
+!t35_lp:
+    jsr mon_atk_roll_tohit
+    bcc !t35_nx+
+    inc tc_cnt1
+!t35_nx:
+    dec tc_loop
+    bne !t35_lp-
+    lda tc_cnt1
+    cmp #12
+    bcc !done+
+    inc tc_results + 34
 
 !done:
     jmp test_exit_trampoline

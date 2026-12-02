@@ -1451,7 +1451,7 @@ ovl_modal_player_attack:
     LD   A, B
     LD   (_om_melee_bonus), A
 
-    ; --- Compute total BTH (6502 combat_calc_tohit_common: byte-saturating stages) ---
+    ; --- Compute total BTH (16-bit, matching 6502 combat_calc_tohit_common) ---
     LD   A, (player_data + PL_CLASS)
     LD   E, A
     LD   D, 0
@@ -1475,15 +1475,12 @@ ovl_modal_player_attack:
     CALL _om_clamp_hl_u8
     LD   C, A
 
-    ; +5 bless, +12 heroism (byte-saturating)
+    ; +5 bless, +12 heroism (class+race+buffs <= 107 < 255)
     LD   A, (zp_eff_bless)
     OR   A
     JR   Z, .no_bless
     LD   A, C
     ADD  A, 5
-    JR   NC, .bl_ok
-    LD   A, 255
-.bl_ok:
     LD   C, A
 .no_bless:
     LD   A, (zp_eff_hero)
@@ -1491,9 +1488,6 @@ ovl_modal_player_attack:
     JR   Z, .no_hero
     LD   A, C
     ADD  A, 12
-    JR   NC, .hr_ok
-    LD   A, 255
-.hr_ok:
     LD   C, A
 .no_hero:
 
@@ -1505,7 +1499,7 @@ ovl_modal_player_attack:
     SRL  C
     LD   B, 1
 .lit_mult_ok:
-    ; + signed(_om_melee_bonus) * mult
+    ; + signed(_om_melee_bonus) * mult in 16 bits, floor at 0
     LD   A, (_om_melee_bonus)
     BIT  7, A
     JR   Z, .pos_b
@@ -1519,6 +1513,8 @@ ovl_modal_player_attack:
     LD   H, 0
     OR   A
     SBC  HL, DE
+    JR   NC, .b_done
+    LD   HL, 0
     JR   .b_done
 .pos_b:
     LD   E, A
@@ -1529,25 +1525,19 @@ ovl_modal_player_attack:
     LD   D, 0
     ADD  HL, DE
 .b_done:
-    CALL _om_clamp_hl_u8
-    LD   C, A
 
     ; + (PL_LEVEL * class_level_adj[class*5 + 0]) >> (!lit ? 1 : 0)
-    PUSH BC
-    CALL _om_calc_lvl_bth_u8    ; A = level_bth (<= 255)
-    POP  BC
-    LD   B, A
+    PUSH HL
+    CALL _om_calc_lvl_bth_hl    ; HL = level * class_bth (16-bit)
     LD   A, (cmb_target_lit)
     OR   A
-    LD   A, B
     JR   NZ, .lvl_lit_ok
-    SRL  A
+    SRL  H
+    RR   L
 .lvl_lit_ok:
-    ADD  A, C
-    JR   NC, .bth_store
-    LD   A, 255
-.bth_store:
-    LD   (cmb_total_tohit), A
+    POP  DE
+    ADD  HL, DE
+    LD   (cmb_total_tohit), HL
 
     ; --- Compute blow count (1..4; unarmed=2, launcher=1) ---
     CALL _om_calc_blows
@@ -1562,24 +1552,32 @@ ovl_modal_player_attack:
 
 .blow_lp:
     PUSH BC
-    ; Roll d20 (0..19 -> 1..20): 1=miss, 20=hit, else (tohit>=2 && rng(tohit)>=cr_ac)
+    ; Roll d20 (0..19 -> 1..20): 1=miss, 20=hit, else (tohit>=2 && rng16(tohit)>=cr_ac)
     LD   A, 20
     CALL rng_range
     OR   A
     JP   Z, .next_blow          ; natural 1: always miss
     CP   19
     JR   Z, .hit                ; natural 20: always hit
-    LD   A, (cmb_total_tohit)
+    LD   HL, (cmb_total_tohit)
+    LD   A, H
+    OR   A
+    JR   NZ, .roll16
+    LD   A, L
     CP   2
     JP   C, .next_blow          ; tohit < 2: miss
-    CALL rng_range              ; [0, tohit-1]
-    LD   D, A
+.roll16:
+    CALL _mc_rng_range_16       ; HL in [0, tohit-1]
+    LD   A, H
+    OR   A
+    JR   NZ, .hit               ; roll >= 256 > any 8-bit AC
+    LD   E, L
     LD   A, (cmb_type)
     LD   C, A
     LD   B, 0
     LD   HL, cr_ac
     ADD  HL, BC
-    LD   A, D
+    LD   A, E
     CP   (HL)                   ; roll >= cr_ac -> hit
     JP   C, .next_blow
 
@@ -2590,10 +2588,8 @@ _om_apply_critical:
 .cr_arm:
     PUSH HL                     ; save dmg
     ; chance = wield_weight + class_bth_per_lvl*PL_LEVEL + 5*signed(_om_melee_bonus)
-    CALL _om_calc_lvl_bth_u8
-    LD   E, A
-    LD   D, 0
-    LD   HL, (wield_weight_lo)
+    CALL _om_calc_lvl_bth_hl
+    LD   DE, (wield_weight_lo)
     ADD  HL, DE
     PUSH HL
     LD   A, (_om_melee_bonus)
@@ -3001,7 +2997,7 @@ _om_clamp_hl_u8:
     LD   A, 255
     RET
 
-_om_calc_lvl_bth_u8:
+_om_calc_lvl_bth_hl:
     LD   A, (player_data + PL_CLASS)
     LD   E, A
     ADD  A, A
@@ -3013,9 +3009,7 @@ _om_calc_lvl_bth_u8:
     ADD  HL, DE
     LD   E, (HL)
     LD   A, (player_data + PL_LEVEL)
-    CALL mul_de_a
-    LD   A, L
-    RET
+    JP   mul_de_a
 
 ; M4 Modal Combat / Population Tables & Scratch
 _om_tmp24:         DB 0, 0, 0

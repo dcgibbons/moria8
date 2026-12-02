@@ -3683,6 +3683,102 @@ def scenario_features_doors_traps_chests(
         assert (_get_map_tile(cli, px, py - 1) & 0xF0) == 0xE0, "'s' must reveal hidden trap -> TILE_TRAP"
         assert (cli.read_mem(syms["fi_p1"], 1)[0] & 0x40) != 0, "'s' must reveal CHEST_P1_TRAP_FOUND"
 
+        # 3b. Regression (F0001/F0002): revealing a secret door ('s' & '#' Search Mode),
+        #     opening ('o'), closing ('c'), and melee-bumping an occupied door must preserve FLAG_OCCUPIED
+        _clear_all_monsters(cli, syms)
+        _write_mem(
+            cli,
+            syms["monster_table"],
+            [px - 1, py, 0, 50, 0, 0x08, 0, 255, 200, 0, 0, 0],
+        )
+        _write_mem(cli, syms["zp_mon_count"], [1])
+        _write_mem(cli, syms["abi_mon_count"], [1])
+        _write_mem(cli, syms["door_state_count"], [0])
+
+        # Part A (F0001): active 's' reveal on occupied TILE_SECRET
+        _set_map_tile(cli, px - 1, py, 0xF0 | 0x08 | 0x01)  # TILE_SECRET | FLAG_LIT | FLAG_OCCUPIED
+        for _ in range(60):
+            if (_get_map_tile(cli, px - 1, py) & 0xF0) == 0x80:
+                break
+            _write_mem(cli, syms["monster_table"] + 5, [0x08, 0, 255, 200])
+            cli.send_keys("s")
+            cli.run_idle()
+            _dismiss_more(cli)
+        _dismiss_more(cli)
+        t_secret_mon = _get_map_tile(cli, px - 1, py)
+        assert (t_secret_mon & 0xF0) == 0x80, "Occupied secret door ('s') must reveal -> TILE_DOOR_CLOSED"
+        assert (t_secret_mon & 0x01) == 0x01, "Secret door reveal ('s') cleared FLAG_OCCUPIED on live monster"
+        rec_secret = cli.read_mem(syms["monster_table"], 12)
+        assert rec_secret[0] == px - 1 and rec_secret[1] == py and rec_secret[2] != 0xFF, (
+            f"Staged monster unexpectedly left (px-1, py) after 's': {list(rec_secret)}"
+        )
+
+        # Part B (F0002): Search Mode ('#' / PLF_SEARCHING) passive search A=0xFF on occupied TILE_SECRET
+        _set_map_tile(cli, px - 1, py, 0xF0 | 0x08 | 0x01)
+        cli.send_keys("#")
+        cli.run_idle()
+        _dismiss_more(cli)
+        assert (cli.read_mem(syms["player_data"] + 54, 1)[0] & 0x10) != 0, "'#' must enable PLF_SEARCHING"
+        for _ in range(60):
+            if (_get_map_tile(cli, px - 1, py) & 0xF0) == 0x80:
+                break
+            _write_mem(cli, syms["monster_table"] + 5, [0x08, 0, 255, 200])
+            cli.send_keys("5")
+            cli.run_idle()
+            _dismiss_more(cli)
+        _dismiss_more(cli)
+        if (cli.read_mem(syms["player_data"] + 54, 1)[0] & 0x10) != 0:
+            cli.send_keys("#")
+            cli.run_idle()
+            _dismiss_more(cli)
+        assert (cli.read_mem(syms["player_data"] + 54, 1)[0] & 0x10) == 0, "PLF_SEARCHING must be off after Part B"
+        t_passive_mon = _get_map_tile(cli, px - 1, py)
+        assert (t_passive_mon & 0xF0) == 0x80, "Occupied secret door ('#' Search Mode) must reveal -> TILE_DOOR_CLOSED"
+        assert (t_passive_mon & 0x01) == 0x01, "Passive Search Mode secret reveal cleared FLAG_OCCUPIED"
+        rec_passive = cli.read_mem(syms["monster_table"], 12)
+        assert rec_passive[0] == px - 1 and rec_passive[1] == py and rec_passive[2] != 0xFF, (
+            f"Staged monster unexpectedly left (px-1, py) after passive search: {list(rec_passive)}"
+        )
+
+        # Part C: open ('oh'), refuse close ('ch'), and melee bump ('h') on occupied doorway
+        _write_mem(cli, syms["monster_table"] + 5, [0x08, 0, 255, 200])
+        cli.send_keys("oh")
+        cli.run_idle()
+        _dismiss_more(cli)
+        t_open_mon = _get_map_tile(cli, px - 1, py)
+        assert (t_open_mon & 0xF0) == 0x70, "Occupied closed door must open -> TILE_DOOR_OPEN"
+        assert (t_open_mon & 0x01) == 0x01, "Door open cleared FLAG_OCCUPIED on live monster"
+        rec_open = cli.read_mem(syms["monster_table"], 12)
+        assert rec_open[0] == px - 1 and rec_open[1] == py and rec_open[2] != 0xFF, (
+            f"Staged monster unexpectedly left (px-1, py) on door open: {list(rec_open)}"
+        )
+
+        _write_mem(cli, syms["monster_table"] + 5, [0x08, 0, 255, 200])
+        cli.send_keys("ch")
+        cli.run_idle()
+        _dismiss_more(cli)
+        t_close_refused = _get_map_tile(cli, px - 1, py)
+        assert (t_close_refused & 0xF0) == 0x70, "'c' must refuse to close an occupied open door"
+        assert (t_close_refused & 0x01) == 0x01, "'c' refusal must preserve FLAG_OCCUPIED"
+
+        _write_mem(cli, syms["monster_table"] + 5, [0x08, 0, 255, 200])
+        cli.send_keys("h")
+        cli.run_idle()
+        _dismiss_more(cli)
+        st_bump_mon = cli.read_z80_state()
+        assert (st_bump_mon["player_x"], st_bump_mon["player_y"]) == (px, py), (
+            f"Melee bump into occupied open door must not walk onto monster: {st_bump_mon}"
+        )
+        t_bump_mon = _get_map_tile(cli, px - 1, py)
+        rec_bump = cli.read_mem(syms["monster_table"], 12)
+        mon_alive = rec_bump[2] != 0xFF and rec_bump[0] == px - 1 and rec_bump[1] == py
+        assert (t_bump_mon & 0x01) == (1 if mon_alive else 0), (
+            f"FLAG_OCCUPIED disagrees with slot 0 after door melee bump: tile={t_bump_mon:#x} rec={list(rec_bump)}"
+        )
+
+        _clear_all_monsters(cli, syms)
+        _set_map_tile(cli, px - 1, py, 0x80 | 0x08 | 0x04)
+
         # 4. Disarm floor trap North ('D' 'k') -> TILE_FLOOR, trap_count==0, player steps onto (px, py-1); step 'j' back
         cli.send_keys("Dk")
         cli.run_idle()
@@ -5292,6 +5388,47 @@ def scenario_monster_ai_combat_and_drops(
         hp_left = _read_monster_slots(cli, syms)[0][4]
         assert hp_left <= 97, f"Flame Tongue failed 1.5x+2d4 vs CD_FIRE (hp_left={hp_left})"
 
+        # MON-050: melee to-hit >= 256 (Warrior lvl 40, PL_TOHIT=80 -> 70+240+160 = 470 vs AC 250)
+        saved_m50_race_cls_lvl = cli.read_mem(syms["player_data"] + 17, 3)
+        saved_m50_ac = cli.read_mem(syms["cr_ac"] + cr_t, 1)
+        saved_m50_mf = cli.read_mem(syms["cr_mflags"] + cr_t, 1)
+        saved_m50_sp = cli.read_mem(syms["cr_speed"] + cr_t, 1)
+        saved_m50_sc = cli.read_mem(syms["cr_spell_chance"] + cr_t, 1)
+        _write_mem(cli, syms["player_data"] + 17, [0, 0, 40])  # Human Warrior lvl 40
+        _write_mem(cli, syms["abi_player_lvl"], [40])
+        _write_mem(cli, syms["cr_ac"] + cr_t, [250])
+        _write_mem(cli, syms["cr_mflags"] + cr_t, [0x01])     # CF_ATTACK_ONLY: stationary
+        _write_mem(cli, syms["cr_speed"] + cr_t, [0x01])      # clear CM_RANDOM_MOVE
+        _write_mem(cli, syms["cr_spell_chance"] + cr_t, [0])
+        _set_inv_item(cli, syms, 22, 12, qty=1, to_hit=20, to_dam=0, flags=0x02, ego=0)
+        _write_mem(cli, syms["player_data"] + 40, [80, 0, 1])  # PL_TOHIT=80, PL_TODMG=0, PL_BLOWS=1
+        _set_map_tile(cli, px + 1, py, 0x0C | 0x01)
+        _write_mem(cli, syms["monster_table"], [px + 1, py, cr_t, 250, 0, 0x09, 0, 0, 0, 0, 0, 0])
+        _write_mem(cli, syms["abi_rng_seed"], [0x12, 0x34, 0x56, 0x78])
+        melee_hits_256 = 0
+        prev_hp_m50 = 250
+        for _ in range(30):
+            _write_mem(cli, syms["eff_invuln_timer"], [5])
+            cli.send_keys("l")
+            cli.run_idle()
+            _dismiss_more(cli)
+            cur_hp_m50 = _read_monster_slots(cli, syms)[0][4]
+            if cur_hp_m50 < prev_hp_m50:
+                melee_hits_256 += 1
+                prev_hp_m50 = cur_hp_m50
+        assert int.from_bytes(cli.read_mem(syms["cmb_total_tohit"], 2), "little") == 470, (
+            f"Expected 16-bit melee tohit 470, got {int.from_bytes(cli.read_mem(syms['cmb_total_tohit'], 2), 'little')}"
+        )
+        assert melee_hits_256 >= 6, f"16-bit melee (470 vs AC 250) hit only {melee_hits_256}/30"
+        _write_mem(cli, syms["eff_invuln_timer"], [0])
+        cli.write_mem(syms["player_data"] + 17, saved_m50_race_cls_lvl)
+        _write_mem(cli, syms["abi_player_lvl"], [saved_m50_race_cls_lvl[2]])
+        cli.write_mem(syms["cr_ac"] + cr_t, saved_m50_ac)
+        cli.write_mem(syms["cr_mflags"] + cr_t, saved_m50_mf)
+        cli.write_mem(syms["cr_speed"] + cr_t, saved_m50_sp)
+        cli.write_mem(syms["cr_spell_chance"] + cr_t, saved_m50_sc)
+        _set_inv_item(cli, syms, 22, 12, qty=1, to_hit=120, to_dam=0, flags=0x02, ego=0x40 | 4)
+
         # Regression: eff_invuln_timer blocks monster melee damage and resets on New Game
         _write_mem(cli, syms["zp_eff_poison"], [0])
         _write_mem(cli, syms["eff_invuln_timer"], [5])
@@ -6316,6 +6453,32 @@ me_probe_start:
     LD   HL, (abi_player_hp)
     LD   (res_0d0_hp), HL
 
+    ; 3m2. MON-050: Balrog cr_level=100 ATK_NORMAL (360 >= 256) hits AC 250 > 5% nat-20
+    LD   A, (cr_level + 0)
+    PUSH AF
+    LD   A, 100
+    LD   (cr_level + 0), A
+    LD   A, 250
+    LD   (player_data + PL_AC), A
+    XOR  A
+    LD   (zp_eff_bless), A
+    LD   (res_m50_hits), A
+    LD   B, 50
+.m50_lp:
+    PUSH BC
+    CALL tramp_mon_ext_attack
+    CALL msg_clear
+    POP  BC
+    LD   A, (me_any_hit)
+    OR   A
+    JR   Z, .m50_nx
+    LD   HL, res_m50_hits
+    INC  (HL)
+.m50_nx:
+    DJNZ .m50_lp
+    POP  AF
+    LD   (cr_level + 0), A
+
     ; 3n. MON-048: _mai_dist_to_player deterministic cases + C preservation
     LD   HL, m48_cases
     LD   DE, res_mai_dist
@@ -6846,6 +7009,7 @@ res_0d0_rng_snap: DS 4, 0
 res_0d0_rng_ok:   DB 0
 res_0d0_hit:      DB 0
 res_0d0_hp:       DW 0
+res_m50_hits:     DB 0
 m48_cases:
     DB 100, 100, 100, 100
     DB 100, 100, 115, 100
@@ -6974,6 +7138,8 @@ res_bb_corner_hp:  DB 0
             assert cli.read_mem(psyms["res_0d0_rng_ok"], 1)[0] == 1, "roll_dice_bc(0,0) mutated RNG or returned non-zero"
             assert cli.read_mem(psyms["res_0d0_hit"], 1)[0] != 0, "0d0 melee test never connected"
             assert _read_u16_sym(cli, psyms, "res_0d0_hp") == 500, "0d0 melee dealt non-zero damage"
+            m50_hits = cli.read_mem(psyms["res_m50_hits"], 1)[0]
+            assert m50_hits >= 6, f"MON-050 Balrog lvl 100 ATK_NORMAL (360 vs AC 250) hit only {m50_hits}/50"
             # MON-048 Z80 distance & 16-bit gold assertions
             expected_dist = [0, 15, 15, 20, 15, 15, 20, 15, 15, 15, 15, 16, 16, 16, 21, 255, 255, 255, 255]
             assert list(cli.read_mem(psyms["res_mai_dist"], 19)) == expected_dist, (
@@ -7311,6 +7477,70 @@ def scenario_item_mgt_ranged_throw_and_egos(
             if cur_n < prev_n:
                 neg_hits += 1
         assert neg_hits <= 2, f"Negative throw tohit wrapped to 255 ({neg_hits}/5 hits vs AC 5)"
+        # Regression (MON-050): high-level throw >= 256 (441 vs AC 250) & ranged 'Fl' >= 256 (529 vs AC 250)
+        saved_class_lvl = cli.read_mem(syms["player_data"] + 17, 3)
+        saved_tohit = cli.read_mem(syms["player_data"] + 40, 1)
+        saved_m50_ac = cli.read_mem(syms["cr_ac"] + cr_t, 1)
+        saved_m50_mf = cli.read_mem(syms["cr_mflags"] + cr_t, 1)
+        saved_m50_sp = cli.read_mem(syms["cr_speed"] + cr_t, 1)
+        saved_m50_sc = cli.read_mem(syms["cr_spell_chance"] + cr_t, 1)
+        _set_map_tile(cli, dpx + 3, dpy, 0x0C | 0x01)
+        _write_mem(cli, syms["cr_ac"] + cr_t, [250])
+        _write_mem(cli, syms["cr_mflags"] + cr_t, [0x01])      # CF_ATTACK_ONLY: stay pinned
+        _write_mem(cli, syms["cr_speed"] + cr_t, [0x01])       # clear CM_RANDOM_MOVE
+        _write_mem(cli, syms["cr_spell_chance"] + cr_t, [0])
+        _write_mem(cli, syms["monster_table"] + sidx * 12, [dpx + 3, dpy, cr_t, 250, 0, 0x08, 0, 0, 0, 0, 0, 0])
+        _write_mem(cli, syms["player_data"] + 17, [0, 4, 40])  # Human Ranger, lvl 40
+        _write_mem(cli, syms["abi_player_lvl"], [40])
+        _write_mem(cli, syms["player_data"] + 40, [80])     # PL_TOHIT = +80
+        _set_inv_item(cli, syms, 1, 12, qty=35, to_hit=40, flags=0x02, ego=0)  # BOW=592 -> throw=441
+        _write_mem(cli, syms["abi_rng_seed"], [0x12, 0x34, 0x56, 0x78])
+        high_hits = 0
+        for _ in range(30):
+            _write_mem(cli, syms["eff_invuln_timer"], [5])
+            prev_n = _read_monster_slots(cli, syms)[sidx][4]
+            cli.send_keys("Tbl")
+            cli.run_idle()
+            _dismiss_more(cli)
+            cur_mon = _read_monster_slots(cli, syms)[sidx]
+            if cur_mon[3] == 0xFF or cur_mon[4] < prev_n:
+                high_hits += 1
+                if cur_mon[3] == 0xFF:
+                    _set_map_tile(cli, dpx + 3, dpy, 0x0C | 0x01)
+                    _write_mem(cli, syms["monster_table"] + sidx * 12, [dpx + 3, dpy, cr_t, 250, 0, 0x08, 0, 0, 0, 0, 0, 0])
+        assert high_hits >= 5, f"High-level throw hit {high_hits}/30 vs AC 250 (expected ~13/30 at 441)"
+
+        # Ranged 'Fl' >= 256: Short Bow (+20) + Arrow (+20) + PL_TOHIT=60 -> 72+160+300-3 = 529 vs AC 250
+        _set_inv_item(cli, syms, 22, 234, qty=1, to_hit=20, to_dam=5, flags=0x02, ego=0)
+        _set_inv_item(cli, syms, 0, 240, qty=30, to_hit=20, to_dam=5, flags=0x02, ego=0)
+        _write_mem(cli, syms["player_data"] + 40, [60])
+        _set_map_tile(cli, dpx + 3, dpy, 0x0C | 0x01)
+        _write_mem(cli, syms["monster_table"] + sidx * 12, [dpx + 3, dpy, cr_t, 250, 0, 0x08, 0, 0, 0, 0, 0, 0])
+        _write_mem(cli, syms["abi_rng_seed"], [0x21, 0x43, 0x65, 0x87])
+        bow_hits = 0
+        for _ in range(25):
+            _write_mem(cli, syms["eff_invuln_timer"], [5])
+            prev_b = _read_monster_slots(cli, syms)[sidx][4]
+            cli.send_keys("Fl")
+            cli.run_idle()
+            _dismiss_more(cli)
+            cur_bm = _read_monster_slots(cli, syms)[sidx]
+            if cur_bm[3] == 0xFF or cur_bm[4] < prev_b:
+                bow_hits += 1
+                if cur_bm[3] == 0xFF:
+                    _set_map_tile(cli, dpx + 3, dpy, 0x0C | 0x01)
+                    _write_mem(cli, syms["monster_table"] + sidx * 12, [dpx + 3, dpy, cr_t, 250, 0, 0x08, 0, 0, 0, 0, 0, 0])
+        assert bow_hits >= 5, f"16-bit ranged 'Fl' hit {bow_hits}/25 vs AC 250 (expected ~13/25 at 529)"
+
+        _write_mem(cli, syms["eff_invuln_timer"], [0])
+        _set_inv_item(cli, syms, 0, 240, qty=5, to_hit=20, to_dam=5, flags=0x02, ego=0)
+        cli.write_mem(syms["player_data"] + 17, saved_class_lvl)
+        _write_mem(cli, syms["abi_player_lvl"], [saved_class_lvl[2]])
+        cli.write_mem(syms["player_data"] + 40, saved_tohit)
+        cli.write_mem(syms["cr_ac"] + cr_t, saved_m50_ac)
+        cli.write_mem(syms["cr_mflags"] + cr_t, saved_m50_mf)
+        cli.write_mem(syms["cr_speed"] + cr_t, saved_m50_sp)
+        cli.write_mem(syms["cr_spell_chance"] + cr_t, saved_m50_sc)
         # Regression: throwing an unidentified light omits "(N turns)" and "(magik)"
         _set_inv_item(cli, syms, 1, item_ids.ITEM_SLOT_WOODEN_TORCH, qty=1, p1=50, flags=0x08, ego=0)
         cli.send_keys("Tbl")
@@ -7347,6 +7577,49 @@ def scenario_item_mgt_ranged_throw_and_egos(
             if mhp_b < 50 or _read_monster_slots(cli, syms)[sidx][3] == 0xFF:
                 break
         assert mhp_b < 50 or _read_monster_slots(cli, syms)[sidx][3] == 0xFF, "Shield bash failed to damage monster"
+
+        # MON-050: 16-bit bash to-hit >= 256 (Warrior lvl 100, STR 118 -> 444 vs AC 250, 1 blow/bash via DEX 10)
+        saved_bash_cls_lvl = cli.read_mem(syms["player_data"] + 18, 2)
+        saved_bash_dex = cli.read_mem(syms["player_data"] + 30, 1)
+        saved_bash_ac = cli.read_mem(syms["cr_ac"] + cr_t, 1)
+        saved_bash_mf = cli.read_mem(syms["cr_mflags"] + cr_t, 1)
+        saved_bash_sp = cli.read_mem(syms["cr_speed"] + cr_t, 1)
+        saved_bash_sc = cli.read_mem(syms["cr_spell_chance"] + cr_t, 1)
+        _write_mem(cli, syms["cr_ac"] + cr_t, [250])
+        _write_mem(cli, syms["cr_mflags"] + cr_t, [0x01])
+        _write_mem(cli, syms["cr_speed"] + cr_t, [0x01])
+        _write_mem(cli, syms["cr_spell_chance"] + cr_t, [0])
+        _write_mem(cli, syms["player_data"] + 18, [0, 100])  # Warrior lvl 100
+        _write_mem(cli, syms["abi_player_lvl"], [100])
+        _write_mem(cli, syms["player_data"] + 30, [10])      # 1 blow/bash
+        _write_mem(cli, syms["abi_rng_seed"], [0x33, 0x55, 0x77, 0x99])
+        bash_hits_256 = 0
+        for _ in range(25):
+            cur_pre = _read_monster_slots(cli, syms)[sidx]
+            if cur_pre[3] != 0xFF and (cur_pre[1], cur_pre[2]) != (dpx + 1, dpy):
+                _set_map_tile(cli, cur_pre[1], cur_pre[2], _get_map_tile(cli, cur_pre[1], cur_pre[2]) & ~0x01)
+            _set_map_tile(cli, dpx + 1, dpy, 0x0C | 0x01)
+            _write_mem(cli, syms["monster_table"] + sidx * 12, [dpx + 1, dpy, cr_t, 250, 0, 0x08, 0, 0, 0, 0, 0, 0])
+            _write_mem(cli, syms["zp_eff_paralyze"], [0])
+            _write_mem(cli, syms["eff_invuln_timer"], [5])
+            cli.send_keys("\x02l")
+            cli.run_idle()
+            _dismiss_more(cli)
+            cur_b = _read_monster_slots(cli, syms)[sidx]
+            if cur_b[3] == 0xFF or cur_b[4] < 250:
+                bash_hits_256 += 1
+        assert int.from_bytes(cli.read_mem(syms["cmb_total_tohit"], 2), "little") == 444, (
+            f"Expected 16-bit bash tohit 444, got {int.from_bytes(cli.read_mem(syms['cmb_total_tohit'], 2), 'little')}"
+        )
+        assert bash_hits_256 >= 5, f"16-bit bash (444 vs AC 250) hit only {bash_hits_256}/25"
+        _write_mem(cli, syms["eff_invuln_timer"], [0])
+        cli.write_mem(syms["player_data"] + 18, saved_bash_cls_lvl)
+        _write_mem(cli, syms["abi_player_lvl"], [saved_bash_cls_lvl[1]])
+        cli.write_mem(syms["player_data"] + 30, saved_bash_dex)
+        cli.write_mem(syms["cr_ac"] + cr_t, saved_bash_ac)
+        cli.write_mem(syms["cr_mflags"] + cr_t, saved_bash_mf)
+        cli.write_mem(syms["cr_speed"] + cr_t, saved_bash_sp)
+        cli.write_mem(syms["cr_spell_chance"] + cr_t, saved_bash_sc)
 
         # Regression: occupied-slot wear swap preserves 9th byte fi_add_ego (0x40|ego)
         _set_inv_item(cli, syms, 22, 25, qty=1, flags=0x02, ego=0x40 | 2)
@@ -8051,8 +8324,11 @@ def scenario_spells_prayers_and_detect_lifecycle(
             _write_mem(cli, syms["abi_turn"], [1, 0])  # odd turn avoids immediate even-turn +1 mana regen
             _write_mem(cli, syms["zp_turn_lo"], [1, 0])
             _write_mem(cli, syms["abi_rng_seed"], seed)
-            cli.send_keys("ma?al")
+            cli.send_keys("ma?a")
             cli.run_idle()
+            if "Dir" in cli.screen_lines()[0][0]:
+                cli.send_keys("l")
+                cli.run_idle()
             _dismiss_more(cli)
         assert cli.read_z80_state()["mp"] < 20, "Cast Magic Missile did not spend mana"
         assert (cli.read_mem(pl + 65, 1)[0] & 0x01) != 0, "First cast did not mark PL_SPELLS_WORKED_0 bit 0"
@@ -8061,6 +8337,8 @@ def scenario_spells_prayers_and_detect_lifecycle(
 
         # Regression: 6502 bolt max range = 19 (dist 20 out of range; dist 19 hits)
         _clear_all_monsters(cli, syms)
+        st_r = cli.read_z80_state()
+        px, py = st_r["player_x"], st_r["player_y"]
         if px < 22:
             _set_map_tile(cli, px, py, 0x0C)
             px = 40

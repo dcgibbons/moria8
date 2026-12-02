@@ -3353,10 +3353,10 @@ run_test "dungeon" "tests/test_dungeon.s" "0400 0447" 72 500000000
 run_test "monster" "tests/test_monster.s" "0400 041c" 29 500000000
 run_test "monster_ai" "tests/test_monster_ai.s" "0400 0447" 72 500000000
 run_test "monster_ai2" "tests/test_monster_ai2.s" "0400 0417" 24 500000000
-run_test "combat" "tests/test_combat.s" "0400 042d" 46 500000000
+run_test "combat" "tests/test_combat.s" "0400 042e" 47 500000000
 run_test "msg_long" "tests/test_msg_long.s" "0400 0400" 1 20000000
 run_test "monster_attack" "tests/test_monster_attack.s" "0400 043d" 62 500000000
-run_test "monster_attack2" "tests/test_monster_attack2.s" "0400 0421" 34 500000000
+run_test "monster_attack2" "tests/test_monster_attack2.s" "0400 0422" 35 500000000
 run_test "monster_tier3" "tests/test_monster_tier3.s" "0400 0403" 4 20000000
 run_test "effects" "tests/test_effects.s" "0400 042d" 46 1000000000
 run_test "effects_magic" "tests/test_effects_magic.s" "0400 0433" 29 1000000000
@@ -3459,7 +3459,7 @@ run_test "disk_swap" "tests/test_disk_swap.s" "0400 040e" 15 500000000
 run_test "render" "tests/test_render.s" "0400 0418" 25 500000000
 run_test "ranged" "tests/test_ranged.s" "0400 040f" 16 500000000
 run_test "ego" "tests/test_ego.s" "0400 0418" 25 500000000
-run_test "throw" "tests/test_throw.s" "0400 040f" 16 500000000
+run_test "throw" "tests/test_throw.s" "0400 0410" 17 500000000
 run_test "bash" "tests/test_bash.s" "0400 040c" 13 500000000
 run_test "tunnel" "tests/test_tunnel.s" "0400 0407" 8 500000000
 run_test "background" "tests/test_background.s" "0400 0407" 8

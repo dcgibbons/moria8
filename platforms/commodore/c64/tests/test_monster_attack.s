@@ -311,6 +311,8 @@ test_start:
     // Run 20 trials, count hits
     // ==========================================
 !t3:
+    lda #0
+    sta cmb_tohit_hi
     lda #60
     sta zp_combat_tohit
     lda #0
