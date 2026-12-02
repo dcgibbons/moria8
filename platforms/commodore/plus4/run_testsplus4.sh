@@ -1731,10 +1731,10 @@ run_disk_setup_missing_save_smoke() {
     fi
 }
 
-PLUS4_DISKPLUS4_PREBUILT=0
+PLUS4_DISKPLUS4_PREBUILT="${PLUS4_DISKPLUS4_PREBUILT:-0}"
 ensure_fresh_diskplus4() {
     local log_file="$1"
-    if [ "$PLUS4_DISKPLUS4_PREBUILT" -eq 1 ]; then
+    if [ "$PLUS4_DISKPLUS4_PREBUILT" -eq 1 ] && [ -f "$REPO_ROOT/build/moria8-plus4.d64" ]; then
         return 0
     fi
     make -s -C "$REPO_ROOT/platforms/commodore" KICKASS="$KICKASS" diskplus4 >"$log_file" 2>&1 || return 1
@@ -2436,6 +2436,62 @@ run_single_drive_load_return_product_smoke
 run_load_then_save_new_empty_product_smoke
 run_single_drive_load_corrupt_product_smoke
 run_load_missing_savefile_product_smoke
+
+run_breath_product_plus4_smoke() {
+    local name="breath_product_plus4"
+    if ! suite_selected "$name"; then
+        return
+    fi
+    echo -n "  $name: "
+    TOTAL=$((TOTAL + 1))
+    local build_log="$TMPDIR/${name}_build.log"
+    local smoke_log="$TMPDIR/${name}.log"
+    if ! ensure_fresh_diskplus4 "$build_log"; then
+        echo "FAIL (diskplus4 build)"
+        tail -n 30 "$build_log" | sed 's/^/    /'
+        FAIL=$((FAIL + 1))
+        return
+    fi
+    if python3 -u "$REPO_ROOT/platforms/commodore/common/breath_product_smoke.py" \
+            --port plus4 \
+            --vice "$VICE" >"$smoke_log" 2>&1; then
+        echo "PASS ($(tail -1 "$smoke_log" | sed 's/^PASS: //'))"
+        PASS=$((PASS + 1))
+    else
+        echo "FAIL"
+        sed 's/^/    /' "$smoke_log"
+        FAIL=$((FAIL + 1))
+    fi
+}
+
+run_prewarm_overflow_plus4_smoke() {
+    local name="prewarm_overflow_plus4"
+    if ! suite_selected "$name"; then
+        return
+    fi
+    echo -n "  $name: "
+    TOTAL=$((TOTAL + 1))
+    local build_log="$TMPDIR/${name}_build.log"
+    local smoke_log="$TMPDIR/${name}.log"
+    if ! ensure_fresh_diskplus4 "$build_log"; then
+        echo "FAIL (diskplus4 build)"
+        tail -n 30 "$build_log" | sed 's/^/    /'
+        FAIL=$((FAIL + 1))
+        return
+    fi
+    if python3 -u "$PLUS4_DIR/tests/prewarm_overflow_smoke.py" \
+            --vice "$VICE" >"$smoke_log" 2>&1; then
+        echo "PASS ($(tail -1 "$smoke_log" | sed 's/^PASS: //'))"
+        PASS=$((PASS + 1))
+    else
+        echo "FAIL"
+        sed 's/^/    /' "$smoke_log"
+        FAIL=$((FAIL + 1))
+    fi
+}
+
+run_breath_product_plus4_smoke
+run_prewarm_overflow_plus4_smoke
 
 echo "=== Plus/4 runtime summary: $PASS passed, $FAIL failed, $TOTAL total ==="
 if [ "$FAIL" -ne 0 ]; then

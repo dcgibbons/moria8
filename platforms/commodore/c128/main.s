@@ -4162,26 +4162,18 @@ hal_storage_game_over_disk_prompt_game:
 #import "../../../core/6502/player_adjust_equipment_stat.s"
 recall_prompt_str:
     .text "Recall which? " ; .byte 0
-tramp_mbb_vuln_inv:
-    ldx #<mbb_item_vulnerable_inv_a
-    ldy #>mbb_item_vulnerable_inv_a
-    lda #C128_MODAL_OVERLAY_ID
-    jsr c128_call_ovl_preserve_common
-    lsr
-    rts
 .segment C128ResidentPlay
 #define EFF_FEAR_TIMER_EXTERNAL
 #import "../../../core/6502/turn.s"
 #undef EFF_FEAR_TIMER_EXTERNAL
 #define MONSTER_BREATH_OVERLAY
 #define MONSTER_BREATH_SPLIT
-#define MONSTER_BREATH_INVEN_USES_VULN_TRAMP
+#define MONSTER_BREATH_PRE_SCAN_INV
 #define BREATH_BALL_SEGMENT_CUSTOM
 #define BREATH_BALL_TABLE_CUSTOM
 #define BREATH_INVEN_SEGMENT_CUSTOM
 #define BREATH_PACK_STRINGS_CUSTOM
 #define BREATH_FROST_STRING_CUSTOM
-#define MONSTER_BREATH_VULN_A_HELPER
 .macro BreathBallSegment() {
     .segment ModalMiscOverlay
 }
@@ -4697,7 +4689,6 @@ first_banked_function:
     #import "../../../core/6502/player_recalc_equipment.s"
     #define MONSTER_BREATH_OVERLAY
     #define MONSTER_BREATH_SPLIT
-    #define MONSTER_BREATH_INVEN_USES_VULN_TRAMP
     #import "../../../core/6502/monster_magic.s"
     #import "../../../core/6502/monster_death.s"
     #import "../../../core/6502/inv_add.s"

@@ -648,7 +648,7 @@ describe_phase_token() {
             printf 'units\tminimal128,config128,memory128,memory128_256k,db128,tier128,input128,disk_swap128,main_loop128,msg_prompt128,vdc_attr128,item_desc128,speed_equipment128,vdc_scroll_delta128,status_coherence128,dungeon128,look_trampoline128,soak128,monster128,detect_monsters128,detect_evil128,cure_light_wounds128,cure_poison128,cure_light_wounds_prayer128,bless_prayer128,remove_fear_prayer128,call_light_prayer128,find_traps_prayer128,detect_doors_stairs_prayer128,slow_poison_prayer128,blind_creature_prayer128,portal_prayer128,cure_medium_wounds_prayer128,cure_serious_wounds_prayer128,sense_invisible_prayer128,protection_from_evil_prayer128,earthquake_prayer128,sense_surroundings_prayer128,cure_critical_wounds_prayer128,turn_undead_prayer128,prayer_prayer128,dispel_undead_prayer128,dispel_evil_prayer128,glyph_of_warding_prayer128,holy_word_prayer128,heal_prayer128,chant_prayer128,sanctuary_prayer128,neutralize_poison_prayer128,create_food_prayer128,remove_curse_prayer128,resist_heat_cold_prayer128,orb_of_draining_prayer128,find_hidden_traps_doors128,stinking_cloud128,frost_ball128,teleport_other128,haste_self128,fire_ball128,word_of_destruction128,genocide128,confusion128,lightning_bolt128,trap_door_destruction128,sleep_i128,sleep_ii128,sleep_iii128,fire_bolt128,slow_monster128,polymorph_other128,identify128,teleport_self128,recharge_item_ii128,balrog_retirement128\n'
             ;;
         smokes)
-            printf 'smokes\tboot_d64_smoke,boot_title_idle_smoke,title_art_smoke,marker_init_d64_smoke,c128_command_status_byte1_timeout_smoke,boot_title_load_missing_savefile_smoke,boot_title_load_mounted_save_smoke,boot_title_save_write_product_smoke,change_save_drive_after_save,boot_title_save_media_fail_product_smoke,wrong_media_detection_selected_devices,boot_title_single_drive_save_wrong_media_smoke,boot_title_single_drive_load_wrong_media_smoke,boot_title_single_drive_load_corrupt_smoke,boot_title_single_drive_load_return_smoke,load_then_save_new_empty_disk,title_disk_setup_single_drive_returns_program_prompt,boot_title_single_drive_fresh_save_smoke,new_save_empty_no_init_returns_setup,vic40_blanked_boot_smoke,new_key_stability_smoke,boot_title_newgame_smoke,boot_title_load_resume_smoke,boot_tier_transition_smoke,catalog_spawn_smoke,town_overlay_smoke,town_overlay_female_smoke,town_overlay_state_smoke,scroll_p3_return_smoke,scripted_summary_to_town_smoke,scripted_spell_cast_smoke,chest_open_product_smoke128,exchange_product_smoke128,scripted_book_overlay_smoke,scripted_spell_list_overlay_smoke,scripted_spell_list_cancel_smoke,scripted_prayer_cast_smoke,cache_survival_smoke,c128_256k_cache_smoke,c128_vdc16k_smoke,c128_vdc64k_smoke,hot_path_zero_disk_smoke,dungeon_attack_stability_smoke,death_overlay_smoke,restart_to_title_smoke,overlay_partial_failure_smoke,balrog_retirement_product_smoke\n'
+            printf 'smokes\tboot_d64_smoke,boot_title_idle_smoke,title_art_smoke,marker_init_d64_smoke,c128_command_status_byte1_timeout_smoke,boot_title_load_missing_savefile_smoke,boot_title_load_mounted_save_smoke,boot_title_save_write_product_smoke,change_save_drive_after_save,boot_title_save_media_fail_product_smoke,wrong_media_detection_selected_devices,boot_title_single_drive_save_wrong_media_smoke,boot_title_single_drive_load_wrong_media_smoke,boot_title_single_drive_load_corrupt_smoke,boot_title_single_drive_load_return_smoke,load_then_save_new_empty_disk,title_disk_setup_single_drive_returns_program_prompt,boot_title_single_drive_fresh_save_smoke,new_save_empty_no_init_returns_setup,vic40_blanked_boot_smoke,new_key_stability_smoke,boot_title_newgame_smoke,boot_title_load_resume_smoke,boot_tier_transition_smoke,catalog_spawn_smoke,town_overlay_smoke,town_overlay_female_smoke,town_overlay_state_smoke,scroll_p3_return_smoke,scripted_summary_to_town_smoke,scripted_spell_cast_smoke,chest_open_product_smoke128,exchange_product_smoke128,scripted_book_overlay_smoke,scripted_spell_list_overlay_smoke,scripted_spell_list_cancel_smoke,scripted_prayer_cast_smoke,cache_survival_smoke,c128_256k_cache_smoke,c128_vdc16k_smoke,c128_vdc64k_smoke,hot_path_zero_disk_smoke,dungeon_attack_stability_smoke,death_overlay_smoke,restart_to_title_smoke,overlay_partial_failure_smoke,balrog_retirement_product_smoke,breath_product_smoke128\n'
             ;;
         boot)
             printf 'boot\tboot_d64_smoke,boot_title_idle_smoke,title_art_smoke,c128_command_status_byte1_timeout_smoke,boot_title_load_missing_savefile_smoke,boot_title_load_mounted_save_smoke,boot_title_save_write_product_smoke,boot_title_save_media_fail_product_smoke,vic40_blanked_boot_smoke,new_key_stability_smoke,boot_title_newgame_smoke,boot_title_load_resume_smoke,boot_tier_transition_smoke,boot_diag_copy\n'
@@ -689,7 +689,7 @@ suite_matches_phase_token() {
             ;;
         smokes)
             case "$suite_name" in
-                boot_d64_smoke|boot_title_idle_smoke|title_art_smoke|marker_init_d64_smoke|c128_command_status_byte1_timeout_smoke|boot_title_load_missing_savefile_smoke|boot_title_load_mounted_save_smoke|boot_title_save_write_product_smoke|change_save_drive_after_save|boot_title_save_media_fail_product_smoke|wrong_media_detection_selected_devices|boot_title_single_drive_save_wrong_media_smoke|boot_title_single_drive_load_wrong_media_smoke|boot_title_single_drive_load_corrupt_smoke|boot_title_single_drive_load_return_smoke|load_then_save_new_empty_disk|title_disk_setup_single_drive_returns_program_prompt|boot_title_single_drive_fresh_save_smoke|new_save_empty_no_init_returns_setup|vic40_blanked_boot_smoke|new_key_stability_smoke|boot_title_newgame_smoke|boot_title_load_resume_smoke|boot_tier_transition_smoke|catalog_spawn_smoke|town_overlay_smoke|town_overlay_female_smoke|town_overlay_state_smoke|scroll_p3_return_smoke|scripted_summary_to_town_smoke|scripted_spell_cast_smoke|chest_open_product_smoke128|exchange_product_smoke128|scripted_book_overlay_smoke|scripted_spell_list_overlay_smoke|scripted_spell_list_cancel_smoke|scripted_prayer_cast_smoke|cache_survival_smoke|c128_256k_cache_smoke|c128_vdc16k_smoke|c128_vdc64k_smoke|hot_path_zero_disk_smoke|dungeon_attack_stability_smoke|death_overlay_smoke|restart_to_title_smoke|overlay_partial_failure_smoke|balrog_retirement_product_smoke) return 0 ;;
+                boot_d64_smoke|boot_title_idle_smoke|title_art_smoke|marker_init_d64_smoke|c128_command_status_byte1_timeout_smoke|boot_title_load_missing_savefile_smoke|boot_title_load_mounted_save_smoke|boot_title_save_write_product_smoke|change_save_drive_after_save|boot_title_save_media_fail_product_smoke|wrong_media_detection_selected_devices|boot_title_single_drive_save_wrong_media_smoke|boot_title_single_drive_load_wrong_media_smoke|boot_title_single_drive_load_corrupt_smoke|boot_title_single_drive_load_return_smoke|load_then_save_new_empty_disk|title_disk_setup_single_drive_returns_program_prompt|boot_title_single_drive_fresh_save_smoke|new_save_empty_no_init_returns_setup|vic40_blanked_boot_smoke|new_key_stability_smoke|boot_title_newgame_smoke|boot_title_load_resume_smoke|boot_tier_transition_smoke|catalog_spawn_smoke|town_overlay_smoke|town_overlay_female_smoke|town_overlay_state_smoke|scroll_p3_return_smoke|scripted_summary_to_town_smoke|scripted_spell_cast_smoke|chest_open_product_smoke128|exchange_product_smoke128|scripted_book_overlay_smoke|scripted_spell_list_overlay_smoke|scripted_spell_list_cancel_smoke|scripted_prayer_cast_smoke|cache_survival_smoke|c128_256k_cache_smoke|c128_vdc16k_smoke|c128_vdc64k_smoke|hot_path_zero_disk_smoke|dungeon_attack_stability_smoke|death_overlay_smoke|restart_to_title_smoke|overlay_partial_failure_smoke|balrog_retirement_product_smoke|breath_product_smoke128) return 0 ;;
             esac
             ;;
         boot)
@@ -2849,7 +2849,7 @@ build_title_load_mounted_save_assets() {
     return 0
 }
 
-C128_DISK128_PREBUILT=0
+C128_DISK128_PREBUILT="${C128_DISK128_PREBUILT:-0}"
 run_c128_disk_matrix_scenario() {
     local name="$1"
     local scenario_id="$2"
@@ -4270,6 +4270,37 @@ run_balrog_retirement_product_smoke() {
             --vice "$VICE" \
             --c1541 "${C1541:-c1541}" \
             --output "$smoke_out" >"$smoke_log" 2>&1; then
+        echo "PASS"
+        PASS=$((PASS + 1))
+    else
+        echo "FAIL"
+        sed 's/^/    /' "$smoke_log"
+        FAIL=$((FAIL + 1))
+    fi
+    TOTAL=$((TOTAL + 1))
+}
+
+run_breath_product_smoke128() {
+    local name="breath_product_smoke128"
+    echo -n "  $name: "
+
+    local smoke_log build_log
+    smoke_log="$(test128_tmp_file "test128_${name}.log")"
+    build_log="$(test128_tmp_file "test128_${name}_build.log")"
+    if [ "${C128_DISK128_PREBUILT:-0}" -eq 0 ] || [ ! -f "$REPO_ROOT/build/moria8-c128.d71" ]; then
+        if ! make -s -C "$REPO_ROOT/platforms/commodore" KICKASS="$KICKASS" disk128 >"$build_log" 2>&1; then
+            echo "FAIL (disk128 build)"
+            tail -n 30 "$build_log" | sed 's/^/    /'
+            FAIL=$((FAIL + 1))
+            TOTAL=$((TOTAL + 1))
+            return
+        fi
+        C128_DISK128_PREBUILT=1
+    fi
+
+    if python3 -u "$REPO_ROOT/platforms/commodore/common/breath_product_smoke.py" \
+            --port c128 \
+            --vice "$C128_VICE_REAL" >"$smoke_log" 2>&1; then
         echo "PASS"
         PASS=$((PASS + 1))
     else
@@ -7402,6 +7433,7 @@ run_selected_suites() {
     run_named_suite restart_to_title_smoke run_restart_to_title_smoke || return 1
     run_named_suite overlay_partial_failure_smoke run_overlay_partial_failure_smoke || return 1
     run_named_suite boot_diag_copy run_boot_diag_copy || return 1
+    run_named_suite breath_product_smoke128 run_breath_product_smoke128 || return 1
 }
 
 echo "=== Moria C128 Tests ==="

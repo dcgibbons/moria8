@@ -421,8 +421,17 @@ mm_effect_zp:    .byte zp_eff_blind, zp_eff_confuse, 0, zp_eff_paralyze   // fea
 // ============================================================
 #if MONSTER_BREATH_OVERLAY || MONSTER_BREATH_BALL_INLINE
 monster_cast_breath:
+#if MONSTER_BREATH_SPLIT
+    lda #0
+    sta mm_divisor
+#endif
 #if MONSTER_BREATH_TWO_STEP
     jsr tramp_monster_breath_player
+    lda mm_divisor
+    beq !mcb_chk_drop+
+    sta mm_msf_count          // Stash step-1 pack divisor; clear so step-2 load fail skips pack
+    lda #0
+    sta mm_divisor
     jsr tramp_monster_breath
 #elif MONSTER_BREATH_BALL_INLINE || MONSTER_BREATH_PLAYER_IN_DEFAULT
     jsr monster_cast_breath_ovl
@@ -433,9 +442,20 @@ monster_cast_breath:
     lda zp_game_flags
     and #GAME_FLAG_OVER
     bne !mcb_chk_drop+
-    lda mm_kind
-    cmp #MS_BREATH_GAS
-    beq !mcb_chk_drop+
+    lda mm_divisor
+    cmp #1
+    bne !mcb_chk_drop+        // Load fail (0), Gas (0), resisted (>1), or no vuln items (0)
+#if !MONSTER_BREATH_PRE_SCAN_INV
+    ldx #MAX_INV_SLOTS - 1
+!mcb_pack_chk:
+    lda inv_item_id,x
+    cmp #FI_EMPTY
+    bne !mcb_do_pack+
+    dex
+    bpl !mcb_pack_chk-
+    bmi !mcb_chk_drop+        // All carried slots empty: skip pack overlay
+!mcb_do_pack:
+#endif
     jsr tramp_monster_pack_damage
 !mcb_chk_drop:
 #endif

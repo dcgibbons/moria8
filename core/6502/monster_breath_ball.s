@@ -125,12 +125,14 @@ monster_cast_breath_ovl:
 !mcb_acid:
     jsr mon_atk_acid_armour   // C=1 if worn piece damaged or resisted
     ldx #1
+    stx mm_divisor            // 1 = pack unprotected against acid
     bcc !mcb_acid_res+
     inx
 !mcb_acid_res:
     lda player_pflags
     and #PFLAG_RESIST_ACID
     beq !mcb_acid_done+
+    inc mm_divisor            // > 1: permanent resist protects pack
     inx                       // 1->3 (div 3), 2->4 (div 4)
     inx
 !mcb_acid_done:
@@ -139,6 +141,8 @@ monster_cast_breath_ovl:
     rts
 :BreathPlayerRestoreSegment()
 mbb_finish_and_ball:
+    lda mbb_hit_type
+    sta mm_divisor
     ldx mbb_hit_slot
 #elif MONSTER_BREATH_PLAYER_IN_DEFAULT
     stx mbb_hit_slot
@@ -159,6 +163,8 @@ mbb_finish_and_ball:
     lda mm_kind
     cmp #MS_BREATH_GAS
     bne !mcb_take+
+    lda #0
+    sta mm_divisor            // Gas: no pack damage (signals MONSTER_BREATH_SPLIT)
     lda zp_math_a
     sta zp_temp0
     ldx zp_math_b
@@ -251,6 +257,14 @@ mbb_run_ball:
 !mrb_next:
     dec mbb_idx
     bpl !mrb_loop-
+#if MONSTER_BREATH_PRE_SCAN_INV
+    lda mm_divisor
+    cmp #1
+    bne !mrb_done+
+    dec mm_divisor            // 0 until mbb_scan_inv_vuln finds >=1 vulnerable slot
+    jmp mbb_scan_inv_vuln
+!mrb_done:
+#endif
     rts
 
 !mrb_mark_dirty:
@@ -512,11 +526,27 @@ mbb_item_vulnerable_inv:
     clc
     rts
 
-#if MONSTER_BREATH_VULN_A_HELPER
-mbb_item_vulnerable_inv_a:
+#if MONSTER_BREATH_INVEN_USES_VULN_TRAMP || MONSTER_BREATH_PRE_SCAN_INV
+.assert "combat_msg_buf holds MAX_INV_SLOTS breath-vuln flags", COMBAT_MSG_BUF_SIZE >= MAX_INV_SLOTS, true
+// mbb_scan_inv_vuln — Classify all MAX_INV_SLOTS pack items into combat_msg_buf[0..21]
+// (0 = safe/empty, 1 = vulnerable to mm_kind) in a single overlay visit.
+// Output: C = 1 on success (allows trampoline load-failure paths to return C = 0).
+mbb_scan_inv_vuln:
+    ldx #MAX_INV_SLOTS - 1
+!msiv_lp:
+    stx mbb_pack_slot
     jsr mbb_item_vulnerable_inv
     lda #0
     rol
+    sta combat_msg_buf,x
+#if MONSTER_BREATH_PRE_SCAN_INV
+    beq !msiv_next+
+    sta mm_divisor            // Vulnerable slot found (A = 1): run pack overlay
+!msiv_next:
+#endif
+    dex
+    bpl !msiv_lp-
+    sec
     rts
 #endif
 
@@ -580,17 +610,22 @@ mbb_inven_damage:
     bne !mid_done+
 
 !mid_scan:
+#if MONSTER_BREATH_INVEN_USES_VULN_TRAMP
+    jsr tramp_mbb_vuln_inv
+    bcc !mid_done+
+#endif
     lda #0
     sta mbb_pack_hit
     ldx #MAX_INV_SLOTS - 1    // Downward scan safe with inv_consume_one compaction
 !mid_loop:
     stx mbb_pack_slot
-#if MONSTER_BREATH_INVEN_USES_VULN_TRAMP
-    jsr tramp_mbb_vuln_inv
+#if MONSTER_BREATH_INVEN_USES_VULN_TRAMP || MONSTER_BREATH_PRE_SCAN_INV
+    lda combat_msg_buf,x
+    beq !mid_next+
 #else
     jsr mbb_item_vulnerable_inv
-#endif
     bcc !mid_next+
+#endif
     lda #100
     jsr rng_range             // 0..99
     ldy mm_kind

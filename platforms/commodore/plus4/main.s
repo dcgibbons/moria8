@@ -662,6 +662,37 @@ plus4_high_bss_end:
 .assert "Plus4HighBss item.idx table size matches catalog_disk.py", item_cat_idx_end - item_cat_idx_data, ITMCAT_IDX_BODY_SIZE
 .print "Plus4HighBss: " + (plus4_high_bss_end - plus4_high_bss_start) + " bytes used, " + PLUS4_HIGH_BSS_TAIL_FREE + " bytes free at $" + toHexString(plus4_high_bss_end) + "-$" + toHexString(PLUS4_HIGH_BSS_END)
 #endif
+save_append_disk_detail_plus4:
+    lda #$20
+    jsr screen_put_char
+    lda disk_error_dos0         // only two ASCII digits ($30..$39) are a DOS code
+    eor #$30
+    cmp #10
+    bcs !no_dos+
+    lda disk_error_dos1
+    eor #$30
+    cmp #10
+    bcs !no_dos+
+    lda disk_error_dos0
+    jsr screen_put_char
+    lda disk_error_dos1
+    jmp screen_put_char
+!no_dos:
+    lda disk_error_phase
+    ora disk_error_readst
+    bne !status+
+    rts
+!status:
+    lda #$24                    // $
+    jsr screen_put_char
+    lda disk_error_readst
+    jsr screen_put_hex
+    lda #$2f                    // /
+    jsr screen_put_char
+    lda #$24                    // $
+    jsr screen_put_char
+    lda disk_error_phase
+    jmp screen_put_hex
 #import "../../../core/6502/chest_summons.s"
 // Step-13 chest loot: latch + resident handoff stay in Default; the generator
 // parks in the CHEST overlay with the picker it uses.
@@ -1386,8 +1417,8 @@ tramp_mbb_vuln_floor:
     ldy #>mbb_item_vulnerable_floor
     bne !ptmv_go+
 tramp_mbb_vuln_inv:
-    lda #<mbb_item_vulnerable_inv
-    ldy #>mbb_item_vulnerable_inv
+    lda #<mbb_scan_inv_vuln
+    ldy #>mbb_scan_inv_vuln
 !ptmv_go:
     sta !ptmv_jsr+ + 1
     sty !ptmv_jsr+ + 2
@@ -2340,38 +2371,6 @@ plus4_require_program_media:
     sec
     rts
 #endif
-
-save_append_disk_detail_plus4:
-    lda #$20
-    jsr screen_put_char
-    lda disk_error_dos0         // only two ASCII digits ($30..$39) are a DOS code
-    eor #$30
-    cmp #10
-    bcs !no_dos+
-    lda disk_error_dos1
-    eor #$30
-    cmp #10
-    bcs !no_dos+
-    lda disk_error_dos0
-    jsr screen_put_char
-    lda disk_error_dos1
-    jmp screen_put_char
-!no_dos:
-    lda disk_error_phase
-    ora disk_error_readst
-    bne !status+
-    rts
-!status:
-    lda #$24                    // $
-    jsr screen_put_char
-    lda disk_error_readst
-    jsr screen_put_hex
-    lda #$2f                    // /
-    jsr screen_put_char
-    lda #$24                    // $
-    jsr screen_put_char
-    lda disk_error_phase
-    jmp screen_put_hex
 
 tramp_game_over_disk_setup:
     jsr tramp_game_over_prepare // Disk Setup loads OVL_STORAGE into $E000.

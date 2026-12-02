@@ -1779,3 +1779,19 @@ KERNAL transition path: N/A (pure in-RAM arithmetic/RNG, no KERNAL calls).
 overlapping owners and guarding assertions: `main.s` `program_end <= $AF00`, `128.play <= $D000`, `ovl.items <= $F000`, `io_contracts.s` `C128AuditDefault("combat_roll_tohit", combat_roll_tohit)` and `C128AuditDefault("cmb_tohit_hi", cmb_tohit_hi)`.
 production runtime test: `make build128`, `check_c128_payloads.py --both`, `test128-fast-smoke`, and `make playtest-tour PORT=c128`.
 ```
+
+---
+
+## C128 Breath Pack Vulnerability Batch Scan (`2026-12-02`)
+
+```text
+symbol/payload and linked segment: Removed `tramp_mbb_vuln_inv` from Bank 0 `Default` (`-11 B`) and `MONSTER_BREATH_VULN_A_HELPER` (`mbb_item_vulnerable_inv_a`); added `MONSTER_BREATH_PRE_SCAN_INV` (`mbb_scan_inv_vuln`) inside `ModalMiscOverlay` (`ovl.modal`, appended at end of `mbb_run_ball` for unresisted non-gas breaths; clears `mm_divisor` when no slot is vulnerable so empty or fully immune packs skip loading `ovl.items`) storing 22 1-byte vulnerability flags into resident Bank 0 `combat_msg_buf[0..21]` (`$B652-$B667` in `C128ResidentPlay`), read directly by `mbb_inven_damage` (`ItemActionsOverlay`, `ovl.items`).
+PRG load header: `moria128.prg` (`Default < $AF00`), `128.play.prg` (`$AF00-$CFFF`), `ovl.modal` (`$E000-$EFFF`), `ovl.items` (`$E000-$EFFF`).
+source and destination spans: `mbb_scan_inv_vuln` resides in `ovl.modal`; `combat_msg_buf[0..21]` sits in Bank 0 `C128ResidentPlay` (`128.play.prg`, `$B652-$B687`, `COMBAT_MSG_BUF_SIZE = 54 >= MAX_INV_SLOTS = 22`).
+source/destination bank and lifetime: `ovl.modal` executes in Bank 0 `$E000-$EFFF` while already loaded for `monster_cast_breath_ovl`/`mbb_run_ball`; `combat_msg_buf` persists in Bank 0 `C128ResidentPlay` across `128.play` (`$AF00-$CFFF`) until `mbb_inven_damage` finishes reading it and formats any pack-damage message.
+MMU/$01 configuration at load, copy, execution and return: Unchanged gameplay MMU (`MMU_ALL_RAM`); eliminates all cross-overlay `c128_call_ovl_preserve_common` calls from `ovl.items` (`0` extra `128.MODAL` disk loads on 128 KB systems, `SP` untouched).
+common-RAM and interrupt/vector assumptions: N/A.
+KERNAL transition path: Zero KERNAL calls during `mbb_inven_damage` vulnerability scan.
+overlapping owners and guarding assertions: `.assert COMBAT_MSG_BUF_SIZE >= MAX_INV_SLOTS`, `program_end <= $AF00`, `c128_resident_play_end <= $D000`, `ovl.modal <= $F000`, `ovl.items <= $F000`.
+production runtime test: `make build128 cartridge128`, `check_c128_payloads.py --both`, `check_overlay_calls.py --check-sym`, `breath_product_smoke.py --port c128` and `--port c128-cart`, `test128-fast-smoke`, `test128-cartridge`, and `make playtest-tour PORT=c128`.
+```

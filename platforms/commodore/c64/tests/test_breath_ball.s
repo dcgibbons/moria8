@@ -1,6 +1,6 @@
 // test_breath_ball.s — Focused C64 unit tests for MON-049 faithful 5x5 breath ball + inven_damage
 //
-// Results at $0400-$0409: $01 = pass, $00 = fail (10 tests).
+// Results at $0400-$040A: $01 = pass, $00 = fail (11 tests).
 
 #define C64_TEST_NAME_STREAMS_A000
 #define MONSTER_MAGIC_PRODUCTION_EXTENDED
@@ -17,7 +17,7 @@ test_bootstrap:
 test_exit_trampoline:
     sei
     :BankOutBasic()
-    ldx #9
+    ldx #10
 !tc_copy:
     lda tc_results,x
     sta $0400,x
@@ -143,7 +143,7 @@ chest_fulfill_loot:
     sta md_count
     rts
 
-tc_results:         .fill 10, $ff
+tc_results:         .fill 11, $ff
 tst_loot_calls:     .byte 0
 tst_last_md_count:  .byte 0
 tst_rng_orig:       .fill 3, 0
@@ -740,6 +740,60 @@ test_start:
     lda #1
     sta tc_results + 9
 
+    // ========================================================
+    // Test 10: monster_cast_breath leaves worn EQUIP_BODY armour AC
+    // untouched on Frost/Lightning/Gas/Fire and corrodes it on Acid
+    // ========================================================
+    lda #0
+    sta !t10_idx+ + 1
+!t10_loop:
+    jsr tst_setup_room
+    jsr tst_setup_fire_caster
+    lda #ITEM_SLOT_CHAIN_MAIL
+    sta inv_item_id + EQUIP_BODY
+    lda #ITEM_PAGE_CHAIN_MAIL
+    sta inv_ego + EQUIP_BODY
+    lda #1
+    sta inv_qty + EQUIP_BODY
+    lda #10
+    sta inv_to_ac + EQUIP_BODY
+
+!t10_idx:
+    ldx #0
+    lda !t10_elems+,x
+    pha
+    asl
+    asl
+    asl
+    asl
+    ora #1
+    sta cr_spell_chance + 5
+    jsr monster_cast_breath
+    pla
+    cmp #MS_BREATH_ACID
+    beq !t10_expect_acid+
+    lda inv_to_ac + EQUIP_BODY
+    cmp #10
+    bne !t10_fail+
+    beq !t10_next+
+!t10_expect_acid:
+    lda inv_to_ac + EQUIP_BODY
+    cmp #9
+    bne !t10_fail+
+!t10_next:
+    inc !t10_idx- + 1
+    lda !t10_idx- + 1
+    cmp #5
+    bcc !t10_loop-
+    lda #1
+    .byte $2c
+!t10_fail:
+    lda #0
+    sta tc_results + 10
+
     jmp test_exit_trampoline
+
+!t10_elems:
+    .byte MS_BREATH_FROST, MS_BREATH_LIGHTNING, MS_BREATH_GAS, MS_BREATH_FIRE, MS_BREATH_ACID
 
 .assert "Test body fits below MAP_BASE", * <= MAP_BASE, true
