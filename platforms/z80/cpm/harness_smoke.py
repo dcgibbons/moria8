@@ -3683,6 +3683,102 @@ def scenario_features_doors_traps_chests(
         assert (_get_map_tile(cli, px, py - 1) & 0xF0) == 0xE0, "'s' must reveal hidden trap -> TILE_TRAP"
         assert (cli.read_mem(syms["fi_p1"], 1)[0] & 0x40) != 0, "'s' must reveal CHEST_P1_TRAP_FOUND"
 
+        # 3b. Regression (F0001/F0002): revealing a secret door ('s' & '#' Search Mode),
+        #     opening ('o'), closing ('c'), and melee-bumping an occupied door must preserve FLAG_OCCUPIED
+        _clear_all_monsters(cli, syms)
+        _write_mem(
+            cli,
+            syms["monster_table"],
+            [px - 1, py, 0, 50, 0, 0x08, 0, 255, 200, 0, 0, 0],
+        )
+        _write_mem(cli, syms["zp_mon_count"], [1])
+        _write_mem(cli, syms["abi_mon_count"], [1])
+        _write_mem(cli, syms["door_state_count"], [0])
+
+        # Part A (F0001): active 's' reveal on occupied TILE_SECRET
+        _set_map_tile(cli, px - 1, py, 0xF0 | 0x08 | 0x01)  # TILE_SECRET | FLAG_LIT | FLAG_OCCUPIED
+        for _ in range(60):
+            if (_get_map_tile(cli, px - 1, py) & 0xF0) == 0x80:
+                break
+            _write_mem(cli, syms["monster_table"] + 5, [0x08, 0, 255, 200])
+            cli.send_keys("s")
+            cli.run_idle()
+            _dismiss_more(cli)
+        _dismiss_more(cli)
+        t_secret_mon = _get_map_tile(cli, px - 1, py)
+        assert (t_secret_mon & 0xF0) == 0x80, "Occupied secret door ('s') must reveal -> TILE_DOOR_CLOSED"
+        assert (t_secret_mon & 0x01) == 0x01, "Secret door reveal ('s') cleared FLAG_OCCUPIED on live monster"
+        rec_secret = cli.read_mem(syms["monster_table"], 12)
+        assert rec_secret[0] == px - 1 and rec_secret[1] == py and rec_secret[2] != 0xFF, (
+            f"Staged monster unexpectedly left (px-1, py) after 's': {list(rec_secret)}"
+        )
+
+        # Part B (F0002): Search Mode ('#' / PLF_SEARCHING) passive search A=0xFF on occupied TILE_SECRET
+        _set_map_tile(cli, px - 1, py, 0xF0 | 0x08 | 0x01)
+        cli.send_keys("#")
+        cli.run_idle()
+        _dismiss_more(cli)
+        assert (cli.read_mem(syms["player_data"] + 54, 1)[0] & 0x10) != 0, "'#' must enable PLF_SEARCHING"
+        for _ in range(60):
+            if (_get_map_tile(cli, px - 1, py) & 0xF0) == 0x80:
+                break
+            _write_mem(cli, syms["monster_table"] + 5, [0x08, 0, 255, 200])
+            cli.send_keys("5")
+            cli.run_idle()
+            _dismiss_more(cli)
+        _dismiss_more(cli)
+        if (cli.read_mem(syms["player_data"] + 54, 1)[0] & 0x10) != 0:
+            cli.send_keys("#")
+            cli.run_idle()
+            _dismiss_more(cli)
+        assert (cli.read_mem(syms["player_data"] + 54, 1)[0] & 0x10) == 0, "PLF_SEARCHING must be off after Part B"
+        t_passive_mon = _get_map_tile(cli, px - 1, py)
+        assert (t_passive_mon & 0xF0) == 0x80, "Occupied secret door ('#' Search Mode) must reveal -> TILE_DOOR_CLOSED"
+        assert (t_passive_mon & 0x01) == 0x01, "Passive Search Mode secret reveal cleared FLAG_OCCUPIED"
+        rec_passive = cli.read_mem(syms["monster_table"], 12)
+        assert rec_passive[0] == px - 1 and rec_passive[1] == py and rec_passive[2] != 0xFF, (
+            f"Staged monster unexpectedly left (px-1, py) after passive search: {list(rec_passive)}"
+        )
+
+        # Part C: open ('oh'), refuse close ('ch'), and melee bump ('h') on occupied doorway
+        _write_mem(cli, syms["monster_table"] + 5, [0x08, 0, 255, 200])
+        cli.send_keys("oh")
+        cli.run_idle()
+        _dismiss_more(cli)
+        t_open_mon = _get_map_tile(cli, px - 1, py)
+        assert (t_open_mon & 0xF0) == 0x70, "Occupied closed door must open -> TILE_DOOR_OPEN"
+        assert (t_open_mon & 0x01) == 0x01, "Door open cleared FLAG_OCCUPIED on live monster"
+        rec_open = cli.read_mem(syms["monster_table"], 12)
+        assert rec_open[0] == px - 1 and rec_open[1] == py and rec_open[2] != 0xFF, (
+            f"Staged monster unexpectedly left (px-1, py) on door open: {list(rec_open)}"
+        )
+
+        _write_mem(cli, syms["monster_table"] + 5, [0x08, 0, 255, 200])
+        cli.send_keys("ch")
+        cli.run_idle()
+        _dismiss_more(cli)
+        t_close_refused = _get_map_tile(cli, px - 1, py)
+        assert (t_close_refused & 0xF0) == 0x70, "'c' must refuse to close an occupied open door"
+        assert (t_close_refused & 0x01) == 0x01, "'c' refusal must preserve FLAG_OCCUPIED"
+
+        _write_mem(cli, syms["monster_table"] + 5, [0x08, 0, 255, 200])
+        cli.send_keys("h")
+        cli.run_idle()
+        _dismiss_more(cli)
+        st_bump_mon = cli.read_z80_state()
+        assert (st_bump_mon["player_x"], st_bump_mon["player_y"]) == (px, py), (
+            f"Melee bump into occupied open door must not walk onto monster: {st_bump_mon}"
+        )
+        t_bump_mon = _get_map_tile(cli, px - 1, py)
+        rec_bump = cli.read_mem(syms["monster_table"], 12)
+        mon_alive = rec_bump[2] != 0xFF and rec_bump[0] == px - 1 and rec_bump[1] == py
+        assert (t_bump_mon & 0x01) == (1 if mon_alive else 0), (
+            f"FLAG_OCCUPIED disagrees with slot 0 after door melee bump: tile={t_bump_mon:#x} rec={list(rec_bump)}"
+        )
+
+        _clear_all_monsters(cli, syms)
+        _set_map_tile(cli, px - 1, py, 0x80 | 0x08 | 0x04)
+
         # 4. Disarm floor trap North ('D' 'k') -> TILE_FLOOR, trap_count==0, player steps onto (px, py-1); step 'j' back
         cli.send_keys("Dk")
         cli.run_idle()

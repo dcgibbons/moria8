@@ -235,7 +235,6 @@ ovl_actions_open:
     CALL map_get_tile
     AND  TILE_FLAG_MASK
     OR   (TILE_DOOR_OPEN | FLAG_VISITED)
-    RES  0, A                   ; Clear any stale FLAG_OCCUPIED
     CALL map_set_tile
     CALL los_update_visibility
     LD   HL, zp_dirty_count
@@ -396,7 +395,6 @@ ovl_actions_search:
     LD   A, L
     AND  TILE_FLAG_MASK
     OR   (TILE_DOOR_CLOSED | FLAG_VISITED)
-    RES  0, A
     CALL map_set_tile
     CALL .mark_found
     PUSH BC
