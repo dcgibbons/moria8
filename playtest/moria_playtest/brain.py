@@ -1337,6 +1337,14 @@ class Brain:
             self.on_item_after[self.magic.last] = obs.step + ON_ITEM_RETRY
         if "You have nothing there." in messages and self.picking is not None and not ITEM_PROMPT.search(obs.rows[0]):
             self.nothing_carried()
+        if "You have nothing there." in messages and self.dropping and not ITEM_PROMPT.search(obs.rows[0]):
+            self.nothing_to_shed = self.nothing_to_shed or self.too_heavy
+            self.dropping = self.pack_full = self.more_junk = self.too_heavy = self.headroom_shed = False
+            self.food_refused = None if self.room_for_food else self.food_refused
+            self.room_for_food = False
+            self.drop_name = None
+            self.pack_listed = []
+            self.drop_after = obs.step + DROP_RETRY
         if obs.mode == Mode.COMMAND and len(obs.rows) > 23:
             # The status line's "Poisoned" (VMS prt_poisoned): once a build has
             # shown it, its absence on a command screen is the poison's end.

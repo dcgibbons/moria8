@@ -10,7 +10,7 @@ from moria_playtest.brain import (GEAR_TRIP_GOLD, GEAR_TRIP_WAIT, HUNT_HP, KEY_B
                                   LIGHT_RESERVE, DISARM_TRIES, KEY_DISARM, KEY_THROW, REFUEL_AT, RESTOCK_HOPS,
                                   Brain)
 from moria_playtest.game import KEY_RUNSTOP, KEY_SPACE, Mode, Observation
-from moria_playtest.goals import GOALS, required
+from moria_playtest.goals import GOALS, for_character, required
 from moria_playtest.screen import decode_rows
 from moria_playtest.view import DIRS, TYPE_STAIRS_UP, TYPE_TRAP, UNKNOWN, WALL, Creature, View
 from moria_playtest.brain import FOUR_ELEMENTS
@@ -17855,6 +17855,33 @@ class HumanMageBalrogPrepTest(unittest.TestCase):
         self.assertIn(d_esc.layer, ("phase", "teleport", "recall"), d_esc.reason)
         if d_esc.key == ord("R"):
             self.assertIn(warrior.picking, (TELEPORT_SCROLL, RECALL))
+
+    def test_read_list_with_no_books_stops_retrying(self) -> None:
+        from moria_playtest.magic import Magic
+        magic = Magic("ranger")
+        magic.read_list()
+        self.assertFalse(magic.listed)
+        magic.note("You have nothing there.")
+        self.assertTrue(magic.listed)
+        self.assertFalse(magic.study_due)
+        magic.new_book()
+        self.assertFalse(magic.listed)
+        self.assertTrue(magic.study_due)
+
+    def test_drop_with_empty_pack_clears_dropping_and_backs_off(self) -> None:
+        from moria_playtest.brain import DROP_RETRY
+        brain = Brain(for_character(GOALS["deep"], "human-warrior"))
+        brain.dropping = True
+        brain.pack_full = True
+        brain.more_junk = True
+        obs = command_obs(rows={0: "You have nothing there."})
+        obs.step = 100
+        brain.decide(obs, town_view((10, 5), (20, 20)))
+        self.assertFalse(brain.dropping)
+        self.assertFalse(brain.pack_full)
+        self.assertFalse(brain.more_junk)
+        self.assertEqual(brain.pack_listed, [])
+        self.assertEqual(brain.drop_after, 100 + DROP_RETRY)
 
 
 

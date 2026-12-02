@@ -13,6 +13,7 @@ and goes on with the graduate's brain.
 from __future__ import annotations
 
 import json
+import re
 import shutil
 from pathlib import Path
 from typing import Any
@@ -63,20 +64,42 @@ SAVE_SCREENS = (("Disk Setup", "3"), ("Insert a Save Disk", " "), ("Initialize t
                 ("Select Slot", "1"), ("Overwrite?", "Y"), ("-more-", " "))
 
 
+def _disk_setup_key(screen: str) -> str | None:
+    """Handle Disk Setup drive selection when save_device is not yet 9 (e.g. c64-cart)."""
+    low = screen.lower()
+    if "save drive (8-11):" in low:
+        if re.search(r"save drive \(8-11\):\s*9\b", low):
+            return "\r"
+        return "9"
+    if "use drive 9?" in low:
+        return "Y"
+    if "disk setup" in low and "3) done" in low:
+        match = re.search(r"save:\s*(\d+)", low)
+        if match is not None and int(match.group(1)) != 9:
+            return "2"
+        return "3"
+    return None
+
+
 def save(game: Any, text: TextMonitor, image: Path) -> None:
     """At the command prompt, SHIFT+S, then slot 1 through the screens
     SAVE_SCREENS names; the save ends at the title. Then detach and reattach
     ``image``: true drive emulation writes its tracks to the file only then
     (disk.save_first_time, Rig.flush)."""
     obs = _press(game, text, KEY_SAVE)
-    for _ in range(12):
-        screen = _screen(obs).lower()
+    for _ in range(16):
+        raw_screen = _screen(obs)
+        screen = raw_screen.lower()
         if "n)ew  l)oad" in screen:
             break
+        setup_key = _disk_setup_key(raw_screen)
+        if setup_key is not None:
+            obs = _press(game, text, setup_key)
+            continue
         # The last match: "Overwrite?" and "-more-" show below the slot list.
         keys = [(screen.rfind(want.lower()), key) for want, key in SAVE_SCREENS if want.lower() in screen]
         if not keys:
-            raise GraduateError(f"unexpected screen saving the game:\n{_screen(obs)}")
+            raise GraduateError(f"unexpected screen saving the game:\n{raw_screen}")
         obs = _press(game, text, max(keys)[1])
     _expect(obs, "N)ew  L)oad")
     # VICE 3.10 attach opens the new image before detaching the dirty one, so
@@ -93,11 +116,14 @@ def load(game: Any, text: TextMonitor) -> Observation:
     """From the title: L)oad, Disk Setup's Done (the save disk is in drive
     9), slot 1, back at the command prompt."""
     obs = _press(game, text, "L")
-    for _ in range(12):
+    for _ in range(16):
         if obs.mode == Mode.COMMAND:
             return obs
         screen = _screen(obs)
-        if "Select Slot" in screen:
+        setup_key = _disk_setup_key(screen)
+        if setup_key is not None:
+            obs = _press(game, text, setup_key)
+        elif "Select Slot" in screen:
             obs = _press(game, text, "1")
         elif "3) Done" in screen:
             obs = _press(game, text, "3")

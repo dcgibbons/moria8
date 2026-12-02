@@ -661,3 +661,57 @@ To fit expanded `ui_character.s` (Character Sheet), Burden / per-item weight UI 
   - `Default` (`moria8.res`) finishes at `$0E00-$7F31` (**207 B free** `< $8000`); `BeebPlaySlot` stays unchanged (`163 B free`); Save Format V3 (`$23`, `17,356 B` stream, `"M8SV\x07\x02\x30\x23"`) fits inside `ovl.storage` (`$A800-$B6F7`, **2,313 B free**).
 - **Verification:** `make buildbbcmaster diskbbcmaster testbbcmaster-memory-contract`, `check_overlay_calls.py --check-sym`, `report_memory_budgets.py --port bbcmaster`.
 
+
+## Change Record — Breath Overlay Return Safety (2026-12-02)
+
+```text
+Problem and success criteria:
+  BBC finding 298673508/F0004 stopped in hal_platform_panic. A focused real
+  monster turn reproduces frost breath entering acid armour handling, which
+  evicts OVL.HELP and returns into OVL.ITEMS. Every breath element must return
+  to the command loop; only acid may damage armour (MON-025/MON-049).
+State being changed:
+  Non-acid breath branches past acid-only handling. BBC tramp_item_recalc
+  restores every caller overlay using its resident ovl_swap_dispatch_x.
+Search scope and terms:
+  monster_cast_breath_ovl, mon_atk_acid_armour, mat_recalc_equip,
+  tramp_item_recalc, ovl_swap_dispatch_x, hal_platform_panic.
+Relevant readers/writers found and known exclusions:
+  monster_breath_ball.s supplies all seven 6502 ports; Z80 breath dispatch
+  already separates acid/non-acid handling. BBC equipment recalc invokes
+  OVL.ITEMS and nested OVL.MODAL. No entity, save, cache or map format changes.
+Initialization, reset and persistence points:
+  N/A: transient call control; current_overlay is saved on the hardware stack.
+Affected production sequence through the changed transition:
+  monster turn -> tramp_monster_breath -> OVL.HELP -> acid armour -> resident
+  equipment trampoline -> OVL.ITEMS -> OVL.MODAL -> restore OVL.HELP -> return.
+Contract decision or selected upstream oracle with source locations:
+  MON-025/MON-049: acid alone invokes minus_ac; other elements retain their
+  element resistance divisor. Existing BBC resident dispatcher owns restoration.
+Intentional Moria8 deviations:
+  None; restores existing elemental and overlay contracts.
+Input/intermediate widths, signedness, carry, range and overflow policy:
+  Resistance divisor is nonzero (1..9); the non-acid branch retains X.
+  Caller overlay is an 8-bit ID; resident dispatcher preserves return A/P.
+RNG reduction and bias, if applicable:
+  Non-acid no longer consumes the unintended acid-armour selection draws.
+  Acid draws and formulas are unchanged.
+Affected platforms, overlays, banks and owners:
+  Shared 6502 breath player phase; BBC resident trampoline below $8000.
+  No payload ownership, bank spans, port layouts or hardware writes change.
+Required production-path tests:
+  BBC breath_elements (all five elements; worn armour; genuine monster turns);
+  existing acid_armour; full affected suites; boundary and overlay checks.
+  The new breath_elements test failed before the repair (panic P41, OVL.ITEMS)
+  and passed all 24 assertions after it. All 12 overlay maps and all port
+  memory-contract checks pass with boundary assertions intact.
+Known behavior explicitly out of scope:
+  Panic-screen capture infrastructure and automatic chat notifications.
+Unresolved uncertainty and risk:
+  Original full key recording has not yet been replayed; the focused frost
+  reproduction demonstrates the same fatal halt through the incorrect return.
+  Broad verification has pre-existing save-harness deadline failures: BBC
+  save_negative also hits its unchanged 30 s host limit on the frozen
+  unmodified game. C64 disk-save scenarios also time out. No checks or limits
+  have been weakened; the game repair is separate from those harness issues.
+```

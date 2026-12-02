@@ -474,6 +474,10 @@ def with_bot(build_id: str | None, home: Path = HOME) -> str | None:
     combined = f"{game}{BOT_MARK}{bot}"
     out = home / "builds" / combined
     if (out / "build.json").is_file():
+        meta = build_meta(game, home)
+        cached = build_meta(combined, home)
+        if meta and cached.get("platforms") != meta.get("platforms"):
+            write_json(out / "build.json", {**cached, "platforms": meta.get("platforms", [])})
         return combined
     source, bots = home / "builds" / game, home / "bots" / bot / "playtest"
     meta = build_meta(game, home)
@@ -1624,7 +1628,7 @@ class BuildQueue:
 
 
 class QualificationCampaigns:
-    """One pinned game matrix; newer smoke candidates replace each other, not the active campaign."""
+    """Qualify only the newest game; archive older campaigns and their evidence."""
 
     def __init__(self, home: Path = HOME) -> None:
         self.home = home
@@ -1667,9 +1671,8 @@ class QualificationCampaigns:
             if game == old["game"] or not game_changed(old["commit"], meta.get("commit", "")):
                 eligible = False
                 candidate["status"] = "same game as pinned campaign"
-            elif not complete or inflight:
-                eligible = False
-                candidate["status"] = "waiting for pinned campaign to finish"
+            elif eligible:
+                self.supersede()
         switched = eligible and smoke["ready"] and not inflight
         if switched:
             # No old wins, starts or save-compatibility shortcuts cross this boundary.
@@ -1719,7 +1722,11 @@ class QualificationCampaigns:
     def supersede(self) -> None:
         active = self.state["active"]
         if active:
-            self.state["campaigns"][active]["superseded"] = now()
+            meta = self.state["campaigns"][active]
+            meta.update(superseded=now(), archived=now())
+            archive = self.home / "archive" / "qualification" / active
+            shutil.copytree(self.home / "campaigns" / active, archive, dirs_exist_ok=True)
+            write_json(archive / "campaign.json", meta)
             self.state["superseded_game"] = active
             self.state["active"] = None
             self.save()
@@ -1988,11 +1995,18 @@ class Service:
         if not self.config.get("qualification_enabled") or not self.ci_build:
             return
         ports = list(self.config.get("qualification_platforms") or self.config.get("build_platforms") or [])
+        old = self.campaigns.state["active"]
         switched = self.campaigns.refresh(self.ci_build, ports, self.buildq.smoke_status(self.ci_build, ports),
             self.config.get("qualification_after_commit", ""),
             any(j["queue"] == "balrog" for j in self.running.values()))
-        if self.campaigns.state["active"]:
-            self.balrog = self.campaigns.balrog()
+        active = self.campaigns.state["active"]
+        for run_id, job in list(self.running.items()):
+            if (job["queue"] == "balrog" and (not active or job.get("campaign") != active)
+                    and not job.get("cancelled")):
+                self.stop_run(run_id)
+        self.balrog = self.campaigns.balrog() or Balrog(self.home / "campaigns" / "pending")
+        if old and old != active:
+            self.log(f"qualification: archived {old}; only {self.ci_build} is eligible")
         if switched:
             self.log(f"qualification: pinned {self.campaigns.state['active']} for {len(ports) * len(CHARACTERS)} cells")
 
@@ -2142,7 +2156,11 @@ class Service:
                 self.log(f"build queue: playing build {self.ci_build}")
             elif current.get("commit") != head or not ported:
                 self.log(f"build queue: building {head[:12]} for {', '.join(platforms)}")
+                old = self.ci_build
                 self.ci_build = with_bot(snapshot(), self.home)
+                if current.get("commit") and not game_changed(current["commit"], head):
+                    self.buildq.carry(old, self.ci_build)
+                    self.buildq.save()
                 self.log(f"build queue: playing build {self.ci_build}")
         except (RuntimeError, OSError, subprocess.SubprocessError) as exc:
             state["error"] = str(exc)[-2000:]
@@ -2876,7 +2894,8 @@ class Service:
         of that pool: one to each port with coverage left and none playing,
         then each to the port with the most combinations left per run it
         plays (the slow ports are the ones left); never more than a port's
-        coverage has left."""
+        coverage has left. Qualification candidates prioritize targets still
+        missing a smoke pass."""
         ports = config.get("build_platforms") or []
         playing = collections.Counter(j["platform"] for j in self.running.values() if j["queue"] == "build")
         if not self.ci_build:
@@ -2887,12 +2906,14 @@ class Service:
         if pool <= 0:
             per_port = max(1, int(config.get("build_per_port", 1)))
             return [p for p, n in left.items() for _ in range(min(per_port - playing[p], n))]
+        smoke = self.buildq.smoke_status(self.ci_build, ports)["targets"] if config.get("qualification_enabled") else {}
         ready: list[str] = []
         for _ in range(pool - sum(playing[p] for p in ports)):
             open_ports = [p for p in left if left[p] > 0]
             if not open_ports:
                 break
-            port = max(open_ports, key=lambda p: (playing[p] == 0, left[p] / (playing[p] + 1)))
+            port = max(open_ports, key=lambda p: (bool(smoke) and not smoke[p]["ready"],
+                                                  playing[p] == 0, left[p] / (playing[p] + 1)))
             ready.append(port)
             left[port] -= 1
             playing[port] += 1

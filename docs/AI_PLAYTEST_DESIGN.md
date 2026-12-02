@@ -3634,23 +3634,46 @@ reload, and broader port/variant coverage. Existing storage, chest, Home, and
 second-book tests still provide focused evidence; neither wins nor aggregate
 name counts prove every branch of those features.
 
-### 23.13 Smoke and pinned Balrog qualification
+### 23.13 Smoke and current-build Balrog qualification
 
 Maintainer decision, 2026-11-30: retain quick smoke checks beside full
 target × legal race/class Balrog qualification. New game builds have new
 qualification matrices; older wins remain evidence only for their own games.
-Finish a pinned campaign while smoke follows newer builds, then choose the
-newest smoke-passing game without accumulating an intermediate-build backlog.
+Standing maintainer decision, 2026-12-01: archive the previous campaign and
+qualify the newest game build only. Once a new game build is available, stop
+older campaign jobs and preserve their state, findings, and run evidence. Wait
+for the new game's smoke gate before enrolling its fresh Balrog matrix; an
+unfinished or blocked old campaign cannot delay it. Bot-only and documentation-
+only updates retain same-game progress. This supersedes the earlier policy of
+finishing the old campaign first, without accumulating intermediate builds.
 The first campaign is armed for the next game change after
 `qualification_after_commit`, so the announced large merge is the first target.
 
-The default live allocation is four smoke workers and 26 qualification workers
-out of 30. The configured 14 targets each have 31 legal characters: 434 cells.
+Smoke has first claim on all 30 live worker slots (`build_workers = workers =
+30`); qualification uses remaining capacity, up to 26 workers. Current-game
+runs finish normally while smoke takes free slots. Smoke favors targets without a
+current-game pass before further coverage of targets that already passed, then
+distributes work across targets and remaining combinations. The configured 15
+targets each have 31 legal characters: 465 cells.
 Qualification distributes slots across targets, with at most one run per cell.
 A death or budget-out leaves the cell pending; only the Balrog goal's reached
 outcome completes it. Same-game checkpoints and bot handovers are allowed and
 remain distinguishable from fresh-start wins. Neither old winner latches nor
 compatible saves from another game build enter a fresh campaign.
+
+The C128 disk presets explicitly separate VDC capacity. `c128` is displayed as
+"C128 (16KB VDC)" and forces `-VDC16KB`; `c128-vdc64k` is displayed as
+"C128 (64KB VDC)" and forces `-VDC64KB`. Both use the same game image, 128KB
+system RAM, and otherwise identical launch settings. The VDC switch follows
+`-default` and `-config`, so a default/config load cannot override it. The
+`c128-256k` system-RAM expansion remains a separate 16KB-VDC target.
+Verification boots both queue presets and checks the actual VICE `VDC64KB`
+resource (0 versus 1), the game's `vdc_64k_present` (0 versus 1), VDC cache
+flags (0 versus 7), preload counts (19 versus 26), and stock system-RAM
+detection. Unit tests guard the switches and their order. No production memory
+layout or ownership changes are made by these presets. Adding a target to the
+same game preserves existing smoke receipts, even during a bot rollout, and
+refreshes cached bot-build platform metadata so the expanded matrix can start.
 
 The service fetches committed `origin/main` and builds that commit in its
 existing source snapshot mechanism. It does not fast-forward, check out, or
@@ -3664,13 +3687,14 @@ Smoke continues trying every legal character on each target. To admit a new
 game to qualification, every target must have a current-game level-10 success,
 and no attempted cell may have a game finding or runner error. This admission
 gate is separate from completing all short attempts. Older-build outcomes
-cannot fill it. A smoke failure on a newer game never invalidates an older
-pinned campaign's credit.
+cannot fill it. A smoke failure on the new game leaves qualification waiting;
+it cannot resume the archived campaign or reuse its credit.
 
 `qualification.json` names the active and newest candidate games and stores
 campaign metadata. `campaigns/<game>/state-balrog.json` owns that campaign's
-enrollment, wins, and checkpoints. Completion and supersession retain the old
-state. Qualification run artifacts, winner evidence, referenced checkpoints,
+enrollment, wins, and checkpoints. Supersession snapshots the campaign state
+and metadata into `archive/qualification/<game>/`, while retaining the original
+state and all referenced evidence. Qualification run artifacts, winner evidence, referenced checkpoints,
 and pinned/completed game builds are protected from ordinary 14-day retention;
 they require deliberate archive/pruning rather than disappearing mid-campaign.
 The completed historical C64 campaign is independently preserved in

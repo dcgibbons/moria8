@@ -121,6 +121,7 @@ monster_cast_breath_ovl:
     lda #1
     jsr mm_element_divisor_entry
     ldx mm_divisor
+    bne !mcb_acid_done+        // Divisor 1..9: only acid damages worn armour
 !mcb_acid:
     jsr mon_atk_acid_armour   // C=1 if worn piece damaged or resisted
     ldx #1
