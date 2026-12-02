@@ -43,20 +43,30 @@ class CampaignTest(CampaignFixture, unittest.TestCase):
         self.assertEqual(len(state["items"]), 2 * len(queue.CHARACTERS))
         self.assertTrue(all(not i.get("start") and not i["won"] for i in state["items"].values()))
 
-    def test_pin_survives_new_build_and_service_restart_until_complete(self):
+    def test_new_game_archives_unfinished_campaign_before_smoke_passes(self):
         self.refresh("one")
-        self.assertFalse(self.refresh("two"))
-        self.assertEqual(self.campaigns.view()["game"], "one")
+        self.campaigns.block("cpm", "r1", "invariant")
+        self.assertFalse(self.refresh("two", ready=False, inflight=True))
+        self.assertIsNone(self.campaigns.state["active"])
         self.assertEqual(self.campaigns.view()["candidate"]["game"], "two")
+        self.assertTrue(self.campaigns.state["campaigns"]["one"]["superseded"])
+        self.assertTrue((self.home / "archive" / "qualification" / "one" / "state-balrog.json").is_file())
         self.campaigns = queue.QualificationCampaigns(self.home)
-        self.assertEqual(self.campaigns.view()["game"], "one")
-        self.win_all()
-        self.assertFalse(self.refresh("three", inflight=True))
-        self.assertTrue(self.refresh("three"))
-        self.assertEqual(self.campaigns.view()["game"], "three")
+        self.assertIsNone(self.campaigns.state["active"])
+        self.assertFalse(self.refresh("two", inflight=True))
+        self.assertTrue(self.refresh("two"))
+        self.assertEqual(self.campaigns.view()["game"], "two")
         self.assertEqual(self.campaigns.view()["passed"], 0)
+        self.assertFalse(self.campaigns.state["campaigns"]["two"]["blocked"])
+        self.assertNotIn("completed", self.campaigns.state["campaigns"]["one"])
+        self.assertEqual(self.campaigns.state["campaigns"]["one"]["blocked"]["cpm"]["run"], "r1")
+
+    def test_completed_campaign_is_archived_when_next_game_arrives(self):
+        self.refresh("one")
+        self.win_all()
+        self.assertTrue(self.refresh("two"))
         self.assertTrue(self.campaigns.state["campaigns"]["one"]["completed"])
-        self.assertNotIn("two", self.campaigns.state["campaigns"])
+        self.assertTrue(self.campaigns.state["campaigns"]["one"]["superseded"])
 
     def test_docs_or_bot_updates_do_not_start_another_game_campaign(self):
         self.refresh("one")
@@ -148,6 +158,34 @@ class CampaignServiceTest(CampaignFixture, unittest.TestCase):
                                  "balrog_focus_min_clvl": 0})
         return queue.Service(self.home, config)
 
+    def test_new_game_stops_old_jobs_and_waits_for_current_smoke(self):
+        self.refresh("one")
+        service = self.service()
+        service.ci_build = self.build("two")
+        service.running = {"old": {"queue": "balrog", "campaign": "one", "platform": "c64", "character": "human-warrior"},
+                           "smoke": {"queue": "build", "build": "two"}}
+        stopped = []
+        service.stop_run = stopped.append
+        service.refresh_qualification()
+        self.assertEqual(stopped, ["old"])
+        self.assertIsNone(service.campaigns.state["active"])
+        self.assertFalse(service.balrog.ready())
+        self.assertFalse(service.start_balrog())
+        # Recover an old process if the service restarts after archiving but before stopping it.
+        service = self.service()
+        service.ci_build = "two"
+        service.running = {"old": {"queue": "balrog", "campaign": "one", "platform": "c64", "character": "human-warrior"}}
+        service.stop_run = stopped.append
+        service.refresh_qualification()
+        self.assertEqual(stopped, ["old", "old"])
+        service.running.clear()
+        for p in self.ports:
+            service.buildq.coverage(p, "two")["smoke"] = {
+                "human-warrior": {"run": "r", "outcome": "reached", "build": "two"}}
+        service.refresh_qualification()
+        self.assertEqual(service.campaigns.state["active"], "two")
+        self.assertTrue(service.balrog.ready())
+
     def test_starts_on_pinned_game_and_distributes_workers_across_targets(self):
         self.refresh("one")
         service = self.service()
@@ -193,10 +231,25 @@ class CampaignServiceTest(CampaignFixture, unittest.TestCase):
         queue.write_json(self.home / "service.json", {"qualification": {"active": "one", "build": "two-bot-new"}})
         self.assertIsNone(queue.rotate_due("balrog", 0, 500, "one-bot-old", "c64", self.home, campaign="one"))
 
-    def test_smoke_keeps_four_slots_while_26_qualification_jobs_stay_pinned(self):
+    def test_smoke_uses_all_workers_before_qualification_is_admitted(self):
+        service = self.service()
+        service.config.update(workers=30, build_workers=30, qualification_workers=26)
+        service.ci_build = self.build("one")
+        def start(job):
+            job["pid"], job["paused"] = 0, False
+            service.running[job["id"]] = job
+        service.start = start
+        service.schedule(queue.Queue("deep", self.home), {})
+        self.assertEqual(len(service.running), 30)
+        self.assertTrue(all(j["queue"] == "build" for j in service.running.values()))
+        self.assertEqual(len({(j["platform"], j["character"]) for j in service.running.values()}), 30)
+        service.schedule(queue.Queue("deep", self.home), {})
+        self.assertEqual(len(service.running), 30)
+
+    def test_smoke_takes_priority_and_qualification_uses_remaining_slots(self):
         self.refresh("one")
         service = self.service()
-        service.config.update(workers=30, build_workers=4, qualification_workers=26)
+        service.config.update(workers=30, build_workers=30, qualification_workers=26)
         service.ci_build = self.build("two")
         def start(job):
             job["pid"], job["paused"] = 0, False
@@ -205,9 +258,33 @@ class CampaignServiceTest(CampaignFixture, unittest.TestCase):
         service.schedule(queue.Queue("deep", self.home), {})
         jobs = list(service.running.values())
         self.assertEqual(len(jobs), 30)
+        self.assertTrue(all(j["queue"] == "build" for j in jobs))
+        # After smoke runs finish, only four coverage cells remain.
+        service.running.clear()
+        for p in self.ports:
+            service.buildq.coverage(p, service.ci_build)["next"] = len(queue.combos(p)) - 2
+        service.schedule(queue.Queue("deep", self.home), {})
+        jobs = list(service.running.values())
         self.assertEqual(sum(j["queue"] == "build" for j in jobs), 4)
         self.assertEqual(sum(j["queue"] == "balrog" for j in jobs), 26)
         self.assertEqual({j["build"] for j in jobs if j["queue"] == "balrog"}, {"one"})
+        # A new smoke candidate fills a released slot without stopping pinned jobs.
+        service.ci_build = self.build("three")
+        old = set(service.running)
+        released = next(k for k, j in service.running.items() if j["queue"] == "balrog")
+        del service.running[released]
+        service.schedule(queue.Queue("deep", self.home), {})
+        self.assertTrue(old - {released} <= set(service.running))
+        self.assertEqual(sum(j["queue"] == "build" for j in service.running.values()), 5)
+        self.assertEqual(len(service.running), 30)
+
+    def test_smoke_prioritizes_targets_without_a_success(self):
+        service = self.service()
+        service.config.update(workers=1, build_workers=1)
+        service.ci_build = self.build("one")
+        entry = service.buildq.coverage("c64", service.ci_build)
+        entry["smoke"] = {"human-warrior": {"run": "r", "outcome": "reached", "build": service.ci_build}}
+        self.assertEqual(service.build_ready(service.config), ["cpm"])
 
     def test_smoke_builds_committed_upstream_even_with_a_dirty_working_branch(self):
         service = self.service()

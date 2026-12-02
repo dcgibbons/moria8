@@ -273,7 +273,7 @@ class Magic:
             # 56,018 times). Not again until the next level.
             if self.wanted:
                 self.refused.add(self.wanted)
-            self.wanted, self.studying, self.study_due, self.books = None, False, False, None
+            self.wanted, self.studying, self.study_due, self.listed, self.books = None, False, False, True, None
         if self.reading is not None and "You don't know that spell." in messages:
             # Nothing learned from this book yet: its list cannot be shown.
             # Read again once a prayer is learned from it (M5b round 23: a

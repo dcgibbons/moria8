@@ -326,6 +326,25 @@ class ScheduleTest(unittest.TestCase):
             self.assertEqual(service.ci_build, "b3")
             self.assertEqual(service.buildq.take("c64", "b3"), queue.combos("c64")[0])   # starts again
 
+    def test_adding_a_target_with_a_new_bot_preserves_same_game_smoke(self) -> None:
+        service = self.service(4)
+        service.config.update(build_platforms=["c128", "c128-vdc64k"], fetch_every_s=0)
+        service.ci_build = "game-bot-old"
+        service.last_ci = 0
+        entry = service.buildq.coverage("c128", service.ci_build)
+        entry["next"] = 7
+        entry["smoke"] = {"human-warrior": {"run": "r", "outcome": "reached", "build": service.ci_build}}
+        with mock.patch.object(queue, "git", return_value="same-commit"), \
+                mock.patch.object(queue, "build_meta", return_value={"commit": "same-commit", "platforms": ["c128"]}), \
+                mock.patch.object(queue, "snapshot_build", return_value="game"), \
+                mock.patch.object(queue, "with_bot", return_value="game-bot-new"):
+            service.refresh_ci()
+        status = service.buildq.smoke_status(service.ci_build, service.config["build_platforms"])
+        self.assertTrue(status["targets"]["c128"]["ready"])
+        self.assertFalse(status["targets"]["c128-vdc64k"]["ready"])
+        self.assertEqual(service.buildq.platform("c128")["next"], 7)
+        self.assertEqual(service.buildq.remaining("c128-vdc64k", service.ci_build), 31)
+
     def test_build_per_port_plays_that_many_runs_of_each_port(self) -> None:
         """Maintainer, 2026-11-18: idle cores; ``build_per_port`` runs of each
         port at once, each a different combination, never more than are
@@ -3203,6 +3222,65 @@ class GraduateSaveTest(unittest.TestCase):
         with self.assertRaises(graduate.GraduateError):
             self.save([("S+", "Disk error")])
 
+    def test_a_first_save_switches_save_drive_to_9(self) -> None:
+        slots = "Save Slots:\n1)  Empty\nSelect Slot 1-4"
+        menu8 = "Disk Setup\nProgram:  8\nSave:     8\n1) Same as program\n2) Pick save drive\n3) Done"
+        menu9 = "Disk Setup\nProgram:  8\nSave:     9\n1) Same as program\n2) Pick save drive\n3) Done"
+        self.assertEqual(self.save([
+            ("S+", menu8),
+            ("2", "Disk Setup\nSave drive (8-11): "),
+            ("9", "Disk Setup\nSave drive (8-11): 9"),
+            ("\r", menu9),
+            ("3", "Disk Setup\nInsert a Save Disk in\ndrive  9.\nPress any key"),
+            (" ", "Disk Setup\nNo Save Disk marker found.\nInitialize this disk? (Y/N)"),
+            ("Y", slots),
+            ("1", "N)ew  L)oad"),
+        ]), ["S+", "2", "9", "\r", "3", " ", "Y", "1"])
+
+    def test_a_first_save_keeps_drive_9_when_already_selected(self) -> None:
+        slots = "Save Slots:\n1)  Empty\nSelect Slot 1-4"
+        menu9 = "Disk Setup\nProgram:  8\nSave:     9\n1) Same as program\n2) Pick save drive\n3) Done"
+        self.assertEqual(self.save([
+            ("S+", menu9),
+            ("3", "Disk Setup\nInsert a Save Disk in\ndrive  9.\nPress any key"),
+            (" ", "Disk Setup\nNo Save Disk marker found.\nInitialize this disk? (Y/N)"),
+            ("Y", slots),
+            ("1", "N)ew  L)oad"),
+        ]), ["S+", "3", " ", "Y", "1"])
+
+    def test_load_switches_save_drive_to_9(self) -> None:
+        from moria_playtest import graduate
+        from moria_playtest.game import Mode
+        menu8 = "Disk Setup\nProgram:  8\nSave:     8\n1) Same as program\n2) Pick save drive\n3) Done"
+        menu9 = "Disk Setup\nProgram:  8\nSave:     9\n1) Same as program\n2) Pick save drive\n3) Done"
+        slots = "Save Slots:\n1) *bot\n2)  Empty\nSelect Slot 1-4"
+        screens = [
+            ("L", menu8, Mode.UNKNOWN),
+            ("2", "Disk Setup\nSave drive (8-11): ", Mode.UNKNOWN),
+            ("9", "Disk Setup\nSave drive (8-11): 9", Mode.UNKNOWN),
+            ("\r", menu9, Mode.UNKNOWN),
+            ("3", "Disk Setup\nInsert a Save Disk in\ndrive  9.\nPress any key", Mode.DISMISS),
+            (" ", slots, Mode.UNKNOWN),
+            ("1", "HP:100/100", Mode.COMMAND),
+        ]
+
+        class LoadGame:
+            def __init__(self) -> None:
+                self.keys: list[str] = []
+
+            def press(self, key: int):   # type: ignore[no-untyped-def]
+                want, screen, mode = screens.pop(0)
+                self.keys.append(chr(key) if key < 0x80 else "S+")
+                assert self.keys[-1] == want, (self.keys, want)
+                return mock.Mock(rows=screen.split("\n"), mode=mode)
+
+        game = LoadGame()
+        text = mock.Mock()
+        obs = graduate.load(game, text)
+        self.assertEqual(obs.mode, Mode.COMMAND)
+        self.assertEqual(screens, [])
+        self.assertEqual(game.keys, ["L", "2", "9", "\r", "3", " ", "1"])
+
 
 class BalrogEncounterTest(unittest.TestCase):
     """Maintainer, 2026-11-10: a snapshot at the first Balrog sighting, to
@@ -3287,6 +3365,21 @@ class VdcSizeTest(unittest.TestCase):
             args = PORTS[name].resource_args
             self.assertIn("-VDC16KB", args, name)
             self.assertGreater(args.index("-VDC16KB"), args.index("-default"), name)   # -default resets it
+
+    def test_64kb_vdc_variant_changes_only_vdc_ram_and_preserves_disk_and_cpu_ram(self) -> None:
+        from moria_playtest.ports import PORTS
+        stock, expanded = PORTS["c128"], PORTS["c128-vdc64k"]
+        self.assertEqual(expanded.platform, "c128")
+        self.assertEqual((expanded.out, expanded.disk, expanded.disk_target),
+                         (stock.out, stock.disk, stock.disk_target))
+        self.assertEqual(expanded.resource_args,
+                         tuple("-VDC64KB" if x == "-VDC16KB" else x for x in stock.resource_args))
+        self.assertEqual(expanded.resource_args.count("-VDC64KB"), 1)
+        self.assertNotIn("-VDC16KB", expanded.resource_args)
+        self.assertNotIn("-c128fullbanks", expanded.resource_args)
+        for port, flag in ((stock, "-VDC16KB"), (expanded, "-VDC64KB")):
+            self.assertGreater(port.resource_args.index(flag), port.resource_args.index("-default"))
+            self.assertGreater(port.resource_args.index(flag), port.resource_args.index("VICE_CONFIG"))
 
 
 class CatalogNamesTest(unittest.TestCase):
@@ -3431,6 +3524,23 @@ class FastForwardTest(unittest.TestCase):
 
 
 class BotSnapshotTest(unittest.TestCase):
+    def test_cached_bot_build_refreshes_platforms_when_game_snapshot_expands(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            home = Path(tmp)
+            source = home / "builds" / "game"
+            (source / "playtest").mkdir(parents=True)
+            (home / "bots" / "bot" / "playtest").mkdir(parents=True)
+            queue.write_json(home / "bot.json", {"id": "bot"})
+            meta = {"id": "game", "commit": "same-commit", "platforms": ["c128"]}
+            queue.write_json(source / "build.json", meta)
+            combined = queue.with_bot("game", home)
+            meta["platforms"].append("c128-vdc64k")
+            queue.write_json(source / "build.json", meta)
+            self.assertEqual(queue.with_bot("game", home), combined)
+            got = queue.build_meta(combined, home)
+            self.assertEqual(got["platforms"], meta["platforms"])
+            self.assertEqual((got["id"], got["game"], got["bot"]), (combined, "game", "bot"))
+
     def test_snapshot_bot_falls_back_to_filesystem_when_git_unavailable(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             home = Path(tmp)
