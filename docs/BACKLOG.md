@@ -5,91 +5,41 @@ unreleased for release notes.
 
 ## Commodore Ports
 
-### Optional: physically plausible chest contents
+### Physically plausible chest contents — closed / wontfix (2026-12-01)
 
-VMS Moria has no size filter on chest contents, and Moria8 deliberately follows
-it (`docs/CHEST_DESIGN.md`): any chest type can contain any object, including
-another, larger chest. Umoria added `itemBiggerThanChest`, but only for
-`CM_SMALL_OBJ` monster droppers, not chest drops — so even Umoria allows a
-large chest inside a small one here.
+VMS Moria has no size filter on chest contents (`summon_object`, `moria.inc`),
+and Moria8 deliberately follows it (`docs/CHEST_DESIGN.md`): any chest type can
+contain any object, including another larger chest. Even Umoria only applies
+`itemBiggerThanChest` to `CM_SMALL_OBJ` monster droppers, not chest drops.
+Adding a physical-size filter is unnecessary and **not wanted**, so the current
+VMS-faithful unfiltered chest loot remains the intended behavior.
 
-This is a realism/polish item, not gameplay-value work: nested chests are
-amusing and harmless. It would be a deliberate deviation from the pinned VMS
-oracle, not a bug fix, so it needs a design call before implementation.
+### Exact Umoria per-blow melee messages — closed / wontfix (2026-12-01)
 
-Required work:
-
-- Decide the rule: e.g. contents must not outweigh/exceed the container chest,
-  or simply forbid nested chests, or adopt Umoria's `itemBiggerThanChest`
-  category/weight filter for chest loot only.
-- Record the deviation in `docs/CHEST_DESIGN.md` with VMS `summon_object`
-  (moria.inc:2259-2290) as the behavior being superseded.
-- Filter or re-roll in `chest_loot_place_one` without changing drop counts,
-  odds, or RNG order beyond the filtered retries.
-- Add focused coverage proving an ineligible item is never produced while
-  eligible drops are unaffected.
-
-Acceptance target:
-
-- Chest contents respect a documented physical-plausibility rule, with the
-  deviation from VMS recorded and tested, and no change to drop rates for
-   legal contents.
-
-### Optional: exact Umoria per-blow melee messages
-
-Moria8 now calculates melee blow counts from the Umoria-style STR/DEX/weapon
-weight buckets, including exceptional stats, too-heavy weapons, bare hands, and
-launcher/ammo-as-melee handling. Focused combat tests cover the reported C128
-gnome rogue/dagger case, top exceptional DEX, too-heavy weapon handling, and
-ranged launcher melee forcing one blow.
-
-The remaining difference is player-facing feedback. Umoria prints one message
-per blow; Moria8 prints one round summary and appends `(hits/blows)` when the
-attack had multiple blows, for example `You hit the skeleton kobold (2/3).`.
-This prevents multi-blow attacks from looking like single-hit attacks, but it is
-not byte-faithful Umoria message timing.
-
-Upstream behavior:
-
-- Umoria calculates blows from weapon weight, STR, and DEX before the attack.
-- Umoria loops once per blow during a single attack command.
-- Each blow rolls to hit independently.
-- Each miss prints `You miss the <monster>.`
-- Each hit prints `You hit the <monster>.`
-- If a blow kills the monster, Umoria prints `You have slain the <monster>.`
-  and stops the remaining blow loop.
-- Bare hands get 2 blows with a to-hit penalty; missile/ammo melee attacks are
-  forced to 1 blow.
-
-Required work:
-
-- Decide whether exact per-blow message parity is worth the extra message
-  traffic on 40-column targets.
-- If yes, change melee feedback so each miss/hit/slay blow is visible as its own
-  message and killing blows stop the loop immediately.
-- Add focused coverage for per-blow message order and kill-loop stopping.
-
-Acceptance target:
-
-- If this item is implemented, melee feedback matches Umoria per-blow message
-  timing. Otherwise the current `(hits/blows)` summary is the documented Moria8
-  approximation.
+Moria8 calculates melee blow counts from the Umoria-style STR/DEX/weapon weight
+buckets (including exceptional stats, too-heavy weapons, bare hands, and
+launcher/ammo-as-melee handling) and intentionally prints one round summary
+appending `(hits/blows)` when an attack has multiple blows (for example,
+`You hit the skeleton kobold (2/3).`). Byte-faithful Umoria per-blow message
+timing (`You hit...` / `You miss...` per swing) is **not wanted** to avoid
+`-more-` message spam on 40-column targets; the current `(hits/blows)` summary
+remains the intended Moria8 behavior.
 
 ### Raise `MAX_MONSTERS` on the large-map ports, up to VMS's limit
 
-**Maintainer, 2026-11-05.** Raised from `32` (`384 B`) to **`48`**
-(`576 B`, `MON-045`) across all five `198x66` ports (C128, Apple IIe, CX16,
-BBC Master 128, and CP/M 2.2 Z80) while keeping `CAT_SLOTS = 32` (`40` species
-slots total: `32` dungeon + `8` town) and retaining `32` (`384 B`) on the
-`80x48` ports (C64, Plus/4, Atari 8-bit).
+**Maintainer, 2026-11-05 (expanded to `48`); closed / wontfix past `48` (2026-12-01).**
+Raised from `32` (`384 B`) to **`48`** (`576 B`, `MON-046`) across all five
+`198x66` ports (C128, Apple IIe, CX16, BBC Master 128, and CP/M 2.2 Z80) while
+keeping `CAT_SLOTS = 32` (`40` species slots total: `32` dungeon + `8` town) and
+retaining `32` (`384 B`) on the `80x48` ports (C64, Plus/4, Atari 8-bit).
 
-Remaining optional expansion:
-
-- VMS Moria supports up to `100` live monsters (`max_malloc = 100 + 1`,
-  VMS `constants.inc:107`; Umoria's `MON_TOTAL_ALLOCATIONS` is `125`,
-  `monster.h:57`). Raising `MAX_MONSTERS` further toward `100` (and tuning
-  level population/species slot budgets above `48` live / `32` species) remains
-  optional future work if desired.
+Further expansion toward VMS Moria's `100` (`max_malloc = 100 + 1`) is
+intentionally **not wanted**: level generation spawns `17–32` base monsters
+(capped at `42` with `6` reserved for breeders/summons), so `48` already covers
+normal play, whereas going higher (`+728 B` on 6502 / `+624 B` on CP/M) would
+force banked/aux `monster_table` relocation with bank-switch thunks on 4 of the 5
+large-map ports, a Save Format V4 bump, and slower per-turn scans for rare
+breeder/summoner swarms.
 
 ### Optional: drop the SHIFT+Q quit confirmation to recover memory
 
