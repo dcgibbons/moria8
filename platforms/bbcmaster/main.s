@@ -311,8 +311,8 @@ cmb_in_way_str:
 }
 #import "../../core/6502/item.s"
 // The acid attack's armour damage (MON-015) is resident (Default): the play
-// payload has no room for it. tramp_item_recalc saves/restores current_overlay
-// via items_swap_dispatch so monster_acid.s stays within its 8-bit branch span.
+// payload has no room for it. tramp_item_recalc saves/restores every caller
+// overlay via ovl_swap_dispatch_x, including OVL.HELP during acid breath.
 #define MON_ATK_ACID_EXTERNAL
 #undef TRAP_TRIGGER_EXTERNAL
 #import "../../core/6502/monster_acid.s"
@@ -545,9 +545,6 @@ tramp_spawn_nest_gold:
 tramp_item_recalc:
     lda #<player_recalc_equipment
     ldy #>player_recalc_equipment
-    ldx current_overlay
-    cpx #OVL_CHEST
-    bne tramp_items_dispatch
     ldx #OVL_ITEMS
     bra ovl_swap_dispatch_x
 storage_swap_dispatch:

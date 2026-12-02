@@ -15,7 +15,7 @@ the disk's own MORIA8P go where the loader's tables put them, and a stub at
 from the disk). MAME's bbcm has no save states to start from a booted title.
 
 Suite:
-  19 behavioral scenarios on bbcm (128 KB BBC Master 128 with Sideways RAM cache).
+  21 behavioral scenarios on bbcm (128 KB BBC Master 128 with Sideways RAM cache).
 """
 
 from __future__ import annotations
@@ -126,6 +126,7 @@ SCENARIOS = (
     "save_write_negative",
     "disk_setup",
     "acid_armour",
+    "breath_elements",
     "catalog_spawn",
 )
 
@@ -1976,6 +1977,87 @@ function run()
     manager.machine:exit()
 end
 """
+    elif scenario == "breath_elements":
+        # MON-025/MON-049: only acid corrodes armour. Every element must
+        # return from OVL.HELP through the real monster-turn dispatch.
+        addresses = ",".join(f"{name}=0x{syms.get(name, 0):04X}" for name in (
+            "cr_spell_flags", "cr_spell_flags2", "zp_player_hp_hi", "zp_player_mhp_lo",
+            "zp_player_mhp_hi", "hal_platform_panic"))
+        body = "local breath_syms = {" + addresses + "}\n" + """
+function run()
+    assert_line("chargen_town_ready", start_new_game("A"))
+    assert_line("descended_dl1", descend_to_dl1())
+    drain_more(4)
+    local function wait_idle()
+        local polled = false
+        local tap = prog:install_read_tap(KBDBUF_LEN, KBDBUF_LEN, "breath_idle",
+            function(offset, data, mask)
+                local pc = cpu.state["PC"].value
+                if data == 0 and pc >= KEY_WAIT_START and pc < KEY_WAIT_END then polled = true end
+            end)
+        for _ = 1, 1200 do
+            if polled then break end
+            emu.wait(1/60)
+        end
+        tap:remove()
+        return polled
+    end
+    assert_line("breath_initial_idle", wait_idle())
+    local panic = prog:install_read_tap(breath_syms.hal_platform_panic, breath_syms.hal_platform_panic,
+        "breath_panic", function(offset, data, mask)
+            print(string.format("DIAG breath panic A=%02X overlay=%d", cpu.state["A"].value, prog:read_u8(CURRENT_OVL)))
+            assert_line("breath_no_panic", false)
+            manager.machine:exit()
+        end)
+    local mt, kind = MONSTER_TABLE_ADDR, prog:read_u8(MONSTER_TABLE_ADDR + 2)
+    assert_line("breath_species_loaded", kind < 48)
+    clear_monsters()
+    for i = 0, 47 do prog:write_u8(mt + i * 12 + 2, 0xFF) end
+    local px, py = prog:read_u8(PLAYER_X_ADDR), prog:read_u8(PLAYER_Y_ADDR)
+    for y = py - 2, py + 2 do
+        for x = px - 2, px + 2 do write_map_u8(x, y, 0x0C) end
+    end
+    prog:write_u8(mt, px - 1)
+    prog:write_u8(mt + 1, py)
+    prog:write_u8(mt + 2, kind)
+    prog:write_u8(mt + 3, 30)
+    prog:write_u8(mt + 4, 0)
+    prog:write_u8(mt + 5, 1)
+    for i = 6, 11 do prog:write_u8(mt + i, 0) end
+    prog:write_u8(MON_COUNT_ADDR, 1)
+    write_map_u8(px - 1, py, 0x0D)
+    prog:write_u8(breath_syms.cr_spell_flags + kind, 2)
+    prog:write_u8(breath_syms.cr_spell_flags2 + kind, 0)
+    prog:write_u8(CR_SPEED_ADDR + kind, 1)
+    prog:write_u8(FLOOR_ITEM_COUNT_ADDR, 0)
+    prog:write_u8(PLAYER_PFLAGS_ADDR, 0)
+    for slot = 0, 21 do inv_seed(slot, {0xFF, 0, 0, 0, 0, 0, 0, 0}) end
+    -- Frost first reproduces finding 298673508/F0004. Acid last exercises
+    -- the equipment recalculation that legitimately swaps overlays.
+    for _, elem in ipairs({4, 1, 2, 5, 3}) do
+        prog:write_u8(CR_SPELL_CHANCE_ADDR + kind, elem * 16 + 1)
+        prog:write_u8(PLAYER_HP_ADDR, 200)
+        prog:write_u8(breath_syms.zp_player_hp_hi, 0)
+        prog:write_u8(breath_syms.zp_player_mhp_lo, 200)
+        prog:write_u8(breath_syms.zp_player_mhp_hi, 0)
+        for i = 33, 36 do prog:write_u8(PLAYER_DATA_ADDR + i, (i % 2 == 1) and 200 or 0) end
+        prog:write_u8(POISON_ADDR, 0)
+        local armour = {}
+        for slot = 22, 33 do armour[slot] = prog:read_u8(INV_TO_AC_ADDR + slot) end
+        send_key(0x53)
+        assert_line("breath_input_" .. elem, wait_idle())
+        drain_more(12)
+        assert_line("breath_returns_" .. elem, wait_idle() and prog:read_u8(PLAYER_X_ADDR) == px
+            and prog:read_u8(PLAYER_Y_ADDR) == py and prog:read_u8(DLVL_ADDR) == 1)
+        assert_line("breath_damages_" .. elem, prog:read_u8(PLAYER_HP_ADDR) < 200)
+        local drop = 0
+        for slot = 22, 33 do drop = drop + ((armour[slot] - prog:read_u8(INV_TO_AC_ADDR + slot)) & 0xFF) end
+        assert_line("breath_armour_" .. elem, drop == ((elem == 3) and 1 or 0))
+    end
+    panic:remove()
+    manager.machine:exit()
+end
+"""
     elif scenario == "death_flow":
         body = """
 function run()
@@ -2525,7 +2607,7 @@ coroutine.resume(co)
 
 def selftest() -> int:
     assert HOST_TIMEOUT_SECONDS <= 30, "AGENTS.md Rule 8 requires timeout <= 30s"
-    assert len(SCENARIOS) == 20, f"Expected 20 bbcm scenarios, got {len(SCENARIOS)}"
+    assert len(SCENARIOS) == 21, f"Expected 21 bbcm scenarios, got {len(SCENARIOS)}"
     syms = parse_symbols(SYM_PATH)
     if syms:
         assert syms.get("zp_player_x") == 0x002B, f"zp_player_x != $002B: {syms.get('zp_player_x')}"

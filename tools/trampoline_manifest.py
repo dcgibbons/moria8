@@ -345,7 +345,7 @@ BBCMASTER_ENTRIES: Tuple[TrampolineEntry, ...] = (
     _gen("bbcmaster", "tramp_ego_get_ac_bonus", "ovl_items_ret_zero", overlay="OVL_ITEMS", target="ego_get_ac_bonus"),
     # Custom (21)
     _custom("bbcmaster", "tramp_trap_trigger", "platforms/bbcmaster/main.s", "Preserves X (trap index) across overlay_load into OVL_CHEST", overlay="OVL_CHEST", target="trap_trigger"),
-    _custom("bbcmaster", "tramp_item_recalc", "platforms/bbcmaster/main.s", "Restores OVL_CHEST when called from acid/corrode traps, direct OVL_ITEMS dispatch otherwise", overlay="OVL_ITEMS", target="player_recalc_equipment"),
+    _custom("bbcmaster", "tramp_item_recalc", "platforms/bbcmaster/main.s", "Loads OVL_ITEMS for player_recalc_equipment and restores caller current_overlay, including OVL_HELP breath and OVL_CHEST traps", overlay="OVL_ITEMS", target="player_recalc_equipment"),
     _custom("bbcmaster", "tramp_winner_royal", "platforms/bbcmaster/main.s", "royal_screen lives in DeathOverlay on BBC, skipping OVL_MODAL_MISC load", overlay="OVL_DEATH", targets=("winner_apply_retirement_bonus_overlay", "royal_screen")),
     _custom("bbcmaster", "tramp_spawn_nest_gold", "platforms/bbcmaster/main.s", "Preserves OVL_CHEST across item_spawn_level_gen calls to OVL_DUNGEON_GEN", overlay="OVL_DUNGEON_GEN", target="spawn_nest_gold"),
     _custom("bbcmaster", "tramp_find_special_room", "platforms/bbcmaster/main.s", "Preserves OVL_CHEST and A/X/P across item_spawn_level_gen calls to OVL_DUNGEON_GEN", overlay="OVL_DUNGEON_GEN", target="find_special_room"),
