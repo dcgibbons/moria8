@@ -1865,8 +1865,8 @@ tramp_mbb_vuln_floor:
     ldy #>mbb_item_vulnerable_floor
     bne !tmv_go+
 tramp_mbb_vuln_inv:
-    lda #<mbb_item_vulnerable_inv
-    ldy #>mbb_item_vulnerable_inv
+    lda #<mbb_scan_inv_vuln
+    ldy #>mbb_scan_inv_vuln
 !tmv_go:
     sta !tmv_jsr+ + 1
     sty !tmv_jsr+ + 2

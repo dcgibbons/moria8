@@ -262,7 +262,7 @@ ipc_insert:
     sta ipc_end_hi
     rts
 !ipci_full:
-    lda #1
+    lda #$80
     sta ipc_pool_overflow
     rts
 
@@ -275,15 +275,30 @@ item_pickup_cache_hot_end:
 #endif
 :ItemPickupCachePrewarmSegment()
 
+// ipc_is_empty — Return Z = 1 iff the pool is empty (ipc_end == ITEM_PICKUP_CACHE_BASE).
+// Clobbers: A. Preserves: X, Y.
+ipc_is_empty:
+    lda ipc_end_lo
+    cmp #<ITEM_PICKUP_CACHE_BASE
+    bne !ipce_no+
+    lda ipc_end_hi
+    cmp #>ITEM_PICKUP_CACHE_BASE
+!ipce_no:
+    rts
+
 // item_pickup_cache_warm_floor — Incremental floor-only warm after chest/monster
-// drops (chest_fulfill_loot). Keeps existing cached entries in RAM; falls back to
-// full reset + prewarm only if a newly spawned floor entry overflowed the pool.
+// drops (chest_fulfill_loot). Keeps existing cached entries in RAM; if a newly
+// spawned floor item overflows a non-empty unoverflowed pool, resets & rewarms once,
+// then skips further disk I/O once full (bit 7 of ipc_pool_overflow set).
 item_pickup_cache_warm_floor:
-    lda #0
-    sta ipc_pool_overflow
+    bit ipc_pool_overflow
+    bmi !ipwf_done+             // Pool already full on this level: keep it, 0 disk I/O
+    jsr ipc_is_empty
+    beq ipc_warm_floor_passes   // Already empty: warm floor once, never double-warm
     jsr ipc_warm_floor_passes
-    lda ipc_pool_overflow
-    bne ipc_rewarm
+    bit ipc_pool_overflow
+    bmi ipc_rewarm
+!ipwf_done:
     rts
 
 // item_pickup_cache_prewarm — Active-level prioritized 3-pass warm:
@@ -305,6 +320,9 @@ item_pickup_cache_prewarm:
     lda ipc_end_hi
     sbc #>IPC_KEEP_BELOW
     bcs ipc_rewarm              // Past half full: start empty
+    jsr ipc_is_empty
+    beq ipc_rewarm              // Already empty (e.g. Plus/4 post-gen): warm once, never rewarm
+!ipcp_topup:
     lda #0
     sta ipc_pool_overflow
     jsr ipc_warm_all
@@ -354,6 +372,8 @@ ipc_warm_floor_passes:
     rts
 
 ipc_check_non_gold_ay:
+    bit ipc_pool_overflow
+    bmi !ipcc_skip+
     cmp #FI_EMPTY
     beq !ipcc_skip+
     sta ipc_warm_id
@@ -378,8 +398,12 @@ ipc_warm_active_ay:
     bcc !ipca_done+
     ldx ipc_warm_id
     jsr item_get_weight_x       // preserves item_cur_page set by ipc_check_non_gold_ay
+    bit ipc_pool_overflow
+    bmi !ipca_done+
     lda ipc_warm_id
     jsr item_get_name_ptr
+    bit ipc_pool_overflow
+    bmi !ipca_done+
     lda ipc_warm_ego
     and #EGO_ID_MASK
     beq !ipca_done+

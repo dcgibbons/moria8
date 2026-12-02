@@ -371,17 +371,17 @@ test128-soak-long: ensure-kickass
 	$(JAVA) -jar "$(KICKASS_RESOLVED)" c128/tests/test_soak128.s $(KA_FLAGS) -libdir c128 -libdir c64 -define C128 -define SOAK128_LONG -symbolfiledir "$(abspath $(SOAK128_LONG_DIR))" ":OVL_OUT=$(abspath $(SOAK128_LONG_DIR))" -o "$(abspath $(SOAK128_LONG_DIR))/test_soak128.prg"
 	cd c128 && python3 -u ./harness128.py --name soak128_long --prg "$(abspath $(SOAK128_LONG_DIR))/test_soak128.prg" --vs "$(abspath $(SOAK128_LONG_DIR))/test_soak128.vs" --vice $(VICE128) --timeout 7200 --connect-timeout 12
 
-test128-fast-smoke: ensure-kickass check128-payloads
-	cd c128 && KICKASS="$(KICKASS_RESOLVED)" TEST_FILTER='boot_title_idle_smoke|marker_init_d64_smoke|boot_title_save_write_product_smoke|scripted_summary_to_town_smoke|scripted_spell_cast_smoke|scripted_book_overlay_smoke|scripted_spell_list_overlay_smoke|scripted_spell_list_cancel_smoke|scripted_prayer_cast_smoke|town_overlay_smoke|memory128_256k|c128_256k_cache_smoke' ./run_tests128.sh
+test128-fast-smoke: ensure-kickass disk128 check128-payloads
+	cd c128 && C128_DISK128_PREBUILT=1 KICKASS="$(KICKASS_RESOLVED)" TEST_FILTER='boot_title_idle_smoke|marker_init_d64_smoke|boot_title_save_write_product_smoke|scripted_summary_to_town_smoke|scripted_spell_cast_smoke|scripted_book_overlay_smoke|scripted_spell_list_overlay_smoke|scripted_spell_list_cancel_smoke|scripted_prayer_cast_smoke|town_overlay_smoke|memory128_256k|c128_256k_cache_smoke|breath_product_smoke128' ./run_tests128.sh
 
 testplus4-build: ensure-kickass $(PLUS4_BUILD_ARTIFACTS)
 	@echo "Plus/4 build artifacts assembled; runtime smoke is make testplus4-runtime."
 
-testplus4: ensure-kickass testplus4-legal testplus4-gain-stat test-scripted-smoke-harness
-	cd plus4 && KICKASS="$(KICKASS_RESOLVED)" VICEPLUS4="$(VICEPLUS4)" ./run_testsplus4.sh
+testplus4: ensure-kickass diskplus4 testplus4-legal testplus4-gain-stat test-scripted-smoke-harness
+	cd plus4 && PLUS4_DISKPLUS4_PREBUILT=1 KICKASS="$(KICKASS_RESOLVED)" VICEPLUS4="$(VICEPLUS4)" ./run_testsplus4.sh
 
-testplus4-runtime: ensure-kickass
-	cd plus4 && KICKASS="$(KICKASS_RESOLVED)" VICEPLUS4="$(VICEPLUS4)" ./run_testsplus4.sh
+testplus4-runtime: ensure-kickass diskplus4
+	cd plus4 && PLUS4_DISKPLUS4_PREBUILT=1 KICKASS="$(KICKASS_RESOLVED)" VICEPLUS4="$(VICEPLUS4)" ./run_testsplus4.sh
 
 check-zp:
 	python3 ../../tools/check_zp_usage.py --self-test
@@ -944,3 +944,4 @@ test128-cartridge: cartridge128 $(DISK128_IMAGE)
 	python3 -B c128/test_cartridge.py --selftest
 	python3 -B c128/test_cartridge.py --crt "$(OUT)/moria8-c128.crt" --bin "$(CART128_OUT)/moria8-c128.bin" --symbols "$(CART128_OUT)/main.sym" --disk-image "$(DISK128_IMAGE)" --disk-symbols "$(OUT128)/main.sym" --vice "$(VICE128)" --c1541 "$(C1541)" --output "$(OUT)/test/c128-cartridge"
 	python3 -B c128/test_cartridge.py --crt "$(OUT)/moria8-c128.crt" --bin "$(CART128_OUT)/moria8-c128.bin" --symbols "$(CART128_OUT)/main.sym" --disk-image "$(DISK128_IMAGE)" --disk-symbols "$(OUT128)/main.sym" --vice "$(VICE128)" --c1541 "$(C1541)" --output "$(OUT)/test/c128-cartridge-ntsc" --ntsc
+	python3 -B common/breath_product_smoke.py --port c128-cart --boot-disk "$(DISK128_IMAGE)" --vs "$(CART128_OUT)/main.vs" --vice "$(VICE128)"

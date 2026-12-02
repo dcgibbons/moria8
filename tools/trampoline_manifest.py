@@ -653,7 +653,7 @@ C64_ENTRIES: Tuple[TrampolineEntry, ...] = (
     _custom("c64", "tramp_eff_earthquake", "platforms/commodore/c64/main.s", "Preserves caller $01/I and engages c64u_turbo_fast/normal around banked eff_earthquake_banked", target="eff_earthquake_banked"),
     _custom("c64", "tramp_catalog_recall_match_and_fill", "platforms/commodore/c64/main.s", "Loads OVL_DEATH for catalog_recall_match_and_fill, clearing carry on load fail", overlay="OVL_DEATH", target="catalog_recall_match_and_fill"),
     _custom("c64", "tramp_mbb_vuln_floor", "platforms/commodore/c64/main.s", "Swaps to OVL_CHEST with BANK_NO_KERNAL for mbb_item_vulnerable_floor and restores caller overlay preserving Carry", overlay="OVL_CHEST", target="mbb_item_vulnerable_floor"),
-    _custom("c64", "tramp_mbb_vuln_inv", "platforms/commodore/c64/main.s", "Swaps to OVL_CHEST with BANK_NO_KERNAL for mbb_item_vulnerable_inv and restores caller overlay preserving Carry", overlay="OVL_CHEST", target="mbb_item_vulnerable_inv"),
+    _custom("c64", "tramp_mbb_vuln_inv", "platforms/commodore/c64/main.s", "Swaps to OVL_CHEST once for mbb_scan_inv_vuln to batch-classify pack slots and restores caller overlay preserving Carry", overlay="OVL_CHEST", target="mbb_scan_inv_vuln"),
     _custom("c64", "tramp_sr_epilogue", "platforms/commodore/c64/main.s", "Restores c64_caller_ovl_restore when nested inside an overlay caller, else runs platform_runtime_resync_c64", target="platform_runtime_resync_c64"),
     _custom("c64", "tramp_door_pick_roll", "platforms/commodore/c64/main.s", "Preserves caller $01, I, and Carry around banked door_pick_roll", target="door_pick_roll"),
     _custom("c64", "tramp_load_resume_reset", "platforms/commodore/c64/main.s", "Runs load_resume_reset in already-resident OVL_STORAGE and invalidates current_overlay", overlay="OVL_STORAGE", target="load_resume_reset"),
@@ -774,7 +774,7 @@ PLUS4_ENTRIES: Tuple[TrampolineEntry, ...] = (
     _custom("plus4", "tramp_ui_sysinfo_display", "platforms/commodore/plus4/legal.s", "Plus/4 System Info modal entry into LegalOverlay", targets=("asset_load_required", "legal_viewer")),
     _custom("plus4", "tramp_do_look", "platforms/commodore/plus4/look_trampoline.s", "Lives in separate look_trampoline.s unit", overlay="OVL_MODAL_MISC", target="do_look"),
     _custom("plus4", "tramp_mbb_vuln_floor", "platforms/commodore/plus4/main.s", "Swaps to OVL_ITEMS with BANK_NO_KERNAL for mbb_item_vulnerable_floor and restores caller overlay preserving Carry", overlay="OVL_ITEMS", target="mbb_item_vulnerable_floor"),
-    _custom("plus4", "tramp_mbb_vuln_inv", "platforms/commodore/plus4/main.s", "Swaps to OVL_ITEMS with BANK_NO_KERNAL for mbb_item_vulnerable_inv and restores caller overlay preserving Carry", overlay="OVL_ITEMS", target="mbb_item_vulnerable_inv"),
+    _custom("plus4", "tramp_mbb_vuln_inv", "platforms/commodore/plus4/main.s", "Swaps to OVL_ITEMS once for mbb_scan_inv_vuln to batch-classify pack slots and restores caller overlay preserving Carry", overlay="OVL_ITEMS", target="mbb_scan_inv_vuln"),
 )
 
 
@@ -856,7 +856,6 @@ C128_ENTRIES: Tuple[TrampolineEntry, ...] = (
     _custom("c128", "tramp_ui_help_display", "platforms/commodore/c128/main.s", "Uses tramp_ui_enter/exit around C128_HELP_OVERLAY_ID help_pages setup", overlay="C128_HELP_OVERLAY_ID", target="ui_help_display"),
     _custom("c128", "tramp_help_cmd_body", "platforms/commodore/c128/main.s", "Uses tramp_ui_enter/exit around C128_HELP_OVERLAY_ID help_pages setup for help_cmd_body", overlay="C128_HELP_OVERLAY_ID", target="help_cmd_body"),
     _custom("c128", "tramp_door_pick_roll", "platforms/commodore/c128/main.s", "Loads C128_DISARM_OVERLAY_ID for door_pick_roll and restores caller current_overlay preserving carry", overlay="C128_DISARM_OVERLAY_ID", target="door_pick_roll"),
-    _custom("c128", "tramp_mbb_vuln_inv", "platforms/commodore/c128/main.s", "Calls mbb_item_vulnerable_inv_a in C128_MODAL_OVERLAY_ID via c128_call_ovl_preserve_common and converts bit 0 to Carry", overlay="C128_MODAL_OVERLAY_ID", target="mbb_item_vulnerable_inv_a"),
     _custom("c128", "tramp_pick_item_type_spawn", "platforms/commodore/c128/main.s", "Calls pick_item_type_overlay in C128_CHEST_OVERLAY_ID preserving caller C128_HELP_OVERLAY_ID", overlay="C128_CHEST_OVERLAY_ID", target="pick_item_type_overlay"),
     _custom("c128", "tramp_ui_ui_overlay_patch_target", "platforms/commodore/c128/main.s", "Self-modifying dispatcher falling through into tramp_ui_ui_overlay_common"),
     _custom("c128", "tramp_ui_ui_overlay_common", "platforms/commodore/c128/main.s", "Shared C128_UI_OVERLAY_ID caller wrapped by tramp_ui_enter/exit", overlay="C128_UI_OVERLAY_ID"),

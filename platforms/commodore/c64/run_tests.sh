@@ -202,6 +202,7 @@ c64_suite_needs_disk64() {
     local fn="$1"
     case "$fn" in
         run_hot_residency_product_smoke|run_item_cat_level_entry_product_smoke|\
+        run_breath_product_c64_noreu_smoke|\
         run_save_write_product_smoke|run_save_media_fail_product_smoke|\
         run_change_save_drive_product_smoke|run_disk_setup_single_drive_return_product_smoke|\
         run_load_resume_product_smoke|run_single_drive_load_return_product_smoke|\
@@ -3048,6 +3049,38 @@ run_hot_residency_product_smoke() {
     TOTAL=$((TOTAL + 1))
 }
 
+run_breath_product_c64_noreu_smoke() {
+    local name="breath_product_c64_noreu_smoke"
+    echo -n "  $name: "
+
+    local suite_dir smoke_log suite_d64
+    suite_dir="$(c64_suite_dir "$name")"
+    smoke_log="$suite_dir/smoke.log"
+    suite_d64="$suite_dir/moria8-c64.d64"
+    if [ ! -f "$REPO_ROOT/build/moria8-c64.d64" ] || [ ! -f "$C64_BUILD_OUT/main.vs" ]; then
+        echo "FAIL (missing prebuilt disk64 artifacts)"
+        FAIL=$((FAIL + 1))
+        TOTAL=$((TOTAL + 1))
+        return
+    fi
+    cp "$REPO_ROOT/build/moria8-c64.d64" "$suite_d64"
+
+    if python3 -u "$REPO_ROOT/platforms/commodore/common/breath_product_smoke.py" \
+            --port c64-noreu \
+            --vice "$VICE" \
+            --boot-disk "$suite_d64" \
+            --vs "$C64_BUILD_OUT/main.vs" >"$smoke_log" 2>&1; then
+        echo "PASS ($(tail -1 "$smoke_log" | sed 's/^PASS: //'))"
+        rm -f -- "$smoke_log" "$suite_d64"
+        PASS=$((PASS + 1))
+    else
+        echo "FAIL"
+        sed 's/^/    /' "$smoke_log"
+        FAIL=$((FAIL + 1))
+    fi
+    TOTAL=$((TOTAL + 1))
+}
+
 # item_cat_level_entry_product_smoke — ITEM.CAT on the stock disk path (no
 # REU): each miss reads at most ICR_WINDOW bytes, and a stairs level change keeps
 # the item pickup cache (tests/item_cat_level_entry_smoke.py).
@@ -3453,7 +3486,7 @@ run_test "wands_staves" "tests/test_wands_staves.s" "0400 0407" 8 100000000
 run_test "monster_magic" "tests/test_monster_magic.s" "0400 0429" 22 500000000
 run_test "monster_magic2" "tests/test_monster_magic2.s" "0400 0429" 20 500000000
 run_test "monster_magic3" "tests/test_monster_magic3.s" "0400 041E" 31 50000000
-run_test "breath_ball" "tests/test_breath_ball.s" "0400 0409" 10 50000000
+run_test "breath_ball" "tests/test_breath_ball.s" "0400 040a" 11 50000000
 run_test "tier" "tests/test_tier.s" "0400 0410" 17 500000000
 run_test "disk_swap" "tests/test_disk_swap.s" "0400 040e" 15 500000000
 run_test "render" "tests/test_render.s" "0400 0418" 25 500000000
@@ -3507,6 +3540,7 @@ run_suite_function "save_media_fail_product_smoke" run_save_media_fail_product_s
 run_suite_function "dual_drive_load_then_save_no_program_prompt" run_save_write_product_smoke "save_existing_overwrite" "save_write_product_smoke"
 run_suite_function "slot2_save_product_smoke" run_slot2_save_product_smoke
 run_suite_function "hot_residency_product_smoke" run_hot_residency_product_smoke
+run_suite_function "breath_product_c64_noreu_smoke" run_breath_product_c64_noreu_smoke
 run_suite_function "item_cat_level_entry_product_smoke" run_item_cat_level_entry_product_smoke
 run_suite_function "item_cat_level_entry_jiffydos1541_product_smoke" run_item_cat_level_entry_jiffydos1541_product_smoke
 run_suite_function "c64_command_status_byte1_timeout_smoke" run_c64_command_status_byte1_timeout_smoke
