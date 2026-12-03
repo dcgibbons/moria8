@@ -193,10 +193,13 @@ game_loop_cmd_ret:
     CALL _gl_stop_repeat
 .act_ok_chk_dirty:
     LD   A, (hal_layout_visibility_force_redraw)
-    LD   HL, turn_scene_dirty
+    OR   A
+    JP   NZ, game_loop_redraw_fresh
+    LD   A, (turn_scene_dirty)
+    LD   HL, zp_dirty_count
     OR   (HL)
     RET  Z
-    JP   game_loop_redraw_fresh
+    JP   game_loop_redraw_all
 .act_ok:
     LD   A, (abi_game_flags)
     RRA
@@ -1107,6 +1110,8 @@ game_loop_redraw_all:
     XOR  A
     LD   (vis_room_revealed), A
     LD   (muv_changed), A
+    LD   (turn_scene_dirty), A
+    LD   (zp_dirty_count), A
     CALL status_draw
     LD   A, (eff_detect_evil_mode)
     OR   A

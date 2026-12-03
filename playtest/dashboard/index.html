@@ -231,6 +231,7 @@
     <h2><span>Balrog qualification</span><small id="bcount"></small></h2>
     <div class="qline" id="bline"></div>
     <div class="qline" id="bkills"></div>
+    <div id="bfindings" class="tablewrap" hidden></div>
     <div id="balrog" class="tablewrap"></div>
     <div class="mlegend">
       <span><i style="background:rgba(154,210,132,.4)"></i>★ won: killed the Balrog</span>
@@ -879,6 +880,10 @@ function renderQueue() {
     $("bcount").title = qualification.policy;
   }
   const campaign = q.qualification_campaign;
+  const bfindings = q.balrog_findings || (campaign && campaign.findings) || [];
+  const bfById = Object.fromEntries(bfindings.filter(f => f && f.id).map(f => [f.id, f]));
+  const sfById = Object.fromEntries((q.builds || []).flatMap(b => Object.values(b.detail || {}))
+    .flatMap(d => d.findings || []).filter(f => f && f.id).map(f => [f.id, f]));
   if (campaign && campaign.enabled) {
     const candidate = campaign.candidate || {}, gate = candidate.smoke || {}, targets = gate.targets || {};
     const ready = Object.values(targets).filter(t => t.ready).length;
@@ -890,10 +895,16 @@ function renderQueue() {
       : `<b>Armed for the next game-changing merge</b> · ${campaign.planned_total} cells · `) +
       `latest smoke ${esc(String(candidate.commit || "–").slice(0,12))}: ${ready}/${Object.keys(targets).length} targets ready · ` +
       esc(candidate.status || "waiting for a committed build") +
-      Object.entries(targets).filter(([, info]) => info.failures && info.failures.length).map(([target, info]) =>
-        ` · <span class="bad">Needs you: smoke ${esc(target)} (${esc(info.failures[0].run)})</span>`).join("") +
-      Object.entries(campaign.blocked || {}).map(([target, info]) =>
-        ` · <span class="bad">Needs you: ${esc(target)} ${esc(info.reason)} (${esc(info.run)})</span>`).join("");
+      Object.entries(targets).filter(([, info]) => info.failures && info.failures.length).map(([target, info]) => {
+        const fail = info.failures[0], run = fail.run, bfind = sfById[run];
+        const tip = bfind && bfind.text ? `${run}: ${bfind.text}` : `${run}: ${fail.outcome || "smoke failure"}`;
+        return ` · <span class="bad" title="${esc(tip)}">Needs you: smoke ${esc(target)} (${esc(run)})</span>`;
+      }).join("") +
+      Object.entries(campaign.blocked || {}).map(([target, info]) => {
+        const f = bfById[info.run] || sfById[info.run];
+        const tip = f && f.text ? `${info.run}: ${f.text}` : `${info.run}: ${info.reason}`;
+        return ` · <span class="bad" title="${esc(tip)}">Needs you: ${esc(target)} ${esc(info.reason)} (${esc(info.run)})</span>`;
+      }).join("");
   }
   // What the Balrog runs have slain (session kill events, 2026-11-11): the
   // three that end them first, then the most slain.
@@ -902,6 +913,37 @@ function renderQueue() {
   $("bkills").innerHTML = `slain: ` + big.map(n => `${esc(n)} <b>${bk[n] || 0}</b>`).join(" · ") +
     (btop.length ? ` · most: ${btop.map(([n, c]) => `${esc(n)} ${c}`).join(", ")}` : "") +
     ` <span class="dim">(${(q.balrog_kills || {}).runs || 0} runs with kills logged)</span>`;
+  $("bfindings").hidden = !bfindings.length;
+  if (bfindings.length) {
+    const isDefect = f => f.outcome === "finding" || f.outcome === "error";
+    const fsum = q.balrog_findings_summary || (campaign && campaign.findings_summary) || null;
+    const blockingN = fsum ? fsum.blocking : bfindings.filter(f => f.blocking).length;
+    const clearedN = fsum ? fsum.cleared : bfindings.filter(f => !f.blocking && isDefect(f)).length;
+    const stallN = fsum ? fsum.stalls : bfindings.filter(f => !isDefect(f)).reduce((n, f) => n + (f.count || 1), 0);
+    const trunc = fsum && fsum.groups > fsum.shown_groups ? ` (top ${fsum.shown_groups} of ${fsum.groups} groups)` : "";
+    const summaryParts = [];
+    if (blockingN) summaryParts.push(`<span class="bad">${blockingN} blocking</span>`);
+    if (clearedN) summaryParts.push(`<span class="dim">${clearedN} cleared</span>`);
+    if (stallN) summaryParts.push(`<span class="warn">${stallN} stall${stallN === 1 ? "" : "s"}${trunc}</span>`);
+    $("bfindings").innerHTML = `<div class="qline" style="margin:6px 0 2px"><b>Balrog findings</b>${summaryParts.length ? ` · ${summaryParts.join(" · ")}` : ""}</div>` +
+      `<table class="btable"><thead><tr><th>Target</th><th>Character</th><th>Outcome</th><th>CL / DL</th><th>Run</th><th>Finding</th></tr></thead><tbody>` +
+      bfindings.map(f => {
+        const cls = f.blocking ? "bad" : (isDefect(f) ? "dim" : (OUTCOME_CLASS[f.outcome] || "warn"));
+        const badge = f.blocking ? ` <span class="bad">(blocking)</span>`
+          : isDefect(f) ? ` <span class="dim">(cleared)</span>`
+          : (f.count > 1 ? ` <span class="dim">×${f.count}</span>` : "");
+        const cl = f.clvl != null ? esc(String(f.clvl)) : "–";
+        const dl = f.max_dlvl != null ? esc(String(f.max_dlvl)) : "–";
+        return `<tr><td>${esc(PORT_NAMES[f.platform] || f.platform || "–")}</td>` +
+          `<td>${esc(cap(f.character || "–"))}</td>` +
+          `<td><span class="${cls}">${esc(f.outcome || "–")}</span>${badge}</td>` +
+          `<td>L${cl} DL${dl}</td>` +
+          `<td>${esc(f.id || "–")}${f.ended ? ` <span class="dim">${ago(f.ended)} ago</span>` : ""}</td>` +
+          `<td class="subj">${esc(f.text || "–")}</td></tr>`;
+      }).join("") + `</tbody></table>`;
+  } else {
+    $("bfindings").innerHTML = "";
+  }
   // A race x class grid, as M7's (maintainer, 2026-11-06), per port.
   const bports = [...new Set(bitems.map(it => it.platform))];
   $("balrog").innerHTML = bports.map(platform => {
@@ -916,13 +958,17 @@ function renderQueue() {
         const run = blive.find(x => x.character === it.character && x.platform === platform);
         const w = (run && run.status) || {};
         const from = it.start ? `from L${st.clvl || 25} DL${st.dlvl}` : "from L1";
-        const now = it.blocked ? `<span class="bad">blocked: ${esc(it.blocked.reason)}</span>` : run ? `<span class="now">▶ playing L${w.clvl ?? "–"} DL${w.dlvl ?? "–"}${run.paused ? " (paused)" : ""}</span>`
+        const blockedFinding = it.blocked ? (bfById[it.blocked.run] || sfById[it.blocked.run]) : null;
+        const blockedDetail = blockedFinding && blockedFinding.text ? blockedFinding.text : "";
+        const blockedTip = it.blocked ? `${it.blocked.run}: ${blockedDetail || it.blocked.reason}` : "";
+        const now = it.blocked ? `<span class="bad" title="${esc(blockedTip)}">blocked: ${esc(it.blocked.reason)}</span>` : run ? `<span class="now">▶ playing L${w.clvl ?? "–"} DL${w.dlvl ?? "–"}${run.paused ? " (paused)" : ""}</span>`
           : it.last ? `last: <span class="${OUTCOME_CLASS[last.outcome] || ""}">${esc(last.outcome)}</span> ${ago(last.ended)} ago${last.cause ? ` · ${esc(last.cause)}` : ""}` : "not played yet";
         const cls = [it.won ? "won" : "", run ? "live" : ""].join(" ");
         const tip = `${cap(it.character)}: ${it.runs} runs, ${it.won} won` +
           (it.start ? `; starts on DL${st.dlvl} at step ${Number(st.step).toLocaleString()} (${st.checkpoint ? `clvl ${st.clvl} checkpoint, ${st.restores || 0} restores` : "M7 run"}, ${ago(st.set)} ago)` : "; a new character from level 1 (no save that loads in the newest build)") +
           (it.best ? `; best clvl ${best.clvl} DL ${best.max_dlvl}` : "") +
           (it.last ? `; last ${last.outcome} at clvl ${last.clvl} DL ${last.max_dlvl}${last.cause ? `, ${last.cause}` : ""}` : "") +
+          (it.blocked ? `; blocked by ${it.blocked.run}: ${blockedDetail || it.blocked.reason}` : "") +
           `; joined ${ago(it.graduated.ended)} ago`;
         g += `<div class="qcell ${cls}" title="${esc(tip)}">
           <div class="top"><span>${it.best ? `L${best.clvl} DL${best.max_dlvl}` : "–"}</span><span>${it.won ? `★ ${it.won}` : ""}</span></div>

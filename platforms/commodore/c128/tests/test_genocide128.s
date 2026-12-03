@@ -1,9 +1,10 @@
 #importonce
 // test_genocide128.s — Focused C128 coverage for the Genocide row
 
-.const PMX_EARTHQUAKE_EXTERNAL = 1
+#define PMX_EARTHQUAKE_EXTERNAL
 #define PMX_DESTROY_AREA_EXTERNAL
-.const PMX_MAP_AREA_EXTERNAL = 1
+#define PMX_MAP_AREA_EXTERNAL
+#define PMX_MAP_AREA_TRAMPOLINE
 // The C128 lifecycle policy's prompt-time overlay hint
 // (hal/lifecycle_policy.s), so Test 7 runs the recharge picker as the product
 // does; the overlay IDs as platforms/commodore/common/overlay.s numbers them.
@@ -150,6 +151,7 @@ test_huff_calls: .byte 0
 test_last_huff: .byte 0
 test_spell_exec_calls: .byte 0
 test_last_spell_idx: .byte $ff
+test_map_area_tramp_calls: .byte 0
 test_progress: .byte 0
 test_rng_result: .byte 0
 test_rng_calls: .byte 0
@@ -240,6 +242,11 @@ tramp_eff_earthquake:
 
 tramp_eff_destroy_area:
     clc
+    rts
+
+tramp_eff_map_area:
+    inc test_map_area_tramp_calls
+    sec
     rts
 
 floor_item_add:
@@ -933,9 +940,27 @@ test_sleep_iii_hidden:
     bne !t7_fail+
     lda #7
     sta test_progress
+
+    // Test 8 (C128 Sense Surroundings cross-overlay regression): ped_s22 in
+    // player_magic_execute_overlay.s must dispatch via tramp_eff_map_area
+    // rather than jumping raw to eff_map_area inside another overlay.
+    .assert "C128 priest Sense Surroundings dispatches via tramp_eff_map_area", PMX_MAP_AREA_TARGET == tramp_eff_map_area, true
+    lda #0
+    sta test_map_area_tramp_calls
+    lda #SPELL_PRIEST
+    sta pm_spell_type
+    lda #22
+    sta pm_spell_idx
+    jsr spell_execute_selected
+    lda test_map_area_tramp_calls
+    cmp #1
+    bne !t8_fail+
+    lda #8
+    sta test_progress
     jmp test_pass
 !t6_fail:
 !t7_fail:
+!t8_fail:
     jmp test_fail
 
 // door_state purge call in spell_effects_overlay.s; no doors here.

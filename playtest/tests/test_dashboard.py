@@ -769,3 +769,344 @@ class TraceTailTest(unittest.TestCase):
                 last = [json.loads(line) for line in whole.read().splitlines()[-300:]]
             self.assertEqual(dashboard.trace_tail(path, 300), last)               # a longer tail: read again
             self.assertEqual(dashboard.trace_tail(path, 1), last[-1:])
+
+
+class BalrogCampaignFindingsTest(unittest.TestCase):
+    def _setup_campaign(self, home: Path, active: str | None = "game-cur") -> dict:
+        from moria_playtest import queue as q
+        campaigns = q.QualificationCampaigns(home)
+        campaigns.state = {
+            "active": active,
+            "candidate": None,
+            "campaigns": {
+                "game-old": {"game": "game-old", "commit": "old111", "platforms": ["c128", "cpm"], "blocked": {}},
+                "game-cur": {"game": "game-cur", "commit": "cur222", "platforms": ["c128", "cpm"],
+                             "blocked": {"c128": {"run": "cur-c128-find", "reason": "finding", "at": 200.0}}},
+            },
+        }
+        campaigns.save()
+        for name in ("game-old", "game-cur"):
+            balrog = q.Balrog(home / "campaigns" / name)
+            balrog.join("c128")
+            balrog.join("cpm")
+            balrog.save()
+        return {**q.DEFAULTS, "platforms": [], "epoch": "e", "qualification_enabled": True,
+                "qualification_platforms": ["c128", "cpm"], "build_platforms": ["c128", "cpm"]}
+
+    def test_exposes_active_campaign_findings_and_stuck_stalls_excluding_noise_and_old_campaigns(self) -> None:
+        from unittest import mock
+        from moria_playtest import queue as q
+        with tempfile.TemporaryDirectory() as tmp:
+            home = Path(tmp)
+            config = self._setup_campaign(home, active="game-cur")
+            records = [
+                {"id": "cur-c128-find", "queue": "balrog", "campaign": "game-cur", "build": "game-cur-bot-1",
+                 "platform": "c128", "character": "human-warrior", "outcome": "finding", "clvl": 14, "max_dlvl": 9,
+                 "ended": 200.0, "findings": ["view_mismatch: status HP=10 but memory has 12"]},
+                {"id": "cur-a2-err", "queue": "balrog", "campaign": "game-cur", "build": "game-cur-bot-1",
+                 "platform": "apple2", "character": "elf-mage", "outcome": "error", "clvl": 5, "max_dlvl": 2,
+                 "ended": 250.0, "findings": ["error: RuntimeError('boom')"]},
+                {"id": "cur-cpm-stuck", "queue": "balrog", "campaign": "game-cur", "build": "game-cur-bot-1",
+                 "platform": "cpm", "character": "dwarf-priest", "outcome": "budget", "clvl": 39, "max_dlvl": 45,
+                 "ended": 300.0, "findings": ["stall: no new map", "stuck: no experience and no new dungeon level for 120000 steps: 90000 XP on DL45"]},
+                {"id": "cur-cpm-noise-1", "queue": "balrog", "campaign": "game-cur", "build": "game-cur-bot-1",
+                 "platform": "cpm", "character": "human-rogue", "outcome": "budget", "clvl": 12, "max_dlvl": 6,
+                 "ended": 310.0, "findings": ["stall: x", "loop: y", "unknown_prompt: z", "no_level: w", "load_retry: r"]},
+                {"id": "cur-c128-died", "queue": "balrog", "campaign": "game-cur", "build": "game-cur-bot-1",
+                 "platform": "c128", "character": "human-mage", "outcome": "died", "clvl": 8, "max_dlvl": 4,
+                 "ended": 320.0, "findings": ["no_level: no new character level"]},
+                {"id": "old-c128-find", "queue": "balrog", "campaign": "game-old", "build": "game-old-bot-1",
+                 "platform": "c128", "character": "human-warrior", "outcome": "finding", "clvl": 20, "max_dlvl": 15,
+                 "ended": 400.0, "findings": ["hang: old campaign"]},
+                {"id": "legacy-cpm-stuck", "queue": "balrog", "build": "legacy-bot-1",
+                 "platform": "cpm", "character": "human-warrior", "outcome": "budget", "clvl": 30, "max_dlvl": 20,
+                 "ended": 410.0, "findings": ["stuck: legacy"]},
+                {"id": "smoke-c128-find", "queue": "build", "build": "game-cur-bot-1",
+                 "platform": "c128", "character": "human-warrior", "outcome": "finding", "clvl": 3, "max_dlvl": 1,
+                 "ended": 420.0, "findings": ["hang: smoke run"]},
+            ]
+            (home / "runs.jsonl").write_text("".join(json.dumps(r) + "\n" for r in records))
+            with mock.patch.object(dashboard, "_cache", {}), \
+                    mock.patch.object(q, "HOME", home), mock.patch.object(q, "load_config", return_value=config):
+                data = dashboard.queue()
+        findings = data["balrog_findings"]
+        self.assertEqual(data["qualification_campaign"]["findings"], findings)
+        self.assertEqual([f["id"] for f in findings], ["cur-c128-find", "cur-a2-err", "cur-cpm-stuck"])
+        self.assertEqual([f["blocking"] for f in findings], [True, False, False])
+        self.assertEqual(findings[0], {
+            "id": "cur-c128-find", "platform": "c128", "character": "human-warrior", "outcome": "finding",
+            "clvl": 14, "max_dlvl": 9, "ended": 200.0,
+            "text": "view_mismatch: status HP=10 but memory has 12", "blocking": True, "count": 1,
+        })
+        self.assertTrue(findings[2]["text"].startswith("stuck: "))
+
+    def test_repeated_stuck_stalls_are_summarized_and_bounded(self) -> None:
+        from unittest import mock
+        from moria_playtest import queue as q
+        with tempfile.TemporaryDirectory() as tmp:
+            home = Path(tmp)
+            config = self._setup_campaign(home, active="game-cur")
+            records = [
+                {"id": "cur-c128-find", "queue": "balrog", "campaign": "game-cur", "build": "game-cur-bot-1",
+                 "platform": "c128", "character": "human-warrior", "outcome": "finding", "clvl": 10, "max_dlvl": 5,
+                 "ended": 10.0, "findings": ["view_mismatch: status mismatch"]},
+            ]
+            for i in range(15):
+                records.append({
+                    "id": f"stuck-hw-{i}", "queue": "balrog", "campaign": "game-cur", "build": "game-cur-bot-1",
+                    "platform": "cpm", "character": "human-warrior", "outcome": "budget", "clvl": 39, "max_dlvl": 40,
+                    "ended": 100.0 + i, "findings": [f"stuck: no experience for 120000 steps: {i} XP on DL40"],
+                })
+            for i in range(12):
+                records.append({
+                    "id": f"stuck-other-{i}", "queue": "balrog", "campaign": "game-cur", "build": "game-cur-bot-1",
+                    "platform": "cpm", "character": f"race{i}-warrior", "outcome": "budget", "clvl": 25, "max_dlvl": 20,
+                    "ended": 200.0 + i, "findings": [f"stuck: no experience for 120000 steps: {i} XP on DL20"],
+                })
+            (home / "runs.jsonl").write_text("".join(json.dumps(r) + "\n" for r in records))
+            with mock.patch.object(dashboard, "_cache", {}), \
+                    mock.patch.object(q, "HOME", home), mock.patch.object(q, "load_config", return_value=config):
+                data = dashboard.queue()
+                findings = data["balrog_findings"]
+                summary = data["balrog_findings_summary"]
+        self.assertEqual(summary, {"blocking": 1, "cleared": 0, "stalls": 27, "groups": 13, "shown_groups": 10})
+        self.assertEqual(findings[0]["id"], "cur-c128-find")
+        self.assertTrue(findings[0]["blocking"])
+        non_blocking = findings[1:]
+        self.assertLessEqual(len(non_blocking), dashboard.BALROG_STUCK_LIMIT)
+        self.assertEqual(non_blocking[0]["id"], "stuck-other-11")   # newest first among non-blocking
+        # Include a test with fewer distinct characters so we also observe the collapsed count=15 entry.
+        with tempfile.TemporaryDirectory() as tmp2:
+            home2 = Path(tmp2)
+            config2 = self._setup_campaign(home2, active="game-cur")
+            same_char = [r for r in records if r["id"] == "cur-c128-find" or r["id"].startswith("stuck-hw-")]
+            (home2 / "runs.jsonl").write_text("".join(json.dumps(r) + "\n" for r in same_char))
+            with mock.patch.object(dashboard, "_cache", {}), \
+                    mock.patch.object(q, "HOME", home2), mock.patch.object(q, "load_config", return_value=config2):
+                collapsed = dashboard.queue()["balrog_findings"]
+        self.assertEqual([f["id"] for f in collapsed], ["cur-c128-find", "stuck-hw-14"])
+        self.assertEqual(collapsed[1]["count"], 15)
+
+    def test_reads_active_campaign_findings_from_sqlite_index_and_handles_inactive(self) -> None:
+        from unittest import mock
+        from moria_playtest import queue as q, records as run_records
+        with tempfile.TemporaryDirectory() as tmp:
+            home = Path(tmp)
+            config = self._setup_campaign(home, active="game-cur")
+            rows = [
+                {"id": "cur-db-find", "queue": "balrog", "campaign": "game-cur", "build": "game-cur-bot-1",
+                 "platform": "c128", "character": "human-warrior", "outcome": "finding", "clvl": 11, "max_dlvl": 6,
+                 "ended": 50.0, "findings": ["view_mismatch: db"]},
+                {"id": "old-db-find", "queue": "balrog", "campaign": "game-old", "build": "game-old-bot-1",
+                 "platform": "c128", "character": "human-warrior", "outcome": "finding", "clvl": 11, "max_dlvl": 6,
+                 "ended": 60.0, "findings": ["view_mismatch: old"]},
+            ]
+            (home / "runs.jsonl").write_text("".join(json.dumps(r) + "\n" for r in rows))
+            run_records.import_jsonl(home / "runs.jsonl", home, rebuild=True)
+            with mock.patch.object(dashboard, "_cache", {}), \
+                    mock.patch.object(q, "HOME", home), mock.patch.object(q, "load_config", return_value=config):
+                self.assertEqual([f["id"] for f in dashboard.queue()["balrog_findings"]], ["cur-db-find"])
+            inactive_cfg = self._setup_campaign(home, active=None)
+            with mock.patch.object(dashboard, "_cache", {}), \
+                    mock.patch.object(q, "HOME", home), mock.patch.object(q, "load_config", return_value=inactive_cfg):
+                self.assertEqual(dashboard.queue()["balrog_findings"], [])
+
+    def test_caches_sqlite_findings_updates_blocking_on_retry_and_falls_back_on_sqlite_error(self) -> None:
+        from unittest import mock
+        from moria_playtest import queue as q, records as run_records
+        with tempfile.TemporaryDirectory() as tmp:
+            home = Path(tmp)
+            config = self._setup_campaign(home, active="game-cur")
+            rows = [
+                {"id": "cur-c128-find", "queue": "balrog", "campaign": "game-cur", "build": "game-cur-bot-1",
+                 "platform": "c128", "character": "human-warrior", "outcome": "finding", "clvl": 31, "max_dlvl": 40,
+                 "ended": 200.0, "findings": ["view_mismatch: bad player"]},
+            ]
+            (home / "runs.jsonl").write_text("".join(json.dumps(r) + "\n" for r in rows))
+            run_records.import_jsonl(home / "runs.jsonl", home, rebuild=True)
+            with mock.patch.object(dashboard, "_cache", {}), \
+                    mock.patch.object(q, "HOME", home), mock.patch.object(q, "load_config", return_value=config):
+                first = dashboard.queue()["balrog_findings"]
+                self.assertEqual((first[0]["id"], first[0]["blocking"]), ("cur-c128-find", True))
+                with mock.patch.object(dashboard, "_summarize_balrog_findings", side_effect=AssertionError("rescan")):
+                    second = dashboard.queue()["balrog_findings"]
+                self.assertEqual(second, first)
+                q.QualificationCampaigns(home).retry_target("c128")
+                with mock.patch.object(dashboard, "_summarize_balrog_findings", side_effect=AssertionError("rescan")):
+                    cleared = dashboard.queue()["balrog_findings"]
+                self.assertEqual((cleared[0]["id"], cleared[0]["blocking"]), ("cur-c128-find", False))
+            # Missing or null campaign["blocked"] must never mark historical defects blocking.
+            campaigns = q.QualificationCampaigns(home)
+            campaigns.state["campaigns"]["game-cur"]["blocked"] = None
+            campaigns.save()
+            with mock.patch.object(dashboard, "_cache", {}), \
+                    mock.patch.object(q, "HOME", home), mock.patch.object(q, "load_config", return_value=config):
+                null_blocked = dashboard.queue()
+                self.assertEqual(null_blocked["balrog_findings"][0]["blocking"], False)
+                self.assertEqual(null_blocked["balrog_findings_summary"]["blocking"], 0)
+            campaigns.state["campaigns"]["game-cur"].pop("blocked", None)
+            campaigns.save()
+            with mock.patch.object(dashboard, "_cache", {}), \
+                    mock.patch.object(q, "HOME", home), mock.patch.object(q, "load_config", return_value=config):
+                self.assertEqual(dashboard.queue()["balrog_findings"][0]["blocking"], False)
+            # Direct balrog_findings / balrog_findings_with_summary (blocked=None) must resolve qualification.json
+            # and never mark historical defects blocking when "blocked" is None or missing.
+            with mock.patch.object(dashboard, "_cache", {}), \
+                    mock.patch.object(q, "HOME", home), mock.patch.object(q, "load_config", return_value=config):
+                direct_items, direct_sum = dashboard.balrog_findings_with_summary(home, "game-cur")
+                self.assertEqual(direct_items[0]["blocking"], False)
+                self.assertEqual(direct_sum["blocking"], 0)
+            campaigns.state["campaigns"]["game-cur"]["blocked"] = {"c128": {"run": "cur-c128-find", "reason": "finding", "at": 200.0}}
+            campaigns.save()
+            with mock.patch.object(dashboard, "_cache", {}), \
+                    mock.patch.object(q, "HOME", home), mock.patch.object(q, "load_config", return_value=config):
+                self.assertEqual(dashboard.balrog_findings(home, "game-cur")[0]["blocking"], True)
+            # Corrupt JSON inside SQLite queue.db falls back cleanly to runs.jsonl instead of failing with JSONDecodeError.
+            import sqlite3
+            with sqlite3.connect(run_records.path(home)) as bad_db:
+                bad_db.execute("UPDATE runs SET record = '{bad'")
+                bad_db.commit()
+            with mock.patch.object(dashboard, "_cache", {}), \
+                    mock.patch.object(dashboard, "_file_cache_keys", {}), \
+                    mock.patch.object(q, "HOME", home), mock.patch.object(q, "load_config", return_value=config):
+                bad_json_fallback = dashboard.queue()
+                self.assertEqual([f["id"] for f in bad_json_fallback["balrog_findings"]], ["cur-c128-find"])
+            # Corrupt/0-byte queue.db falls back cleanly to runs.jsonl across all of dashboard.queue(),
+            # and same-second/same-float-mtime runs.jsonl appends invalidate both balrog_findings and queue_runs.
+            import os
+            (home / "queue.db").write_bytes(b"")
+            ts_ns = 1_700_000_000_000_000_000
+            os.utime(home / "runs.jsonl", ns=(ts_ns, ts_ns))
+            with mock.patch.object(dashboard, "_cache", {}), \
+                    mock.patch.object(dashboard, "_file_cache_keys", {}), \
+                    mock.patch.object(q, "HOME", home), mock.patch.object(q, "load_config", return_value=config):
+                fallback = dashboard.queue()
+                self.assertEqual([f["id"] for f in fallback["balrog_findings"]], ["cur-c128-find"])
+                self.assertEqual(fallback["runs"], 1)
+                extra = {"id": "cur-cpm-stuck-new", "queue": "balrog", "campaign": "game-cur", "build": "game-cur-bot-1",
+                         "platform": "cpm", "character": "human-warrior", "outcome": "budget", "clvl": 35, "max_dlvl": 38,
+                         "ended": 250.0, "findings": ["stuck: same float mtime"]}
+                (home / "runs.jsonl").write_text("".join(json.dumps(r) + "\n" for r in (*rows, extra)))
+                os.utime(home / "runs.jsonl", ns=(ts_ns, ts_ns))
+                updated = dashboard.queue()
+                self.assertEqual([f["id"] for f in updated["balrog_findings"]], ["cur-c128-find", "cur-cpm-stuck-new"])
+                self.assertEqual(updated["runs"], 2)
+                self.assertEqual(len(updated["recent"]), 2)
+
+    def test_cache_get_or_set_does_not_evict_newer_version_from_slow_older_build(self) -> None:
+        import threading
+        from unittest import mock
+        started_v1 = threading.Event()
+        allow_v1_finish = threading.Event()
+        results: dict[str, str] = {}
+        with mock.patch.object(dashboard, "_cache", {}), \
+                mock.patch.object(dashboard, "_file_cache_keys", {}), \
+                mock.patch.object(dashboard, "_file_cache_seq", {}):
+            def build_v1() -> str:
+                started_v1.set()
+                self.assertTrue(allow_v1_finish.wait(timeout=2.0))
+                return "v1"
+
+            t1 = threading.Thread(target=lambda: results.__setitem__("t1", dashboard._cache_get_or_set("slot", ("slot", 1), build_v1)))
+            t1.start()
+            self.assertTrue(started_v1.wait(timeout=2.0))
+            results["t2"] = dashboard._cache_get_or_set("slot", ("slot", 2), lambda: "v2")
+            allow_v1_finish.set()
+            t1.join(timeout=2.0)
+            self.assertEqual(results, {"t2": "v2", "t1": "v1"})
+            self.assertEqual(dashboard._cache.get(("slot", 2)), "v2")
+            self.assertNotIn(("slot", 1), dashboard._cache)
+
+    def test_dashboard_html_renders_balrog_findings_and_does_not_misattribute_smoke_blocks(self) -> None:
+        import shutil
+        import subprocess
+        from unittest import mock
+        from moria_playtest import queue as q
+        node = shutil.which("node")
+        if not node:
+            self.skipTest("node is required to execute dashboard UI script tests")
+        smoke_run = "smoke-c128-fail"
+        with tempfile.TemporaryDirectory() as tmp:
+            home = Path(tmp)
+            config = self._setup_campaign(home, active="game-cur")
+            campaigns = q.QualificationCampaigns(home)
+            campaigns.state["campaigns"]["game-cur"]["blocked"] = {"c128": {"run": smoke_run, "reason": "smoke finding", "at": 300.0}}
+            campaigns.state["candidate"] = {
+                "commit": "game-cur",
+                "status": "smoke blocked",
+                "smoke": {"targets": {"c128": {"ready": False, "failures": [{"run": smoke_run, "outcome": "finding"}]}}},
+            }
+            campaigns.save()
+            balrog = q.Balrog(home / "campaigns" / "game-cur")
+            balrog.state["items"]["c128/human-warrior"]["blocked"] = {"run": smoke_run, "reason": "smoke finding", "at": 300.0}
+            balrog.save()
+            records = [
+                {"id": "cur-c128-old-balrog", "queue": "balrog", "campaign": "game-cur", "build": "game-cur-bot-1",
+                 "platform": "c128", "character": "human-paladin", "outcome": "finding", "clvl": 32, "max_dlvl": 40,
+                 "ended": 200.0, "findings": ["view_mismatch: old balrog bug"]},
+                {"id": smoke_run, "queue": "build", "campaign": "game-cur", "build": "game-cur-bot-1",
+                 "platform": "c128", "character": "human-warrior", "outcome": "finding", "clvl": 3, "max_dlvl": 1,
+                 "ended": 300.0, "started": 290.0, "findings": ["hang: smoke hang"]},
+            ]
+            for i in range(3):
+                records.append({
+                    "id": f"cur-cpm-stuck-{i}", "queue": "balrog", "campaign": "game-cur", "build": "game-cur-bot-1",
+                    "platform": "cpm", "character": "elf-mage", "outcome": "budget", "clvl": 2, "max_dlvl": 1,
+                    "ended": 310.0 + i, "findings": ["stuck: 100000 steps"],
+                })
+            for i in range(10):
+                records.append({
+                    "id": f"cur-cpm-extra-{i}", "queue": "balrog", "campaign": "game-cur", "build": "game-cur-bot-1",
+                    "platform": "cpm", "character": f"extra{i}-warrior", "outcome": "budget", "clvl": 20, "max_dlvl": 15,
+                    "ended": 295.0 + i, "findings": ["stuck: 100000 steps"],
+                })
+            (home / "runs.jsonl").write_text("".join(json.dumps(r) + "\n" for r in records))
+            with mock.patch.object(dashboard, "_cache", {}), \
+                    mock.patch.object(q, "HOME", home), mock.patch.object(q, "load_config", return_value=config):
+                qdata = dashboard.queue()
+        page = (Path(__file__).resolve().parents[1] / "dashboard" / "index.html").read_text()
+        start = page.index("<script>") + len("<script>")
+        end = page.index("</script>", start)
+        script = page[start:end]
+        harness = """
+const elems = {};
+const cls = () => ({toggle(){}, remove(){}, add(){}});
+const el = id => (elems[id] ||= {id, innerHTML: "", textContent: "", title: "", hidden: false, style: {}, classList: cls(), addEventListener(){}, closest(){return {classList: cls()};}, querySelector(){return null;}, querySelectorAll(){return [];}, options: []});
+globalThis.window = {innerWidth: 1200};
+globalThis.location = {hash: ""};
+globalThis.setInterval = () => 0;
+globalThis.localStorage = {getItem(){return null;}, setItem(){}};
+globalThis.document = {
+  getElementById: el,
+  querySelector: () => null,
+  querySelectorAll: () => [],
+  addEventListener: () => {},
+  body: {},
+};
+globalThis.history = {replaceState(){}};
+globalThis.fetch = async () => ({ok: false, status: 500, json: async () => ({})});
+""" + script + f"""
+qdata = {json.dumps(qdata)};
+renderQueue();
+console.log(JSON.stringify({{
+  bline: elems.bline.innerHTML,
+  bfindingsHidden: elems.bfindings.hidden,
+  bfindings: elems.bfindings.innerHTML,
+  balrog: elems.balrog.innerHTML,
+}}));
+"""
+        proc = subprocess.run([node], input=harness, capture_output=True, text=True)
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        out = json.loads(proc.stdout)
+        self.assertFalse(out["bfindingsHidden"])
+        self.assertIn("1 cleared", out["bfindings"])
+        self.assertIn("13 stalls (top 10 of 11 groups)", out["bfindings"])
+        self.assertNotIn("1 blocking", out["bfindings"])
+        self.assertIn("view_mismatch: old balrog bug", out["bfindings"])
+        self.assertIn("(cleared)", out["bfindings"])
+        self.assertIn("×3", out["bfindings"])
+        # Smoke block tooltip must resolve to the smoke finding, never the old cleared Balrog finding.
+        self.assertIn(f"{smoke_run}: hang: smoke hang", out["bline"])
+        self.assertNotIn("old balrog bug", out["bline"])
+        self.assertIn(f"{smoke_run}: hang: smoke hang", out["balrog"])
+        self.assertNotIn("old balrog bug", out["balrog"])

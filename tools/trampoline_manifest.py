@@ -779,7 +779,7 @@ PLUS4_ENTRIES: Tuple[TrampolineEntry, ...] = (
 
 
 # ---------------------------------------------------------------------------
-# Commodore 128 (73 entries: platforms/commodore/c128/main.s + legal.s + look_trampoline.s + common/disk_setup_runtime128.s)
+# Commodore 128 (74 entries: platforms/commodore/c128/main.s + legal.s + look_trampoline.s + common/disk_setup_runtime128.s)
 # ---------------------------------------------------------------------------
 C128_ENTRIES: Tuple[TrampolineEntry, ...] = (
     # Generated: c128_ovl_compute (15)
@@ -840,7 +840,8 @@ C128_ENTRIES: Tuple[TrampolineEntry, ...] = (
     # Generated: ay_dispatch / alias (2)
     _gen("c128", "tramp_chest_open", "ay_dispatch", overlay="C128_CHEST_OVERLAY_ID", target="chest_open_command", dispatcher="chest_dispatch"),
     _gen("c128", "tramp_game_over_disk_setup", "alias", target="tramp_disk_setup"),
-    # Custom (38)
+    # Custom (39)
+    _custom("c128", "tramp_eff_map_area", "platforms/commodore/c128/main.s", "Sets pm_spell_idx=22 and jumps to tramp_eff_earthquake -> eff_item_overlay_dispatch -> eff_map_area in OVL_ITEMS, returning via c128_return_to_death_overlay", overlay="C128_ITEMS_OVERLAY_ID", target="eff_map_area"),
     _custom("c128", "tramp_roll_ego_type", "platforms/commodore/c128/main.s", "Swaps in C128_STORAGE_OVERLAY_ID around roll_ego_type/roll_armour_ego and restores caller overlay", overlay="C128_STORAGE_OVERLAY_ID", target="roll_ego_type"),
     _custom("c128", "tramp_player_create", "platforms/commodore/c128/main.s", "Startup overlay execution tracking + return site", target="player_create"),
     _custom("c128", "tramp_player_create_return_site", "platforms/commodore/c128/main.s", "Continuation label cleared after player_create returns"),
