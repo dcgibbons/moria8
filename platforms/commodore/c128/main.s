@@ -3696,6 +3696,14 @@ c128_program_play_read_filename:
 .segment Default
 #import "../../../build/trampolines/c128_trampolines.inc"
 
+// Sense Surroundings trampoline for OVL_DEATH (ped_s22): force pm_spell_idx=22
+// so eff_item_overlay_dispatch routes to eff_map_area in OVL_ITEMS and
+// c128_return_to_death_overlay restores OVL_DEATH before returning.
+tramp_eff_map_area:
+    lda #22
+    sta pm_spell_idx
+    jmp tramp_eff_earthquake
+
 // Run a Phase 3 item effect from resident code. The caller is in OVL.ITEMS;
 // the dispatch lives in OVL.MODAL_MISC and established handlers may briefly
 // load OVL.DEATH. The return continuation remains resident throughout.
@@ -5000,11 +5008,13 @@ ovl_start_end:
     #import "../../../core/6502/score.s"
     #define PMX_EARTHQUAKE_EXTERNAL
     #define PMX_MAP_AREA_EXTERNAL
+    #define PMX_MAP_AREA_TRAMPOLINE
     #define PMX_DETECT_EFFECTS_EXTERNAL
     #define PMX_DESTROY_AREA_EXTERNAL
     #import "../../../core/6502/player_magic_execute_overlay.s"
     #undef PMX_DESTROY_AREA_EXTERNAL
     #undef PMX_DETECT_EFFECTS_EXTERNAL
+    #undef PMX_MAP_AREA_TRAMPOLINE
     #undef PMX_MAP_AREA_EXTERNAL
     #undef PMX_EARTHQUAKE_EXTERNAL
     #import "../../../core/6502/eff_find_traps_cold.s"

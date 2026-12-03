@@ -4374,6 +4374,78 @@ def scenario_turn_regen_poison_repeat(
         cli.run_idle()
         assert cli.read_z80_state()["turn"] == t0 + 1, "05oh must open closed door and stop after 1 turn"
         assert cli.read_mem(syms["repeat_cmd"], 1)[0] == 0
+
+        # (i) Dirty-turn -> CF=0 action ('f', 'r') clears turn_scene_dirty and preserves row-0 messages
+        assert cli.read_mem(syms["turn_scene_dirty"], 1)[0] == 0, (
+            "dirty open-door turn must clear turn_scene_dirty after redraw"
+        )
+        t_cur = cli.read_z80_state()["turn"]
+        cli.send_keys("f")
+        cli.run_idle()
+        row0_f0 = cli.screen_lines()[0][0]
+        assert cli.read_z80_state()["turn"] == t_cur, "'f' without magic must not consume a turn"
+        assert "You cannot use magic." in row0_f0, (
+            f"row-0 message wiped after dirty turn -> 'f' (no magic): {row0_f0!r}"
+        )
+
+        # Dirty close-door turn -> spellcaster with 0 new spells ('f' -> "No new spells to learn.")
+        _write_mem(cli, pl + 60, [1])  # PL_SPELL_TYPE = SPELL_MAGE
+        _write_mem(cli, pl + 73, [0])  # PL_NEW_SPELLS = 0
+        cli.send_keys("ch")
+        cli.run_idle()
+        assert cli.read_z80_state()["turn"] == t_cur + 1, "'ch' must close door and consume 1 turn"
+        assert cli.read_mem(syms["turn_scene_dirty"], 1)[0] == 0, (
+            "dirty close-door turn must clear turn_scene_dirty after redraw"
+        )
+        cli.send_keys("f")
+        cli.run_idle()
+        row0_f1 = cli.screen_lines()[0][0]
+        assert cli.read_z80_state()["turn"] == t_cur + 1, "'f' with 0 learnable spells must not consume a turn"
+        assert "No new spells to learn." in row0_f1, (
+            f"row-0 message wiped after dirty turn -> 'f' (no new spells): {row0_f1!r}"
+        )
+        _write_mem(cli, pl + 60, [0])
+
+        # Dirty open-door turn -> 'r' with no scrolls ("You have nothing there.")
+        cli.send_keys("oh")
+        cli.run_idle()
+        assert cli.read_z80_state()["turn"] == t_cur + 2, "'oh' must reopen door and consume 1 turn"
+        assert cli.read_mem(syms["turn_scene_dirty"], 1)[0] == 0
+        cli.write_mem(syms["inv_item_id"], bytes([0xFF] * 22))
+        cli.send_keys("r")
+        cli.run_idle()
+        row0_r0 = cli.screen_lines()[0][0]
+        assert cli.read_z80_state()["turn"] == t_cur + 2, "'r' with no scrolls must not consume a turn"
+        assert "You have nothing there." in row0_r0, (
+            f"row-0 message wiped after dirty turn -> 'r' (no scrolls): {row0_r0!r}"
+        )
+
+        # Dirty close-door turn -> 'r' while blind ("You can't see to read!")
+        cli.send_keys("ch")
+        cli.run_idle()
+        assert cli.read_z80_state()["turn"] == t_cur + 3
+        assert cli.read_mem(syms["turn_scene_dirty"], 1)[0] == 0
+        _write_mem(cli, syms["zp_eff_blind"], [5])
+        cli.send_keys("r")
+        cli.run_idle()
+        row0_r1 = cli.screen_lines()[0][0]
+        assert cli.read_z80_state()["turn"] == t_cur + 3, "'r' while blind must not consume a turn"
+        assert "You can't see to read!" in row0_r1, (
+            f"row-0 message wiped after dirty turn -> 'r' (blind): {row0_r1!r}"
+        )
+
+        # Defensive .act_ok_chk_dirty fallback: even if turn_scene_dirty is non-zero on CF=0, redraw preserves row 0
+        _write_mem(cli, syms["turn_scene_dirty"], [1])
+        cli.send_keys("r")
+        cli.run_idle()
+        row0_r2 = cli.screen_lines()[0][0]
+        assert cli.read_mem(syms["turn_scene_dirty"], 1)[0] == 0, (
+            ".act_ok_chk_dirty must clear turn_scene_dirty via game_loop_redraw_all"
+        )
+        assert "You can't see to read!" in row0_r2, (
+            f".act_ok_chk_dirty wiped row-0 message when turn_scene_dirty was non-zero: {row0_r2!r}"
+        )
+        _write_mem(cli, syms["zp_eff_blind"], [0])
         _quit_game_and_title(cli)
 
 
@@ -5042,7 +5114,8 @@ def scenario_monster_catalog_spawn_and_visibility(
         _set_map_tile(cli, old_occ_x, old_occ_y, _get_map_tile(cli, old_occ_x, old_occ_y) & ~0x01)
         _set_map_tile(cli, dpx + 1, dpy, 0x0C | 0x01)
         _write_mem(cli, syms["cr_cdefense"] + cr_t, [cli.read_mem(syms["cr_cdefense"] + cr_t, 1)[0] & 0x7F])
-        _write_mem(cli, syms["monster_table"] + sidx * 12, [dpx + 1, dpy, cr_t, mhp & 0xFF, mhp >> 8, 0, 0, 0, 0, 0, 0, 0])
+        # Keep MX_STUN=10 so an arbitrary DL1 creature (e.g. Grey Mushroom patch) cannot attack/confuse during '5'
+        _write_mem(cli, syms["monster_table"] + sidx * 12, [dpx + 1, dpy, cr_t, mhp & 0xFF, mhp >> 8, 0, 0, 0, 10, 0, 0, 0])
         cli.send_keys("5")
         cli.run_idle()
         fl_vis = cli.read_mem(syms["monster_table"] + sidx * 12 + 5, 1)[0]
@@ -5100,13 +5173,15 @@ def scenario_monster_catalog_spawn_and_visibility(
             if slot_i == 47:
                 mx_i, my_i = dpx + 1, dpy
                 fl_i = 0x08
+                stun_i = 10
             else:
                 mx_i, my_i = 1 + (slot_i % 40), 1 + (slot_i // 40)
                 fl_i = 0x00
+                stun_i = 0
             _write_mem(
                 cli,
                 syms["monster_table"] + slot_i * 12,
-                [mx_i, my_i, sp_i, 10, 0, fl_i, 0, 0, 0, 0, 0, 0],
+                [mx_i, my_i, sp_i, 10, 0, fl_i, 0, 0, stun_i, 0, 0, 0],
             )
             if slot_i < 32:
                 _write_mem(cli, syms["cat_slot_id_lo"] + slot_i, [8 + slot_i])

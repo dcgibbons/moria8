@@ -30,10 +30,12 @@ import argparse
 import gzip
 import json
 import math
+import sqlite3
 import statistics
 import re
 import subprocess
 import sys
+import threading
 import time
 import zlib
 from collections import OrderedDict, deque
@@ -68,7 +70,10 @@ KILLER = re.compile(r"[Tt]he ([A-Z][\w'-]*(?:,? (?!the\b)[\w'-]+)*?) "
                     r"(?:hits|bites|touches|stings|claws|crushes|kicks|casts|breathes|gazes|spits|butts|crawls"
                     r"|poisons|confuses|paralyzes|frightens)")
 _cache: dict[tuple, Any] = {}
-_file_cache_keys: dict[tuple[str, str], tuple] = {}
+_file_cache_keys: dict[Any, tuple] = {}
+_file_cache_seq: dict[Any, int] = {}
+_cache_lock = threading.Lock()
+_CACHE_MISS = object()
 
 
 def read_json(path: Path) -> Any:
@@ -78,25 +83,40 @@ def read_json(path: Path) -> Any:
         return None
 
 
+def _cache_get_or_set(slot: Any, key: tuple, build) -> Any:
+    """Return a cached value for ``key`` or build and replace ``slot``'s prior key."""
+    with _cache_lock:
+        val = _cache.get(key, _CACHE_MISS)
+        if val is not _CACHE_MISS:
+            return val
+        seq = _file_cache_seq.get(slot, 0) + 1
+        _file_cache_seq[slot] = seq
+    built = build()
+    with _cache_lock:
+        existing = _cache.get(key, _CACHE_MISS)
+        if existing is not _CACHE_MISS:
+            return existing
+        if _file_cache_seq.get(slot) != seq:
+            return built
+        previous = _file_cache_keys.get(slot)
+        if previous is not None and previous != key:
+            _cache.pop(previous, None)
+        _file_cache_keys[slot] = key
+        _cache[key] = built
+        return built
+
+
 def cached(path: Path, build):
     """``build(path)``, remembered until the file changes. Keyed by the
     builder too: two readers of one file (runs.jsonl's records and its death
     counts) each keep their own."""
     try:
-        key = (str(path), build.__qualname__, path.stat().st_mtime)
+        st = path.stat()
     except OSError:
         return None
-    if key not in _cache:
-        # One entry per file and builder: every change used to add one, and
-        # the publisher, which runs for days, grew to 7.8 GB (2026-10-31).
-        # Index by file and reader: scanning every other cached file on each
-        # miss made a cold coverage scan quadratic in the retained run count.
-        previous = _file_cache_keys.get(key[:2])
-        if previous is not None:
-            _cache.pop(previous, None)
-        _file_cache_keys[key[:2]] = key
-        _cache[key] = build(path)
-    return _cache[key]
+    slot = (str(path), build.__qualname__)
+    key = (*slot, (st.st_mtime_ns, st.st_size))
+    return _cache_get_or_set(slot, key, lambda: build(path))
 
 
 def split_name(name: str) -> tuple[str, str, str] | None:
@@ -839,28 +859,37 @@ def queue_runs(home: Path, goal: str, counted: tuple[str, ...], epoch: str = "",
     def fresh(records: list[dict[str, Any]]) -> list[dict[str, Any]]:
         return [r for r in records if (r.get("id") or "")[:len(since)] >= since] if since else records
     db = run_records.open_ro(home)
-    if db is None:
-        records = fresh(cached(home / "runs.jsonl", queue_records) or [])
-        main = [r for r in records if r.get("queue") == "main" and r.get("goal") == goal and r["outcome"] in counted
-                and r.get("epoch", "") == epoch]
-        return {"ratings": ratings(main), "features": queue_features(main), "difficulty": difficulty(main),
-                "builds": build_history(records, counted), "runs": len(records),
-                "recent": records[-30:][::-1]}
-    with closing(db):
-        # Every insert takes a new rowid, so the count and the last rowid change with each.
-        version = db.execute("SELECT count(*), max(rowid) FROM runs").fetchone()
-        key = (f"{run_records.path(home)}:{goal}:{epoch}:{since}", version)
-        if key not in _cache:
-            for stale in [k for k in _cache if k[0] == key[0]]:
-                del _cache[stale]
-            main = run_records.records(db, f"queue = 'main' AND goal = ? AND outcome IN "
-                                           f"({', '.join('?' * len(counted))})", (goal, *counted))
-            main = fresh([r for r in main if r.get("epoch", "") == epoch])   # the current epoch's runs only
-            _cache[key] = {"ratings": ratings(main), "features": queue_features(main), "difficulty": difficulty(main),
-                           "builds": build_history(run_records.records(db, "queue = 'build' AND id >= ?", (since,)),
-                                                   counted),
-                           "runs": db.execute("SELECT count(*) FROM runs WHERE id >= ?", (since,)).fetchone()[0]}
-        return {**_cache[key], "recent": fresh(run_records.records(db, newest=30))}
+    if db is not None:
+        try:
+            with closing(db):
+                # Keep all read queries in queue_runs on one consistent WAL snapshot.
+                db.execute("BEGIN")
+                # Every insert takes a new rowid, so the count and the last rowid change with each.
+                version = db.execute("SELECT count(*), max(rowid) FROM runs").fetchone()
+                slot = f"{run_records.path(home)}:{goal}:{epoch}:{since}"
+                key = (slot, version)
+                cached_view = _cache_get_or_set(
+                    slot,
+                    key,
+                    lambda: (lambda main: {
+                        "ratings": ratings(main), "features": queue_features(main), "difficulty": difficulty(main),
+                        "builds": build_history(run_records.records(db, "queue = 'build' AND id >= ?", (since,)), counted),
+                        "runs": db.execute("SELECT count(*) FROM runs WHERE id >= ?", (since,)).fetchone()[0],
+                    })(fresh([r for r in run_records.records(
+                        db,
+                        f"queue = 'main' AND goal = ? AND outcome IN ({', '.join('?' * len(counted))})",
+                        (goal, *counted),
+                    ) if r.get("epoch", "") == epoch])),
+                )
+                return {**cached_view, "recent": fresh(run_records.records(db, newest=30))}
+        except (sqlite3.Error, ValueError):
+            pass
+    records = fresh(cached(home / "runs.jsonl", queue_records) or [])
+    main = [r for r in records if r.get("queue") == "main" and r.get("goal") == goal and r["outcome"] in counted
+            and r.get("epoch", "") == epoch]
+    return {"ratings": ratings(main), "features": queue_features(main), "difficulty": difficulty(main),
+            "builds": build_history(records, counted), "runs": len(records),
+            "recent": records[-30:][::-1]}
 
 
 BUILD_HISTORY = 40      # builds the Builds card shows, newest last
@@ -872,6 +901,7 @@ BUILD_HISTORY = 40      # builds the Builds card shows, newest last
 # finding, "they're noise"; no_level too: "things like we ran out of steps").
 BOT_NOTES = ("stall:", "loop:", "unknown_prompt:", "no_level:")
 NOISE_FINDINGS = BOT_NOTES + ("load_retry:",)   # findings that are no defect (watch.py does the same)
+BALROG_STUCK_LIMIT = 10
 
 
 def wilson(k: int, n: int, z: float = 1.96) -> tuple[float, float]:
@@ -1135,6 +1165,147 @@ def goal_summary(sub: dict[str, Any], counted: frozenset[str] | set[str]) -> dic
             "grid": grid}
 
 
+def _matches_campaign(record: dict[str, Any], active: str, bot_mark: str) -> bool:
+    campaign = record.get("campaign")
+    if campaign:
+        return campaign == active
+    build = record.get("build") or ""
+    return bool(build) and build.split(bot_mark)[0] == active
+
+
+def _summarize_balrog_findings(
+    records: list[dict[str, Any]],
+    active_campaign: str,
+    bot_mark: str,
+    counted: tuple[str, ...],
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]], dict[str, int]]:
+    defect_rows: list[tuple[tuple[float, float, str], dict[str, Any]]] = []
+    other_rows: list[tuple[tuple[float, float, str], dict[str, Any]]] = []
+    for r in records:
+        if r.get("queue") != "balrog" or not _matches_campaign(r, active_campaign, bot_mark):
+            continue
+        outcome = r.get("outcome") or ""
+        is_defect = outcome in ("finding", "error")
+        raw_findings = [str(f) for f in (r.get("findings") or []) if f]
+        non_noise = [f for f in raw_findings if not f.startswith(NOISE_FINDINGS)]
+        if not is_defect and (outcome not in counted or not non_noise):
+            continue
+        text = non_noise[0] if non_noise else str(r.get("error") or outcome)
+        entry = {
+            "id": r.get("id"),
+            "platform": r.get("platform"),
+            "character": r.get("character"),
+            "outcome": outcome,
+            "clvl": r.get("clvl"),
+            "max_dlvl": r.get("max_dlvl"),
+            "ended": r.get("ended"),
+            "text": text,
+            "count": 1,
+        }
+        order = (float(r.get("ended") or 0), float(r.get("started") or 0), str(r.get("id") or ""))
+        (defect_rows if is_defect else other_rows).append((order, entry))
+    defect_rows.sort(key=lambda item: item[0], reverse=True)
+    other_rows.sort(key=lambda item: item[0], reverse=True)
+    collapsed: list[dict[str, Any]] = []
+    seen: dict[tuple[Any, Any, str], dict[str, Any]] = {}
+    for _, entry in other_rows:
+        kind = entry["text"].split(":", 1)[0]
+        key = (entry["platform"], entry["character"], kind)
+        if key in seen:
+            seen[key]["count"] += 1
+            continue
+        seen[key] = entry
+        collapsed.append(entry)
+    shown = collapsed[:BALROG_STUCK_LIMIT]
+    meta = {
+        "stalls": len(other_rows),
+        "groups": len(collapsed),
+        "shown_groups": len(shown),
+    }
+    return [entry for _, entry in defect_rows], shown, meta
+
+
+def _cached_balrog_findings(
+    home: Path,
+    active_campaign: str,
+    bot_mark: str,
+    counted: tuple[str, ...],
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]], dict[str, int]]:
+    db = run_records.open_ro(home)
+    if db is not None:
+        try:
+            with closing(db):
+                db.execute("BEGIN")
+                version = db.execute("SELECT count(*), max(rowid) FROM runs").fetchone()
+                slot = f"{run_records.path(home)}:balrog_findings:{active_campaign}"
+                key = (slot, version)
+                return _cache_get_or_set(
+                    slot,
+                    key,
+                    lambda: _summarize_balrog_findings(
+                        run_records.records(db, "queue = 'balrog'"), active_campaign, bot_mark, counted
+                    ),
+                )
+        except (sqlite3.Error, ValueError):
+            pass
+    log = home / "runs.jsonl"
+    try:
+        st = log.stat()
+    except OSError:
+        return [], [], {"stalls": 0, "groups": 0, "shown_groups": 0}
+    slot = f"{log}:balrog_findings:{active_campaign}"
+    key = (slot, (st.st_mtime_ns, st.st_size))
+    return _cache_get_or_set(
+        slot,
+        key,
+        lambda: _summarize_balrog_findings(queue_records(log) or [], active_campaign, bot_mark, counted),
+    )
+
+
+def balrog_findings_with_summary(
+    home: Path,
+    active_campaign: str | None,
+    blocked: dict[str, Any] | None = None,
+) -> tuple[list[dict[str, Any]], dict[str, int]]:
+    """Active-campaign Balrog findings and untruncated summary counts."""
+    empty_summary = {"blocking": 0, "cleared": 0, "stalls": 0, "groups": 0, "shown_groups": 0}
+    if not active_campaign:
+        return [], empty_summary
+    from . import queue as q
+    defects, stalls, meta = _cached_balrog_findings(home, active_campaign, q.BOT_MARK, q.COUNTED)
+    if blocked is None:
+        camp = q.QualificationCampaigns(home).state.get("campaigns", {}).get(active_campaign)
+        blocked = camp.get("blocked") if isinstance(camp, dict) else {}
+    blocked_map = blocked if isinstance(blocked, dict) else {}
+    blocked_runs = {str(info.get("run")) for info in blocked_map.values() if isinstance(info, dict) and info.get("run")}
+    active_defects: list[dict[str, Any]] = []
+    cleared_defects: list[dict[str, Any]] = []
+    for row in defects:
+        is_blocking = str(row.get("id") or "") in blocked_runs
+        copy = {**row, "blocking": is_blocking}
+        (active_defects if is_blocking else cleared_defects).append(copy)
+    items = active_defects + cleared_defects + [{**row, "blocking": False} for row in stalls]
+    summary = {
+        "blocking": len(active_defects),
+        "cleared": len(cleared_defects),
+        "stalls": meta["stalls"],
+        "groups": meta["groups"],
+        "shown_groups": meta["shown_groups"],
+    }
+    return items, summary
+
+
+def balrog_findings(
+    home: Path,
+    active_campaign: str | None,
+    blocked: dict[str, Any] | None = None,
+) -> list[dict[str, Any]]:
+    """Active-campaign Balrog findings: actively blocking ``finding``/``error``
+    runs first, then cleared defects, followed by non-blocking non-noise
+    findings such as ``stuck:`` budget stalls (collapsed and bounded)."""
+    return balrog_findings_with_summary(home, active_campaign, blocked)[0]
+
+
 def queue() -> dict[str, Any]:
     from . import queue as q
     from . import qualification
@@ -1154,6 +1325,14 @@ def queue() -> dict[str, Any]:
                     "planned_total": len(config.get("qualification_platforms") or config.get("build_platforms") or []) * len(CHARACTERS)}
         pinned = campaigns.balrog()
         balrog_state = pinned.state if pinned else {"items": {}, "order": []}
+    active_findings, findings_summary = balrog_findings_with_summary(
+        home,
+        campaign.get("active") if campaign else None,
+        campaign.get("blocked") if campaign else {},
+    )
+    if campaign:
+        campaign["findings"] = active_findings
+        campaign["findings_summary"] = findings_summary
     runs = queue_runs(home, config["goal"], q.COUNTED, config.get("epoch", ""), since)
     def summary(path: Path) -> dict[str, Any]:
         sub = cached(path, read_json) or {}
@@ -1187,6 +1366,8 @@ def queue() -> dict[str, Any]:
             "subqueues": subs, "archived": archived, "balrog": balrog_state,
             "balrog_qualification": qualified,
             "qualification_campaign": campaign,
+            "balrog_findings": active_findings,
+            "balrog_findings_summary": findings_summary,
             "balrog_kills": balrog_kills(home, since),
             "monsters": monster_stats(home, since),
             "coverage": coverage(home),
