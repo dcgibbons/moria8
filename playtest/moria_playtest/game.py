@@ -144,6 +144,12 @@ class Observation:
         return self.zp8("zp_player_x"), self.zp8("zp_player_y")
 
     @property
+    def turn(self) -> int:
+        if self.abi is not None and hasattr(self.abi, "zp_turn_lo"):
+            return self.zp16("zp_turn_lo")
+        return self.step
+
+    @property
     def game_flags(self) -> int:
         return self.zp8("zp_game_flags")
 

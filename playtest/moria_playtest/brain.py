@@ -1123,7 +1123,9 @@ class Brain:
         self.launcher: str | None = None       # the launcher carried (M5d)
         self.more_junk = False                 # the last pack listing showed more than the item dropped
         self._moves_steps: int | None = None   # the speed steps self._moves_cache was made for
+        self._moves_version: int = -1
         self._moves_cache: dict[tuple[str, int], float] = {}
+        self.motion = knowledge.MotionLore()
         self.regroup = False                   # a twin stack just dropped: pick it up again
         self.regrouped: set[str] = set()       # items dropped to join their twin, once each
         self.missiles = {"shots": 0, "kills": 0}   # launcher shots and the kills they made (M7, §23.7)
@@ -1465,6 +1467,8 @@ class Brain:
         self.book_next = self.book_wanted(obs)
         self.standing = False
         self.track(obs, view)
+        dark_prev = {p for p in self.motion.prev_creatures
+                     if view.inside(*p) and view.type_at(*p) == UNKNOWN}
         self.remember_tiles(view)
         # Rough time: search mode spends two turns a step. Never below none:
         # the count ran to -133,633 with the torch still lit (no "gone out"
@@ -1477,7 +1481,6 @@ class Brain:
             self.afraid -= 1
         attacker, self.recent_attacker = self.recent_attacker, None
         blow, self.recent_blow = self.recent_blow, False
-        self.chased = attacker in knowledge.fast_creatures()
         seen_messages, self.prompt_messages = self.prompt_messages + " " + messages, ""
         self.seen_messages = seen_messages
         self.note_kills(seen_messages)
@@ -1509,14 +1512,27 @@ class Brain:
         self.last_attack = None
         self.remember_glyphs(view)
         self.identify(view, messages, attacker)
-        self.remember_stationary(view)
-        self.note_breathers(obs, view)
         jumped = self.last_pos is not None and chebyshev(self.last_pos, view.pos) > TELEPORT_JUMP
-        short_teleport = (self.last_pos is not None and chebyshev(self.last_pos, view.pos) > 1
+        magic_teleport = (self.last_pos is not None and chebyshev(self.last_pos, view.pos) > 1
                           and self.last_run is None
                           and (self.magic.last in (TELEPORT_SELF, PORTAL) or self.last_aimed == TELEPORT_STAFF)
-                          and "Your spell fails." not in seen_messages
-                          and self.level.breath is not None and self.level.breath[0] < obs.step)
+                          and "Your spell fails." not in seen_messages)
+        self.motion.observe(
+            obs, view,
+            seen_messages=seen_messages,
+            attacker=attacker,
+            blow=blow,
+            speed_steps=self.speed_steps(),
+            hasted=self.hasted,
+            teleported=jumped or magic_teleport,
+            confused=self.level.confused,
+            slept=self.level.slept,
+            dark_prev=dark_prev,
+        )
+        self.chased = attacker is not None and self.motion.is_fast_name(attacker, self.speed_steps())
+        self.remember_stationary(view)
+        self.note_breathers(obs, view)
+        short_teleport = magic_teleport and self.level.breath is not None and self.level.breath[0] < obs.step
         if jumped or short_teleport:
             # Teleported (Portal, Teleport Self, a staff): the breath taken unseen is behind.
             # A level-36 Priest cast Portal five times running on its memory and
@@ -3216,19 +3232,16 @@ class Brain:
         return sum(name.startswith("Ring of Speed") for name in self.jewel_names.values())
 
     def moves(self) -> dict[tuple[str, int], float]:
-        """``knowledge.moves`` against this player's speed (MON-026, Umoria
-        monsterMovementRate): a creature's cadence less the player's steps,
-        two moves a turn at 2 or more, one at 1, one in ``2 - s`` turns at
-        ``s <= 0``. The Ancient White Dragon's two breaths a turn (468) kept
-        clvl 38 Priests wearing two Rings of Speed off DL38; at their speed
-        it breathes once in two turns (C64 Balrog, 2026-11-10)."""
+        """Learned creature moves per turn against this player's speed
+        (MON-026, Umoria monsterMovementRate): a creature's cadence less the
+        player's steps, two moves a turn at 2 or more, one at 1, one in
+        ``2 - s`` turns at ``s <= 0``."""
         steps = self.speed_steps()
-        if steps != self._moves_steps:
-            cadence = {0.5: 0, 1.0: 1, 2.0: 2, 3.0: 3}
-            def rate(s: int) -> float:
-                return 3.0 if s >= 3 else 2.0 if s == 2 else 1.0 if s == 1 else 1.0 / (2 - s)
-            self._moves_cache = {k: rate(cadence.get(v, 1) - steps) for k, v in knowledge.moves().items()}
+        version = self.motion.version
+        if steps != self._moves_steps or version != self._moves_version:
+            self._moves_cache = self.motion.moves(steps)
             self._moves_steps = steps
+            self._moves_version = version
         return self._moves_cache
 
     def turn_burst(self, c: Creature, obs: Observation, lasting: bool = False,
@@ -3240,7 +3253,7 @@ class Brain:
         234-HP breath looked survivable and was breathed on twice, 468, in
         one turn (C64 Balrog, 2026-11-08)."""
         one = self.burst_now((c.glyph, c.level), obs, lasting, assume, c.name)
-        return int(one * max(1.0, self.moves().get((c.glyph, c.level), 1.0)))
+        return int(one * max(1.0, self.motion.moves_for(c, self.speed_steps())))
 
     def protected_balrog(self, c: Creature, obs: Observation) -> bool:
         continuing = (self.goal.threat_depth and self.max_clvl >= MAX_CLVL and self.balrog_fight_on(obs))
@@ -4586,7 +4599,7 @@ class Brain:
             if known is not None:
                 del view.unknown[pos]
                 if known[0] == "creature":
-                    view.creatures[pos] = Creature(glyph, names.get(known[1], 0))
+                    view.creatures[pos] = Creature(glyph, names.get(known[1], 0), known[1])
                 elif view.on_screen(pos):
                     self.items_seen[pos] = (glyph, known[1])
 
@@ -4648,7 +4661,8 @@ class Brain:
             if self.stationary(creature):
                 self.level.stationary[pos] = creature
         for pos in list(self.level.stationary):
-            if pos not in view.creatures and chebyshev(pos, view.pos) <= 1:
+            if not self.stationary(self.level.stationary[pos]) or (
+                    pos not in view.creatures and chebyshev(pos, view.pos) <= 1):
                 del self.level.stationary[pos]
 
     def shun_stationary(self, obs: Observation, view: View, decision: Decision) -> Decision:
@@ -5818,8 +5832,7 @@ class Brain:
                 or ac > STRONG_AC_BASE + STRONG_AC_PER_LEVEL * obs.clvl
                 or self.fight_odds(creature, obs) > FIGHT_ODDS)
 
-    @staticmethod
-    def danger(pos: Pos, view: View, obs: Observation, *, spells: bool = True) -> float:
+    def danger(self, pos: Pos, view: View, obs: Observation, *, spells: bool = True) -> float:
         """Danger (maintainer, 2026-11-03): the most
         damage every creature in view could do to ``pos`` in the next turn.
         Melee at its maximum (dice x sides, no hit chance) from a creature
@@ -5828,15 +5841,14 @@ class Brain:
         in and still strike. Below clvl 20 a breeder's counts 2.5 times. Each
         caster's biggest spell, scaled by how often it casts: x0.4 under
         11%, x0.6 under 26%, x0.8 under 51%."""
-        total = sum(Brain.creature_danger(c, chebyshev(at, pos), obs, spells=spells)
+        total = sum(self.creature_danger(c, chebyshev(at, pos), obs, spells=spells)
                     for at, c in view.creatures.items() if chebyshev(at, pos) <= DANGER_RANGE)
         return min(total, DANGER_CAP)
 
-    @staticmethod
-    def creature_danger(c: Creature, d: int, obs: Observation, *, spells: bool = True) -> float:
+    def creature_danger(self, c: Creature, d: int, obs: Observation, *, spells: bool = True) -> float:
         """One creature's part of ``danger``, ``d`` squares from the square."""
         key = (c.glyph, c.level)
-        m = knowledge.moves().get(key, 1.0)
+        m = self.motion.moves_for(c, self.speed_steps())
         melee = sum(n * sides for _, n, sides in knowledge.attacks().get(key, ()))
         hit = melee * max(1.0, m) if d <= 1 else melee * (m - 1) if d == 2 and m >= 2 else 0.0
         if obs.clvl < 20 and key in knowledge.breeder_kinds():
@@ -5873,15 +5885,15 @@ class Brain:
             return None
         if obs.clvl < ESCAPE_LEVEL and here > CAUTION_ESCAPE * hp and view.type_at(*view.pos) == TYPE_STAIRS_UP:
             return Decision(ord("<"), "caution", f"danger {here:.0f} at HP {obs.hp}: up the stairs")
-        moves = self.moves()
+        steps = self.speed_steps()
         near = [c for p, c in view.creatures.items() if chebyshev(p, view.pos) <= 2 and not self.stationary(c)]
-        if not near or any(moves.get((c.glyph, c.level), 1.0) >= 1 for c in near):
+        if not near or any(not self.motion.has_cadence(c) or self.motion.moves_for(c, steps) >= 1 for c in near):
             # Only from creatures slower than the player: one as fast follows
             # each step back and keeps biting while the player never strikes,
             # and no player backs off a Kobold a square at a time (2026-11-03:
             # without a leash, half the early deaths had backed away so).
             return None
-        faster = {p for p, c in view.creatures.items() if moves.get((c.glyph, c.level), 1.0) > 1}
+        faster = {p for p, c in view.creatures.items() if self.motion.moves_for(c, steps) > 1}
         earlier = self.positions[-3] if len(self.positions) >= 3 and obs.hp >= CAUTION_HOLD * obs.mhp else None
         ups = view.stairs_up()
         best: tuple[float, int, int] | None = None
@@ -5915,8 +5927,8 @@ class Brain:
         adj = [p for p, c in view.creatures.items() if chebyshev(p, view.pos) == 1 and self.drainer(c)]
         if not adj and not self.drainer_contact(view):
             return None
-        moves = self.moves()
-        if adj and all(moves.get((view.creatures[p].glyph, view.creatures[p].level), 1.0) < 1 for p in adj):
+        steps = self.speed_steps()
+        if adj and all(self.motion.has_cadence(view.creatures[p]) and self.motion.moves_for(view.creatures[p], steps) < 1 for p in adj):
             earlier = self.positions[-3] if len(self.positions) >= 3 else None
             here = self.danger(view.pos, view, obs)
             best: tuple[float, int, int] | None = None
@@ -6037,7 +6049,7 @@ class Brain:
         match = STATUS_AC.search(obs.rows[23])
         armour = int(match.group(1)) if match else 0
         tohit = knowledge.attack_tohit()
-        return self.moves().get((c.glyph, c.level), 1.0) * sum(
+        return self.motion.moves_for(c, self.speed_steps()) * sum(
             dice * (sides + 1) / 2
             * knowledge.hit_chance((tohit[kind] if kind < len(tohit) else 0) + 3 * c.level, armour)
             for kind, dice, sides in knowledge.attacks().get((c.glyph, c.level), ()))
@@ -6055,8 +6067,8 @@ class Brain:
         character (the lore's dice, each at its maximum): a 12-HP Priest at
         6 HP beside a Kobold (1d6) kept fighting with four potions and the
         next bite killed it (M5b round 52; QUAFF_HP waits for 3)."""
-        attacks, moves = knowledge.attacks(), self.moves()
-        worst = sum(max(1.0, moves.get((c.glyph, c.level), 1.0)) * dice * sides
+        attacks, steps = knowledge.attacks(), self.speed_steps()
+        worst = sum(max(1.0, self.motion.moves_for(c, steps)) * dice * sides
                     for c in self.adjacent for _, dice, sides in attacks.get((c.glyph, c.level), ()))
         return 0 < obs.hp <= worst and obs.hp < obs.mhp
 
@@ -6121,38 +6133,19 @@ class Brain:
         to change that policy."""
         return False
 
-    @staticmethod
-    def stationary(creature: Creature) -> bool:
+    def stationary(self, creature: Creature) -> bool:
         """Never moves (jellies, molds, …; §14.3 round 9): walk around it,
-        never fight it. It only hurts a player who stands next to it. Named
-        (the catalog's view), by its own kind: by glyph, no eye stood still
-        once the Disenchanter Eye wandered (Phase 5), and a Floating Eye
-        walled a Plus/4 Paladin in until it starved (build queue, 2026-11-16)."""
-        if creature.name:
-            return creature.name in knowledge.stationary_names()
-        return creature.glyph in knowledge.stationary_glyphs()
+        never fight it. It only hurts a player who stands next to it."""
+        return self.motion.is_stationary(creature)
 
-    # Lore by kind: a creature the view names (the catalog ports) by its own
-    # kind, else by what its glyph (and level) can be. In the Phase 5 catalog
-    # a glyph's creatures differ more (the Disenchanter Eye wanders, not every
-    # ',' is fragile), so the glyph-wide rules stopped holding (2026-11-16).
-
-    @staticmethod
-    def slow(creature: Creature, by_glyph: bool = False) -> bool:
+    def slow(self, creature: Creature, by_glyph: bool = False) -> bool:
         """Slower than the player: walked away from. Nameless, by kind, or by
         glyph (every creature drawn so) when ``by_glyph``."""
-        if creature.name:
-            return creature.name in knowledge.slow_names()
-        if by_glyph:
-            return creature.glyph in knowledge.slow_glyphs()
-        return (creature.glyph, creature.level) in knowledge.slow_kinds()
+        return self.motion.is_slow(creature, by_glyph=by_glyph)
 
-    @staticmethod
-    def outpaced(creature: Creature) -> bool:
+    def outpaced(self, creature: Creature) -> bool:
         """A walking player outpaces it."""
-        if creature.name:
-            return creature.name in knowledge.outpaced_names()
-        return creature.glyph in knowledge.outpaced_glyphs()
+        return self.motion.is_outpaced(creature)
 
     @staticmethod
     def fragile(creature: Creature) -> bool:
@@ -6239,9 +6232,9 @@ class Brain:
             return Decision(ord("<"), "retreat", "hurt with a creature close: take the up stairs")
         if here == TYPE_STAIRS_DN and down_ok:
             return Decision(ord(">"), "retreat", "hurt with a creature close: take the down stairs")
-        names = knowledge.kinds_by_name()
+        steps = self.speed_steps()
         fast_near = "fight_fast" in self.goal.tactics and any(
-            names.get(name) in {(c.glyph, c.level) for c in near} for name in knowledge.fast_creatures())
+            self.motion.moves_for(c, steps) >= 2.0 for c in near)
         if ((self.chased or fast_near) and not self.unseen_attack or self.level.retreat_failed) and not self.afraid:
             # A fast creature close follows a runner whether or not it struck
             # this turn: a level-16 Gnome Rogue ran from a Black Mamba on the
@@ -6369,8 +6362,7 @@ class Brain:
     def out_of_food(self) -> bool:
         return self.no_food or self.food <= 0
 
-    @staticmethod
-    def walk_away(view: View, threats: set[Pos], *, known_slow: bool = False) -> Decision | None:
+    def walk_away(self, view: View, threats: set[Pos], *, known_slow: bool = False) -> Decision | None:
         """No stairs to run for, but every close threat is slower than the
         player: step away from them (M4 round 35: seed 1008 fought a nest of
         Creeping Copper Coins down to 3 HP). ``known_slow``: the caller has
@@ -6380,12 +6372,12 @@ class Brain:
         # Gnome Warrior, too afraid to strike, stood beside a Green Mold and a
         # Yellow Worm mass searching until the mold killed it (C128 Balrog
         # queue, 2026-11-05). Out of its reach is away from it for good.
-        still = {p for p in close if Brain.stationary(view.creatures[p])}
+        still = {p for p in close if self.stationary(view.creatures[p])}
         moving = close - still
         # By kind, not glyph: an Iron Golem is slow and a Ghoul drawn the
         # same is not, so a level-25 Halfling fought a golem it could not
         # hurt to the death, no stairs known (M8, 2026-11-02).
-        if not close or (not known_slow and any(not Brain.slow(view.creatures[p]) for p in moving)):
+        if not close or (not known_slow and any(not self.slow(view.creatures[p]) for p in moving)):
             return None
         here = min(chebyshev(p, view.pos) for p in close)
         here_moving = min((chebyshev(p, view.pos) for p in moving), default=99)
@@ -6927,7 +6919,7 @@ class Brain:
         if not adjacent:
             return None
         kinds = knowledge.kinds_by_name()
-        named_slow = {kinds[name] for name in knowledge.slow_names() if name in kinds and name in self.messages}
+        named_slow = {kinds[name] for name in self.motion.slow_names if name in kinds and name in self.messages}
         if not self.out_of_food() and all(
                 (self.slow(view.creatures[p])
                  and not self.coins_worth_it(view.creatures[p], obs))
@@ -8370,8 +8362,8 @@ class Brain:
         unused (levels 19-30 on the Balrog queue)."""
         if obs.dlvl == 0:
             return None
-        breeders, moves = knowledge.breeder_kinds(), self.moves()
-        swarm = sum((c.glyph, c.level) in breeders and moves.get((c.glyph, c.level), 1.0) > 1
+        breeders, steps = knowledge.breeder_kinds(), self.speed_steps()
+        swarm = sum((c.glyph, c.level) in breeders and self.motion.moves_for(c, steps) > 1
                     and not self.stationary(c) for c in view.creatures.values())
         if swarm < SWARM_RECALL:
             return None

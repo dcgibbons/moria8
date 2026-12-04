@@ -10,9 +10,11 @@ from __future__ import annotations
 import json
 import hashlib
 import re
-from dataclasses import dataclass
+from collections import Counter
+from dataclasses import dataclass, field
 from functools import lru_cache
 from pathlib import Path
+from typing import Any
 
 from .launch import ROOT
 from .screen import screen_code_to_char
@@ -39,14 +41,7 @@ def _core_path(name: str) -> Path:
 MONSTER_ATTACK = _core_path("monster_attack.s")
 TIER_LINE = re.compile(r"^//\s+\d+: \[\s*\d+\] DL\s*(\d+) (.+?)\s*$")
 TIER_TABLE = re.compile(r"^tier\d+_cr_(\w+):\n((?:[ \t]*\.byte[^\n]*\n)+)", re.M)
-CF_ATTACK_ONLY = 0x01   # cr_mflags: moves only to attack (tools/parse_creatures.py)
-SPEED_FAST = 2          # cr_speed: 0 slow, 1 normal, 2 fast, 3 very fast (tools/parse_creatures.py)
-SPEED_VERY_FAST = 3
-SPEED_SLOW = 0
-SPEED_NORMAL = 1
-SPEED_MASK = 0x03         # cr_speed bits 3-5 hold random-move flags (MON-013)
 CR_MAX_HP = 0x80         # cr_speed bit 7: fixed N*S HP (monster_spawn_one)
-RANDOM_MASK = 0x38
 ATK_TYPE_MASK = 0x7F      # cr_atk*_type bit 7 holds ADESC verb bit 0 (core/6502/monster_attack.s)
 ATK_SIDES_MASK = 0x0F     # cr_atk*_sides bits 4-7 hold ADESC verb bits 1-4
 ATK_BLANK = 99            # core/6502/monster.s: blank / repelled attack slot
@@ -125,7 +120,7 @@ def creature_levels() -> dict[str, int]:
 def kinds_by_name() -> dict[str, tuple[str, int]]:
     """Creature name -> (screen glyph, native level), the key the lore tables use."""
     levels = creature_levels()
-    return {name: (glyph, levels[name]) for name, glyph, _, _ in _creatures() if name in levels}
+    return {name: (glyph, levels[name]) for name, glyph in _creatures() if name in levels}
 
 
 @lru_cache(maxsize=1)
@@ -188,10 +183,10 @@ def _tiers() -> list[tuple[list[str], dict[str, list[int]]]]:
 
 
 @lru_cache(maxsize=1)
-def _creatures() -> list[tuple[str, str, int, int]]:
-    """(name, screen glyph, speed code, movement flags) for every shipped creature."""
-    return [(name, screen_code_to_char(code), speed & SPEED_MASK, flags) for names, tables in _tiers()
-            for name, code, speed, flags in zip(names, tables["display"], tables["speed"], tables["mflags"])]
+def _creatures() -> list[tuple[str, str]]:
+    """(name, screen glyph) for every shipped creature."""
+    return [(name, screen_code_to_char(code)) for names, tables in _tiers()
+            for name, code in zip(names, tables["display"])]
 
 
 @lru_cache(maxsize=1)
@@ -478,31 +473,10 @@ def casts(glyph: str, level: int) -> bool:
 
 
 @lru_cache(maxsize=1)
-def stationary_glyphs() -> frozenset[str]:
-    """Screen glyphs whose every shipped creature never moves (jellies,
-    molds, …): a player learns to walk around them rather than fight."""
-    by_glyph: dict[str, list[bool]] = {}
-    for _, glyph, _, flags in _creatures():
-        by_glyph.setdefault(glyph, []).append(bool(flags & CF_ATTACK_ONLY))
-    return frozenset(glyph for glyph, still in by_glyph.items() if all(still))
-
-
-@lru_cache(maxsize=1)
-def stationary_names() -> frozenset[str]:
-    """Creature names that never move. Not every creature of a glyph: since
-    Phase 5 (VMS parity) the Disenchanter Eye wanders 20% of the time while
-    every other 'e' stays put."""
-    still: dict[str, bool] = {}
-    for name, _, _, flags in _creatures():
-        still[name] = still.get(name, True) and bool(flags & CF_ATTACK_ONLY)
-    return frozenset(name for name, s in still.items() if s)
-
-
-@lru_cache(maxsize=1)
 def glyphs_of() -> dict[str, frozenset[str]]:
     """Creature name -> the screen glyphs it is drawn with."""
     glyphs: dict[str, set[str]] = {}
-    for name, glyph, _, _ in _creatures():
+    for name, glyph in _creatures():
         glyphs.setdefault(name, set()).add(glyph)
     return {name: frozenset(g) for name, g in glyphs.items()}
 
@@ -511,15 +485,7 @@ def glyphs_of() -> dict[str, frozenset[str]]:
 def creature_glyphs() -> frozenset[str]:
     """Every screen glyph some shipped creature uses: anything else on the
     map is an item or terrain (§14.3 round 20)."""
-    return frozenset(glyph for _, glyph, _, _ in _creatures())
-
-
-@lru_cache(maxsize=1)
-def fast_creatures() -> frozenset[str]:
-    """Creatures that move faster than the player: running from them on foot
-    only gives them free hits (§14.3 round 14)."""
-    return frozenset(name for name, _, speed, flags in _creatures()
-                     if speed >= SPEED_FAST and not flags & CF_ATTACK_ONLY)
+    return frozenset(glyph for _, glyph in _creatures())
 
 
 @lru_cache(maxsize=1)
@@ -544,38 +510,6 @@ def fragile_names() -> frozenset[str]:
         for name, dice, sides in zip(names, tables["hd_num"], tables["hd_sides"]):
             weak[name] = weak.get(name, True) and dice * sides <= 4
     return frozenset(name for name, w in weak.items() if w)
-
-
-@lru_cache(maxsize=1)
-def slow_glyphs() -> frozenset[str]:
-    """Screen glyphs whose every shipped creature moves slower than the player
-    (creeping coins, worm masses): one can simply walk away (M4 round 35)."""
-    by_glyph: dict[str, list[bool]] = {}
-    for _, glyph, speed, flags in _creatures():
-        by_glyph.setdefault(glyph, []).append(speed == SPEED_SLOW and not flags & CF_ATTACK_ONLY)
-    return frozenset(glyph for glyph, slow in by_glyph.items() if all(slow))
-
-
-@lru_cache(maxsize=1)
-def slow_names() -> frozenset[str]:
-    """Creatures, by name, that move slower than the player: the messages
-    name one in contact even where its glyph and level are shared with a
-    faster one (a Large Brown Snake is slow, a Large White Snake is not)."""
-    return frozenset(name for name, _, speed, flags in _creatures()
-                     if speed == SPEED_SLOW and not flags & CF_ATTACK_ONLY)
-
-
-@lru_cache(maxsize=1)
-def slow_kinds() -> frozenset[tuple[str, int]]:
-    """(screen glyph, creature level) whose every shipped creature moves
-    slower than the player: by kind, as ``ranged_kinds`` (a White Worm mass
-    is slow, a Giant Purple Worm is not)."""
-    by_kind: dict[tuple[str, int], list[bool]] = {}
-    for _, tables in _tiers():
-        for code, level, speed, flags in zip(tables["display"], tables["level"], tables["speed"], tables["mflags"]):
-            by_kind.setdefault((screen_code_to_char(code), level), []).append(
-                speed & SPEED_MASK == SPEED_SLOW and not flags & CF_ATTACK_ONLY)
-    return frozenset(kind for kind, slow in by_kind.items() if all(slow))
 
 
 CF_BREEDER = 0x40   # cr_mflags: multiplies (core/6502/monster.s; Umoria CM_MULTIPLY)
@@ -626,50 +560,6 @@ def undead_kinds() -> frozenset[tuple[str, int]]:
     return frozenset((screen_code_to_char(code), level) for _, tables in _tiers()
                      for code, level, flags in zip(tables["display"], tables["level"], tables["mflags"])
                      if flags & CF_UNDEAD)
-
-
-MOVES = {SPEED_SLOW: 0.5, SPEED_NORMAL: 1.0, SPEED_FAST: 2.0, SPEED_VERY_FAST: 3.0}   # a turn's moves by speed code (core/6502/monster_ai.s)
-
-
-@lru_cache(maxsize=1)
-def moves() -> dict[tuple[str, int], float]:
-    """(screen glyph, creature level) -> moves (so rounds of attacks) a
-    player turn, of the fastest shipped creature drawn that way at that
-    level: a fast one acts twice (core/6502/monster_ai.s)."""
-    out: dict[tuple[str, int], float] = {}
-    for _, tables in _tiers():
-        for code, level, speed in zip(tables["display"], tables["level"], tables["speed"]):
-            key = (screen_code_to_char(code), level)
-            out[key] = max(out.get(key, 0.0), MOVES.get(speed & SPEED_MASK, 1.0))
-    return out
-
-
-@lru_cache(maxsize=1)
-def outpaced_glyphs() -> frozenset[str]:
-    """Screen glyphs whose every shipped creature a walking player outpaces:
-    slower than the player, or as fast but moving at random some of the time
-    (MON-013: nagas 20%)."""
-    by_glyph: dict[str, list[bool]] = {}
-    for _, tables in _tiers():
-        for code, speed, flags in zip(tables["display"], tables["speed"], tables["mflags"]):
-            base = speed & SPEED_MASK
-            by_glyph.setdefault(screen_code_to_char(code), []).append(
-                not flags & CF_ATTACK_ONLY and (
-                    base == SPEED_SLOW or (base == SPEED_NORMAL and bool(speed & RANDOM_MASK))))
-    return frozenset(glyph for glyph, outpaced in by_glyph.items() if all(outpaced))
-
-
-@lru_cache(maxsize=1)
-def outpaced_names() -> frozenset[str]:
-    """Creatures, by name, a walking player outpaces (``outpaced_glyphs`` for
-    one the view names)."""
-    out: dict[str, bool] = {}
-    for names, tables in _tiers():
-        for name, speed, flags in zip(names, tables["speed"], tables["mflags"]):
-            base = speed & SPEED_MASK
-            out[name] = out.get(name, True) and not flags & CF_ATTACK_ONLY and (
-                base == SPEED_SLOW or (base == SPEED_NORMAL and bool(speed & RANDOM_MASK)))
-    return frozenset(name for name, o in out.items() if o)
 
 
 ITEM_CATALOG_SPEC = ROOT / "platforms/shared/item_catalog/item_catalog_spec.json"
@@ -769,7 +659,7 @@ def blows(strength: int, dexterity: int, weight: int) -> int:
 def _attack_pattern() -> re.Pattern[str]:
     names = sorted(creature_levels(), key=len, reverse=True)
     alternatives = "|".join(re.escape(name) for name in names)
-    return re.compile(rf"[Tt]he ({alternatives}) (?:\w+ you\b|casts a spell|breathes)")
+    return re.compile(rf"[Tt]he ({alternatives}) (?:\w+(?: (?:at|on))? you\b|casts a spell|breathes)")
 
 
 def attacker(messages: str) -> str | None:
@@ -850,3 +740,502 @@ def spells(klass: str) -> dict[str, int]:
             names.setdefault(int(index), labels[label])
     levels = [v for row in _signed_rows(SPELL_CLASS_DATA.read_text(), f"{klass}_spell_level") for v in row]
     return {names[i]: level for i, level in enumerate(levels) if level < 99 and i in names}
+
+
+_KILL_RE = re.compile(r"\b(?:dies|destroyed|slain)\b")
+_FLEE_RE = re.compile(r"\b(?:flees|runs away)\b")
+
+
+def _chebyshev(a: tuple[int, int], b: tuple[int, int]) -> int:
+    return max(abs(a[0] - b[0]), abs(a[1] - b[1]))
+
+
+def _cadence_rate(s: int) -> float:
+    return 3.0 if s >= 3 else 2.0 if s == 2 else 1.0 if s == 1 else 1.0 / (2 - s)
+
+
+def _same_creature(a: Any, b: Any) -> bool:
+    return (a.glyph, a.level) == (b.glyph, b.level) and (not a.name or not b.name or a.name == b.name)
+
+
+def _matches_name(creature: Any, name: str, kind: tuple[str, int] | None) -> bool:
+    if creature.name:
+        return creature.name == name
+    if kind is not None and (creature.glyph, creature.level) == kind:
+        return True
+    return creature.glyph in glyphs_of().get(name, ())
+
+
+def _toward_candidates(p: tuple[int, int], target: tuple[int, int]) -> list[tuple[int, int]]:
+    sx = (target[0] > p[0]) - (target[0] < p[0])
+    sy = (target[1] > p[1]) - (target[1] < p[1])
+    cands: list[tuple[int, int]] = []
+    if sx and sy:
+        cands.append((p[0] + sx, p[1] + sy))
+    if sx:
+        cands.append((p[0] + sx, p[1]))
+    if sy:
+        cands.append((p[0], p[1] + sy))
+    return cands
+
+
+def _has_unobstructed_step(p: tuple[int, int], view: Any, prev_creatures: dict[tuple[int, int], Any],
+                           cur_creatures: dict[tuple[int, int], Any]) -> bool:
+    for cx, cy in _toward_candidates(p, view.pos):
+        if (cx, cy) != view.pos and view.inside(cx, cy) and view.passable(cx, cy, avoid_monsters=False):
+            if (cx, cy) not in prev_creatures and (cx, cy) not in cur_creatures:
+                return True
+    return False
+
+
+@dataclass
+class MotionLore:
+    """Learned creature stationarity and speed from watching monster turns."""
+
+    stationary_names: set[str] = field(default_factory=set)
+    stationary_kinds: set[tuple[str, int]] = field(default_factory=set)
+    mobile_names: set[str] = field(default_factory=set)
+    mobile_kinds: set[tuple[str, int]] = field(default_factory=set)
+
+    cadence_by_name: dict[str, int] = field(default_factory=dict)
+    cadence_by_kind: dict[tuple[str, int], int] = field(default_factory=dict)
+
+    slow_names: set[str] = field(default_factory=set)
+    slow_kinds: set[tuple[str, int]] = field(default_factory=set)
+    slow_glyphs: set[str] = field(default_factory=set)
+
+    normal_or_fast_names: set[str] = field(default_factory=set)
+    normal_or_fast_kinds: set[tuple[str, int]] = field(default_factory=set)
+    normal_or_fast_glyphs: set[str] = field(default_factory=set)
+
+    outpaced_names: set[str] = field(default_factory=set)
+    outpaced_kinds: set[tuple[str, int]] = field(default_factory=set)
+    outpaced_glyphs: set[str] = field(default_factory=set)
+
+    prev_dlvl: int | None = None
+    prev_turn: int | None = None
+    prev_pos: tuple[int, int] | None = None
+    prev_creatures: dict[tuple[int, int], Any] = field(default_factory=dict)
+    still_turns: dict[tuple[int, int], int] = field(default_factory=dict)
+    attacked_at: set[tuple[int, int]] = field(default_factory=set)
+    after_attack_turns: dict[tuple[int, int], int] = field(default_factory=dict)
+    awake_stats: dict[tuple[int, int], tuple[int, int, int, int]] = field(default_factory=dict)
+    version: int = 0
+
+    def _reset_level(self, obs: Any, view: Any) -> None:
+        self.prev_dlvl = obs.dlvl
+        self.prev_turn = obs.turn
+        self.prev_pos = view.pos
+        self.prev_creatures = dict(view.creatures)
+        self.still_turns.clear()
+        self.attacked_at.clear()
+        self.after_attack_turns.clear()
+        self.awake_stats.clear()
+
+    def _is_confirmed_mobile(self, c: Any) -> bool:
+        if c.name and c.name in self.mobile_names:
+            return True
+        if c.name and c.name in self.stationary_names:
+            return False
+        return (c.glyph, c.level) in self.mobile_kinds
+
+    def _mark_mobile(self, c: Any) -> None:
+        kind = (c.glyph, c.level)
+        self.mobile_kinds.add(kind)
+        self.stationary_kinds.discard(kind)
+        if c.name:
+            self.mobile_names.add(c.name)
+            self.stationary_names.discard(c.name)
+
+    def _mark_stationary(self, c: Any) -> None:
+        if self._is_confirmed_mobile(c):
+            return
+        kind = (c.glyph, c.level)
+        if kind not in self.mobile_kinds:
+            self.stationary_kinds.add(kind)
+        if c.name and c.name not in self.mobile_names:
+            self.stationary_names.add(c.name)
+
+    def _record_cadence(self, c: Any, cadence: int) -> None:
+        self._mark_mobile(c)
+        kind = (c.glyph, c.level)
+        changed = False
+        if cadence >= 1:
+            self.normal_or_fast_kinds.add(kind)
+            self.normal_or_fast_glyphs.add(c.glyph)
+            self.slow_kinds.discard(kind)
+            self.slow_glyphs.discard(c.glyph)
+            if c.name:
+                self.normal_or_fast_names.add(c.name)
+                self.slow_names.discard(c.name)
+        if cadence >= 2:
+            self.outpaced_kinds.discard(kind)
+            self.outpaced_glyphs.discard(c.glyph)
+            if c.name:
+                self.outpaced_names.discard(c.name)
+        if cadence > self.cadence_by_kind.get(kind, 0) or (kind not in self.cadence_by_kind and cadence >= 1):
+            self.cadence_by_kind[kind] = cadence
+            changed = True
+        if c.name and (cadence > self.cadence_by_name.get(c.name, 0) or (c.name not in self.cadence_by_name and cadence >= 1)):
+            self.cadence_by_name[c.name] = cadence
+            changed = True
+        if changed:
+            self.version += 1
+
+    def _mark_slow(self, c: Any) -> None:
+        self._mark_mobile(c)
+        kind = (c.glyph, c.level)
+        changed = False
+        if c.name:
+            if c.name not in self.normal_or_fast_names:
+                self.slow_names.add(c.name)
+                if self.cadence_by_name.get(c.name) != 0:
+                    self.cadence_by_name[c.name] = 0
+                    changed = True
+        if kind not in self.normal_or_fast_kinds:
+            self.slow_kinds.add(kind)
+            if kind not in self.cadence_by_kind:
+                self.cadence_by_kind[kind] = 0
+                changed = True
+        if c.glyph not in self.normal_or_fast_glyphs:
+            self.slow_glyphs.add(c.glyph)
+        self._mark_outpaced(c)
+        if changed:
+            self.version += 1
+
+    def _mark_outpaced(self, c: Any) -> None:
+        self._mark_mobile(c)
+        kind = (c.glyph, c.level)
+        if self.cadence_by_kind.get(kind, 1) <= 1:
+            self.outpaced_kinds.add(kind)
+            self.outpaced_glyphs.add(c.glyph)
+        if c.name and self.cadence_by_name.get(c.name, 1) <= 1:
+            self.outpaced_names.add(c.name)
+
+    def _record_fast_by_name(self, name: str, cadence: int) -> None:
+        kind = kinds_by_name().get(name)
+        if kind is None:
+            return
+        self._mark_mobile_name(name, kind)
+        changed = False
+        self.normal_or_fast_names.add(name)
+        self.normal_or_fast_kinds.add(kind)
+        self.normal_or_fast_glyphs.add(kind[0])
+        self.slow_names.discard(name)
+        self.slow_kinds.discard(kind)
+        self.slow_glyphs.discard(kind[0])
+        self.outpaced_names.discard(name)
+        self.outpaced_kinds.discard(kind)
+        self.outpaced_glyphs.discard(kind[0])
+        if cadence > self.cadence_by_name.get(name, 0):
+            self.cadence_by_name[name] = cadence
+            changed = True
+        if cadence > self.cadence_by_kind.get(kind, 0):
+            self.cadence_by_kind[kind] = cadence
+            changed = True
+        if changed:
+            self.version += 1
+
+    def _mark_mobile_name(self, name: str, kind: tuple[str, int]) -> None:
+        self.mobile_names.add(name)
+        self.mobile_kinds.add(kind)
+        self.stationary_names.discard(name)
+        self.stationary_kinds.discard(kind)
+
+    def is_stationary(self, creature: Any) -> bool:
+        if creature.name:
+            if creature.name in self.mobile_names:
+                return False
+            if creature.name in self.stationary_names:
+                return True
+        kind = (creature.glyph, creature.level)
+        if kind in self.mobile_kinds:
+            return False
+        return kind in self.stationary_kinds
+
+    def is_slow(self, creature: Any, *, by_glyph: bool = False) -> bool:
+        if self.is_stationary(creature):
+            return False
+        if creature.name:
+            if creature.name in self.normal_or_fast_names:
+                return False
+            if creature.name in self.slow_names:
+                return True
+            if by_glyph:
+                return False
+        kind = (creature.glyph, creature.level)
+        if kind in self.normal_or_fast_kinds:
+            return False
+        if by_glyph:
+            return creature.glyph in self.slow_glyphs and creature.glyph not in self.normal_or_fast_glyphs
+        return kind in self.slow_kinds
+
+    def is_outpaced(self, creature: Any) -> bool:
+        if self.is_stationary(creature):
+            return False
+        if creature.name:
+            if self.cadence_by_name.get(creature.name, 1) >= 2:
+                return False
+            if creature.name in self.outpaced_names:
+                return True
+            if creature.name in self.normal_or_fast_names:
+                return False
+        kind = (creature.glyph, creature.level)
+        if self.cadence_by_kind.get(kind, 1) >= 2:
+            return False
+        if creature.name:
+            return kind in self.outpaced_kinds
+        return creature.glyph in self.outpaced_glyphs or kind in self.outpaced_kinds
+
+    def is_fast_name(self, name: str, speed_steps: int = 0) -> bool:
+        if name in self.cadence_by_name:
+            return _cadence_rate(self.cadence_by_name[name] - speed_steps) >= 2.0
+        kind = kinds_by_name().get(name)
+        if kind is not None and kind in self.cadence_by_kind:
+            return _cadence_rate(self.cadence_by_kind[kind] - speed_steps) >= 2.0
+        return False
+
+    def moves(self, speed_steps: int = 0) -> dict[tuple[str, int], float]:
+        return {kind: _cadence_rate(cadence - speed_steps)
+                for kind, cadence in self.cadence_by_kind.items()}
+
+    def has_cadence(self, creature: Any) -> bool:
+        if creature.name and creature.name in self.cadence_by_name:
+            return True
+        return (creature.glyph, creature.level) in self.cadence_by_kind
+
+    def moves_for(self, creature: Any, speed_steps: int = 0) -> float:
+        if creature.name and creature.name in self.cadence_by_name:
+            cadence = self.cadence_by_name[creature.name]
+        else:
+            cadence = self.cadence_by_kind.get((creature.glyph, creature.level), 1)
+        return _cadence_rate(cadence - speed_steps)
+
+    def observe(
+        self,
+        obs: Any,
+        view: Any,
+        *,
+        seen_messages: str = "",
+        attacker: str | None = None,
+        blow: bool = False,
+        speed_steps: int = 0,
+        hasted: bool = False,
+        teleported: bool = False,
+        confused: set[tuple[str, int, str]] | frozenset[tuple[str, int, str]] = frozenset(),
+        slept: set[tuple[str, int, str]] | frozenset[tuple[str, int, str]] = frozenset(),
+        dark_prev: set[tuple[int, int]] | frozenset[tuple[int, int]] = frozenset(),
+    ) -> None:
+        if self.prev_dlvl != obs.dlvl:
+            self._reset_level(obs, view)
+            return
+        if self.prev_turn is None or self.prev_pos is None:
+            self._reset_level(obs, view)
+            return
+        dt = obs.turn - self.prev_turn
+        if dt < 0 and obs.abi is not None and hasattr(obs.abi, "zp_turn_lo") and dt + 0x10000 <= 100:
+            dt += 0x10000
+        if dt <= 0:
+            return
+        if teleported or dt > 4:
+            self._reset_level(obs, view)
+            return
+
+        player_fast = speed_steps + (1 if hasted else 0)
+        msg = " ".join(seen_messages.split())
+        killed = bool(_KILL_RE.search(msg))
+        summoned = "summons help!" in msg
+        fled = bool(_FLEE_RE.search(msg))
+        kinds = kinds_by_name()
+
+        blow_counts: Counter[str] = Counter()
+        spell_counts: Counter[str] = Counter()
+        for m in _attack_pattern().finditer(msg):
+            name, text = m.group(1), m.group(0)
+            if text.endswith("casts a spell") or ("breathes" in text and not text.endswith("breathes on you")):
+                spell_counts[name] += 1
+            else:
+                blow_counts[name] += 1
+
+        if dt == 1:
+            all_atks = attacks()
+            for name, count in blow_counts.items():
+                kind = kinds.get(name)
+                round_blows = max(1, len(all_atks.get(kind, ()))) if kind is not None else 1
+                adj = sum(1 for p, c in view.creatures.items()
+                          if _chebyshev(p, view.pos) <= 1 and _matches_name(c, name, kind))
+                if adj >= 1 and count > round_blows * adj:
+                    obs_moves = 3 if count >= 3 * round_blows * adj else 2
+                    self._record_fast_by_name(name, min(3, obs_moves + player_fast))
+            for name, count in spell_counts.items():
+                kind = kinds.get(name)
+                seen_n = sum(1 for c in view.creatures.values() if _matches_name(c, name, kind))
+                if seen_n >= 1 and count >= 2 * seen_n:
+                    obs_moves = 3 if count >= 3 * seen_n else 2
+                    self._record_fast_by_name(name, min(3, obs_moves + player_fast))
+
+        stayed: dict[tuple[int, int], tuple[Any, Any]] = {}
+        for p, c_prev in self.prev_creatures.items():
+            c_cur = view.creatures.get(p)
+            if c_cur is not None and _same_creature(c_prev, c_cur):
+                stayed[p] = (c_prev, c_cur)
+
+        moved_pairs: list[tuple[tuple[int, int], Any, tuple[int, int], Any]] = []
+        if not killed and not summoned:
+            unmatched_prev = {p: c for p, c in self.prev_creatures.items() if p not in stayed}
+            unmatched_cur = {p: c for p, c in view.creatures.items() if p not in stayed}
+            max_reach = min(3, 3 * dt) if dt == 1 else min(6, 3 * dt)
+            by_prev: dict[tuple[int, int], list[tuple[int, int]]] = {}
+            by_cur: dict[tuple[int, int], list[tuple[int, int]]] = {}
+            for p1, c1 in unmatched_prev.items():
+                for p2, c2 in unmatched_cur.items():
+                    if not _same_creature(c1, c2):
+                        continue
+                    dist = _chebyshev(p1, p2)
+                    if not (1 <= dist <= max_reach):
+                        continue
+                    if p1 in dark_prev and (dist >= 2 or _chebyshev(p1, self.prev_pos) > 2 or _chebyshev(p2, view.pos) > 2):
+                        continue
+                    by_prev.setdefault(p1, []).append(p2)
+                    by_cur.setdefault(p2, []).append(p1)
+            for p1, targets in by_prev.items():
+                if len(targets) == 1:
+                    p2 = targets[0]
+                    if len(by_cur.get(p2, ())) == 1:
+                        moved_pairs.append((p1, unmatched_prev[p1], p2, unmatched_cur[p2]))
+
+        new_still: dict[tuple[int, int], int] = {}
+        new_attacked_at: set[tuple[int, int]] = set()
+        new_after_attack: dict[tuple[int, int], int] = {}
+        new_awake: dict[tuple[int, int], tuple[int, int, int, int]] = {}
+
+        for p1, c1, p2, c2 in moved_pairs:
+            c = c2 if c2.name or not c1.name else c1
+            self._mark_mobile(c)
+            if p1 in self.attacked_at:
+                new_attacked_at.add(p2)
+            if dt == 1:
+                dist = _chebyshev(p1, p2)
+                if dist >= 2 and p1 not in dark_prev:
+                    obs_moves = 3 if dist >= 3 else 2
+                    self._record_cadence(c, min(3, obs_moves + player_fast))
+                did_cast = any(
+                    spell_counts.get(n, 0) > 0 and _matches_name(c, n, kinds.get(n))
+                    and not any(_matches_name(sc, n, kinds.get(n)) for _, sc in stayed.values())
+                    for n in spell_counts
+                )
+                did_melee = (
+                    _chebyshev(p2, view.pos) <= 1 and blow and attacker is not None
+                    and _matches_name(c, attacker, kinds.get(attacker))
+                    and not any(
+                        (_chebyshev(sp, self.prev_pos) <= 1 or _chebyshev(sp, view.pos) <= 1)
+                        and _matches_name(sc, attacker, kinds.get(attacker))
+                        for sp, (_, sc) in stayed.items()
+                    )
+                )
+                if did_cast or did_melee:
+                    self._record_cadence(c, min(3, 2 + player_fast))
+                    if did_melee:
+                        new_attacked_at.add(p2)
+                key = (c.glyph, c.level, c.name)
+                if obs.dlvl > 0 and not fled and key not in confused and key not in slept:
+                    dx1, dy1 = abs(p1[0] - view.pos[0]), abs(p1[1] - view.pos[1])
+                    dx2, dy2 = abs(p2[0] - view.pos[0]), abs(p2[1] - view.pos[1])
+                    if (dx2 > dx1 or dy2 > dy1) and _has_unobstructed_step(p1, view, self.prev_creatures, view.creatures):
+                        self._mark_outpaced(c)
+                acted, awake, consec, _ = self.awake_stats.get(p1, (0, 0, 0, 0))
+                acted += 1
+                awake += 1
+                consec += 1
+                new_awake[p2] = (acted, awake, consec, 0)
+                if consec >= 3:
+                    self._record_cadence(c, min(3, 1 + player_fast))
+            elif p1 in self.awake_stats:
+                new_awake[p2] = self.awake_stats[p1]
+
+        inc = 1 if dt > 2 else dt
+        for p, (c_prev, c_cur) in stayed.items():
+            c = c_cur if c_cur.name or not c_prev.name else c_prev
+            d = _chebyshev(p, view.pos)
+            did_cast = any(spell_counts.get(n, 0) > 0 and _matches_name(c, n, kinds.get(n)) for n in spell_counts)
+            did_melee = d <= 1 and blow and attacker is not None and _matches_name(c, attacker, kinds.get(attacker))
+            did_act = did_cast or did_melee
+            was_attacked = p in self.attacked_at or did_melee
+            if was_attacked:
+                new_attacked_at.add(p)
+
+            key = (c.glyph, c.level, c.name)
+            blocked_by_mob = d > 1 and not any(
+                (cx, cy) not in view.creatures
+                and view.inside(cx, cy) and view.passable(cx, cy, avoid_monsters=False)
+                for cx, cy in _toward_candidates(p, view.pos)
+            ) and any(
+                (cx, cy) in view.creatures
+                for cx, cy in _toward_candidates(p, view.pos)
+            )
+            if obs.dlvl > 0 and not self._is_confirmed_mobile(c) and not did_cast and key not in slept and not blocked_by_mob:
+                if d <= 6:
+                    turns = self.still_turns.get(p, 0) + inc
+                    new_still[p] = turns
+                else:
+                    turns = self.still_turns.get(p, 0)
+                    if turns:
+                        new_still[p] = turns
+                if was_attacked and d >= 2:
+                    aa_turns = self.after_attack_turns.get(p, 0) + inc
+                    new_after_attack[p] = aa_turns
+                else:
+                    aa_turns = self.after_attack_turns.get(p, 0)
+                    if aa_turns:
+                        new_after_attack[p] = aa_turns
+                if new_still.get(p, 0) >= 3 or new_after_attack.get(p, 0) >= 2:
+                    self._mark_stationary(c)
+
+            if dt == 1 and self._is_confirmed_mobile(c):
+                if p in self.awake_stats or did_act:
+                    acted, awake, consec, idle = self.awake_stats.get(p, (0, 0, 0, 0))
+                    if did_act:
+                        acted += 1
+                        awake += 1
+                        consec += 1
+                        idle = 0
+                        new_awake[p] = (acted, awake, consec, idle)
+                        if consec >= 3:
+                            self._record_cadence(c, min(3, 1 + player_fast))
+                    elif (obs.dlvl > 0 and not fled and key not in confused and key not in slept
+                          and view.on_screen(p) and 1 <= d <= 12
+                          and (d == 1 or _has_unobstructed_step(p, view, self.prev_creatures, view.creatures))):
+                        awake += 1
+                        consec = 0
+                        idle += 1
+                        new_awake[p] = (acted, awake, consec, idle)
+                        if player_fast == 0:
+                            if awake >= 2 and acted / awake <= 0.6:
+                                self._mark_slow(c)
+                        elif idle >= 1 + player_fast:
+                            self._mark_slow(c)
+                    else:
+                        new_awake[p] = (acted, awake, consec, idle)
+            elif p in self.awake_stats:
+                new_awake[p] = self.awake_stats[p]
+
+        if dt == 1:
+            moved_dests = {p2 for _, _, p2, _ in moved_pairs}
+            for p, c in view.creatures.items():
+                if p not in stayed and p not in moved_dests:
+                    d = _chebyshev(p, view.pos)
+                    did_cast = any(spell_counts.get(n, 0) > 0 and _matches_name(c, n, kinds.get(n)) for n in spell_counts)
+                    did_melee = d <= 1 and blow and attacker is not None and _matches_name(c, attacker, kinds.get(attacker))
+                    if did_cast or did_melee:
+                        new_awake[p] = (1, 1, 1, 0)
+                        if did_melee:
+                            new_attacked_at.add(p)
+
+        self.still_turns = new_still
+        self.attacked_at = new_attacked_at
+        self.after_attack_turns = new_after_attack
+        self.awake_stats = new_awake
+        self.prev_dlvl = obs.dlvl
+        self.prev_turn = obs.turn
+        self.prev_pos = view.pos
+        self.prev_creatures = dict(view.creatures)

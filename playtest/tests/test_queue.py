@@ -1773,6 +1773,31 @@ class BalrogQueueTest(unittest.TestCase):
             loaded = load_brain(snap, for_character(GOALS["balrog"], "gnome-rogue"))
         self.assertEqual((loaded.strong[CCW], loaded.strong[HEALING]), (7, 0))
 
+    def test_a_saved_brain_without_motion_attribute_loads_and_backfills(self) -> None:
+        """Old-bot checkpoints (before MotionLore) lack brain.motion entirely;
+        load_brain must backfill Brain before reading brain.motion."""
+        from moria_playtest.brain import Brain
+        from moria_playtest.goals import GOALS, for_character
+        from moria_playtest.knowledge import MotionLore
+        from moria_playtest.session import load_brain, save_brain
+        with tempfile.TemporaryDirectory() as tmp:
+            snap = Path(tmp) / "old.vsf"
+            brain = Brain(for_character(GOALS["balrog"], "human-warrior"))
+            del brain.motion, brain._moves_version
+            self.assertTrue(save_brain(brain, snap))
+            loaded = load_brain(snap, for_character(GOALS["balrog"], "human-warrior"))
+            self.assertIsInstance(loaded.motion, MotionLore)
+            self.assertEqual(loaded.motion.cadence_by_name, {})
+            self.assertIsNone(loaded._moves_steps)
+            self.assertEqual(loaded._moves_version, -1)
+
+            snap2 = Path(tmp) / "partial.vsf"
+            brain2 = Brain(for_character(GOALS["balrog"], "human-warrior"))
+            del brain2.motion.cadence_by_name
+            self.assertTrue(save_brain(brain2, snap2))
+            loaded2 = load_brain(snap2, for_character(GOALS["balrog"], "human-warrior"))
+            self.assertEqual(loaded2.motion.cadence_by_name, {})
+
     def test_a_game_without_a_level_for_level_steps_ends(self) -> None:
         from moria_playtest.goals import GOALS
         from moria_playtest.session import LevelWatch
@@ -1974,6 +1999,26 @@ class AdoptTest(unittest.TestCase):
             self.assertEqual(q.head("c64"), combo)
             self.assertEqual(q.platform("c64")["items"][combo]["runs"], 0)
             self.assertIn('"abandoned"', (home / "runs.jsonl").read_text())
+            res = queue.read_json(home / "runs" / "r1" / "result.json")
+            self.assertEqual(res["outcome"], "abandoned")
+            self.assertEqual(res["findings"], [])
+
+    def test_a_run_gone_during_service_records_an_error_finding(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            home = Path(tmp)
+            (home / "queue.json").write_text("{}")
+            q = queue.Queue("deep", home)
+            combo = q.take("c64", "r1")
+            q.save()
+            job = {"id": "r1", "queue": "main", "platform": "c64", "character": combo, "goal": "deep",
+                   "seed": 5, "pid": 999_999_999, "slot": 0, "paused": False, "started": 1, "build": "b"}
+            queue.write_json(home / "running.json", {"r1": job})
+            service = queue.Service(home, home / "queue.json")
+            with mock.patch.object(queue.time, "sleep"):
+                service.reap(q, {}, adopting=False)
+            res = queue.read_json(home / "runs" / "r1" / "result.json")
+            self.assertEqual(res["outcome"], "error")
+            self.assertEqual(res["findings"], ["error: run process exited without a result (see r1/run.log)"])
 
 
 if __name__ == "__main__":
@@ -2076,19 +2121,23 @@ class HealBeforeCureTest(unittest.TestCase):
     """M7 queue (tactic heal_first): a Gnome Priest prayed Neutralize Poison twice
     beside a Black Mamba from 29 HP and died; the heal comes first."""
 
-    def decide(self, goal: str, hp: int, creature: tuple[str, int] = ("R", 9)) -> str:
+    def decide(self, goal: str, hp: int, creature: tuple[str, int] = ("R", 9),
+               *, fast: bool = False) -> str:
         from moria_playtest.brain import Brain
         from moria_playtest.goals import GOALS
         from moria_playtest.magic import Prayer
         from moria_playtest.view import Creature
-        from test_m1 import command_obs, town_view
+        from test_m1 import command_obs, observe_fast, town_view
         brain = Brain(dataclasses.replace(GOALS[goal], klass="priest"))
         brain.food = 3
         brain.magic.known = {"Cure Light Wounds": Prayer("b", 1, 1), "Neutralize Poison": Prayer("a", 6, 1)}
         brain.magic.study_due, brain.magic.listed = False, True
         brain.poisoned = True
+        foe = Creature(*creature)
+        if fast:
+            observe_fast(brain, foe)
         view = town_view((5, 5), (12, 5), dlvl=12, stairs_type=0xA)
-        view.creatures = {(6, 5): Creature(*creature)}
+        view.creatures = {(6, 5): foe}
         obs = command_obs(pos=(5, 5), dlvl=12, clvl=15, hp=hp, mhp=60,
                           rows={23: f"HP:{hp}/60  MP:20/20 AC:20  AU:100"})
         return brain.decide(obs, view).reason
@@ -2109,7 +2158,7 @@ class HealBeforeCureTest(unittest.TestCase):
         """M7 queue, 2026-11-02: a Black Mamba bites twice a turn (fast),
         more than Cure Light Wounds (3d3) heals; 45 characters healed beside
         one until they died. Fighting on at least hurts it."""
-        self.assertEqual(self.decide("deep", 25, ("R", 12)), "attack adjacent 'R'")
+        self.assertEqual(self.decide("deep", 25, ("R", 12), fast=True), "attack adjacent 'R'")
 
 
 class FastCreatureTest(unittest.TestCase):
@@ -2121,12 +2170,13 @@ class FastCreatureTest(unittest.TestCase):
         from moria_playtest.brain import Brain
         from moria_playtest.goals import GOALS
         from moria_playtest.view import Creature
-        from test_m1 import command_obs, town_view
+        from test_m1 import command_obs, observe_fast, town_view
         mamba = knowledge.kinds_by_name()["Black Mamba"]
         layers = {}
         for goal in ("deep", "clvl10"):
             brain = Brain(GOALS[goal])
             brain.food = 3
+            observe_fast(brain, Creature(*mamba))
             view = town_view((5, 5), (12, 5), dlvl=13, stairs_type=0xA)
             view.creatures = {(6, 6): Creature(*mamba)}
             layers[goal] = brain.decide(command_obs(pos=(5, 5), dlvl=13, clvl=16, hp=40, mhp=103), view).layer
@@ -2144,12 +2194,15 @@ class SlowKindTest(unittest.TestCase):
         from moria_playtest.brain import Brain
         from moria_playtest.goals import GOALS, for_character
         from moria_playtest.view import Creature
-        from test_m1 import command_obs, town_view
+        from test_m1 import command_obs, observe_normal, observe_slow, town_view
         golem = knowledge.kinds_by_name()["Iron Golem"]
-        self.assertIn(golem, knowledge.slow_kinds())
-        self.assertNotIn("g", knowledge.slow_glyphs())
+        flesh_golem = knowledge.kinds_by_name()["Flesh Golem"]
         brain = Brain(for_character(GOALS["balrog"], "halfling-warrior"))
         brain.food = 20
+        observe_slow(brain, Creature(*golem))
+        observe_normal(brain, Creature(*flesh_golem))
+        self.assertTrue(brain.slow(Creature(*golem)))
+        self.assertFalse(brain.slow(Creature(*flesh_golem), by_glyph=True))
         view = town_view((10, 10), (40, 40), dlvl=22)   # no stairs known
         view.creatures = {(11, 10): Creature(*golem)}
         obs = command_obs(pos=(10, 10), dlvl=22, clvl=25, hp=100, mhp=207,
@@ -2184,8 +2237,9 @@ class CautionReadinessTest(unittest.TestCase):
     def test_with_no_way_out_a_potion_that_outlasts_the_turn_is_drunk(self) -> None:
         # 2026-11-04: Mages at clvl 17-22 spent their mana, then fought to the
         # death holding five Cure Light Wounds.
-        from test_m1 import command_obs, town_view
+        from test_m1 import command_obs, observe_fast, town_view
         mage = self.brain("elf-mage")
+        observe_fast(mage, self.mamba)
         mage.clw, mage.phase = 5, 0
         view = town_view((5, 5), (30, 30), dlvl=15)
         view.creatures = {(6, 5): self.mamba}                           # danger 32: 8 heals under a third
@@ -2243,34 +2297,35 @@ class CautionReadinessTest(unittest.TestCase):
         self.assertEqual((decision.layer, priest.level.retreat_to), ("retreat", (20, 5)))
 
     def test_danger_counts_reach_speed_and_breeders(self) -> None:
-        from moria_playtest.brain import Brain
-        from test_m1 import command_obs, town_view
+        from test_m1 import command_obs, observe_fast, town_view
+        brain = self.brain()
+        observe_fast(brain, self.mamba)
         obs = command_obs(pos=(5, 5), dlvl=3, clvl=5, hp=40, mhp=40)
         view = town_view((5, 5), (40, 40), dlvl=3)
         view.creatures = {(6, 5): self.kobold}
-        self.assertEqual(Brain.danger((5, 5), view, obs), 6)          # beside: 1d6 at its most
-        self.assertEqual(Brain.danger((4, 5), view, obs), 0)          # two off, normal speed: cannot reach
+        self.assertEqual(brain.danger((5, 5), view, obs), 6)          # beside: 1d6 at its most
+        self.assertEqual(brain.danger((4, 5), view, obs), 0)          # two off, normal speed: cannot reach
         view.creatures = {(7, 5): self.mamba}
-        self.assertEqual(Brain.danger((5, 5), view, obs), 16)         # two off, fast: steps in, strikes once
+        self.assertEqual(brain.danger((5, 5), view, obs), 16)         # two off, fast: steps in, strikes once
         view.creatures = {(6, 5): self.mamba}
-        self.assertEqual(Brain.danger((5, 5), view, obs), 32)         # beside: strikes twice
+        self.assertEqual(brain.danger((5, 5), view, obs), 32)         # beside: strikes twice
 
     def test_back_away_only_from_a_slower_creature(self) -> None:
         """2026-11-03: backing away from a Kobold (as fast as the player) gave
         up every attack while it followed and bit; half the early deaths of a
         run without the leash had done so. Only a slower creature is backed
         away from, to a square out of its reach."""
-        from moria_playtest.brain import Brain
         from moria_playtest.view import DIRS, Creature
-        from test_m1 import command_obs, town_view
+        from test_m1 import command_obs, observe_slow, town_view
         brain = self.brain()
         view = town_view((5, 5), (40, 40), dlvl=2)
         view.creatures = {(6, 5): self.kobold}
         obs = command_obs(pos=(5, 5), dlvl=2, clvl=3, hp=12, mhp=30)        # danger 6 > 0.4 x 12
         self.assertIsNone(brain.caution(obs, view))                         # as fast: no backing away
         snake = Creature("R", 2)                                            # Large Black Snake: slow
+        observe_slow(brain, snake)
         view.creatures = {(6, 5): snake}
-        hp = int(Brain.danger((5, 5), view, obs) / 0.4) - 1                 # just over CAUTION_BACK
+        hp = int(brain.danger((5, 5), view, obs) / 0.4) - 1                 # just over CAUTION_BACK
         obs = command_obs(pos=(5, 5), dlvl=2, clvl=3, hp=hp, mhp=30)
         decision = brain.caution(obs, view)
         self.assertEqual(decision.layer, "caution")
@@ -2563,12 +2618,13 @@ class StrongPotionTest(unittest.TestCase):
         with none left."""
         from moria_playtest import knowledge
         from moria_playtest.view import Creature
-        from test_m1 import command_obs, town_view
+        from test_m1 import command_obs, observe_fast, town_view
         mamba = Creature(*knowledge.kinds_by_name()["Black Mamba"])
-        self.assertEqual(knowledge.moves()[(mamba.glyph, mamba.level)], 2.0)   # fast: two moves a turn
         reasons = {}
         for beside in ((), (mamba,), (mamba,) * 3):
             brain, ccw = self.brain()
+            observe_fast(brain, mamba)
+            self.assertEqual(brain.moves()[(mamba.glyph, mamba.level)], 2.0)   # fast: two moves a turn
             brain.strong[ccw] = 2
             brain.adjacent = list(beside)
             view = town_view((5, 5), (12, 5), dlvl=11, stairs_type=0xA)
@@ -2755,7 +2811,9 @@ class CancelTest(unittest.TestCase):
             subs = {"s": queue.read_json(home / "subqueues" / "s.json")}
             with mock.patch.object(queue.time, "sleep"):
                 service.reap(queue.Queue("deep", home), subs)
-            self.assertEqual(queue.read_json(home / "runs" / "r1" / "result.json")["outcome"], "cancelled")
+            res = queue.read_json(home / "runs" / "r1" / "result.json")
+            self.assertEqual(res["outcome"], "cancelled")
+            self.assertEqual(res["findings"], [])
             self.assertEqual(subs["s"]["results"], [])
 
     def test_a_partial_cancel_stops_and_skips_only_its_characters(self) -> None:
@@ -2884,7 +2942,7 @@ class TacticsTest(unittest.TestCase):
         from moria_playtest.brain import Brain
         from moria_playtest.goals import GOALS, apply_variant
         from moria_playtest.view import Creature
-        from test_m1 import command_obs, town_view
+        from test_m1 import command_obs, observe_fast, town_view
         deep = GOALS["deep"]
         with mock.patch.dict(GOALS, {"deep_without": apply_variant(deep, "tactics=-group_casters")}):
             self.assertEqual(GroupCasterTest().decide("deep", 3), "leave-caster")
@@ -2900,6 +2958,7 @@ class TacticsTest(unittest.TestCase):
         for spec, retreats in (("", False), ("tactics=-fight_fast", True)):
             brain = Brain(apply_variant(deep, spec))
             brain.food = 3
+            observe_fast(brain, Creature(*mamba))
             view = town_view((5, 5), (12, 5), dlvl=13, stairs_type=0xA)
             view.creatures = {(6, 6): Creature(*mamba)}
             layer = brain.decide(command_obs(pos=(5, 5), dlvl=13, clvl=16, hp=40, mhp=103), view).layer
