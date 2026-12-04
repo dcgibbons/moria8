@@ -121,9 +121,53 @@ if [ -x "$sjasmplus_bin" ] && bin_matches_host_os "$sjasmplus_bin"; then
 fi
 
 mkdir -p "$sjasmplus_dir" "$bin_dir"
+lock_dir="$sjasmplus_dir/.lock"
+stage=""
+lock_held=0
+cleanup() {
+    if [ -n "$stage" ]; then
+        rm -rf "$stage"
+    fi
+    if [ "$lock_held" -eq 1 ]; then
+        rm -rf "$lock_dir"
+    fi
+}
+trap cleanup EXIT
+
+waited=0
+while ! mkdir "$lock_dir" 2>/dev/null; do
+    owner_pid="$(cat "$lock_dir/pid" 2>/dev/null || true)"
+    if [ -n "$owner_pid" ] && ! kill -0 "$owner_pid" 2>/dev/null; then
+        rm -rf "$lock_dir"
+        continue
+    fi
+    waited=$((waited + 1))
+    if [ "$waited" -ge 600 ]; then
+        echo "ERROR: timed out waiting for sjasmplus lock at $lock_dir" >&2
+        exit 1
+    fi
+    sleep 1
+done
+lock_held=1
+printf '%s\n' "$$" > "$lock_dir/pid"
+
+# Re-check after acquiring lock in case a concurrent build finished installation.
+if [ -x "$sjasmplus_bin" ] && bin_matches_host_os "$sjasmplus_bin"; then
+    if [ -f "$stamp_file" ]; then
+        installed_sha="$(cat "$stamp_file" 2>/dev/null || true)"
+        if [ "$installed_sha" = "$expected_stamp" ]; then
+            exit 0
+        elif [ "$installed_sha" = "$SJASMPLUS_TARBALL_SHA256" ]; then
+            printf '%s\n' "$expected_stamp" > "$stamp_file"
+            exit 0
+        fi
+    else
+        exit 0
+    fi
+fi
+
 stage="$sjasmplus_dir/.stage.$$"
 mkdir -p "$stage/src"
-trap 'rm -rf "$stage"' EXIT
 
 echo "Downloading sjasmplus v${DEFAULT_SJASMPLUS_VERSION}..."
 if ! curl -fsSL "$SJASMPLUS_URL" -o "$stage/sjasmplus.tar.gz"; then

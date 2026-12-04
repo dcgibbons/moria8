@@ -53,7 +53,7 @@ def use_port(name: str) -> None:
     the tiers."""
     global _catalog_dir
     policy = CATALOG_PORTS.get(name)
-    catalog = CATALOG_DIR if (name == "cpm" or (policy and CATALOG_FLAG in policy.read_text())) else None
+    catalog = CATALOG_DIR if (name in ("cpm", "cpm8080") or (policy and CATALOG_FLAG in policy.read_text())) else None
     if catalog != _catalog_dir:
         _catalog_dir = catalog
         for value in list(globals().values()):

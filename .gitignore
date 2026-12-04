@@ -72,10 +72,11 @@ tools/kickass/
 tools/applecommander/
 tools/prodos/
 
-# CP/M Z80 tooling (downloaded or built; do not vendor)
+# CP/M Z80 & 8080 tooling (downloaded or built; do not vendor)
 tools/sjasmplus/
 tools/runcpm/
 tools/ctools/
+tools/z80pack/
 
 # Commander X16 WebAssembly emulator (auto-downloaded by make webplay-stage)
 tools/x16emu-wasm/

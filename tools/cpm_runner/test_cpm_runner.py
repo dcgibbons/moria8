@@ -10,6 +10,7 @@ import select
 import shutil
 import subprocess
 import sys
+import tempfile
 import termios
 import time
 from pathlib import Path
@@ -34,7 +35,6 @@ def _resolve_tool(env_name: str, default_path: Path) -> Path:
 SJASMPLUS = _resolve_tool("SJASMPLUS", ROOT / "tools" / "sjasmplus" / "sjasmplus")
 RUNCPM = _resolve_tool("RUNCPM", ROOT / "tools" / "runcpm" / "RunCPM")
 CPM_RUNNER = _resolve_tool("CPM_RUNNER", ROOT / "build" / "cpm" / "cpm_runner")
-WORK_ROOT = ROOT / "build" / "cpm" / "selftest_work"
 
 
 ASM_SUITE = r"""
@@ -1217,12 +1217,138 @@ msg2:
             cli.proc.kill()
 
 
+def test_i8080_strict_mode_and_flags(work: Path) -> None:
+    """Verify --cpu 8080 runs pure 8080 code, enforces 8080 flags, and traps all 12 Z80 opcodes."""
+    pure8080_src = r"""
+    DEVICE NOSLOT64K
+    ORG $0100
+    LD HL, ($0006)
+    LD A, H
+    CP $D1
+    JP C, fail_out
+
+    ; Test 1: INC A ($7F -> $80): 8080 sets P=0 (odd parity), Z80 sets P/V=1 (overflow)
+    LD A, $7F
+    INC A
+    JP PE, fail_out
+
+    ; Test 2: ADD A, 1 ($7F -> $80): 8080 sets P=0 (odd parity)
+    LD A, $7F
+    ADD A, 1
+    JP PE, fail_out
+
+    ; Test 3: ADD A, $FF ($02 + $FF -> $01, P=0, AC=1, C=1)
+    LD A, $02
+    ADD A, $FF
+    JP PE, fail_out
+
+    ; Test 4: DAA ($19 + $08 -> $27, AC=1 -> $27? Wait: 0x19+0x08=0x21 with AC=1 -> DAA -> 0x27)
+    LD A, $19
+    ADD A, $08
+    DAA
+    CP $27
+    JP NZ, fail_out
+
+    ; Test 5: DAD preserves AC (set AC=1 via 0x0F + 0x01, then DAD, then check POP PSW)
+    LD A, $0F
+    ADD A, $01
+    LD HL, $8000
+    LD DE, $8000
+    ADD HL, DE
+    JP NC, fail_out
+    PUSH AF
+    POP BC
+    LD A, C
+    AND $10
+    JP Z, fail_out
+
+    ; Test 6: ANA sets AC = ((a | b) & 8) != 0 -> (0x08 & 0x01) = 0, AC=1
+    LD A, $08
+    AND $01
+    PUSH AF
+    POP BC
+    LD A, C
+    AND $10
+    JP Z, fail_out
+
+    ; Test 7: POP PSW normalizes F = (F & 0xD5) | 0x02
+    LD BC, $0028
+    PUSH BC
+    POP AF
+    PUSH AF
+    POP BC
+    LD A, C
+    CP $02
+    JP NZ, fail_out
+
+    LD C, 9
+    LD DE, ok_msg
+    CALL 5
+    LD C, 0
+    CALL 5
+fail_out:
+    LD C, 9
+    LD DE, fail_msg
+    CALL 5
+    LD C, 0
+    CALL 5
+ok_msg:   DB "I8080-OK$"
+fail_msg: DB "I8080-FAIL$"
+    SAVEBIN "__COM_OUT__", $0100, $ - $0100
+"""
+    pure_com = work / "I8080OK.COM"
+    i8080_work = work / "i8080_work"
+    i8080_work.mkdir(parents=True, exist_ok=True)
+    assemble(pure8080_src, work / "i8080ok.asm", pure_com)
+
+    ok_res = subprocess.run(
+        [str(CPM_RUNNER), "--cpu", "8080", "--workdir", str(i8080_work), "--summary-json", str(pure_com)],
+        stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=5, check=True,
+    )
+    assert b"I8080-OK" in ok_res.stdout, f"8080 flag check failed: {ok_res.stdout!r}"
+    summary = json.loads(ok_res.stderr.decode("utf-8").strip())
+    assert summary["status"] == "exited" and summary["exit_code"] == 0
+
+    # Control mode info reports cpu == "8080"
+    cli = ControlClient([str(CPM_RUNNER), "--control", "--cpu=8080", "--workdir", str(i8080_work), str(pure_com)])
+    try:
+        info = cli.call({"cmd": "info"})
+        assert info["cpu"] == "8080", f"expected cpu='8080', got {info}"
+        fin = cli.call({"cmd": "run", "max_steps": 10000})
+        assert fin["reason"] == "exited" and fin["exit_code"] == 0
+        assert "I8080-OK" in cli.call({"cmd": "console_out"})["text"]
+        assert cli.close() == 0
+    finally:
+        if cli.proc.poll() is None:
+            cli.proc.kill()
+
+    # All 12 undocumented / Z80-only opcodes must hard-fault in --cpu 8080 mode
+    illegal_ops = [0x08, 0x10, 0x18, 0x20, 0x28, 0x30, 0x38, 0xCB, 0xD9, 0xDD, 0xED, 0xFD]
+    for op in illegal_ops:
+        trap_com = work / f"TRAP_{op:02X}.COM"
+        trap_com.write_bytes(bytes([0x00, op, 0x00, 0x00]))  # NOP; <illegal>; NOP; NOP
+        res = subprocess.run(
+            [str(CPM_RUNNER), "--cpu", "8080", "--workdir", str(i8080_work), "--summary-json", str(trap_com)],
+            stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=5,
+        )
+        assert res.returncode == 1, f"expected returncode 1 for opcode 0x{op:02X}, got {res.returncode}"
+        s = json.loads(res.stderr.decode("utf-8").strip())
+        assert s["status"] == "fault", f"expected fault for opcode 0x{op:02X}, got {s}"
+        assert s["pc"] == 0x0101, f"expected pc=0x0101 for opcode 0x{op:02X}, got 0x{s['pc']:04X}"
+        expected_reason = f"illegal_8080_op_0x{op:02X}_at_0x0101"
+        assert s["exit_reason"] == expected_reason, f"expected {expected_reason!r}, got {s['exit_reason']!r}"
+
+
 def main() -> int:
-    if WORK_ROOT.exists():
-        shutil.rmtree(WORK_ROOT)
-    drive_a = WORK_ROOT / "driveA"
-    drive_b = WORK_ROOT / "driveB"
-    runcpm_dir = WORK_ROOT / "runcpm_dir"
+    with tempfile.TemporaryDirectory(prefix="cpm_runner_selftest_") as td:
+        work_root = Path(td)
+        return _run_selftest(work_root)
+
+
+def _run_selftest(work_root: Path) -> int:
+    drive_a = work_root / "driveA"
+    drive_b = work_root / "driveB"
+    runcpm_dir = work_root / "runcpm_dir"
     (runcpm_dir / "A" / "0").mkdir(parents=True)
     (runcpm_dir / "B" / "0").mkdir(parents=True)
     drive_a.mkdir(parents=True)
@@ -1230,16 +1356,16 @@ def main() -> int:
     (drive_a / "lower.txt").write_bytes(b"low\r\n")
     (runcpm_dir / "A" / "0" / "LOWER.TXT").write_bytes(b"low\r\n")
 
-    suite_com = WORK_ROOT / "SUITE.COM"
+    suite_com = work_root / "SUITE.COM"
     runcpm_suite_com = runcpm_dir / "A" / "0" / "SUITE.COM"
-    ret_com = WORK_ROOT / "RET.COM"
-    halt_com = WORK_ROOT / "HALT.COM"
+    ret_com = work_root / "RET.COM"
+    halt_com = work_root / "HALT.COM"
     hello_com = runcpm_dir / "A" / "0" / "HELLO.COM"
 
-    assemble(ASM_SUITE, WORK_ROOT / "suite.asm", suite_com)
+    assemble(ASM_SUITE, work_root / "suite.asm", suite_com)
     shutil.copy2(suite_com, runcpm_suite_com)
-    assemble(ASM_RET_EXIT, WORK_ROOT / "ret.asm", ret_com)
-    assemble(ASM_HALT, WORK_ROOT / "halt.asm", halt_com)
+    assemble(ASM_RET_EXIT, work_root / "ret.asm", ret_com)
+    assemble(ASM_HALT, work_root / "halt.asm", halt_com)
 
     hello_src = """
     DEVICE NOSLOT64K
@@ -1253,7 +1379,7 @@ msg:
     DB "HELLO-DUAL-OK", 13, 10, "$"
     SAVEBIN "__COM_OUT__", $0100, $ - $0100
 """
-    assemble(hello_src, WORK_ROOT / "hello.asm", hello_com)
+    assemble(hello_src, work_root / "hello.asm", hello_com)
 
     # 1. Cross-verify HELLO.COM and SUITE.COM (seq & random file I/O) on real RunCPM AND cpm_runner
     runcpm_hello = subprocess.run(
@@ -1418,9 +1544,9 @@ fcb_p:  DB 0, "DRVP    ", "TST"
         DS 24, 0
     SAVEBIN "__COM_OUT__", $0100, $ - $0100
 """
-        drvp_com = WORK_ROOT / "DRVP.COM"
-        assemble(drv_p_src, WORK_ROOT / "drvp.asm", drvp_com)
-        drvp_work = WORK_ROOT / "workdir_p"
+        drvp_com = work_root / "DRVP.COM"
+        assemble(drv_p_src, work_root / "drvp.asm", drvp_com)
+        drvp_work = work_root / "workdir_p"
         drvp_work.mkdir(parents=True)
         drvp_res = subprocess.run(
             [str(CPM_RUNNER), "--workdir", str(drvp_work), str(drvp_com)],
@@ -1452,15 +1578,15 @@ fcb_p:  DB 0, "DRVP    ", "TST"
             cli.proc.kill()
 
     # 5. M0 review unit tests
-    test_bdos6_raw_output_and_bdos9_fault(WORK_ROOT)
-    test_bdos_hazards_clobber_and_stack_probe(WORK_ROOT)
-    test_strict_fcb_and_readstr_and_idle512(WORK_ROOT)
-    test_ldir_lddr_r_and_steps(WORK_ROOT)
-    test_bios_seldsk_and_bdos14_select_err(WORK_ROOT)
-    test_pty_interactive_tty_and_csi(WORK_ROOT)
-    test_adm3a_screen_parser(WORK_ROOT)
+    test_bdos6_raw_output_and_bdos9_fault(work_root)
+    test_bdos_hazards_clobber_and_stack_probe(work_root)
+    test_strict_fcb_and_readstr_and_idle512(work_root)
+    test_ldir_lddr_r_and_steps(work_root)
+    test_bios_seldsk_and_bdos14_select_err(work_root)
+    test_pty_interactive_tty_and_csi(work_root)
+    test_adm3a_screen_parser(work_root)
+    test_i8080_strict_mode_and_flags(work_root)
 
-    shutil.rmtree(WORK_ROOT)
     print("cpm_runner selftest PASSED (sjasmplus + RunCPM + cpm_runner + strict CP/M 2.2 hazards)")
     return 0
 

@@ -27,8 +27,9 @@ class ItemCatalogPortsTest(cicp.CheckItemCatalogPortsSelfTest):
     def test_negative_item_cat_mutation_detected(self) -> None:
         built = self._built_ports()
         targets = [built[0]]
-        if "cpm" in built and "cpm" not in targets:
-            targets.append("cpm")
+        for p in ("cpm", "cpm8080"):
+            if p in built and p not in targets:
+                targets.append(p)
         spec = json.loads(cicp.SPEC_PATH.read_text(encoding="utf-8"))
         for port in targets:
             bad_icat = bytearray(cicp.read_port_item_cat(port))

@@ -1,6 +1,6 @@
 # Building & Testing Moria8 from Source
 
-Moria8 builds binaries, disks, cartridges, and test suites across all 8 platforms on Linux (Arch / CachyOS, Debian / Ubuntu) and macOS.
+Moria8 builds binaries, disks, cartridges, and test suites across all 9 platforms on Linux (Arch / CachyOS, Debian / Ubuntu) and macOS.
 
 Run `make check-deps` (`gmake check-deps` or `python3 -B tools/check_deps.py` on macOS) first to inspect your host toolchain before running a long build or test gate:
 
@@ -22,7 +22,7 @@ make check-deps MODE=test    # Require all emulators (VICE, MAME, x16emu) too
 | Java (JDK/JRE) | `11+` (`21+` recommended) | Kick Assembler (`KickAss.jar`) |
 | VICE | `3.8+` (`3.10+` recommended) | `c1541` (required for `make disk`); `cartconv` & `x64sc`/`x128`/`xplus4` for runtime/cartridge tests |
 | C11 / C++17 compilers | `gcc` & `g++` (or `CC=clang CXX=clang++`) | Builds native `tools/cpm_runner`, `RunCPM`, `sjasmplus`, `ctools` |
-| `curl`, `unzip`, `zip`, `sha256sum` (`shasum` on macOS) | Any current | Auto-downloads pinned toolchains and builds `moria8-cx16.zip` / `moria8-cpm.zip` |
+| `curl`, `unzip`, `zip`, `sha256sum` (`shasum` on macOS) | Any current | Auto-downloads pinned toolchains and builds `moria8-cx16.zip`, `moria8-cpm.zip`, and `moria8-cpm8080.zip` |
 | `git` | Any current | `playtest-check` queue unit tests inside `make test` |
 | `iproute2` + `util-linux` (`ip`, `unshare`, Linux only) | Any current | Per-target loopback isolation (`tools/isolated.sh`) during parallel `make -j8 -O test` |
 | MAME | `0.260+` | Apple IIe (`apple2ee`), Atari 8-bit (`a800xl`/`a130xe`), BBC Master 128 (`bbcm`) tests |
@@ -69,11 +69,12 @@ The Makefiles automatically download, SHA256-verify, and cache the following und
 - `tools/sjasmplus/sjasmplus` (override with `SJASMPLUS`)
 - `tools/runcpm/RunCPM` (override with `RUNCPM`)
 - `tools/ctools/ctools` & `tools/ctools/cformat` (override with `CTOOLS`, `CFORMAT`)
+- `tools/z80pack/cpmsim` & `tools/z80pack/disks/cpm22-boot.dsk` (override with `Z80PACK_CPMSIM`, `Z80PACK_BOOT_DISK`)
 
 Pre-fetch them outside isolated test namespaces via:
 
 ```sh
-make tools-ready-apple2 tools-ready-cpm
+make tools-ready-apple2 tools-ready-cpm tools-ready-cpm8080
 ```
 
 ## Non-Redistributable System ROMs (Testing)
@@ -88,9 +89,9 @@ All Make targets default these environment variables to empty (`?=`). Set them w
 ## Building & Running Tests
 
 ```sh
-make -j8 build         # Build binaries & cartridges for all 8 platforms
-make -j8 disk          # Build all 18 shipping disks, archives, and cartridges
-make -j8 -O test       # Run static checks + all 8 platform test stages in parallel
+make -j8 build         # Build binaries & cartridges for all 9 platforms
+make -j8 disk          # Build all 20 shipping disks, archives, and cartridges
+make -j8 -O test       # Run static checks + all 9 platform test stages in parallel
 ```
 
 All Commodore (`x64sc`, `x128`, `xplus4`), MAME, `x16emu`, and CP/M test suites run headless (no X11, Wayland, or `xvfb` display server is required).

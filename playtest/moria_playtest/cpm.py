@@ -67,6 +67,7 @@ class CpmProcess:
     disk: Path
     target: Port
     hang_emulated_seconds: float = 300.0
+    build_disk: Path | None = None
     proc: subprocess.Popen[bytes] | None = None
     args: list[str] = field(default_factory=list)
     log_path: Path | None = None
@@ -75,6 +76,7 @@ class CpmProcess:
 
     def start_cpm(self) -> "CpmProcess":
         candidates = (
+            *(() if self.build_disk is None else (self.build_disk / self.target.emulator,)),
             self.disk / self.target.emulator,
             self.disk.parent / self.target.emulator,
             BUILD / self.target.out / self.target.emulator,
@@ -85,7 +87,7 @@ class CpmProcess:
         com_path = self.disk / self.target.program
         if not com_path.is_file():
             raise FileNotFoundError(f"CP/M program not found: {com_path}")
-        self.args = [str(runner), "--control", "--workdir", str(self.disk), str(com_path)]
+        self.args = [str(runner), *self.target.resource_args, "--control", "--workdir", str(self.disk), str(com_path)]
         self.log_path = self.workdir / "cpm_runner.log"
         log = self.log_path.open("ab")
         self.proc = subprocess.Popen(
@@ -236,7 +238,8 @@ class _CpmZ80Base(Game):
         if canary != STACK_CANARY_MAGIC:
             raise GameFault("stack", f"Z80 stack canary corrupted: {canary!r}", pc)
 
-        state = mon.mem_get(abi.z80_state, Z80_STATE_SIZE, self.ram)
+        state_base = abi.labels["i8080_state"] if "i8080_state" in abi.labels else abi.z80_state
+        state = mon.mem_get(state_base, Z80_STATE_SIZE, self.ram)
         zp = bytearray(256)
         zp[:Z80_STATE_SIZE] = state
         zp[abi.zp_eff_resist] = mon.mem_get(abi.all_symbols["zp_eff_resist"][0], 1, self.ram)[0]
@@ -246,7 +249,7 @@ class _CpmZ80Base(Game):
         ret = ret_bytes[0] | (ret_bytes[1] << 8)
         player = mon.mem_get(abi.player_data, abi.PL_STRUCT_SIZE, self.ram)
         monsters = mon.mem_get(abi.monster_table, abi.MAX_MONSTERS * abi.MONSTER_ENTRY_SIZE, self.ram)
-        overlay = state[abi.abi_current_overlay - abi.z80_state]
+        overlay = state[abi.abi_current_overlay - state_base]
         raw_screen = mon.mem_get(abi.cpm_char_shadow, self.port.screen_cols * SCREEN_ROWS_VISIBLE, self.ram)
         rows = _decode_cpm_rows(raw_screen, self.port.screen_cols)
         screen = raw_screen + (b" " * self.port.screen_cols)

@@ -3,7 +3,7 @@
 ## Save Format Compatibility
 
 Current builds use **Save Format V3** (`SAVE_VERSION = $23`, `"M8SV"` header
-encoding platform, geometry, and monster table size) across all eight active
+encoding platform, geometry, and monster table size) across all nine active
 platforms, and seamlessly upgrade **Save Format V2** (`$22`) files on load.
 
 - **`Unsupported save.`:** Older saves prior to V2 (`< $22`, including Save
@@ -18,8 +18,9 @@ platforms, and seamlessly upgrade **Save Format V2** (`$22`) files on load.
   V3 (`$23`) writes the full active map and active monster table (`80x48` / `32`
   monsters = `7,858` bytes total on **C64, Plus/4, and Atari 8-bit**;
   `198x66` / `48` monsters = `17,356` bytes total on **C128, Apple IIe,
-  Commander X16, BBC Master 128, and CP/M 2.2 Z80**; legacy V2 was `17,164`
-  bytes). **Never share save disks between 40-column (`80x48`) and 80-column
+  Commander X16, BBC Master 128, CP/M 2.2 Z80, and CP/M 2.2 Intel 8080**; legacy
+  V2 was `17,164` bytes). **Never share save disks between 40-column (`80x48`)
+  and 80-column
   (`198x66`) machines:**
   - Save V3 (`"M8SV"`) encodes platform, layout, and `MAX_MONSTERS` in its
     header, so cross-platform/cross-geometry V3 saves are rejected up front with
@@ -123,15 +124,17 @@ protected by `BRKV`.
 - **`Disk error.`:** Acorn DFS raised a `BRK` disk fault (drive not ready,
   write-protected, or disk full) during save, load, or disk initialization.
 
-## CP/M 2.2 (Z80) Boot, Terminal & Storage Errors
+## CP/M 2.2 (Z80 & Intel 8080) Boot, Terminal & Storage Errors
 
-The CP/M 2.2 (Z80) port runs inside a flat 52 KB minimum TPA (`0x0100–0xD0FF`)
-using `MORIA8.COM` and `'M8CP'` container `MORIA8.DAT`, and saves via `BDOS
-20/21/23` (`SAVE0.SAV`–`SAVE3.SAV` and `HISCORE.DAT` on `A:`–`P:`).
+The CP/M 2.2 (Z80 and Intel 8080) ports both run inside a flat 52 KB minimum TPA
+(`0x0100–0xD0FF`) using `MORIA8.COM` and `'M8CP'` container `MORIA8.DAT`, and
+save via `BDOS 20/21/23` (`SAVE0.SAV`–`SAVE3.SAV` and `HISCORE.DAT` on
+`A:`–`P:`).
 
-- **`Insufficient TPA: requires 52K (0xD100+).`:** `LD HL, (0x0006)` reported a
-  BDOS base below `0xD100`. Run on a CP/M 2.2 / CP/M Plus system with at least
-  52 KB free TPA (`MORIA8.COM` exits cleanly without clobbering CCP).
+- **`Insufficient TPA: requires 52K (0xD100+).`:** `LD HL, (0x0006)` (`cpm`) /
+  `LHLD 0x0006` (`cpm8080`) reported a BDOS base below `0xD100`. Run on a CP/M
+  2.2 / CP/M Plus system with at least 52 KB free TPA (`MORIA8.COM` exits cleanly
+  without clobbering CCP).
 - **`Error: MORIA8.DAT missing or invalid.`:** `MORIA8.DAT` could not be
   opened on the launch drive/user area or failed the `'M8CP'` container check.
   Keep `MORIA8.COM` and `MORIA8.DAT` together in the same drive and user area.

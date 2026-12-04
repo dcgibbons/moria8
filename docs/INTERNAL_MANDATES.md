@@ -43,12 +43,12 @@ product reason, and verify the rendered path on the affected target.
   Sideways RAM Banks 4–7 (`$8000-$BFFF`) host `BeebPlaySlot`,
   `PLATFORM_TIER_NAME_POOL_BASE`, the `$A800-$BFFF` overlay/tier window,
   `MAP_BASE`, `BeebAuxData`, and cached overlays (`docs/BBCMASTER_MEMORY_CONTRACT.md`).
-- CP/M 2.2 Z80 requires a 52 KB minimum TPA (`BDOS_MIN_TOP = 0xD100`): resident
-  `MORIA8.COM` spans `0x0100-0x55FF`, 19 streamed overlays share the `0x5600-0x69FF`
-  window (`5,120` B), resident BSS occupies `0x6A00-0x8BFF` (`z80_state` at
+- CP/M 2.2 Z80 and Intel 8080 both require a 52 KB minimum TPA (`BDOS_MIN_TOP = 0xD100`): resident
+  `MORIA8.COM` spans `0x0100-0x55FF`, streamed overlays share the `0x5600-0x69FF`
+  window (`5,120` B; `19` overlays on `cpm`, `26` on `cpm8080`), resident BSS occupies `0x6A00-0x8BFF` (`z80_state` / `i8080_state` at
   `0x6A00-0x6A3F`), the 512 B stack spans `0x8C00-0x8DFF`, shadows + `MAP_BASE`
   (`0x9D00-0xD00B`, `198x66` = `13,068` B) overwrite CCP, and the FCB pool +
-  `cpm_dma_buf` (`0xD00C-0xD0FF`) sit strictly below `0xD100` (`docs/CPM_MEMORY_CONTRACT.md`).
+  `cpm_dma_buf` (`0xD00C-0xD0FF`) sit strictly below `0xD100` (`docs/CPM_MEMORY_CONTRACT.md`, `docs/CPM8080_MEMORY_CONTRACT.md`).
 - The C64 map owns `$C000-$CEFF`; the C64 floor-item table owns `$CF00-$CFFF`.
 - `$D000-$DFFF` is the Commodore I/O hole when I/O is visible and must not
   receive normal executable code or ordinary runtime payload data.
@@ -124,7 +124,7 @@ Re-check the full contract before patching local logic near the newest crash.
 - Shared `core/6502/` and `platforms/shared/` changes must be verified on all
   seven 6502/65C02 platforms (C64, C128, Plus/4, Apple IIe, Commander X16,
   Atari 8-bit, and BBC Master 128), and gameplay/catalog/formula changes must
-  maintain `core/6502/` ↔ `core/z80/` cross-ISA parity on CP/M 2.2 (Z80).
+  maintain `core/6502/` ↔ `core/z80/` ↔ `core/8080/` cross-ISA parity on CP/M 2.2 (`cpm` Z80 & `cpm8080` Intel 8080).
 
 ## Verification
 
@@ -175,8 +175,8 @@ Help `L`):
 | Commander X16 `.zip` | `LICENSE`, `SOURCE-OFFER` | `LF -> CR` |
 | Atari 8-bit `.atr` | DOS 2.5 files `LICENSE.TXT`, `SRCOFFER.TXT` | `LF -> $9B` (ATASCII) |
 | BBC Master 128 `.ssd` | DFS files `LICENSE`, `SRCOFFR` | `LF -> CR` |
-| CP/M `.zip` (`build/moria8-cpm.zip`) | `LICENSE`, `SOURCE-OFFER`, `README.TXT` | `LF -> CRLF` |
-| CP/M `.dsk`/`.d71` (`kaypro2`, `kaypro4`, `c128`) | `LICENSE.TXT`, `SRCOFFR.TXT` | `LF -> CRLF` + `0x1A` EOF, 128 B padded |
+| CP/M `.zip` (`build/moria8-cpm.zip`, `build/moria8-cpm8080.zip`) | `LICENSE`, `SOURCE-OFFER`, `README.TXT` | `LF -> CRLF` |
+| CP/M `.dsk`/`.d71` (`kaypro2`, `kaypro4`, `c128`, `moria8-cpm8080-8inch.dsk`) | `LICENSE.TXT`, `SRCOFFR.TXT` | `LF -> CRLF` + `0x1A` EOF, 128 B padded |
 | CP/M `MORIA8.DAT` (`'M8CP'`) | `DAT_ID_LICENSE`, `DAT_ID_SRCOFFR` | Embedded in container |
 | Cartridges (`c64`, `c128`, `plus4`, `cx16`, `atari8`) | Embedded ROM assets | Raw / NUL-padded ROM |
 
@@ -208,3 +208,7 @@ Help `L`):
   - CP/M 2.2 Z80 (`platforms/z80/cpm/harness_smoke.py`): drives
     `tools/cpm_runner` and `RunCPM` over stdio (0 sockets; `make diskcpm` uses
     `tools/make_cpm_disk.py` + `tools/ctools/`).
+  - CP/M 2.2 Intel 8080 (`platforms/8080/cpm/harness_smoke.py`): drives
+    `tools/cpm_runner` (`--cpu 8080`) over stdio (0 sockets) plus real CP/M 2.2
+    on `tools/z80pack/cpmsim` (`-8`, 8-inch SSSD `build/moria8-cpm8080-8inch.dsk`
+    built by `tools/make_cpm_disk.py --port cpm8080`).

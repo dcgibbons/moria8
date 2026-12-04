@@ -40,7 +40,8 @@
   "atari8-cart",
   "bbcmaster",
   "cx16-cart",
-  "cpm"
+  "cpm",
+  "cpm8080"
  ],
  "build_goal": "clvl10",
  "balrog_platforms": [
@@ -69,7 +70,8 @@
   "atari8-cart",
   "bbcmaster",
   "cx16-cart",
-  "cpm"
+  "cpm",
+  "cpm8080"
  ],
  "qualification_workers": 26,
  "qualification_after_commit": "b3ed3447944283aaee036d158bb817263ee8b8f8"

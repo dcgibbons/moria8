@@ -4,9 +4,10 @@
 
 | Path | Purpose |
 | --- | --- |
-| `Makefile` | Root build, disk, cartridge, run, and test wrapper across all eight platform ports |
+| `Makefile` | Root build, disk, cartridge, run, and test wrapper across all nine platform ports |
 | `core/6502/` | Platform-agnostic 6502/65C02 gameplay, UI, data, and utility modules |
-| `core/z80/` | Platform-agnostic Z80 gameplay, UI, and catalog logic (parallel core for CP/M 2.2) |
+| `core/z80/` | Platform-agnostic Z80 gameplay, UI, and catalog logic (parallel core for CP/M 2.2 Z80) |
+| `core/8080/` | Platform-agnostic strict Intel 8080 gameplay, UI, and catalog logic (parallel core for CP/M 2.2 8080) |
 | `platforms/commodore/Makefile` | Commodore build, disk, cartridge, run, and test orchestration |
 | `platforms/commodore/c64/` | C64 entry, platform code, cartridge builder glue, tests, and harness scripts |
 | `platforms/commodore/c128/` | C128 boot, VDC/MMU, dual-bank runtime, cartridge builder glue, tests, and harness scripts |
@@ -18,6 +19,7 @@
 | `platforms/atari8/` | Atari 8-bit (800XL/65XE/130XE) entry, ANTIC/POKEY/SIO/130XE platform code, cartridge loader, MAME harness, and memory-contract checker |
 | `platforms/bbcmaster/` | Acorn BBC Master 128 entry, Mode 0 `LYNNE`/Sideways RAM/DFS platform code, MAME harness, and memory-contract checker |
 | `platforms/z80/cpm/` | CP/M 2.2 Z80 entry, BDOS HAL, ADM-3A/ANSI shadow diff renderer, 19 overlays, `MORIA8.DAT` loader, `cpm_runner` / `RunCPM` harness, and memory-contract checker |
+| `platforms/8080/cpm/` | CP/M 2.2 Intel 8080 entry, BDOS HAL, ADM-3A/ANSI shadow diff renderer, 26 overlays, `MORIA8.DAT` loader, `cpm_runner` / `z80pack` harness, and strict-8080 memory-contract checker |
 | `build/` | Generated payloads, disk images, cartridge images, checksums, and test scratch output |
 | `data/` | Source data consumed by generators (`LICENSE`, `SOURCE-OFFER`, item/monster/title assets) |
 | `tools/` | Build tools, asset converters, `cpm_runner`, packaging scripts, catalog/Huffman/cartridge generation, lint, and budget checkers |
@@ -29,8 +31,9 @@ Primary entry points are `platforms/commodore/c64/main.s`,
 `platforms/apple2/main.s`,
 `platforms/cx16/main.s`,
 `platforms/atari8/main.s`,
-`platforms/bbcmaster/main.s`, and
-`platforms/z80/cpm/main.asm`.
+`platforms/bbcmaster/main.s`,
+`platforms/z80/cpm/main.asm`, and
+`platforms/8080/cpm/main.asm`.
 
 ## Shared Runtime Modules
 
@@ -65,7 +68,8 @@ exclusive overlays.
 | Commander X16 | 48,791 bytes | 15,686 bytes | 55,648 bytes (13) | 7,142 bytes | 104,439 B (102.0 KiB) / 120,125 B (117.3 KiB) |
 | Atari 8-bit | 50,409 bytes | 23,381 bytes | 49,872 bytes (13) | 4,071 bytes | 100,281 B (97.9 KiB) / 123,662 B (120.8 KiB) |
 | BBC Master 128 | 46,793 bytes | 18,949 bytes | 54,828 bytes (13) | 5,822 bytes | 101,621 B (99.2 KiB) / 120,570 B (117.7 KiB) |
-| CP/M 2.2 (Z80) | 21,727 bytes | 25,398 bytes | 69,111 bytes (19) | 4,949 bytes | 90,838 B (88.7 KiB) / 116,236 B (113.5 KiB) |
+| CP/M 2.2 (Z80) | 21,621 bytes | 25,398 bytes | 71,303 bytes (19) | 5,032 bytes | 92,924 B (90.7 KiB) / 118,322 B (115.5 KiB) |
+| CP/M 2.2 (Intel 8080) | 20,714 bytes | 25,398 bytes | 78,944 bytes (26) | 4,856 bytes | 99,658 B (97.3 KiB) / 125,056 B (122.1 KiB) |
 
 Notes on the disk payload sums:
 
@@ -79,12 +83,15 @@ Notes on the disk payload sums:
 - **Atari 8-bit**: Catalog sum reflects `279 × 57 B` Phase 5 monster records
   (`15,903` B) + `'ITM2'` `ITEM.CAT` (`7,478` B); on DOS 2.5 `.atr` disk,
   `MONSTER.CAT` is padded to 2 records per 125-byte sector (`17,432` B raw).
-- **CP/M 2.2 (Z80)**: Resident `MORIA8.COM` is `21,727` B (`0x0100–0x55DE`);
-  all `19` `.ovl` payloads (sum `69,111` B incl. `ovl_legal` `1,774` B), the
+- **CP/M 2.2 (Z80 & Intel 8080)**: Resident `MORIA8.COM` is `21,621` B
+  (`0x0100–0x5574`) on Z80 and `20,714` B (`0x0100–0x51E9`) on 8080; all `.ovl`
+  payloads (`19` overlays summing `71,303` B incl. `ovl_legal` `1,774` B on Z80;
+  `26` overlays summing `78,944` B incl. `ovl_legal` `1,505` B on 8080), the
   packed `MONSTER.CAT` (`17,920` B, 2×57 B per 128 B record), `'ITM2'`
   `ITEM.CAT` (`7,478` B), Huffman bitstream, title art, `LICENSE`, and
   `SOURCE-OFFER` are packed into the single random-access `'M8CP'` container
-  `MORIA8.DAT` (`100,736` B = `787 × 128` B records).
+  `MORIA8.DAT` (`103,296` B = `807 × 128` B records on Z80; `111,488` B =
+  `871 × 128` B records on 8080).
 
 The overlay and banked-catalog architecture is therefore load-bearing: every
 port would far exceed a flat 64 KB address space if all resident code,
@@ -551,21 +558,25 @@ Current product payloads (`build/bbcmaster/`):
 | `ovl.start..ovl.title` (13 overlays) | Bank 4 `$A800-$BEBE` window | 378–5,822 bytes each |
 | `legalui` (cold legal screen) | Bank 4 `$A800-$B067` | 2,151 bytes |
 
-## CP/M 2.2 (Z80) Runtime Model
+## CP/M 2.2 (Z80 & Intel 8080) Runtime Models
 
-The CP/M 2.2 Z80 port runs `core/z80/` and `platforms/z80/cpm/` in a flat 52 KB
-minimum TPA (`0x0100–0xD0FF`, checked at boot against `LD HL, (0x0006) >= 0xD100`),
-with full address/BDOS invariants documented in `docs/CPM_MEMORY_CONTRACT.md`.
+Both CP/M 2.2 ports run in a flat 52 KB minimum TPA (`0x0100–0xD0FF`, checked at
+boot against `LHLD 0x0006` / `LD HL, (0x0006) >= 0xD100`), with full address and
+BDOS invariants documented in `docs/CPM_MEMORY_CONTRACT.md` (Z80) and
+`docs/CPM8080_MEMORY_CONTRACT.md` (Intel 8080):
 
-- `MORIA8.COM` (`0x0100–0x55DE`, `21,727` B, asserted `<= 0x5600`): hosts boot/TPA
-  guard, BDOS HAL (saving `IX`/`IY`), ADM-3A/ANSI diff renderer, CSI/SS3 input,
-  RNG, `MORIA8.DAT` loader, Huffman/`ITEM.CAT` LRU decoders, hot turn/walk/LOS/AI
-  engine, aligned RO tables (`2,400` B), and `89` `6`-byte `tramp_*` dispatchers.
+- `MORIA8.COM` (`0x0100–0x5574`, `21,621` B on Z80; `0x0100–0x51E9`, `20,714` B on
+  8080; both asserted `<= 0x5600`): hosts boot/TPA guard, BDOS HAL, ADM-3A/ANSI
+  diff renderer, CSI/SS3 input, RNG, `MORIA8.DAT` loader, Huffman/`ITEM.CAT` LRU
+  decoders, hot turn/walk/LOS/AI engine, aligned RO tables (`2,400` B), and
+  `tramp_*` dispatchers (`6` B/trampoline on Z80, `7` B on 8080).
 - `0x5600–0x69FF` (`5,120` B = `40 × 128` B records): shared unpadded overlay slot
-  hosting `19` overlays streamed on demand from `MORIA8.DAT` via `BDOS 33`.
-- `0x6A00–0x8ACB` (`8,396` B BSS `< 0x8C00`): `z80_state` fixed ABI block
-  (`0x6A00–0x6A3F`), player/inventory/store/monster/recall state, 2-rec Huffman LRU,
-  3-rec `ITEM.CAT` LRU, and 127 B `DAT` TOC cache.
+  hosting `19` overlays (`cpm`) or `26` strict-8080 overlays (`cpm8080`) streamed
+  on demand from `MORIA8.DAT` via `BDOS 33`.
+- `0x6A00–0x8BFF` (`< 0x8C00`): fixed `64` B ABI block (`z80_state` / `i8080_state`
+  at `0x6A00–0x6A3F`), player/inventory/store/monster/recall state, 2-rec Huffman
+  LRU, 3-rec `ITEM.CAT` LRU, and `DAT` TOC cache (`8,595` B BSS `0x6A00–0x8B92` on
+  Z80; `8,572` B BSS `0x6A00–0x8B7B` on 8080).
 - `0x8C00–0x8DFF` (`512` B stack with `'M8SK'` canary at `0x8C00`, `SP = 0x8E00`).
 - `0x8E00–0x9CFF`: `cpm_char_shadow` (`1,920` B, dual-used as `ovl_gen` scratch)
   and `cpm_color_shadow` (`1,920` B logical palette + dirty bit).
@@ -573,13 +584,16 @@ with full address/BDOS invariants documented in `docs/CPM_MEMORY_CONTRACT.md`.
   warm-boot via `BDOS 0` / `JP 0x0000`), FCBs (`0xD00C–0xD07F`), and `128` B
   `cpm_dma_buf` (`0xD080–0xD0FF`).
 
-Current product payloads (`build/cpm/`):
+Current product payloads:
 
 | Payload | Linked / TPA range (exclusive) | Size |
 | --- | ---: | ---: |
-| `MORIA8.COM` | `0x0100–0x55DF` (`tramp_*` `0x538D–0x55A3`) | 21,727 bytes |
-| `ovl_*.ovl` (19 overlays) | `0x5600–0x6955` (`0x5600–0x6A00` window) | 626–4,949 bytes each (69,111 B sum) |
-| `MORIA8.DAT` (`'M8CP'` container) | Streamed via `BDOS 33` (`787 × 128` B records) | 100,736 bytes |
+| `cpm` `MORIA8.COM` (Z80) | `0x0100–0x5575` | 21,621 bytes |
+| `cpm` `ovl_*.ovl` (`19` overlays) | `0x5600–0x69A8` (`0x5600–0x6A00` window) | 626–5,032 B each (71,303 B sum) |
+| `cpm` `MORIA8.DAT` (`'M8CP'` container) | Streamed via `BDOS 33` (`807 × 128` B records) | 103,296 bytes |
+| `cpm8080` `MORIA8.COM` (8080) | `0x0100–0x51EA` | 20,714 bytes |
+| `cpm8080` `ovl_*.ovl` (`26` overlays) | `0x5600–0x68F8` (`0x5600–0x6A00` window) | 664–4,856 B each (78,944 B sum) |
+| `cpm8080` `MORIA8.DAT` (`'M8CP'` container) | Streamed via `BDOS 33` (`871 × 128` B records) | 111,488 bytes |
 
 ## Test Harnesses
 
@@ -602,8 +616,11 @@ runtime scenario harness:
 - CP/M 2.2 (Z80): `platforms/z80/cpm/harness_smoke.py` (`27` scenarios under
   `tools/cpm_runner` and `RunCPM` over stdio with zero sockets) +
   `make testcpm-memory-contract` + `make diskcpm`
+- CP/M 2.2 (Intel 8080): `platforms/8080/cpm/harness_smoke.py` (`28` scenarios
+  under `tools/cpm_runner --cpu 8080` and `z80pack` CP/M 2.2 hardware emulation)
+  + `make testcpm8080-memory-contract` + `make diskcpm8080`
 - Playtester & unit suite: `make playtest-check` (`1,000+` Python unit tests in
-  `playtest/tests/`), `make playtest-gate` (automated bot across all 8 ports
+  `playtest/tests/`), `make playtest-gate` (automated bot across all 9 ports
   + 5 cartridges), plus Commodore VICE suites (`make test64`, `make testplus4`,
   `make test128` + `-cartridge` / `-cartridge-persistence` targets).
 
@@ -623,6 +640,7 @@ make testcx16 testcx16-cartridge
 make testatari8 testatari8-cartridge
 make testbbcmaster
 make testcpm
+make testcpm8080
 ```
 
 Tests that cross `$A000` on C64 need a bootstrap trampoline below the BASIC ROM

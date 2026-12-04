@@ -3,7 +3,7 @@
 Moria8 is a port of the classic roguelike game, Moria, for 8-bit platforms
 written in platform-specific assembly. It targets the Commodore 64, Plus/4, and
 128 systems, the Apple II, the Commander X16, Atari 8-bit systems, the
-Acorn BBC Master 128, and CP/M 2.2 Z80 systems (in progress).
+Acorn BBC Master 128, CP/M 2.2 Z80 systems (in progress), and CP/M 2.2 Intel 8080 systems (Altair 8800 / IMSAI 8080 / `z80pack`, in progress).
 
 Visit **[moria8.org](https://moria8.org)** for downloads, guides, the monster
 compendium, and platform gameplay previews.
@@ -24,6 +24,7 @@ compendium, and platform gameplay previews.
 | Commodore PET | Unlikely | |
 | Commodore VIC-20 | Unlikely | |
 | CP/M (Z80) | In Progress | |
+| CP/M (Intel 8080) | In Progress | |
 | MSX | Planned | |
 | Nintendo Entertainment System | Planned | |
 | ZX Spectrum | Planned | |
@@ -67,10 +68,12 @@ environment up front.
   supplied in `A2ROMS`, `ATARI8ROMS`, and `BBCMROMS` (MAME runtime suites warn
   and skip when the matching env var is unset)
 - **Commander X16 emulation:** `x16emu` (`X16EMU`, optional `X16ROM`)
-- **CP/M 2.2 (Z80) build, packaging & testing:** C/C++ compiler (`gcc` / `g++`,
+- **CP/M 2.2 (Z80 & Intel 8080) build, packaging & testing:** C/C++ compiler (`gcc` / `g++`,
   or export `CC=clang CXX=clang++` when building with Clang, for `tools/cpm_runner`), `sjasmplus` (auto-downloads/builds into
   `tools/sjasmplus/`, override with `SJASMPLUS`), `RunCPM` (auto-downloads/builds
-  into `tools/runcpm/`, override with `RUNCPM`), and `ctools` / `cformat`
+  into `tools/runcpm/`, override with `RUNCPM`), `z80pack` (`cpmsim` + `cpm22-boot.dsk`
+  for `cpm8080` Altair/IMSAI 8080 hardware verification; auto-downloads/builds into
+  `tools/z80pack/`, override with `Z80PACK_CPMSIM` / `Z80PACK_BOOT_DISK`), and `ctools` / `cformat`
   (auto-downloads/builds into `tools/ctools/`, override with `CTOOLS` / `CFORMAT`)
 - **Optional tools:** `numpy` and `ffmpeg` (plus `Pillow` on macOS) for gameplay GIF
   capture (`tools/gifcapture/`); `gpg` (`GPG`) and `sha256sum` or `shasum` (`SHA256`)
@@ -81,11 +84,11 @@ environment up front.
 ```sh
 make check-deps         # Check required host build/test tools (`python3 -B tools/check_deps.py` / `gmake` on macOS)
 make build              # Build binaries and cartridges for all platforms under build/
-make disk               # Build all 18 shipping disks, archives, and cartridges under build/
+make disk               # Build all 20 shipping disks, archives, and cartridges under build/
 make run                # Launch the Commodore 64 disk in VICE
-make test               # Run the regression suite (`make -j8 -O test` runs all 8 stages)
-make artifact-checksums # Build all 18 versioned release artifacts and build/release/SHA256SUMS
-make artifacts          # Build, checksum, and GPG-sign all 18 release artifacts
+make test               # Run the regression suite (`make -j8 -O test` runs all 9 stages)
+make artifact-checksums # Build all 20 versioned release artifacts and build/release/SHA256SUMS
+make artifacts          # Build, checksum, and GPG-sign all 20 release artifacts
 make clean              # Remove build/ artifacts
 ```
 
@@ -101,6 +104,7 @@ make clean              # Remove build/ artifacts
 | Atari 8-bit | `make diskatari8` | `make cartridgeatari8` | `make runatari8` (`runatari8-130xe`, `runatari8-cart`, `runatari8-cart-130xe`) | `make testatari8` (`testatari8-fast-smoke`, `testatari8-cartridge`) | `moria8-atari8.atr`, `moria8-atari8.car` |
 | BBC Master 128 | `make diskbbcmaster` | — | `make runbbcmaster` | `make testbbcmaster` (`testbbcmaster-fast-smoke`, `testbbcmaster-runtime`) | `moria8-bbcmaster.ssd` |
 | CP/M 2.2 (Z80) *(in progress)* | `make diskcpm` | — | `make runcpm` | `make testcpm` (`testcpm-memory-contract`) | `moria8-cpm.zip`, `moria8-cpm-kaypro2.dsk`, `moria8-cpm-kaypro4.dsk`, `moria8-cpm-c128.d71` |
+| CP/M 2.2 (Intel 8080) *(in progress)* | `make diskcpm8080` | — | `make runcpm8080` | `make testcpm8080` (`testcpm8080-memory-contract`) | `moria8-cpm8080.zip`, `moria8-cpm8080-8inch.dsk` |
 
 ## Documentation
 

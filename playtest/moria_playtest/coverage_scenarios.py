@@ -23,7 +23,7 @@ from .worker import Worker
 
 
 def monster_key(display: int, platform: str) -> int:
-    if platform == "cpm":
+    if platform in ("cpm", "cpm8080"):
         if 97 <= display <= 122:
             return display - 32
         if 65 <= display <= 90:

@@ -537,6 +537,7 @@ def check_dependencies(mode: str, os_family: str) -> list[CheckResult]:
         ("sjasmplus", "SJASMPLUS", str(ROOT / "tools" / "sjasmplus" / "sjasmplus"), "make tools-ready-cpm"),
         ("RunCPM", "RUNCPM", str(ROOT / "tools" / "runcpm" / "RunCPM"), "make tools-ready-cpm"),
         ("ctools", "CTOOLS", str(ROOT / "tools" / "ctools" / "ctools"), "make tools-ready-cpm"),
+        ("z80pack (cpmsim)", "Z80PACK_CPMSIM", str(ROOT / "tools" / "z80pack" / "cpmsim"), "make tools-ready-cpm8080"),
     )
     for label, env_var, default_path, target in auto_tools:
         override = os.environ.get(env_var, "").strip()
@@ -596,7 +597,7 @@ def run_selftest() -> int:
         "MAKE", "JAVA", "CC", "CXX", "SHA256", "SHASUM", "C1541",
         "VICE64", "VICE128", "VICEPLUS4", "MAME", "X16EMU",
         "KICKASS", "AC_BIN", "PRODOS", "SJASMPLUS", "RUNCPM", "CTOOLS",
-        "A2ROMS", "ATARI8ROMS", "BBCMROMS", "X16ROM",
+        "Z80PACK_CPMSIM", "A2ROMS", "ATARI8ROMS", "BBCMROMS", "X16ROM",
     )
     saved_env = {var: os.environ.get(var) for var in env_keys}
     real_find_spec = importlib.util.find_spec
