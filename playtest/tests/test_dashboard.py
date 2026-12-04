@@ -377,6 +377,34 @@ class BuildHistoryTest(unittest.TestCase):
         self.assertEqual([f["text"] for f in build["detail"]["c64"]["findings"]], ["hang: no key wait"])
         self.assertEqual(len(build["detail"]["c64"]["notes"]), 4)
 
+    def test_uncounted_build_outcomes_do_not_add_findings_or_notes(self) -> None:
+        from unittest import mock
+
+        records = [
+            {"queue": "build", "build": "aaa", "commit": "aaaa", "started": 100, "platform": "c64",
+             "outcome": "reached", "clvl": 10, "id": "ok1", "character": "human-warrior", "findings": []},
+            {"queue": "build", "build": "aaa", "commit": "aaaa", "started": 101, "platform": "c64",
+             "outcome": "abandoned", "clvl": None, "id": "ab1", "character": "elf-mage",
+             "findings": ["error: run process exited without a result (see ab1/run.log)", "stall: x"]},
+            {"queue": "build", "build": "aaa", "commit": "aaaa", "started": 102, "platform": "c128",
+             "outcome": "cancelled", "clvl": None, "id": "ca1", "character": "dwarf-priest",
+             "findings": ["error: run process exited without a result (see ca1/run.log)"]},
+            {"queue": "build", "build": "aaa", "commit": "aaaa", "started": 103, "platform": "apple2",
+             "outcome": "stale", "clvl": None, "id": "st1", "character": "human-mage",
+             "findings": ["error: run process exited without a result (see st1/run.log)"]},
+            {"queue": "build", "build": "aaa", "commit": "aaaa", "started": 104, "platform": "plus4",
+             "outcome": "error", "clvl": 2, "id": "er1", "character": "human-rogue",
+             "findings": ["error: real failure"]},
+        ]
+        with mock.patch.object(dashboard, "commit_subject", lambda c: ""):
+            build = dashboard.build_history(records, ("reached", "died", "budget", "finding", "error"))[0]
+        self.assertEqual((build["games"], build["findings"], build["notes"]), (2, 1, 0))
+        self.assertEqual(build["detail"]["c64"]["findings"], [])
+        self.assertEqual(build["detail"]["c64"]["notes"], [])
+        self.assertNotIn("c128", build["detail"])
+        self.assertNotIn("apple2", build["detail"])
+        self.assertEqual([f["id"] for f in build["detail"]["plus4"]["findings"]], ["er1"])
+
     def test_commit_tags_and_build_history(self) -> None:
         import subprocess
         from unittest import mock

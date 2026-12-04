@@ -1003,7 +1003,7 @@ def build_history(records: list[dict[str, Any]], counted: tuple[str, ...]) -> li
             entry[0] += 1
             entry[1] += r["outcome"] == "reached"
         detail: dict[str, dict[str, Any]] = {}
-        for r in runs:
+        for r in games:
             d = detail.setdefault(r.get("platform") or "?", {"games": 0, "reached": 0, "died": 0, "levels": [],
                                                              "played": set(), "findings": [], "notes": []})
             found = [f for f in r.get("findings") or [] if not f.startswith(NOISE_FINDINGS)]
@@ -1012,8 +1012,6 @@ def build_history(records: list[dict[str, Any]], counted: tuple[str, ...]) -> li
             notes = [f for f in r.get("findings") or [] if f.startswith(BOT_NOTES)]
             if notes:
                 d["notes"].append({"id": r.get("id"), "character": r.get("character"), "text": notes[0]})
-            if r.get("outcome") not in counted:
-                continue
             d["games"] += 1
             d["reached"] += r["outcome"] == "reached"
             d["died"] += r["outcome"] == "died"
@@ -1032,8 +1030,8 @@ def build_history(records: list[dict[str, Any]], counted: tuple[str, ...]) -> li
                     "games": len(games), "reached": reached, "lo": round(lo, 3), "hi": round(hi, 3),
                     "median_clvl": levels[len(levels) // 2] if levels else None,
                     "findings": sum(any(not f.startswith(NOISE_FINDINGS) for f in r.get("findings") or [])
-                                    for r in runs),
-                    "notes": sum(any(f.startswith(BOT_NOTES) for f in r.get("findings") or []) for r in runs),
+                                    for r in games),
+                    "notes": sum(any(f.startswith(BOT_NOTES) for f in r.get("findings") or []) for r in games),
                     "ports": ports, "detail": detail})
     return out
 

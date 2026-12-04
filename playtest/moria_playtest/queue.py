@@ -2225,10 +2225,11 @@ class Service:
                 record = read_json(run_dir / "result.json")
             if record is None:
                 outcome = "cancelled" if job.get("cancelled") else "abandoned" if adopting else "error"
+                findings = ([f"error: run process exited without a result (see {run_dir.name}/run.log)"]
+                            if outcome == "error" else [])
                 record = {**{k: job.get(k) for k in ("id", "queue", "platform", "character", "goal", "seed",
                                                      "step_budget", "build", "commit", "dirty", "started", "campaign")},
-                          "outcome": outcome, "findings": [f"error: run process exited without a result "
-                                                           f"(see {run_dir.name}/run.log)"], "ended": now()}
+                          "outcome": outcome, "findings": findings, "ended": now()}
                 write_json(run_dir / "result.json", record)
             del self.running[run_id]
             self.save_running()

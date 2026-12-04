@@ -1974,6 +1974,26 @@ class AdoptTest(unittest.TestCase):
             self.assertEqual(q.head("c64"), combo)
             self.assertEqual(q.platform("c64")["items"][combo]["runs"], 0)
             self.assertIn('"abandoned"', (home / "runs.jsonl").read_text())
+            res = queue.read_json(home / "runs" / "r1" / "result.json")
+            self.assertEqual(res["outcome"], "abandoned")
+            self.assertEqual(res["findings"], [])
+
+    def test_a_run_gone_during_service_records_an_error_finding(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            home = Path(tmp)
+            (home / "queue.json").write_text("{}")
+            q = queue.Queue("deep", home)
+            combo = q.take("c64", "r1")
+            q.save()
+            job = {"id": "r1", "queue": "main", "platform": "c64", "character": combo, "goal": "deep",
+                   "seed": 5, "pid": 999_999_999, "slot": 0, "paused": False, "started": 1, "build": "b"}
+            queue.write_json(home / "running.json", {"r1": job})
+            service = queue.Service(home, home / "queue.json")
+            with mock.patch.object(queue.time, "sleep"):
+                service.reap(q, {}, adopting=False)
+            res = queue.read_json(home / "runs" / "r1" / "result.json")
+            self.assertEqual(res["outcome"], "error")
+            self.assertEqual(res["findings"], ["error: run process exited without a result (see r1/run.log)"])
 
 
 if __name__ == "__main__":
@@ -2755,7 +2775,9 @@ class CancelTest(unittest.TestCase):
             subs = {"s": queue.read_json(home / "subqueues" / "s.json")}
             with mock.patch.object(queue.time, "sleep"):
                 service.reap(queue.Queue("deep", home), subs)
-            self.assertEqual(queue.read_json(home / "runs" / "r1" / "result.json")["outcome"], "cancelled")
+            res = queue.read_json(home / "runs" / "r1" / "result.json")
+            self.assertEqual(res["outcome"], "cancelled")
+            self.assertEqual(res["findings"], [])
             self.assertEqual(subs["s"]["results"], [])
 
     def test_a_partial_cancel_stops_and_skips_only_its_characters(self) -> None:
