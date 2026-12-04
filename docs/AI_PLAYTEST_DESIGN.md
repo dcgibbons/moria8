@@ -2487,10 +2487,10 @@ checks (`abi.tables(port)`), how crashes are caught, where the screen, colours
 and map are read, and how a key is fed. `make playtest-qualify PORT=plus4` (or
 `c128`, `cpm`, etc.) plays another port; a suite records `"port"` and is named with it
 (`clvl5-human-mage-plus4.json`), and `--regress` runs one port's suites.
-`make playtest-check` checks every port's ABI table against its build (8 ports,
-including CP/M `cpm.py` / `tools/cpm_runner --control`, pinned `z80_state` at
-`0x6A00`, `'M8SK'` canary at `0x8C00`, and stdio key injection without sockets or
-external ROMs).
+`make playtest-check` checks every port's ABI table against its build (9 ports,
+including CP/M Z80 `cpm` & Intel 8080 `cpm8080` via `cpm.py` / `tools/cpm_runner
+--control [--cpu 8080]`, pinned `z80_state` / `i8080_state` at `0x6A00`, `'M8SK'`
+canary at `0x8C00`, and stdio key injection without sockets or external ROMs).
 
 | | C64 | Plus/4 | C128 |
 |---|---|---|---|
@@ -2551,8 +2551,8 @@ should retry before giving up.
 
 ### 21.8 Bigger maps (from 2026-10-27)
 
-The five 80-column ports (C128, Apple IIe, BBC Master, Commander X16, and
-CP/M 2.2 Z80) play Umoria's own 198x66 level, 3.4 times the C64's 80x48
+The six 80-column ports (C128, Apple IIe, BBC Master, Commander X16, CP/M 2.2
+Z80, and CP/M 2.2 Intel 8080) play Umoria's own 198x66 level, 3.4 times the C64's 80x48
 (`Port.map_scale`).
 
 - **Budgets** (maintainer, 2026-10-27: "they can be different"): a port's

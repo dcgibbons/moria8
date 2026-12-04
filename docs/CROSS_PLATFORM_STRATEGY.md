@@ -17,6 +17,7 @@ ensure native performance and idiomatic hardware utilization.
 ├── core/6502/             # Platform-agnostic 6502/65C02 game logic
 │                          # No hardware registers allowed here.
 ├── core/z80/              # Platform-agnostic Z80 game logic (parallel core for CP/M & Z80 ports)
+├── core/8080/             # Pure Intel 8080 game logic (parallel core for IMSAI/Altair CP/M)
 ├── platforms/
 │   ├── shared/            # Cross-architecture helper logic
 │   ├── commodore/         # Legacy MOS-era machines
@@ -28,6 +29,8 @@ ensure native performance and idiomatic hardware utilization.
 │   │   ├── cpm/           # CP/M 2.2 Z80 (52 KB TPA, ADM-3A/ANSI terminal, BDOS 6/33/34)
 │   │   ├── zxspectrum/    # ZX Spectrum (future: 48K/128K bitmapped)
 │   │   └── msx/           # MSX/MSX2 (future: VDP)
+│   ├── 8080/              # Intel 8080 / 8080A machines
+│   │   └── cpm/           # CP/M 2.2 Intel 8080 (52 KB TPA, strict 244-opcode 8080, 8" SSSD)
 │   ├── cx16/              # Commander X16 (65C02, VERA, FAT32/SD)
 │   ├── apple2/            # Apple IIe/IIc (6502, 128K, Soft-switches, ProDOS)
 │   ├── apple2gs/          # Apple IIgs (65C816, Super Hi-Res, GS/OS)
@@ -46,10 +49,11 @@ ensure native performance and idiomatic hardware utilization.
   precedent; the earlier `ca65` migration note is superseded. Platform-specific
   configurations and segmenting are handled with Kick Assembler segment
   directives. The `core/6502/` game logic targets the standard 6502/65C02.
-* **The Z80 Track:** Parallel Z80 implementation in `core/z80/` and
-  `platforms/z80/cpm/`, assembled with `sjasmplus` v1.24.0 (`--nologo`, pure
-  `0xNN` hex syntax, `DEVICE NOSLOT64K`). The `z88dk` option from early planning
-  was superseded by `sjasmplus` for exact overlay origin control (`0x5600-0x69FF`)
+* **The Z80 & Intel 8080 Tracks:** Parallel Z80 (`core/z80/`, `platforms/z80/cpm/`)
+  and strict 244-opcode Intel 8080 (`core/8080/`, `platforms/8080/cpm/`)
+  implementations, assembled with `sjasmplus` v1.24.0 (`--nologo`, pure `0xNN` hex
+  syntax, `DEVICE NOSLOT64K`). The `z88dk` option from early planning was
+  superseded by `sjasmplus` for exact overlay origin control (`0x5600-0x69FF`)
   and deterministic memory-contract symbol checks. Future Z80 ports (`zxspectrum`,
   `msx`) can reuse `core/z80/` behind their own platform HALs.
 
@@ -320,21 +324,23 @@ execution plan: `docs/BBCMASTER_PORT_PLAN.md`; memory authority:
   `platforms/bbcmaster/harness_smoke.py` + `make testbbcmaster-memory-contract`
   (gated by `BBCMROMS`).
 
-## 10. CP/M 2.2 Z80 Track
+## 10. CP/M 2.2 Z80 & Intel 8080 Tracks
+
+### 10.1 CP/M 2.2 Z80 (`cpm`)
 
 The CP/M 2.2 Z80 port is the **8th active port** (`core/z80/` +
 `platforms/z80/cpm/`, memory contract in `docs/CPM_MEMORY_CONTRACT.md`):
 
 * **Architecture & Assembly:** Pure Z80 assembly built with `sjasmplus` v1.24.0
-  into a flat `MORIA8.COM` transient program (`0x0100-0x55DE`, `21,727 B`) paired
+  into a flat `MORIA8.COM` transient program (`0x0100-0x5574`, `21,621 B`) paired
   with a single random-access asset container **`MORIA8.DAT`** (`'M8CP'` v1,
-  `100,736 B`, `25` active slots covering all `19` overlays, the `279`-creature
+  `103,296 B`, `25` active slots covering all `19` overlays, the `279`-creature
   ASCII `MONSTER.CAT`, the `'ITM2'` `361`-item `ITEM.CAT`, Huffman string tables,
   title art, and embedded `LICENSE` / `SOURCE-OFFER`).
 * **TPA & Overlay Model:** Targets any Z80 CP/M 2.2 or CP/M Plus system with at
   least a **52 KB TPA (`BDOS >= 0xD100`)**. All `19` overlays share one fixed
   `5,120 B` (`40 × 128 B` record) window at `0x5600-0x69FF` streamed on demand
-  via `BDOS 33`, backed by resident BSS (`0x6A00-0x8ACB`, `8,396 B`), a `512 B` stack with
+  via `BDOS 33`, backed by resident BSS (`0x6A00-0x8B92`, `8,595 B`), a `512 B` stack with
   `'M8SK'` canary (`0x8C00-0x8DFF`), `80×24` char/color shadows (`0x8E00-0x9CFF`),
   and a full VMS `198×66` map (`0x9D00-0xD00B`).
 * **Terminal, Input & Storage:** Renders `80×24` (`78×18` dungeon viewport)
@@ -360,17 +366,43 @@ The CP/M 2.2 Z80 port is the **8th active port** (`core/z80/` +
   + `RunCPM` boot parity), and the `cpm` AI playtest backend
   (`playtest/moria_playtest/ports.py` / `cpm.py`).
 
+### 10.2 CP/M 2.2 Intel 8080 (`cpm8080`)
+
+The CP/M 2.2 Intel 8080 port is the **9th active port** (`core/8080/` +
+`platforms/8080/cpm/`, plan in `docs/CPM8080_PORT_PLAN.md`, memory contract in
+`docs/CPM8080_MEMORY_CONTRACT.md`), targeting real Intel 8080 / 8080A CP/M 2.2
+systems (IMSAI 8080, MITS Altair 8800, S-100) while leaving `cpm` Z80 untouched:
+
+* **Strict 244-Opcode 8080 Subset & 52 KB TPA:** Assembled with `sjasmplus` v1.24.0
+  into `MORIA8.COM` (`20,714 B`, `0x0100-0x51E9`) + `26` overlays sharing the
+  `5,120 B` window (`0x5600-0x69FF`, nested depth `12`), `8,572 B` BSS
+  (`0x6A00-0x8B7B`), `512 B` `'M8SK'` stack, `80×24` ADM-3A/VT100 shadow
+  buffers (`0x8E00-0x9CFF`), and the `198×66` map (`0x9D00-0xD00B`). Cold modules
+  (`OVL_MON_AI`) and tight overlays are split across `32/41` slots of `'M8CP'`
+  `MORIA8.DAT` (`111,488 B`).
+* **HAL & Save Parity:** Uses BDOS vector + `BDOS 6 E=0xFF` poll-counter entropy
+  (zero `LD A, R`), `SAVE_PLATFORM_ID = 0x09` Save Schema V3 (`0x23` + V2 load),
+  and strict CP/M 2.2 BIOS `SELDSK` drive probing.
+* **Packaging & Dual Verification:** `make diskcpm8080` builds
+  `build/moria8-cpm8080.zip` (`88,672 B`) and the IBM 8″ SSSD `.dsk` image
+  `build/moria8-cpm8080-8inch.dsk` (`256,256 B`, `109/243` free blocks =
+  `111,616 B`). Verified via `platforms/8080/cpm/check_memory_contract.py`
+  (static `.asm`/`.lst` opcode & layout checks), **`tools/cpm_runner --cpu 8080`**
+  (`28/28` `harness_smoke.py` scenarios), and authentic CP/M 2.2 boot parity in
+  **`z80pack` `cpmsim -8`** (`tools/ensure_z80pack.sh`).
+
 ## 11. Current Codebase Assessment & Next Steps
 
-Moria8 now spans **8 active ports** (7 on 6502/65C02 via `core/6502/` and 1 on Z80
-CP/M 2.2 via `core/z80/`) with verified 100% gameplay parity.
+Moria8 now spans **9 active ports** (7 on 6502/65C02 via `core/6502/`, 1 on Z80
+CP/M 2.2 via `core/z80/`, and 1 on Intel 8080 CP/M 2.2 via `core/8080/`) with
+verified 100% gameplay parity.
 
 **Strategic Phasing:**
 
 1. **6502 Shared Core:** Maintain shared 6502/65C02 gameplay rules in `core/6502/`
    across all 7 MOS-era ports behind thin platform HALs.
-2. **Z80 Parallel Core:** Maintain parity between `core/6502/` and
-   `core/z80/` (`platforms/z80/cpm/`).
+2. **Z80 & 8080 Parallel Cores:** Maintain parity between `core/6502/`,
+   `core/z80/` (`platforms/z80/cpm/`), and `core/8080/` (`platforms/8080/cpm/`).
 3. **Future Z80 Targets:** New Z80 platforms (`platforms/z80/zxspectrum/`,
    `platforms/z80/msx/`) reuse `core/z80/` and add bitmapped/VDP terminal and
    storage HALs without rewriting dungeon, combat, magic, or catalog mechanics.

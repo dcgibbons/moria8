@@ -9,8 +9,8 @@ CUR_HOST   := $(shell cat "$(HOST_STAMP)" 2>/dev/null)
 SJASMPLUS ?= ../../tools/sjasmplus/sjasmplus
 RUNCPM    ?= ../../tools/runcpm/RunCPM
 
-SRCS = main.c bdos.c ansi.c json.c z80.c
-HDRS = vm.h bdos.h ansi.h json.h z80.h
+SRCS = main.c bdos.c ansi.c json.c z80.c i8080.c
+HDRS = vm.h bdos.h ansi.h json.h z80.h i8080.h
 
 ifneq ($(CUR_HOST),$(HOST_ID))
 .PHONY: $(HOST_STAMP)
@@ -43,7 +43,7 @@ test: $(OUT_BIN)
 	else \
 		../../tools/ensure_runcpm.sh --custom ../../tools/runcpm "$(RUNCPM)"; \
 	fi
-	SJASMPLUS="$(SJASMPLUS)" RUNCPM="$(RUNCPM)" python3 -B test_cpm_runner.py
+	CPM_RUNNER="$(OUT_BIN)" SJASMPLUS="$(SJASMPLUS)" RUNCPM="$(RUNCPM)" python3 -B test_cpm_runner.py
 
 clean:
 	rm -f "$(OUT_BIN)" "$(HOST_STAMP)"

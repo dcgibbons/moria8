@@ -4,6 +4,7 @@
 #include "json.h"
 #include "vm.h"
 #include "z80.h"
+#include "i8080.h"
 
 #include <ctype.h>
 #include <errno.h>
@@ -58,6 +59,17 @@ static bool parse_u16(const char *s, uint16_t *out) {
     if (!parse_u64(s, &v) || v > 0xFFFFULL) return false;
     *out = (uint16_t)v;
     return true;
+}
+
+static CpmStatus run_cpu(CpmVm *vm, uint64_t max_steps) {
+    if (vm->cpu_mode == CPM_CPU_8080) {
+        return i8080_run(vm, max_steps);
+    }
+    return z80_run(vm, max_steps);
+}
+
+static const char *cpu_mode_name(CpmCpuMode mode) {
+    return (mode == CPM_CPU_8080) ? "8080" : "z80";
 }
 
 static void emit_id_prefix(FILE *fp, const JVal *req) {
@@ -165,8 +177,9 @@ static int run_control_loop(CpmVm *vm) {
             fputs("\"ok\":true,\"com_path\":", stdout);
             json_emit_str(stdout, vm->com_path, strlen(vm->com_path));
             fprintf(stdout,
-                    ",\"tpa_top\":%u,\"bdos_entry\":%u,\"bios_base\":%u,\"dma_addr\":%u,"
+                    ",\"cpu\":\"%s\",\"tpa_top\":%u,\"bdos_entry\":%u,\"bios_base\":%u,\"dma_addr\":%u,"
                     "\"cur_drive\":%u,\"user_code\":%u,",
+                    cpu_mode_name(vm->cpu_mode),
                     (unsigned)vm->tpa_top, (unsigned)vm->bdos_entry,
                     (unsigned)vm->bios_base, (unsigned)vm->dma_addr,
                     (unsigned)vm->cur_drive, (unsigned)vm->user_code);
@@ -389,7 +402,7 @@ static int run_control_loop(CpmVm *vm) {
                 vm->status = CPM_RUNNING;
                 vm->stop_on_idle = stop_idle;
                 vm->idle_polls = 0;
-                z80_run(vm, (uint64_t)count);
+                run_cpu(vm, (uint64_t)count);
             }
             emit_run_result(req, vm, vm->total_steps - start_steps);
         } else if (strcmp(cmd, "run_idle") == 0) {
@@ -405,7 +418,7 @@ static int run_control_loop(CpmVm *vm) {
                 vm->stop_on_idle = true;
                 vm->idle_poll_threshold = (uint32_t)idle_polls;
                 vm->idle_polls = 0;
-                z80_run(vm, (uint64_t)max_steps);
+                run_cpu(vm, (uint64_t)max_steps);
             }
             emit_run_result(req, vm, vm->total_steps - start_steps);
         } else if (strcmp(cmd, "run") == 0) {
@@ -417,7 +430,7 @@ static int run_control_loop(CpmVm *vm) {
                 vm->status = CPM_RUNNING;
                 vm->stop_on_idle = false;
                 vm->idle_polls = 0;
-                z80_run(vm, (uint64_t)max_steps);
+                run_cpu(vm, (uint64_t)max_steps);
             }
             emit_run_result(req, vm, vm->total_steps - start_steps);
         } else if (strcmp(cmd, "console_out") == 0) {
@@ -575,6 +588,7 @@ static void print_usage(const char *prog) {
     fprintf(stderr,
             "usage: %s [options] [program.com [args...]]\n"
             "  --control               JSON-lines control mode on stdin/stdout (zero sockets)\n"
+            "  --cpu z80|8080          CPU emulation mode (default z80; 8080 faults on Z80 ops)\n"
             "  --tpa-top <addr>        BDOS/TPA ceiling stored at $0006-$0007 (default 0xE000)\n"
             "  --workdir <dir>         Base working directory for CP/M drives (default .)\n"
             "  --drive <A..P>=<dir>    Map specific CP/M drive letter to host directory\n"
@@ -632,6 +646,16 @@ int main(int argc, char **argv) {
             return 0;
         } else if (strcmp(arg, "--control") == 0) {
             control_mode = true;
+        } else if ((strcmp(arg, "--cpu") == 0 && i + 1 < argc) || strncmp(arg, "--cpu=", 6) == 0) {
+            const char *c = (arg[5] == '=') ? (arg + 6) : argv[++i];
+            if (strcmp(c, "z80") == 0) vm->cpu_mode = CPM_CPU_Z80;
+            else if (strcmp(c, "8080") == 0) vm->cpu_mode = CPM_CPU_8080;
+            else {
+                fprintf(stderr, "ERROR: unknown --cpu '%s' (expected z80 or 8080)\n", c);
+                cpm_vm_free(vm);
+                free(vm);
+                return 2;
+            }
         } else if (strcmp(arg, "--tpa-top") == 0 && i + 1 < argc) {
             if (!parse_u16(argv[++i], &vm->tpa_top) || vm->tpa_top < 0x0200 || vm->tpa_top > 0xFE00) {
                 fprintf(stderr, "ERROR: invalid --tpa-top '%s' (must be 0x0200..0xFE00)\n", argv[i]);
@@ -831,7 +855,7 @@ int main(int argc, char **argv) {
             }
         }
     }
-    z80_run(vm, max_steps);
+    run_cpu(vm, max_steps);
     restore_tty();
 
     if (vm->status == CPM_STEP_LIMIT) {

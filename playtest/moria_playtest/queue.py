@@ -351,6 +351,7 @@ def link_kickass(src: Path) -> None:
         ("sjasmplus", "sjasmplus"),
         ("runcpm", "RunCPM"),
         ("ctools", "ctools"),
+        ("z80pack", "cpmsim"),
     ):
         tools = ROOT / "tools" / name
         dest = src / "tools" / name

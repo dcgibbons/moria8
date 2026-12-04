@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Cross-port 0..360 item catalog Name, Category, Hot-Table & Cold-Record verifier.
 
-Verifies all 8 Moria8 disk ports (c64, plus4, c128, apple2, cx16, atari8,
-bbcmaster, cpm) AND all 5 shipping cartridges (c64-cart, plus4-cart, c128-cart,
+Verifies all 9 Moria8 disk ports (c64, plus4, c128, apple2, cx16, atari8,
+bbcmaster, cpm, cpm8080) AND all 5 shipping cartridges (c64-cart, plus4-cart, c128-cart,
 cx16-cart, atari8-cart): compiled hot tables and 'ITM2' ITEM.CAT payload
 against item_catalog_spec.json across all 361 item IDs (0..360), 55 egos, and
 174 flavours without emulating CPU instructions or port banking registers.
@@ -31,7 +31,7 @@ import item_ids as IID  # noqa: E402
 SPEC_PATH = REPO_ROOT / "platforms/shared/item_catalog/item_catalog_spec.json"
 DEFAULT_BUILD_ROOT = REPO_ROOT / "build"
 
-CANONICAL_PORTS = ("c64", "plus4", "c128", "apple2", "cx16", "atari8", "bbcmaster", "cpm")
+CANONICAL_PORTS = ("c64", "plus4", "c128", "apple2", "cx16", "atari8", "bbcmaster", "cpm", "cpm8080")
 CANONICAL_CARTS = ("c64-cart", "plus4-cart", "c128-cart", "cx16-cart", "atari8-cart")
 ALL_TARGETS = CANONICAL_PORTS + CANONICAL_CARTS
 CPM_COM_BASE = 0x0100
@@ -45,6 +45,7 @@ PORT_HOT_PRGS: dict[str, tuple[str, ...]] = {
     "atari8": ("MORIA8.RES", "ATARI.BNK"),
     "bbcmaster": ("beeb.auxdata", "beeb.play", "moria8.res.prg"),
     "cpm": ("MORIA8.COM",),
+    "cpm8080": ("MORIA8.COM",),
     "c64-cart": ("moria8.prg", "64.bank"),
     "plus4-cart": ("moria4.prg", "4.bank"),
     "c128-cart": ("128.play.prg", "128.item.prg", "moria128.prg", "128.bank.prg"),
@@ -61,6 +62,7 @@ PORT_ICAT_PATH: dict[str, tuple[str, bool]] = {
     "atari8": ("ITEM.CAT", False),
     "bbcmaster": ("bin/ITEM.CAT", False),
     "cpm": ("MORIA8.DAT", False),
+    "cpm8080": ("MORIA8.DAT", False),
 }
 CPM_DAT_ITEM_CAT_SLOT = 15
 CPM_RECORD_SIZE = 128
@@ -98,7 +100,7 @@ def _load_prg(path: Path) -> tuple[int, bytes]:
 
 
 def _load_segment(port: str, path: Path) -> tuple[int, bytes]:
-    if port == "cpm":
+    if port in ("cpm", "cpm8080"):
         return CPM_COM_BASE, path.read_bytes()
     return _load_prg(path)
 
@@ -222,15 +224,15 @@ def _read_cpm_dat_item_cat(dat_path: Path, build_dir: Path) -> bytes:
     dat_slice = raw[start_off:end_off]
     raw_icat = build_dir / "item_cat_ascii.bin"
     if raw_icat.is_file() and raw_icat.read_bytes() != dat_slice:
-        raise ValueError("cpm/item_cat_ascii.bin differs from MORIA8.DAT slot 15 (DAT_ID_ITEM_CAT)")
+        raise ValueError(f"{build_dir.name}/item_cat_ascii.bin differs from MORIA8.DAT slot 15 (DAT_ID_ITEM_CAT)")
     return dat_slice
 
 
 def read_port_item_cat(port: str, build_root: Path = DEFAULT_BUILD_ROOT) -> bytes:
     if port in CART_IMAGE_FILENAME:
         return read_cart_item_cat(port, build_root)
-    if port == "cpm":
-        return _read_cpm_dat_item_cat(build_root / "cpm" / "MORIA8.DAT", build_root / "cpm")
+    if port in ("cpm", "cpm8080"):
+        return _read_cpm_dat_item_cat(build_root / port / "MORIA8.DAT", build_root / port)
     icat_rel, has_prg_hdr = PORT_ICAT_PATH[port]
     path = build_root / port / icat_rel
     return _load_prg(path)[1] if has_prg_hdr else path.read_bytes()
@@ -279,7 +281,7 @@ def verify_port(
 
     orig_s2c = bic.screencode_to_char
     try:
-        if port == "cpm":
+        if port in ("cpm", "cpm8080"):
             bic.screencode_to_char = _ascii_code_to_char
         icat_blob = icat_override if icat_override is not None else read_port_item_cat(port, build_root)
         dec = bic.decode_item_cat(icat_blob)
@@ -342,7 +344,7 @@ class CheckItemCatalogPortsSelfTest(unittest.TestCase):
     def test_spec_and_synthetic_port_and_cart_roundtrip(self) -> None:
         spec = json.loads(SPEC_PATH.read_text(encoding="utf-8"))
         self.assertEqual(len(spec["items"]), IID.ITEM_TYPE_COUNT)
-        self.assertEqual(len(ALL_TARGETS), 13)
+        self.assertEqual(len(ALL_TARGETS), 14)
         orig_t2s = bic.text_to_screencodes
         orig_s2c = bic.screencode_to_char
         try:
@@ -452,7 +454,7 @@ class CheckItemCatalogPortsSelfTest(unittest.TestCase):
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
-        description="Verify 0..360 item names, categories, and tables across all 8 disk ports and 5 cartridges."
+        description="Verify 0..360 item names, categories, and tables across all 9 disk ports and 5 cartridges."
     )
     parser.add_argument("--selftest", action="store_true", help="Run offline unit self-tests")
     parser.add_argument("--port", action="append", choices=ALL_TARGETS, help="Specific port/cart target(s) to verify")

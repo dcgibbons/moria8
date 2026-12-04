@@ -88,7 +88,8 @@ class Worker:
         self.stop()
         port = self.build.target
         if port.backend == "cpm":
-            process = CpmProcess(self.worker_id, self.workdir, self.disk, port, self.hang_emulated_seconds)
+            process = CpmProcess(self.worker_id, self.workdir, self.disk, port, self.hang_emulated_seconds,
+                                 build_disk=self.build.disk)
             self.vp = process.start_cpm()
             self.game = CpmGame(process, self.abi, self.workdir, port=port,
                                 hang_emulated_seconds=self.hang_emulated_seconds)

@@ -35,6 +35,7 @@ CANONICAL_PORTS = (
     "atari8",
     "bbcmaster",
     "cpm",
+    "cpm8080",
 )
 
 SYM_LINE_RE = re.compile(r"^\s*\.label\s+([A-Za-z0-9_]+)\s*=\s*\$([0-9a-fA-F]+)\b")
@@ -708,6 +709,22 @@ def build_port_specs() -> dict[tuple[str, str], list[SegmentSpec]]:
         cpm_specs.append(SegmentSpec(fname, "overlay", 0x5600, 0x6A00, prg_file=fname, measure="raw_bin", note="5,120 B overlay window (0x5600-0x69FF)"))
     specs[("cpm", "disk")] = cpm_specs
 
+    cpm8080_overlays = (
+        "ovl_start.ovl", "ovl_town.ovl", "ovl_death.ovl", "ovl_gen.ovl", "ovl_help.ovl",
+        "ovl_ui.ovl", "ovl_items.ovl", "ovl_spell.ovl", "ovl_modal.ovl", "ovl_chest.ovl",
+        "ovl_home.ovl", "ovl_storage.ovl", "ovl_title.ovl", "ovl_legal.ovl", "ovl_items_eff.ovl",
+        "ovl_spell_eff.ovl", "ovl_actions.ovl", "ovl_mon_ext.ovl", "ovl_item_mgt.ovl",
+        "ovl_mon_ai.ovl", "ovl_modal_b.ovl", "ovl_mon_cast.ovl", "ovl_ui_b.ovl",
+        "ovl_spell_eff_b.ovl", "ovl_items_eff_b.ovl", "ovl_item_mgt_b.ovl",
+    )
+    cpm8080_specs = [
+        SegmentSpec("Resident (MORIA8.COM)", "resident", 0x0100, 0x5600, end_sym="resident_end", prg_file="MORIA8.COM", measure="raw_bin", note="52 KB TPA resident <= OVL_WINDOW_BASE (0x5600)"),
+        SegmentSpec("Resident BSS", "aux", 0x6A00, 0x8C00, end_sym="bss_end", measure="sym", note="0x6A00-0x8BFF BSS <= stack canary (0x8C00)"),
+    ]
+    for fname in cpm8080_overlays:
+        cpm8080_specs.append(SegmentSpec(fname, "overlay", 0x5600, 0x6A00, prg_file=fname, measure="raw_bin", note="5,120 B overlay window (0x5600-0x69FF)"))
+    specs[("cpm8080", "disk")] = cpm8080_specs
+
     return specs
 
 
@@ -1031,7 +1048,7 @@ def collect_bank_summaries(port: str, variant: str, build_dir: Path, syms: dict[
             free_units=0,
             note=f"Banks 4/5/6/7 = 64/64 each; BeebLynneAux active ({lynne_used:,}/1,152 B used, {lynne_free:,} B free)",
         ))
-    elif port == "cpm":
+    elif port in ("cpm", "cpm8080"):
         dat_path = build_dir / "MORIA8.DAT"
         if dat_path.is_file():
             try:
@@ -1338,6 +1355,54 @@ def parse_cpm_d71(path: Path, port: str = "cpm") -> MediaBudget:
     )
 
 
+_SSSD8_TRANS = (
+    1, 7, 13, 19, 25, 5, 11, 17, 23, 3, 9, 15, 21,
+    2, 8, 14, 20, 26, 6, 12, 18, 24, 4, 10, 16, 22,
+)
+
+
+def parse_sssd8_dsk(path: Path, port: str = "cpm8080") -> MediaBudget:
+    data = path.read_bytes()
+    if len(data) != 256256:
+        raise ValueError(f"Unexpected 8-inch SSSD .dsk size {len(data)} in {path.name}")
+    used_blocks: set[int] = set()
+    files: set[tuple[int, str, str]] = set()
+    entries_used = 0
+    track2_off = 2 * 26 * 128
+    for rec in range(16):
+        sec_off = track2_off + (_SSSD8_TRANS[rec] - 1) * 128
+        sec_bytes = data[sec_off : sec_off + 128]
+        for i in range(4):
+            sl = sec_bytes[i * 32 : (i + 1) * 32]
+            if sl[0] == 0xE5:
+                continue
+            entries_used += 1
+            name = bytes(b & 0x7F for b in sl[1:9]).decode("ascii", errors="replace").rstrip(" ")
+            ext = bytes(b & 0x7F for b in sl[9:12]).decode("ascii", errors="replace").rstrip(" ")
+            files.add((sl[0], name, ext))
+            for blk in sl[16:32]:
+                if 2 <= blk <= 242:
+                    used_blocks.add(blk)
+    total_blocks = 243
+    used_units = 2 + len(used_blocks)
+    free_units = max(0, total_blocks - used_units)
+    return MediaBudget(
+        port=port,
+        kind="dsk",
+        path="",
+        used_units=used_units,
+        total_units=total_blocks,
+        free_units=free_units,
+        unit_label="1KB blocks",
+        used_bytes=used_units * 1024,
+        capacity_bytes=total_blocks * 1024,
+        free_bytes=free_units * 1024,
+        entries_used=entries_used,
+        entries_total=64,
+        note=f"8-inch SSSD ({len(files)} files, {entries_used}/64 dir entries, {free_units} KB free)",
+    )
+
+
 def _read_cart_manifest_info(json_manifest: Path | None) -> tuple[int | None, int | None, int | None]:
     """Return (asset_count, asset_bytes_sum, roml_bytes_used) from a cartridge JSON manifest."""
     if not json_manifest or not json_manifest.is_file():
@@ -1512,6 +1577,8 @@ def collect_shipping_media(build_dir: Path, port_filter: str | None) -> list[Med
         ("cpm", "moria8-cpm-kaypro2.dsk", "kp2"),
         ("cpm", "moria8-cpm-kaypro4.dsk", "kp4"),
         ("cpm", "moria8-cpm-c128.d71", "cpm_d71"),
+        ("cpm8080", "moria8-cpm8080.zip", "zip"),
+        ("cpm8080", "moria8-cpm8080-8inch.dsk", "sssd8"),
     ]
     filter_port = port_filter.split("-")[0] if port_filter else None
     results: list[MediaBudget] = []
@@ -1535,6 +1602,8 @@ def collect_shipping_media(build_dir: Path, port_filter: str | None) -> list[Med
             mb = parse_kaypro4_dsk(p, port)
         elif parser_kind == "cpm_d71":
             mb = parse_cpm_d71(p, port)
+        elif parser_kind == "sssd8":
+            mb = parse_sssd8_dsk(p, port)
         elif parser_kind == "cart":
             jpath = next(
                 (
@@ -1566,6 +1635,8 @@ TEST_PORT_CONFIG: dict[str, tuple[int, int, str, int]] = {
     "cx16": (0x0801, 0x9B00, "TIER_POOL ($9B00)", 0xC000),
     "atari8": (0x0C00, 0xC100, "MAP_BASE ($C100)", 0xFFFA),
     "bbcmaster": (0x0E00, 0x8000, "SWR_WINDOW ($8000)", 0xA400),
+    "cpm": (0x0100, 0x5600, "OVL_WINDOW_BASE (0x5600)", 0x6A00),
+    "cpm8080": (0x0100, 0x5600, "OVL_WINDOW_BASE (0x5600)", 0x6A00),
 }
 
 
@@ -1748,7 +1819,10 @@ def scan_test_variants(
         if filter_var == "cart" and mode != "cart":
             continue
 
-        base_addr, ceil_addr, ceil_name, bank_ceil = TEST_PORT_CONFIG[port]
+        cfg = TEST_PORT_CONFIG.get(port)
+        if cfg is None:
+            continue
+        base_addr, ceil_addr, ceil_name, bank_ceil = cfg
         prod_syms = prod_syms_by_target.get((port, mode)) or prod_syms_by_target.get((port, "disk")) or {}
         sym_candidates = [
             f for f in sorted(files)
@@ -1970,6 +2044,7 @@ def collect_report(
         ("atari8", "cart"),
         ("bbcmaster", "disk"),
         ("cpm", "disk"),
+        ("cpm8080", "disk"),
     ]
     if port_filter:
         if "-" in port_filter:
@@ -3123,7 +3198,7 @@ def run_selftest() -> int:
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Report Moria8 product, shipping media, and test variant memory budgets.")
     parser.add_argument("--json", action="store_true", help="Emit JSON instead of Markdown")
-    parser.add_argument("--port", default=None, help="Filter to a port (e.g. c64, c64-cart, plus4, c128, apple2, cx16, atari8, bbcmaster, cpm)")
+    parser.add_argument("--port", default=None, help="Filter to a port (e.g. c64, c64-cart, plus4, c128, apple2, cx16, atari8, bbcmaster, cpm, cpm8080)")
     parser.add_argument("--build-dir", type=Path, default=DEFAULT_BUILD_DIR, help="Build directory root (default: build/)")
     parser.add_argument("--test-dir", type=Path, default=None, help="Test artifact root (default: <build-dir>/test)")
     parser.add_argument("--selftest", action="store_true", help="Run synthetic parser and boundary unit tests")

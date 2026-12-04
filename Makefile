@@ -1,12 +1,13 @@
 .PHONY: all build build64 build128 buildplus4 cartridge64 cartridge128 cartridgeplus4 disk disk64 disk128 diskplus4 run run64 run128 run128-cart runplus4 runplus4-cart \
 	test test64-legal test128-legal testplus4-legal test-disk test-disk-static test-disk-debt test64 test64-cartridge test64-cartridge-persistence test128 test128-guards test128-units test128-boot test128-town test128-cache test128-diag test128-fast test128-fast-smoke test128-soak-long test128-cartridge testplus4 testplus4-build testplus4-runtime testplus4-cartridge testplus4-cartridge-assets testplus4-cartridge-persistence clean \
-	check-zp check-6502-lint check-hal-boundaries check-item-docs check-deps report-budgets version-info check-release-clean ensure-kickass kickass tools-ready tools-ready-apple2 tools-ready-cpm \
-	test-prebuild test-stage-c64 test-stage-c128 test-stage-plus4 test-stage-apple2 test-stage-cx16 test-stage-atari8 test-stage-bbcmaster test-stage-cpm FORCE \
+	check-zp check-6502-lint check-hal-boundaries check-item-docs check-deps report-budgets version-info check-release-clean ensure-kickass kickass tools-ready tools-ready-apple2 tools-ready-cpm-shared tools-ready-cpm tools-ready-cpm8080 \
+	test-prebuild test-stage-c64 test-stage-c128 test-stage-plus4 test-stage-apple2 test-stage-cx16 test-stage-atari8 test-stage-bbcmaster test-stage-cpm test-stage-cpm8080 FORCE \
 	buildapple2 diskapple2 runapple2 testapple2 testapple2-smoke testapple2-runtime testapple2-memory-contract testapple2-memory-contract-selftest \
 	buildcx16 diskcx16 cartridgecx16 runcx16 runcx16-cart testcx16 testcx16-smoke testcx16-runtime testcx16-cartridge testcx16-memory-contract testcx16-memory-contract-selftest \
 	buildatari8 diskatari8 cartridgeatari8 runatari8 runatari8-130xe runatari8-cart runatari8-cart-130xe testatari8 testatari8-smoke testatari8-fast-smoke testatari8-runtime testatari8-cartridge testatari8-memory-contract testatari8-memory-contract-selftest \
 	buildbbcmaster diskbbcmaster runbbcmaster testbbcmaster testbbcmaster-smoke testbbcmaster-fast-smoke testbbcmaster-runtime testbbcmaster-memory-contract testbbcmaster-memory-contract-selftest \
 	buildcpm diskcpm cpm-runner runcpm testcpm testcpm-smoke testcpm-runtime testcpm-memory-contract testcpm-memory-contract-selftest \
+	buildcpm8080 diskcpm8080 cpm8080-runner runcpm8080 testcpm8080 testcpm8080-smoke testcpm8080-runtime testcpm8080-memory-contract testcpm8080-memory-contract-selftest \
 	artifact artifact-checksums artifacts \
 	playtest-check playtest-check-only playtest-queue playtest-queue-status playtest-queue-rebuild playtest-queue-stop-balrog playtest-queue-records-rebuild playtest-subqueue playtest-subqueue-cancel playtest-strategy-evidence playtest-ab playtest-smoke playtest-tour playtest-gate playtest-m0-report playtest-session playtest-qualify playtest-disk \
 	playtest-regress playtest-repro playtest-dashboard playtest-publish playtest-selftest \
@@ -41,6 +42,7 @@ all:
 	$(MAKE) -C platforms/atari8 build
 	$(MAKE) -C platforms/bbcmaster build
 	$(MAKE) -C platforms/z80/cpm build
+	$(MAKE) -C platforms/8080/cpm build
 
 build:
 	$(MAKE) -C platforms/commodore build
@@ -49,6 +51,7 @@ build:
 	$(MAKE) -C platforms/atari8 build
 	$(MAKE) -C platforms/bbcmaster build
 	$(MAKE) -C platforms/z80/cpm build
+	$(MAKE) -C platforms/8080/cpm build
 
 disk:
 	$(MAKE) -C platforms/commodore disk
@@ -57,6 +60,7 @@ disk:
 	$(MAKE) -C platforms/atari8 disk
 	$(MAKE) -C platforms/bbcmaster disk
 	$(MAKE) -C platforms/z80/cpm disk
+	$(MAKE) -C platforms/8080/cpm disk
 
 build64 build128 buildplus4 cartridge64 cartridge128 cartridgeplus4 disk64 disk128 diskplus4 run run64 run128 run128-cart runplus4 runplus4-cart \
 check-zp check-6502-lint check-hal-boundaries ensure-kickass kickass:
@@ -73,8 +77,15 @@ tools-ready:
 tools-ready-apple2: tools-ready
 	$(MAKE) -C platforms/apple2 ensure-ac ensure-prodos
 
-tools-ready-cpm:
-	$(MAKE) -C platforms/z80/cpm ensure-sjasmplus ensure-runcpm ensure-ctools
+tools-ready-cpm-shared:
+	$(MAKE) -C platforms/8080/cpm ensure-sjasmplus
+	$(MAKE) -C platforms/z80/cpm ensure-runcpm
+
+tools-ready-cpm: tools-ready-cpm-shared
+	$(MAKE) -C platforms/z80/cpm ensure-ctools
+
+tools-ready-cpm8080: tools-ready-cpm-shared
+	$(MAKE) -C platforms/8080/cpm ensure-z80pack
 
 clean:
 	$(MAKE) -C platforms/commodore clean
@@ -83,14 +94,15 @@ clean:
 	$(MAKE) -C platforms/atari8 clean
 	$(MAKE) -C platforms/bbcmaster clean
 	$(MAKE) -C platforms/z80/cpm clean
+	$(MAKE) -C platforms/8080/cpm clean
 
-# `make test` runs one up-front build, then eight isolated stages. They are
+# `make test` runs one up-front build, then nine isolated stages. They are
 # independent (each writes only its own build/test/<platform> scratch), so
 # `make -j8 -O test` runs them in parallel; plain `make test` runs them in
 # order. The C64 and Plus/4 stages run test64 and testplus4; the C128 stage
 # runs the full test128 suite, not the test128-fast subsets.
 TEST_STAGES = test-stage-c64 test-stage-c128 test-stage-plus4 test-stage-apple2 test-stage-cx16 \
-	test-stage-atari8 test-stage-bbcmaster test-stage-cpm
+	test-stage-atari8 test-stage-bbcmaster test-stage-cpm test-stage-cpm8080
 
 test: $(TEST_STAGES)
 
@@ -110,7 +122,7 @@ report-budgets:
 version-info:
 	python3 -B tools/version_info.py --summary
 
-test-prebuild: tools-ready-apple2 tools-ready-cpm
+test-prebuild: tools-ready-apple2 tools-ready-cpm tools-ready-cpm8080
 	python3 -B tools/version_info.py --selftest
 	python3 -B tools/check_deps.py --selftest
 	$(MAKE) check-item-docs
@@ -131,6 +143,9 @@ test-prebuild: tools-ready-apple2 tools-ready-cpm
 	$(MAKE) -C platforms/bbcmaster test-memory-contract
 	$(MAKE) -C platforms/z80/cpm test-memory-contract
 	$(MAKE) -C platforms/z80/cpm disk
+	$(MAKE) -C platforms/8080/cpm test-memory-contract
+	$(MAKE) -C platforms/8080/cpm disk
+	$(MAKE) cpm-runner
 	python3 -B tools/check_save_schema.py --selftest
 	python3 -B tools/check_save_schema.py
 	python3 -B tools/check_item_catalog_ports.py --selftest
@@ -164,6 +179,9 @@ test-stage-bbcmaster: test-prebuild
 
 test-stage-cpm: test-prebuild
 	$(MAKE) -C platforms/z80/cpm test-runtime
+
+test-stage-cpm8080: test-prebuild
+	$(MAKE) -C platforms/8080/cpm test-runtime
 
 # AI playtester (docs/AI_PLAYTEST_DESIGN.md). playtest-check and
 # playtest-dashboard do not launch an emulator; every other playtest-* target
@@ -200,10 +218,11 @@ PLAYTEST_DISK_bbcmaster = diskbbcmaster
 PLAYTEST_DISK_cx16 = buildcx16
 PLAYTEST_DISK_cx16-cart = cartridgecx16
 PLAYTEST_DISK_cpm = diskcpm cpm-runner
+PLAYTEST_DISK_cpm8080 = diskcpm8080 cpm8080-runner
 PLAYTEST_DISK_cpm-c128 = diskcpm
 PLAYTEST_PORT = --port $(PORT)
 
-playtest-check: build64 cartridge64 buildplus4 cartridgeplus4 build128 cartridge128 buildapple2 buildatari8 cartridgeatari8 buildbbcmaster buildcx16 cartridgecx16 buildcpm
+playtest-check: build64 cartridge64 buildplus4 cartridgeplus4 build128 cartridge128 buildapple2 buildatari8 cartridgeatari8 buildbbcmaster buildcx16 cartridgecx16 buildcpm buildcpm8080
 	$(PLAYTEST_PY) -m moria_playtest.check
 
 playtest-check-only:
@@ -218,10 +237,10 @@ playtest-tour: $(PLAYTEST_DISK)
 
 # The bot on every port and cartridge from fixed seeds, before a pre-PR/release
 # merge: a game finding or a run error fails it (moria_playtest/gate.py).
-# When TARGETS=... is given, only build those ports' media instead of all 14.
+# When TARGETS=... is given, only build those ports' media instead of all 15.
 PLAYTEST_GATE_COMMA := ,
 PLAYTEST_GATE_ALL_DEPS = disk64 cartridge64 diskplus4 cartridgeplus4 disk128 cartridge128 diskapple2 diskatari8 \
-		cartridgeatari8 diskbbcmaster buildcx16 cartridgecx16 diskcpm cpm-runner
+		cartridgeatari8 diskbbcmaster buildcx16 cartridgecx16 diskcpm cpm-runner diskcpm8080 cpm8080-runner
 PLAYTEST_GATE_DEPS = $(if $(TARGETS),$(sort $(foreach t,$(subst $(PLAYTEST_GATE_COMMA), ,$(TARGETS)),$(or $(PLAYTEST_DISK_$(t)),disk64))),$(PLAYTEST_GATE_ALL_DEPS))
 playtest-gate: $(PLAYTEST_GATE_DEPS)
 	$(PLAYTEST_PY) -m moria_playtest.gate $(if $(GATE_WORKERS),--workers $(GATE_WORKERS)) \
@@ -477,7 +496,33 @@ testcpm-memory-contract:
 testcpm-memory-contract-selftest:
 	$(MAKE) -C platforms/z80/cpm test-memory-contract-selftest
 
-# ── Release artifacts (all eight ports) ────────────────────
+buildcpm8080:
+	$(MAKE) -C platforms/8080/cpm build
+
+diskcpm8080:
+	$(MAKE) -C platforms/8080/cpm disk
+
+cpm8080-runner:
+	$(MAKE) -C platforms/8080/cpm cpm-runner
+
+runcpm8080:
+	$(MAKE) -C platforms/8080/cpm run
+
+testcpm8080: testcpm8080-memory-contract
+	$(MAKE) -C platforms/8080/cpm test-runtime
+
+testcpm8080-smoke: testcpm8080-runtime
+
+testcpm8080-runtime: testcpm8080-memory-contract
+	$(MAKE) -C platforms/8080/cpm test-runtime
+
+testcpm8080-memory-contract:
+	$(MAKE) -C platforms/8080/cpm test-memory-contract
+
+testcpm8080-memory-contract-selftest:
+	$(MAKE) -C platforms/8080/cpm test-memory-contract-selftest
+
+# ── Release artifacts (all nine ports) ────────────────────
 # Image freshness is owned by the sub-makefiles; these rules always delegate.
 GPG         ?= gpg
 GPG_SIGN_FLAGS ?= --armor --detach-sign
@@ -503,9 +548,11 @@ DISKCPM_ZIP_IMAGE   = $(BUILD)/moria8-cpm.zip
 DISKCPM_KAYPRO2_IMAGE = $(BUILD)/moria8-cpm-kaypro2.dsk
 DISKCPM_KAYPRO4_IMAGE = $(BUILD)/moria8-cpm-kaypro4.dsk
 DISKCPM_C128_IMAGE  = $(BUILD)/moria8-cpm-c128.d71
+DISKCPM8080_ZIP_IMAGE = $(BUILD)/moria8-cpm8080.zip
+DISKCPM8080_8INCH_IMAGE = $(BUILD)/moria8-cpm8080-8inch.dsk
 RELEASE_DIR        = $(BUILD)/release
 _RELEASE_VERSION  := $(or $(RELEASE_VERSION),$(shell python3 -B tools/version_info.py --print-release))
-BUILD_ARTIFACTS    = $(DISK64_IMAGE) $(CART64_IMAGE) $(DISK128_D64_IMAGE) $(DISK128_D71_IMAGE) $(DISK128_D81_IMAGE) $(CART128_IMAGE) $(DISKPLUS4_IMAGE) $(CARTPLUS4_IMAGE) $(DISKAPPLE2_IMAGE) $(DISKCX16_IMAGE) $(CARTCX16_IMAGE) $(DISKATARI8_IMAGE) $(CARTATARI8_IMAGE) $(DISKBBCMASTER_IMAGE) $(DISKCPM_ZIP_IMAGE) $(DISKCPM_KAYPRO2_IMAGE) $(DISKCPM_KAYPRO4_IMAGE) $(DISKCPM_C128_IMAGE)
+BUILD_ARTIFACTS    = $(DISK64_IMAGE) $(CART64_IMAGE) $(DISK128_D64_IMAGE) $(DISK128_D71_IMAGE) $(DISK128_D81_IMAGE) $(CART128_IMAGE) $(DISKPLUS4_IMAGE) $(CARTPLUS4_IMAGE) $(DISKAPPLE2_IMAGE) $(DISKCX16_IMAGE) $(CARTCX16_IMAGE) $(DISKATARI8_IMAGE) $(CARTATARI8_IMAGE) $(DISKBBCMASTER_IMAGE) $(DISKCPM_ZIP_IMAGE) $(DISKCPM_KAYPRO2_IMAGE) $(DISKCPM_KAYPRO4_IMAGE) $(DISKCPM_C128_IMAGE) $(DISKCPM8080_ZIP_IMAGE) $(DISKCPM8080_8INCH_IMAGE)
 RELEASE_ARTIFACTS  = $(foreach f,$(notdir $(BUILD_ARTIFACTS)),$(RELEASE_DIR)/$(basename $(f))-$(_RELEASE_VERSION)$(suffix $(f)))
 ARTIFACT_MANIFEST  = $(RELEASE_DIR)/SHA256SUMS
 ARTIFACT_SIGNATURES = $(addsuffix .asc,$(RELEASE_ARTIFACTS) $(ARTIFACT_MANIFEST))
@@ -549,6 +596,12 @@ $(DISKBBCMASTER_IMAGE): FORCE
 
 $(DISKCPM_ZIP_IMAGE) $(DISKCPM_KAYPRO2_IMAGE) $(DISKCPM_KAYPRO4_IMAGE) $(DISKCPM_C128_IMAGE) &: FORCE
 	$(MAKE) -C platforms/z80/cpm disk
+
+$(DISKCPM8080_ZIP_IMAGE): FORCE
+	$(MAKE) -C platforms/8080/cpm disk
+
+$(DISKCPM8080_8INCH_IMAGE): $(DISKCPM8080_ZIP_IMAGE)
+	@test -f "$@"
 
 $(RELEASE_ARTIFACTS): $(BUILD_ARTIFACTS)
 	@test -n "$(_RELEASE_VERSION)" || { echo "ERROR: version.json versions disagree; set RELEASE_VERSION=vX.Y.Z" >&2; exit 1; }

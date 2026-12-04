@@ -47,6 +47,7 @@ void cpm_vm_init(CpmVm *vm) {
     vm->idle_poll_threshold = 512;
     vm->strict_bdos = true;
     vm->layout = CPM_LAYOUT_AUTO;
+    vm->cpu_mode = CPM_CPU_Z80;
     snprintf(vm->workdir, sizeof(vm->workdir), ".");
     vm->echo_stdout = true;
     ansi_init(&vm->screen, 24, 80);
@@ -1459,11 +1460,14 @@ bool bdos_call(CpmVm *vm) {
 
     bdos_set_ret(vm, hl_ret);
     if (vm->strict_bdos) {
-        vm->af = (vm->af & 0xFF00U) | 0x00FFU;
+        uint8_t f_poison = (vm->cpu_mode == CPM_CPU_8080) ? 0xD7U : 0xFFU;
+        vm->af = (vm->af & 0xFF00U) | f_poison;
         vm->bc = (vm->bc & 0xFF00U) | 0x00FFU;
         vm->de = 0xDEADU;
-        vm->ix = 0xBEEFU;
-        vm->iy = 0xCAFEU;
+        if (vm->cpu_mode == CPM_CPU_Z80) {
+            vm->ix = 0xBEEFU;
+            vm->iy = 0xCAFEU;
+        }
     }
     return true;
 }
@@ -1516,11 +1520,13 @@ bool bios_call(CpmVm *vm, uint8_t func_index) {
             vm->hl = 0x0000U;
         }
         if (vm->strict_bdos) {
-            vm->af = 0x5A00U;
+            vm->af = (vm->cpu_mode == CPM_CPU_8080) ? 0x5A02U : 0x5A00U;
             vm->bc = 0xDEADU;
             vm->de = 0xBEEFU;
-            vm->ix = 0x1234U;
-            vm->iy = 0x5678U;
+            if (vm->cpu_mode == CPM_CPU_Z80) {
+                vm->ix = 0x1234U;
+                vm->iy = 0x5678U;
+            }
         }
         break;
     }

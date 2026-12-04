@@ -84,8 +84,8 @@ def validate_schema_dict(schema: dict) -> list[str]:
             )
 
     ports = schema.get("ports", {})
-    if len(ports) != 8:
-        errors.append(f"expected 8 ports, found {len(ports)}")
+    if len(ports) != 9:
+        errors.append(f"expected 9 ports, found {len(ports)}")
     v2_compat = schema.get("legacy_v2_read_compat")
     if not isinstance(v2_compat, dict):
         errors.append("missing legacy_v2_read_compat block")
@@ -101,7 +101,7 @@ def validate_schema_dict(schema: dict) -> list[str]:
     seen_pids: set[int] = set()
     for port_name, port in ports.items():
         pid = port.get("platform_id")
-        if not isinstance(pid, int) or pid < 1 or pid > 8:
+        if not isinstance(pid, int) or pid < 1 or pid > 9:
             errors.append(f"port {port_name}: invalid platform_id {pid!r}")
         elif pid in seen_pids:
             errors.append(f"port {port_name}: duplicate platform_id {pid}")
@@ -345,7 +345,7 @@ def verify_upgraded_v3_save(port_name: str, save_path: Path, schema: dict, repo_
     data = save_path.read_bytes()
     expected_len = port_schema["stream_bytes"]
     # CP/M pads SAVE0.SAV to 128-byte BDOS records (136 * 128 = 17,408 B).
-    if port_name == "cpm" and len(data) > expected_len and len(data) % 128 == 0:
+    if port_name in ("cpm", "cpm8080") and len(data) > expected_len and len(data) % 128 == 0:
         if any(b != 0 for b in data[expected_len:]):
             errors.append(f"{port_name}: non-zero CP/M padding bytes after offset {expected_len}")
         data = data[:expected_len]

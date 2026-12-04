@@ -122,6 +122,13 @@
       "max_monsters": 48,
       "stream_bytes": 17356,
       "arch": "z80"
+    },
+    "cpm8080": {
+      "platform_id": 9,
+      "layout_id": 2,
+      "max_monsters": 48,
+      "stream_bytes": 17356,
+      "arch": "8080"
     }
   }
 }

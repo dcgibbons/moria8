@@ -325,7 +325,7 @@ def prepare_worker(run_dir: Path, worker: int, disk_template: Path = C64_DISK) -
     disk = workdir / disk_template.name
     if disk_template.is_dir():   # the X16 or CP/M boots from a directory
         shutil.copytree(disk_template, disk, dirs_exist_ok=True,
-                        ignore=shutil.ignore_patterns("*.sym", "*.vs", "*.lst", "*.ovl", "*.inc", "cpm_runner", "mame"))
+                        ignore=shutil.ignore_patterns("*.sym", "*.vs", "*.lst", "*.ovl", "*.inc", "cpm_runner", "runner", "mame"))
     else:
         shutil.copyfile(disk_template, disk)
     return workdir, disk

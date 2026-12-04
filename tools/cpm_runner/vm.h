@@ -65,6 +65,11 @@ typedef enum {
 } CpmStatus;
 
 typedef enum {
+    CPM_CPU_Z80 = 0,
+    CPM_CPU_8080 = 1
+} CpmCpuMode;
+
+typedef enum {
     CPM_LAYOUT_AUTO = 0,
     CPM_LAYOUT_FLAT = 1,
     CPM_LAYOUT_RUNCPM = 2
@@ -131,6 +136,7 @@ typedef struct {
     uint8_t readstr_cnt;
 
     CpmLayoutMode layout;
+    CpmCpuMode cpu_mode;
     char workdir[1024];
     char drive_paths[16][1024];
     bool drive_explicit[16];

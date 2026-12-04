@@ -766,14 +766,15 @@ def build_item_ascii_assets(spec_path: Path) -> dict[str, object]:
 def load_cpm_version(
     version_path: Path,
     *,
+    port: str = "cpm",
     channel: str | None = None,
     build_num: str | None = None,
     suffix: str | None = None,
 ) -> tuple[str, str]:
-    """Load bare semver (e.g. '2.0.0-rc1') and display version ('v2.0.0-rc1') from version.json['cpm']."""
+    """Load bare semver (e.g. '2.0.0-rc1') and display version ('v2.0.0-rc1') from version.json[port]."""
     pv = version_info.resolve_port_version(
         version_path,
-        "cpm",
+        port,
         channel=channel,
         build_num=build_num,
         suffix=suffix,
@@ -815,7 +816,7 @@ def _center_in_inner(text: str) -> int:
     return TITLE_INNER_COL + (TITLE_INNER_WIDTH - len(text)) // 2
 
 
-def build_title_art_bin(prefixed_ver: str) -> bytes:
+def build_title_art_bin(prefixed_ver: str, port: str = "cpm") -> bytes:
     """Build 80x24 title screen segment stream [row, col, color, len, ascii..., 0xFF]."""
     segments: list[tuple[int, int, int, str]] = []
 
@@ -856,7 +857,7 @@ def build_title_art_bin(prefixed_ver: str) -> bytes:
     # Row 11: spacer
     add_border_row(11)
     # Row 12: edition
-    edition = "CP/M Z80 Edition"
+    edition = "CP/M 8080 Edition" if port == "cpm8080" else "CP/M Z80 Edition"
     add_seg(12, TITLE_BOX_COL, TC_LGREY, "|")
     add_seg(12, _center_in_inner(edition), TC_CYAN, edition)
     add_seg(12, TITLE_BOX_COL + TITLE_BOX_WIDTH - 1, TC_LGREY, "|")
@@ -951,6 +952,7 @@ def generate_all(
     license_file: Path = DEFAULT_LICENSE,
     source_offer_file: Path = DEFAULT_SOURCE_OFFER,
     version_file: Path = DEFAULT_VERSION_JSON,
+    port: str = "cpm",
 ) -> dict[str, object]:
     """Generate all CP/M Z80 ASCII assets into out_dir and return summary metadata."""
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -971,11 +973,11 @@ def generate_all(
     (out_dir / "item_cat_pinned_z80.inc").write_text(str(item_res["item_cat_pinned_z80_inc"]), encoding="utf-8")
     (out_dir / "pick_item_tables_z80.inc").write_text(str(item_res["pick_item_tables_z80_inc"]), encoding="utf-8")
 
-    bare_ver, prefixed_ver = load_cpm_version(version_file)
+    bare_ver, prefixed_ver = load_cpm_version(version_file, port=port)
     version_inc = build_version_z80_inc(bare_ver, prefixed_ver)
     version_info.atomic_write_if_changed(out_dir / "version_z80.inc", version_inc)
 
-    title_bin = build_title_art_bin(prefixed_ver)
+    title_bin = build_title_art_bin(prefixed_ver, port=port)
     decode_title_art_bin(title_bin)
     (out_dir / "title_art.bin").write_bytes(title_bin)
 
@@ -1102,6 +1104,10 @@ def run_selftest() -> int:
             assert expected in joined, f"Missing {expected!r} in rendered title_art.bin"
         assert "GPL" not in joined and "Free Software" not in joined
         assert grid[17][22:58].strip() == "" and grid[18][22:58].strip() == ""
+
+        title_bin_8080 = build_title_art_bin(prefixed_ver, port="cpm8080")
+        grid_8080 = decode_title_art_bin(title_bin_8080)
+        assert "CP/M 8080 Edition" in "\n".join(grid_8080), "Missing CP/M 8080 Edition banner"
 
         # 7. Verify CRLF legal texts.
         for fname in ("license.txt", "srcoffr.txt"):
@@ -1261,6 +1267,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--license-file", type=Path, default=DEFAULT_LICENSE)
     parser.add_argument("--source-offer-file", type=Path, default=DEFAULT_SOURCE_OFFER)
     parser.add_argument("--version-file", type=Path, default=DEFAULT_VERSION_JSON)
+    parser.add_argument("--port", default="cpm", help="Port key in version.json (default: cpm)")
     parser.add_argument("--selftest", action="store_true", help="Run offline generator & sjasmplus self-test")
     args = parser.parse_args(argv)
 
@@ -1275,6 +1282,7 @@ def main(argv: list[str] | None = None) -> int:
         license_file=args.license_file,
         source_offer_file=args.source_offer_file,
         version_file=args.version_file,
+        port=args.port,
     )
     print(
         f"build_z80_assets: wrote {summary['out_dir']} | "

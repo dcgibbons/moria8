@@ -19,7 +19,7 @@ from moria_playtest.game import KEY_RUNSTOP, Mode, Observation, classify
 from moria_playtest.goals import GOALS
 from moria_playtest.launch import ROOT, Build
 from moria_playtest.magic import Magic
-from moria_playtest.ports import CPM, CPM_C128, PORTS
+from moria_playtest.ports import CPM, CPM8080, CPM_C128, PORTS
 from moria_playtest.vice import StopInfo
 from moria_playtest.tour import Tour
 from moria_playtest.view import DIRS, NOTABLE_GLYPH, TERRAIN_GLYPHS, View
@@ -592,6 +592,40 @@ class CpmAdapterTest(unittest.TestCase):
             self.assertIn((C128_CPM_KEYBUF, b"n", ("ram00", 0)), mon.writes)
             self.assertTrue(game.screenshot(Path(tmp) / "shot.png"))
             self.assertEqual(mon.screenshots, [(Path(tmp) / "shot.png", True)])
+
+    def test_cpm8080_port_and_runner_args(self) -> None:
+        self.assertIs(PORTS["cpm8080"], CPM8080)
+        self.assertEqual(CPM8080.source, "")
+        self.assertEqual(CPM8080.platform, "cpm8080")
+        self.assertEqual(CPM8080.backend, "cpm")
+        self.assertEqual(CPM8080.resource_args, ("--cpu", "8080"))
+
+        self.addCleanup(knowledge.use_port, "")
+        knowledge.use_port("cpm8080")
+        self.assertTrue(knowledge.uses_catalog())
+
+        sym = Build.shipping(CPM8080).vs
+        if sym.exists():
+            self.assertEqual(abimod.check(sym, ROOT, CPM8080), [])
+
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            bdir = root / "cpm8080"
+            (bdir / "runner").mkdir(parents=True)
+            runner = bdir / "runner" / "cpm_runner"
+            runner.write_bytes(b"ELF")
+            wdir = root / "w0" / "cpm8080"
+            wdir.mkdir(parents=True)
+            (wdir / "MORIA8.COM").write_bytes(b"\xC9" * 10)
+            proc = CpmProcess(worker=0, workdir=root / "w0", disk=wdir, target=CPM8080, build_disk=bdir)
+            with mock.patch("moria_playtest.cpm.subprocess.Popen") as popen:
+                popen.return_value = SimpleNamespace(stdout=SimpleNamespace(fileno=lambda: 0), stdin=None)
+                with mock.patch("moria_playtest.cpm.os.set_blocking"):
+                    proc.start_cpm()
+                self.assertEqual(
+                    proc.args,
+                    [str(runner), "--cpu", "8080", "--control", "--workdir", str(wdir), str(wdir / "MORIA8.COM")],
+                )
 
 
 if __name__ == "__main__":

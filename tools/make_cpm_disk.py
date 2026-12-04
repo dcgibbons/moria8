@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Package Moria8 CP/M 2.2 Z80 release media (.zip, Kaypro II .dsk, Kaypro 4 .dsk, C128 .d71).
+"""Package Moria8 CP/M 2.2 release media (.zip, Kaypro II/4 .dsk, C128 .d71, 8" SSSD .dsk).
 
 Outputs:
   1. build/moria8-cpm.zip          RunCPM / generic CP/M 2.2 bundle
@@ -9,6 +9,8 @@ Outputs:
   3. build/moria8-cpm-kaypro4.dsk  409,600 B Kaypro 4 DS/DD CP/M 2.2 disk image (`kpiv`)
                                    (MORIA8.COM, MORIA8.DAT, LICENSE.TXT, SRCOFFR.TXT)
   4. build/moria8-cpm-c128.d71     349,696 B C128 CP/M Plus 1571 disk image via cformat/ctools
+                                   (MORIA8.COM, MORIA8.DAT, LICENSE.TXT, SRCOFFR.TXT)
+  5. build/moria8-cpm8080-8inch.dsk 256,256 B 8-inch IBM 3740 SSSD CP/M 2.2 disk image
                                    (MORIA8.COM, MORIA8.DAT, LICENSE.TXT, SRCOFFR.TXT)
 
 Standard library only (plus ctools/cformat subprocesses for .d71).
@@ -154,6 +156,30 @@ KP4_MIN_FREE_BLOCKS = KAYPRO4_GEOM.min_free_blocks
 C128_D71_IMAGE_SIZE = 349696
 ZIP_FIXED_TIMESTAMP = (2026, 1, 1, 0, 0, 0)
 
+# 8-inch IBM 3740 SSSD CP/M 2.2 geometry (matches z80pack cpmsim BIOS & DPB)
+SSSD8_TRACKS = 77
+SSSD8_SECTORS_PER_TRACK = 26
+SSSD8_SECTOR_SIZE = 128
+SSSD8_TRACK_BYTES = SSSD8_SECTORS_PER_TRACK * SSSD8_SECTOR_SIZE  # 3,328 B
+SSSD8_IMAGE_SIZE = SSSD8_TRACKS * SSSD8_TRACK_BYTES               # 256,256 B
+SSSD8_BOOT_TRACKS = 2
+SSSD8_DATA_OFFSET = SSSD8_BOOT_TRACKS * SSSD8_TRACK_BYTES         # 6,656 B
+SSSD8_BLOCK_SIZE = 1024
+SSSD8_RECS_PER_BLOCK = SSSD8_BLOCK_SIZE // CPM_RECORD_SIZE        # 8
+SSSD8_DSM = 242
+SSSD8_TOTAL_BLOCKS = SSSD8_DSM + 1                                # 243
+SSSD8_DRM = 63
+SSSD8_DIR_ENTRIES = SSSD8_DRM + 1                                 # 64
+SSSD8_DIR_ENTRY_SIZE = 32
+SSSD8_RESERVED_DIR_BLOCKS = 2
+SSSD8_EXM = 0
+SSSD8_MAX_RECS_PER_ENTRY = 16 * SSSD8_RECS_PER_BLOCK              # 128
+SSSD8_MIN_FREE_BLOCKS = 87                                        # 4 saves (68) + hiscore (1) + save .TMP (17) + hiscore .TMP (1)
+SSSD8_TRANS: tuple[int, ...] = (
+    1, 7, 13, 19, 25, 5, 11, 17, 23, 3, 9, 15, 21,
+    2, 8, 14, 20, 26, 6, 12, 18, 24, 4, 10, 16, 22,
+)
+
 
 def pad_to_record(data: bytes, pad_byte: int = 0x00) -> bytes:
     """Pad data up to an exact 128-byte CP/M record boundary."""
@@ -177,8 +203,46 @@ def to_cpm_text(raw: bytes, pad_128: bool = True) -> bytes:
     return pad_to_record(out, 0x00) if pad_128 else out
 
 
-def format_readme_txt(version: str) -> bytes:
+def format_readme_txt(version: str, port: str = "cpm") -> bytes:
     """Generate CRLF README.TXT describing CP/M runtime requirements and usage."""
+    if port == "cpm8080":
+        text = f"""MORIA8 FOR CP/M 2.2 Intel 8080 - v{version}
+============================================
+
+SYSTEM REQUIREMENTS
+- Intel 8080 / 8080A or compatible CPU (Z80/V20) running CP/M 2.2 or CP/M Plus
+- At least 52 KB TPA (BDOS base 0xD100 or higher)
+- 80x24 ADM-3A terminal (default) or VT100/ANSI terminal (/V color, /M mono)
+- Two files required on the launch drive: MORIA8.COM and MORIA8.DAT
+
+FILES IN THIS RELEASE
+- MORIA8.COM     Resident CP/M 2.2 Intel 8080 game executable
+- MORIA8.DAT     Random-access overlay and catalog container ('M8CP' v1)
+- LICENSE(.TXT)  GNU General Public License v3 notice
+- SOURCE-OFFER / SRCOFFR.TXT  Written source code offer
+
+RUNNING MORIA8
+1. Place MORIA8.COM and MORIA8.DAT in the same drive/user area.
+2. Launch (ADM-3A / 8-inch SSSD CP/M 2.2 default):
+     A>MORIA8
+   For VT100/ANSI color terminals (cpm_runner, z80pack cpmsim, modern serial):
+     A>MORIA8 /V
+   For VT100/ANSI monochrome terminals (suppresses ANSI SGR colors):
+     A>MORIA8 /M
+   Press 'M' on the title screen to cycle [ADM-3A] -> [Color] -> [Mono].
+
+CONTROLS & SAVE DRIVES
+- Press '?' in game for command help, 'A' on title or 'L' in help for License/Source.
+- Save files (SAVE0.SAV-SAVE3.SAV) and hall-of-heroes records (HISCORE.DAT) default to the
+  active drive and support CP/M drives A: through P:.
+
+SUPPORTED PLATFORMS
+- 8-inch IBM 3740 SSSD (256,256 B) / z80pack cpmsim -8 - mount moria8-cpm8080-8inch.dsk.
+- Generic CP/M 2.2 8080 bundle - unpack moria8-cpm8080.zip into drive A/0 and run MORIA8 /V.
+"""
+        return to_crlf(text.encode("ascii"))
+    if port != "cpm":
+        raise ValueError(f"Unsupported CP/M port {port!r}")
     text = f"""MORIA8 FOR CP/M 2.2 (Z80) - v{version}
 ======================================
 
@@ -392,6 +456,169 @@ def read_kaypro4_image(img: bytes) -> tuple[dict[str, bytes], int]:
     return _read_kaypro_image(KAYPRO4_GEOM, img)
 
 
+def _sssd8_record_offset(blk_num: int, rec_in_blk: int) -> int:
+    """Byte offset in a 256,256 B 8-inch SSSD image using 6-sector skew (SSSD8_TRANS)."""
+    linear_sec = blk_num * SSSD8_RECS_PER_BLOCK + rec_in_blk
+    track = SSSD8_BOOT_TRACKS + (linear_sec // SSSD8_SECTORS_PER_TRACK)
+    phys_sec = SSSD8_TRANS[linear_sec % SSSD8_SECTORS_PER_TRACK]
+    return (track * SSSD8_SECTORS_PER_TRACK + (phys_sec - 1)) * SSSD8_SECTOR_SIZE
+
+
+def build_sssd8_image(files: list[tuple[str, bytes]]) -> bytes:
+    """Build a 256,256 B 8-inch IBM 3740 SSSD CP/M 2.2 disk image matching z80pack cpmsim."""
+    buf = bytearray(SSSD8_IMAGE_SIZE)
+    for blk in range(SSSD8_RESERVED_DIR_BLOCKS):
+        for r in range(SSSD8_RECS_PER_BLOCK):
+            off = _sssd8_record_offset(blk, r)
+            buf[off : off + SSSD8_SECTOR_SIZE] = b"\xe5" * SSSD8_SECTOR_SIZE
+
+    dir_entries = [bytearray(b"\xe5" * SSSD8_DIR_ENTRY_SIZE) for _ in range(SSSD8_DIR_ENTRIES)]
+    dir_idx = 0
+    next_block = SSSD8_RESERVED_DIR_BLOCKS
+
+    for fname, raw_data in files:
+        padded = pad_to_record(raw_data, 0x00)
+        total_recs = len(padded) // CPM_RECORD_SIZE
+        num_blocks = (total_recs + SSSD8_RECS_PER_BLOCK - 1) // SSSD8_RECS_PER_BLOCK if padded else 0
+        if next_block + num_blocks > SSSD8_TOTAL_BLOCKS:
+            raise ValueError(
+                f"8-inch SSSD image out of space writing {fname}: need {num_blocks} blocks, "
+                f"only {SSSD8_TOTAL_BLOCKS - next_block} left"
+            )
+
+        file_blocks = list(range(next_block, next_block + num_blocks))
+        next_block += num_blocks
+        for bi, blk_num in enumerate(file_blocks):
+            blk_chunk = padded[bi * SSSD8_BLOCK_SIZE : (bi + 1) * SSSD8_BLOCK_SIZE].ljust(
+                SSSD8_BLOCK_SIZE, b"\x00"
+            )
+            for r in range(SSSD8_RECS_PER_BLOCK):
+                off = _sssd8_record_offset(blk_num, r)
+                buf[off : off + SSSD8_SECTOR_SIZE] = blk_chunk[
+                    r * SSSD8_SECTOR_SIZE : (r + 1) * SSSD8_SECTOR_SIZE
+                ]
+
+        name8, ext3 = _split_83_name(fname)
+        if total_recs == 0:
+            entries_needed: list[tuple[int, int, list[int]]] = [(0, 0, [])]
+        else:
+            entries_needed = []
+            rec_cursor = 0
+            blk_cursor = 0
+            ext_num = 0
+            while rec_cursor < total_recs:
+                entry_recs = min(SSSD8_MAX_RECS_PER_ENTRY, total_recs - rec_cursor)
+                entry_blks = (entry_recs + SSSD8_RECS_PER_BLOCK - 1) // SSSD8_RECS_PER_BLOCK
+                entries_needed.append(
+                    (ext_num, entry_recs, file_blocks[blk_cursor : blk_cursor + entry_blks])
+                )
+                rec_cursor += entry_recs
+                blk_cursor += entry_blks
+                ext_num += 1
+
+        for ext_val, rc_val, al_blks in entries_needed:
+            if dir_idx >= SSSD8_DIR_ENTRIES:
+                raise ValueError(f"8-inch SSSD directory full (>{SSSD8_DIR_ENTRIES} entries) at {fname}")
+            ent = bytearray(SSSD8_DIR_ENTRY_SIZE)
+            ent[0] = 0x00
+            ent[1:9] = name8
+            ent[9:12] = ext3
+            ent[12] = ext_val & 0x1F
+            ent[13] = 0x00
+            ent[14] = (ext_val >> 5) & 0x3F
+            ent[15] = rc_val
+            for idx, blk_num in enumerate(al_blks):
+                ent[16 + idx] = blk_num
+            dir_entries[dir_idx] = ent
+            dir_idx += 1
+
+    # 64 x 32 B directory entries = 16 x 128 B records across blocks 0..1 (with skew)
+    for rec_i in range(SSSD8_RESERVED_DIR_BLOCKS * SSSD8_RECS_PER_BLOCK):
+        rec_bytes = b"".join(dir_entries[rec_i * 4 : (rec_i + 1) * 4])
+        blk_num = rec_i // SSSD8_RECS_PER_BLOCK
+        rec_in_blk = rec_i % SSSD8_RECS_PER_BLOCK
+        off = _sssd8_record_offset(blk_num, rec_in_blk)
+        buf[off : off + SSSD8_SECTOR_SIZE] = rec_bytes
+
+    return bytes(buf)
+
+
+def read_sssd8_image(img: bytes) -> tuple[dict[str, bytes], int]:
+    """Independent pure-Python 8-inch SSSD CP/M 2.2 reader and structural validator."""
+    if len(img) != SSSD8_IMAGE_SIZE:
+        raise ValueError(f"8-inch SSSD image size {len(img)} != {SSSD8_IMAGE_SIZE}")
+    if img[:SSSD8_DATA_OFFSET] != b"\x00" * SSSD8_DATA_OFFSET:
+        raise ValueError("8-inch SSSD boot tracks 0..1 are not zeroed")
+
+    def _read_block(blk_num: int) -> bytes:
+        out = bytearray()
+        for r in range(SSSD8_RECS_PER_BLOCK):
+            off = _sssd8_record_offset(blk_num, r)
+            out.extend(img[off : off + SSSD8_SECTOR_SIZE])
+        return bytes(out)
+
+    dir_bytes = b"".join(_read_block(b) for b in range(SSSD8_RESERVED_DIR_BLOCKS))
+    used_blocks: set[int] = set()
+    extents_by_name: dict[str, list[tuple[int, int, list[int]]]] = {}
+
+    for idx in range(SSSD8_DIR_ENTRIES):
+        ent_off = idx * SSSD8_DIR_ENTRY_SIZE
+        ent = dir_bytes[ent_off : ent_off + SSSD8_DIR_ENTRY_SIZE]
+        user = ent[0]
+        if user == 0xE5:
+            continue
+        if user > 15:
+            raise ValueError(f"SSSD8 dir entry {idx}: invalid CP/M user {user:#x}")
+        name = bytes(b & 0x7F for b in ent[1:9]).decode("ascii").rstrip(" ")
+        ext = bytes(b & 0x7F for b in ent[9:12]).decode("ascii").rstrip(" ")
+        fname = f"{name}.{ext}" if ext else name
+        ex = ent[12]
+        s2 = ent[14]
+        rc = ent[15]
+        if rc > 128:
+            raise ValueError(f"SSSD8 dir entry {idx} ({fname}): RC {rc} > 128")
+        logical_ext = (s2 << 5) | ex
+        entry_recs = (logical_ext & SSSD8_EXM) * 128 + rc
+        entry_idx = logical_ext // (SSSD8_EXM + 1)
+
+        al_raw = list(ent[16:32])
+        expected_blks = (entry_recs + SSSD8_RECS_PER_BLOCK - 1) // SSSD8_RECS_PER_BLOCK if entry_recs else 0
+        al_blks = [b for b in al_raw if b != 0]
+        if len(al_blks) != expected_blks or al_raw[:expected_blks] != al_blks:
+            raise ValueError(
+                f"SSSD8 dir entry {idx} ({fname}): AL count {len(al_blks)} != expected {expected_blks} for {entry_recs} recs"
+            )
+        for blk in al_blks:
+            if not (SSSD8_RESERVED_DIR_BLOCKS <= blk <= SSSD8_DSM):
+                raise ValueError(
+                    f"SSSD8 dir entry {idx} ({fname}): block {blk} out of [{SSSD8_RESERVED_DIR_BLOCKS}..{SSSD8_DSM}]"
+                )
+            if blk in used_blocks:
+                raise ValueError(f"SSSD8 dir entry {idx} ({fname}): duplicate allocation of block {blk}")
+            used_blocks.add(blk)
+        extents_by_name.setdefault(fname, []).append((entry_idx, entry_recs, al_blks))
+
+    files: dict[str, bytes] = {}
+    for fname, ext_list in extents_by_name.items():
+        ext_list.sort(key=lambda item: item[0])
+        if [item[0] for item in ext_list] != list(range(len(ext_list))):
+            raise ValueError(f"SSSD8 {fname}: non-contiguous extent indices {[item[0] for item in ext_list]}")
+        out = bytearray()
+        for pos, (_eidx, entry_recs, al_blks) in enumerate(ext_list):
+            if pos < len(ext_list) - 1 and entry_recs != SSSD8_MAX_RECS_PER_ENTRY:
+                raise ValueError(
+                    f"SSSD8 {fname}: intermediate extent has {entry_recs} != {SSSD8_MAX_RECS_PER_ENTRY} records"
+                )
+            entry_bytes = bytearray()
+            for blk in al_blks:
+                entry_bytes.extend(_read_block(blk))
+            out.extend(entry_bytes[: entry_recs * CPM_RECORD_SIZE])
+        files[fname] = bytes(out)
+
+    free_blocks = SSSD8_TOTAL_BLOCKS - SSSD8_RESERVED_DIR_BLOCKS - len(used_blocks)
+    return files, free_blocks
+
+
 def atomic_write_bytes(dest: Path, data: bytes) -> None:
     """Write bytes atomically using a temporary sibling file and os.replace."""
     dest.parent.mkdir(parents=True, exist_ok=True)
@@ -486,6 +713,31 @@ def build_kaypro4_disk(
 ) -> int:
     """Create, write atomically, and independently verify Kaypro 4 .dsk image."""
     return _build_kaypro_disk(KAYPRO4_GEOM, dest_dsk, files, min_free_blocks)
+
+
+def build_sssd8_disk(
+    dest_dsk: Path,
+    files: list[tuple[str, bytes]],
+    min_free_blocks: int = SSSD8_MIN_FREE_BLOCKS,
+) -> int:
+    """Create, write atomically, and independently verify 8-inch SSSD .dsk image."""
+    img = build_sssd8_image(files)
+    extracted, free_blocks = read_sssd8_image(img)
+    expected_names = {name for name, _ in files}
+    if set(extracted.keys()) != expected_names:
+        raise ValueError(f"8-inch SSSD directory mismatch: {set(extracted.keys())} != {expected_names}")
+    for name, raw in files:
+        expected_padded = pad_to_record(raw, 0x00)
+        if extracted[name] != expected_padded:
+            raise ValueError(
+                f"8-inch SSSD round-trip mismatch on {name} ({len(extracted[name])} vs {len(expected_padded)})"
+            )
+        if extracted[name][: len(raw)] != raw:
+            raise ValueError(f"8-inch SSSD prefix mismatch on {name}")
+    if free_blocks < min_free_blocks:
+        raise ValueError(f"8-inch SSSD free blocks {free_blocks} < required {min_free_blocks}")
+    atomic_write_bytes(dest_dsk, img)
+    return free_blocks
 
 
 def _resolve_tool(explicit: Path | None, env_var: str, default_path: Path) -> Path:
@@ -588,6 +840,7 @@ def load_release_inputs(
     license_file: Path,
     source_offer_file: Path,
     *,
+    port: str = "cpm",
     channel: str | None = None,
     build_num: str | None = None,
     suffix: str | None = None,
@@ -605,7 +858,7 @@ def load_release_inputs(
         raise FileNotFoundError(f"Missing {source_offer_file}")
     cpm_ver = version_info.resolve_port_version(
         version_file,
-        "cpm",
+        port,
         channel=channel,
         build_num=build_num,
         suffix=suffix,
@@ -625,7 +878,7 @@ def load_release_inputs(
         "srcoffr_crlf": to_crlf(src_raw),
         "license_cpm": to_cpm_text(lic_raw, pad_128=True),
         "srcoffr_cpm": to_cpm_text(src_raw, pad_128=True),
-        "readme_crlf": format_readme_txt(cpm_ver),
+        "readme_crlf": format_readme_txt(cpm_ver, port=port),
     }
 
 
@@ -640,6 +893,8 @@ def package_all(
     license_file: Path = DEFAULT_LICENSE_FILE,
     source_offer_file: Path = DEFAULT_SOURCE_OFFER_FILE,
     kaypro2_path: Path | None = None,
+    sssd8_path: Path | None = None,
+    port: str = "cpm",
     channel: str | None = None,
     build_num: str | None = None,
     suffix: str | None = None,
@@ -650,6 +905,7 @@ def package_all(
         version_file,
         license_file,
         source_offer_file,
+        port=port,
         channel=channel,
         build_num=build_num,
         suffix=suffix,
@@ -692,6 +948,13 @@ def package_all(
         build_c128_d71(c128_d71_path, disk_files, ctools_bin, cformat_bin)
         results["c128_d71"] = f"{c128_d71_path} ({c128_d71_path.stat().st_size} B, 4 files verified)"
 
+    if sssd8_path is not None:
+        free_blocks8 = build_sssd8_disk(sssd8_path, disk_files)
+        results["sssd8"] = (
+            f"{sssd8_path} ({sssd8_path.stat().st_size} B, "
+            f"{free_blocks8}/{SSSD8_TOTAL_BLOCKS} free blocks = {free_blocks8 * SSSD8_BLOCK_SIZE} B)"
+        )
+
     return results
 
 
@@ -707,6 +970,9 @@ class _MakeCpmDiskSelfTest(unittest.TestCase):
         self.assertNotIn(b"\n", readme.replace(b"\r\n", b""))
         rc_readme = format_readme_txt("2.1.0-rc1")
         self.assertIn(b"MORIA8 FOR CP/M 2.2 (Z80) - v2.1.0-rc1\r\n", rc_readme)
+        readme_8080 = format_readme_txt("2.1.0", port="cpm8080")
+        self.assertIn(b"CP/M 2.2 Intel 8080", readme_8080)
+        self.assertNotIn(b"\n", readme_8080.replace(b"\r\n", b""))
 
     def test_kaypro4_geometry_multi_extent_and_corruption_detection(self) -> None:
         com = bytes((i * 17 + 3) & 0xFF for i in range(21641))
@@ -772,6 +1038,101 @@ class _MakeCpmDiskSelfTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             read_kaypro2_image(bytes(bad_dup))
 
+    def test_sssd8_geometry_skew_multi_extent_and_corruption_detection(self) -> None:
+        com = bytes((i * 23 + 9) & 0xFF for i in range(21500))
+        dat = b"M8CP" + bytes((i * 37 + 11) & 0xFF for i in range(118016 - 4))
+        lic = to_cpm_text(b"MORIA8 LICENSE NOTICE\nLINE 2\n")
+        src = to_cpm_text(b"MORIA8 SOURCE OFFER\nLINE 2\n")
+        files = [
+            ("MORIA8.COM", com),
+            ("MORIA8.DAT", dat),
+            ("LICENSE.TXT", lic),
+            ("SRCOFFR.TXT", src),
+        ]
+        img = build_sssd8_image(files)
+        self.assertEqual(len(img), SSSD8_IMAGE_SIZE)
+        self.assertEqual(img[:SSSD8_DATA_OFFSET], b"\x00" * SSSD8_DATA_OFFSET)
+
+        # Verify physical 6-sector skew placement for directory record 0 (blk 0, rec 0 -> track 2, phys sec 1)
+        # and record 1 (blk 0, rec 1 -> track 2, phys sec 7).
+        rec0_off = (2 * SSSD8_SECTORS_PER_TRACK + (SSSD8_TRANS[0] - 1)) * SSSD8_SECTOR_SIZE
+        rec1_off = (2 * SSSD8_SECTORS_PER_TRACK + (SSSD8_TRANS[1] - 1)) * SSSD8_SECTOR_SIZE
+        self.assertEqual(img[rec0_off : rec0_off + 12], b"\x00MORIA8  COM")
+        self.assertEqual(img[rec1_off : rec1_off + 12], b"\x00MORIA8  DAT")
+
+        extracted, free_blocks = read_sssd8_image(img)
+        self.assertGreaterEqual(free_blocks, SSSD8_MIN_FREE_BLOCKS)
+        self.assertEqual(extracted["MORIA8.COM"], pad_to_record(com, 0x00))
+        self.assertEqual(extracted["MORIA8.DAT"], dat)
+        self.assertEqual(extracted["LICENSE.TXT"], lic)
+        self.assertEqual(extracted["SRCOFFR.TXT"], src)
+
+        # Corrupt boot track 1 -> rejected
+        bad_t1 = bytearray(img)
+        bad_t1[SSSD8_TRACK_BYTES] = 0xAA
+        with self.assertRaises(ValueError):
+            read_sssd8_image(bytes(bad_t1))
+
+        # Corrupt duplicate block pointer across extents -> rejected
+        bad_dup = bytearray(img)
+        bad_dup[rec1_off + 16] = bad_dup[rec0_off + 16]
+        with self.assertRaises(ValueError):
+            read_sssd8_image(bytes(bad_dup))
+
+        # Insufficient free blocks check -> rejected
+        with tempfile.TemporaryDirectory() as td:
+            too_full = Path(td) / "full.dsk"
+            huge = [("MORIA8.COM", com), ("MORIA8.DAT", b"M8CP" + b"X" * (190 * 1024))]
+            with self.assertRaises(ValueError):
+                build_sssd8_disk(too_full, huge)
+
+    def test_package_all_cpm8080_port_and_sssd8(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            bdir = root / "build_cpm8080"
+            bdir.mkdir()
+            com = bytes((i * 13 + 3) & 0xFF for i in range(18432))
+            dat = b"M8CP" + b"\x01\x21" + bytes((i * 19) & 0xFF for i in range(110080 - 6))
+            (bdir / "MORIA8.COM").write_bytes(com)
+            (bdir / "MORIA8.DAT").write_bytes(dat)
+            lic_file = root / "LICENSE"
+            src_file = root / "SOURCE-OFFER"
+            ver_file = root / "version.json"
+            lic_file.write_bytes(DEFAULT_LICENSE_FILE.read_bytes())
+            src_file.write_bytes(DEFAULT_SOURCE_OFFER_FILE.read_bytes())
+            ver_file.write_text('{"cpm": "2.0.0", "cpm8080": "2.1.0"}\n', encoding="utf-8")
+
+            zip_out = root / "out" / "moria8-cpm8080.zip"
+            sssd_out = root / "out" / "moria8-cpm8080-8inch.dsk"
+            res = package_all(
+                build_dir=bdir,
+                zip_path=zip_out,
+                kaypro4_path=None,
+                c128_d71_path=None,
+                sssd8_path=sssd_out,
+                port="cpm8080",
+                ctools_bin=DEFAULT_CTOOLS,
+                cformat_bin=DEFAULT_CFORMAT,
+                version_file=ver_file,
+                license_file=lic_file,
+                source_offer_file=src_file,
+                channel="release",
+                build_num="",
+                suffix="",
+            )
+            self.assertIn("zip", res)
+            self.assertIn("sssd8", res)
+            self.assertEqual(sssd_out.stat().st_size, SSSD8_IMAGE_SIZE)
+            self.assertEqual(sssd_out.stat().st_mode & 0o777, 0o644)
+            with zipfile.ZipFile(zip_out, "r") as zf:
+                readme = zf.read("README.TXT")
+                self.assertIn(b"MORIA8 FOR CP/M 2.2 Intel 8080 - v2.1.0\r\n", readme)
+                self.assertIn(b"moria8-cpm8080-8inch.dsk", readme)
+            extracted, free_blocks = read_sssd8_image(sssd_out.read_bytes())
+            self.assertGreaterEqual(free_blocks, SSSD8_MIN_FREE_BLOCKS)
+            self.assertEqual(extracted["MORIA8.COM"], com)
+            self.assertEqual(extracted["MORIA8.DAT"], dat)
+
     def test_package_all_end_to_end(self) -> None:
         with tempfile.TemporaryDirectory() as td:
             root = Path(td)
@@ -834,11 +1195,13 @@ class _MakeCpmDiskSelfTest(unittest.TestCase):
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--build-dir", type=Path, default=DEFAULT_BUILD_DIR, help="CP/M build dir (default: build/cpm)")
-    parser.add_argument("--zip", type=Path, default=None, help="Output path for moria8-cpm.zip")
+    parser.add_argument("--port", choices=("cpm", "cpm8080"), default="cpm", help="Target CP/M port (default: cpm)")
+    parser.add_argument("--build-dir", type=Path, default=None, help="CP/M build dir (default: build/<port>)")
+    parser.add_argument("--zip", type=Path, default=None, help="Output path for moria8-cpm*.zip")
     parser.add_argument("--kaypro2", type=Path, default=None, help="Output path for moria8-cpm-kaypro2.dsk")
     parser.add_argument("--kaypro4", type=Path, default=None, help="Output path for moria8-cpm-kaypro4.dsk")
     parser.add_argument("--c128-d71", type=Path, default=None, help="Output path for moria8-cpm-c128.d71")
+    parser.add_argument("--sssd8", type=Path, default=None, help="Output path for 8-inch SSSD .dsk image")
     parser.add_argument("--ctools", type=Path, default=None, help="Path to ctools executable")
     parser.add_argument("--cformat", type=Path, default=None, help="Path to cformat executable")
     parser.add_argument("--selftest", action="store_true", help="Run unit self-tests")
@@ -850,23 +1213,37 @@ def main(argv: list[str] | None = None) -> int:
 
     ctools_bin = _resolve_tool(args.ctools, "CTOOLS", DEFAULT_CTOOLS)
     cformat_bin = _resolve_tool(args.cformat, "CFORMAT", DEFAULT_CFORMAT)
+    build_dir = args.build_dir if args.build_dir is not None else (REPO_ROOT / "build" / args.port)
 
     zip_path = args.zip
     kaypro2_path = args.kaypro2
     kaypro4_path = args.kaypro4
     c128_d71_path = args.c128_d71
-    if zip_path is None and kaypro2_path is None and kaypro4_path is None and c128_d71_path is None:
-        zip_path = DEFAULT_OUT_DIR / "moria8-cpm.zip"
-        kaypro2_path = DEFAULT_OUT_DIR / "moria8-cpm-kaypro2.dsk"
-        kaypro4_path = DEFAULT_OUT_DIR / "moria8-cpm-kaypro4.dsk"
-        c128_d71_path = DEFAULT_OUT_DIR / "moria8-cpm-c128.d71"
+    sssd8_path = args.sssd8
+    if (
+        zip_path is None
+        and kaypro2_path is None
+        and kaypro4_path is None
+        and c128_d71_path is None
+        and sssd8_path is None
+    ):
+        if args.port == "cpm8080":
+            zip_path = DEFAULT_OUT_DIR / "moria8-cpm8080.zip"
+            sssd8_path = DEFAULT_OUT_DIR / "moria8-cpm8080-8inch.dsk"
+        else:
+            zip_path = DEFAULT_OUT_DIR / "moria8-cpm.zip"
+            kaypro2_path = DEFAULT_OUT_DIR / "moria8-cpm-kaypro2.dsk"
+            kaypro4_path = DEFAULT_OUT_DIR / "moria8-cpm-kaypro4.dsk"
+            c128_d71_path = DEFAULT_OUT_DIR / "moria8-cpm-c128.d71"
 
     results = package_all(
-        build_dir=args.build_dir,
+        build_dir=build_dir,
         zip_path=zip_path,
         kaypro2_path=kaypro2_path,
         kaypro4_path=kaypro4_path,
         c128_d71_path=c128_d71_path,
+        sssd8_path=sssd8_path,
+        port=args.port,
         ctools_bin=ctools_bin,
         cformat_bin=cformat_bin,
     )

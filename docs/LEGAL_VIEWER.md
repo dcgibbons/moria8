@@ -158,7 +158,8 @@ platform OS staging buffers; no source overlaps the snapshot/cache destination.
 | cx16 | `$A000-$BFFF` | `$A000-$A3A9` (938 B) | `$A600` | `$A700` |
 | `atari8` | `$E000-$EFFF` | `$E000-$E3DC` (989 B) | `$E600` | `$E700` |
 | `bbcmaster` | `$A800-$BFFF` | `$A800-$ABDC` (989 B) | `$AE00` | `$AF00` |
-| `cpm` (Z80) | `0x5600-0x69FF` | `0x5600-0x5CE9` (`ovl_legal.ovl`, 1,770 B) | BSS/resident ZP (`0x6E6D`) | `cpm_dma_buf` (`0xD080`) via `MORIA8.DAT` |
+| `cpm` (Z80) | `0x5600-0x69FF` | `0x5600-0x5CE9` (`ovl_legal.ovl`, 1,774 B) | BSS/resident ZP (`0x6E6D`) | `cpm_dma_buf` (`0xD080`) via `MORIA8.DAT` |
+| `cpm8080` (8080) | `0x5600-0x69FF` | `0x5600-0x5BE1` (`ovl_legal.ovl`, 1,505 B) | BSS/resident ZP (`0x6A00+`) | `cpm_dma_buf` (`0xD080`) via `MORIA8.DAT` |
 
 Apple legal input waits now use a keyboard-strobe read tap restricted to the
 linked input_get_key routine, so replacing fixed sleeps does not feed keys
@@ -395,14 +396,16 @@ separate overlay file or consuming cache slots:
   Each 6502 port provides `platforms/*/legal_sysinfo.s` for platform ID, build media,
   ROM/KERNAL/MOS/video detection, memory/REU/HiRAM, mapped drives/disk mode, and
   `hal_storage_diag_*` Last I/O status.
-- **CP/M 2.2 (Z80) parallel implementation:** `platforms/z80/cpm/ovl_legal.asm`
-  (`ovl_legal.ovl`, `1,770` B in the `0x5600–0x69FF` overlay window) serves both
-  `LICENSE` / `SOURCE-OFFER` (streamed via `BDOS 33` from `MORIA8.DAT` slots
-  `DAT_ID_LICENSE` / `DAT_ID_SRCOFFR`) and CP/M Z80 System Info (`3` / `v` / `V`,
-  reporting TPA top, ADM-3A/ANSI terminal mode, drives, `MORIA8.DAT` TOC slots, and
-  session telemetry from `z80_state` + BSS). Packaging builds also ship CRLF
-  `LICENSE`/`SOURCE-OFFER` in `moria8-cpm.zip` and `LICENSE.TXT`/`SRCOFFR.TXT` on
-  the `.dsk`/`.d71` images (`make testcpm`, `make -j8 -O test`).
+- **CP/M 2.2 (Z80 & Intel 8080) parallel implementations:**
+  `platforms/z80/cpm/ovl_legal.asm` (`1,774` B) and
+  `platforms/8080/cpm/ovl_legal.asm` (`1,505` B in the `0x5600–0x69FF` overlay
+  window) serve both `LICENSE` / `SOURCE-OFFER` (streamed via `BDOS 33` from
+  `MORIA8.DAT` slots `DAT_ID_LICENSE` / `DAT_ID_SRCOFFR`) and CP/M System Info
+  (`3` / `v` / `V`, reporting TPA top, ADM-3A/ANSI terminal mode, drives,
+  `MORIA8.DAT` TOC slots, and session telemetry from `z80_state` / `i8080_state`
+  + BSS). Packaging builds also ship CRLF `LICENSE`/`SOURCE-OFFER` in
+  `moria8-cpm.zip` / `moria8-cpm8080.zip` and `LICENSE.TXT`/`SRCOFFR.TXT` on the
+  `.dsk`/`.d71` images (`make testcpm`, `make testcpm8080`, `make -j8 -O test`).
 - **Resident budget note:** Moving `legal_filename_lo/hi/len` (`6 B`) into
   `.segment LegalOverlay` in C128 and Plus/4 `legal.s` keeps C128 disk `Default`
   at `64 B` free (`$AEC0 <= $AF00`).

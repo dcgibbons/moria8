@@ -53,8 +53,9 @@ If the quote does not name the action, stop and ask.
    running:
    `ESCALATE: <command> launches VICE/MAME.`
    Keep `make build`, `make check-*`, Python static checks, `make playtest-check`,
-   `git diff`, `make buildcpm`/`diskcpm`/`testcpm`, and `*-memory-contract`
-   sandboxed (CP/M `cpm_runner`/`RunCPM` uses stdio, zero sockets; only initial
+   `git diff`, `make buildcpm`/`diskcpm`/`testcpm`,
+   `make buildcpm8080`/`diskcpm8080`/`testcpm8080`, and `*-memory-contract`
+   sandboxed (CP/M `cpm_runner`/`RunCPM`/`z80pack` uses stdio, zero sockets; only initial
    missing-toolchain downloads need network). Long operational jobs
    (`make playtest-session`/`qualify`/`regress`/`m0-report`/`disk`,
    `make playtest-gate`, `make test128-soak-long`) have no overall time limit
@@ -85,6 +86,7 @@ changes, load `docs/BEHAVIOR_CHANGE_PROTOCOL.md` plus every matching contract:
 | Atari 8-bit addresses, `PORTB` / 130XE banking, overlays, `SIOV` bounce, ANTIC/POKEY/GTIA access | `docs/ATARI8_MEMORY_CONTRACT.md` |
 | BBC Master 128 addresses, `ROMSEL` / `ACCCON` / `LYNNE` / `ANDY` banking, overlays, MOS/DFS calls | `docs/BBCMASTER_MEMORY_CONTRACT.md` |
 | CP/M 2.2 Z80 addresses, TPA map, overlays, BDOS/BIOS calls, ADM-3A/ANSI terminal HAL, `MORIA8.DAT` container | `docs/CPM_MEMORY_CONTRACT.md` |
+| CP/M 2.2 Intel 8080 addresses, strict 8080 ISA, TPA map, 26 overlays, BDOS/BIOS calls, ADM-3A/ANSI HAL, `MORIA8.DAT` container | `docs/CPM8080_MEMORY_CONTRACT.md` |
 | None of the above | No contract load required |
 
 Before editing a matched domain, output:
@@ -153,11 +155,12 @@ reporting `file:line`, severity, and a concrete failure scenario:
 - **6502/65C02 (`Kick Assembler`):** `core/6502/` (shared gameplay/UI/data);
   `platforms/commodore/{hal,common,c64,c128,plus4}/`, `platforms/{apple2,cx16,atari8,bbcmaster}/`.
 - **Z80 (`sjasmplus`):** `core/z80/` and `platforms/z80/cpm/` (`MORIA8.COM` + 19 overlays in `'M8CP'` `MORIA8.DAT`).
+- **Intel 8080 (`sjasmplus`):** `core/8080/` and `platforms/8080/cpm/` (`MORIA8.COM` + 26 strict-8080 overlays in `'M8CP'` `MORIA8.DAT`).
 - **Build & test targets:** see `Makefile` (`make build`, `make disk`,
   `make test`, `make test64`, `make test128{,-fast,-fast-smoke}`, `make testplus4`,
-  `make test{apple2,cx16,atari8,bbcmaster,cpm}`, `make playtest-{check,smoke,tour,gate,disk}`).
+  `make test{apple2,cx16,atari8,bbcmaster,cpm,cpm8080}`, `make playtest-{check,smoke,tour,gate,disk}`).
 - **Architecture:** C64, Plus/4, and Atari 8-bit are 40-col; C128, Apple IIe,
-  CX16, BBC Master, and CP/M are 80-col. BASIC is loader stub only. Keep all
+  CX16, BBC Master, and CP/M (`cpm`, `cpm8080`) are 80-col. BASIC is loader stub only. Keep all
   hardware/banking/rendering/storage behind platform HALs (`docs/CROSS_PLATFORM_STRATEGY.md`).
 - **Key docs:** `docs/INTERNAL_MANDATES.md`, `docs/FEATURE_MAP.md`,
   `docs/BEHAVIOR_CHANGE_PROTOCOL.md`, `docs/CROSS_PLATFORM_STRATEGY.md`, `docs/BACKLOG.md`.

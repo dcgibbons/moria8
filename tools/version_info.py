@@ -41,6 +41,7 @@ ALL_PORTS: tuple[str, ...] = (
     "atari8",
     "bbcmaster",
     "cpm",
+    "cpm8080",
 )
 VALID_CHANNELS: tuple[str, ...] = ("auto", "dev", "rc", "release")
 MAX_DISPLAY_LEN = 16  # Commodore directory art slot width (tools/diskart.py)
@@ -590,7 +591,7 @@ def main() -> int:
             if res.build_num is not None:
                 print(f"Build Number:               {res.build_num}")
             if res.release_version:
-                print(f"Display Version (all 8):    {res.release_version}")
+                print(f"Display Version (all {len(ALL_PORTS)}):    {res.release_version}")
             else:
                 for p in ALL_PORTS:
                     print(f"  {p:10s}: {res.ports[p].display}")

@@ -1,13 +1,13 @@
 # Release Checklist
 
 Replace `vX.Y.Z` below with the chosen base release version (verify
-`version.json` matches `X.Y.Z` across all 8 ports before tagging).
+`version.json` matches `X.Y.Z` across all 9 ports before tagging).
 
 ## Build Channels (`dev` -> `rc` -> `release`)
 
 Version suffixes are resolved centrally by `tools/version_info.py` across all
-8 ports (`c64`, `c128`, `plus4`, `apple2`, `cx16`, `atari8`, `bbcmaster`, `cpm`)
-and all 5 cartridges:
+9 ports (`c64`, `c128`, `plus4`, `apple2`, `cx16`, `atari8`, `bbcmaster`, `cpm`,
+`cpm8080`) and all 5 cartridges:
 
 - `version.json` stores only the base `MAJOR.MINOR.PATCH` SemVer (`"X.Y.Z"`).
 - `BUILD_CHANNEL` selects the suffix (default `auto`):
@@ -33,8 +33,9 @@ pass `BUILD_CHANNEL=dev BUILD_NUM=1` for numbered test builds (`[0..n]`).
 
 ## Pre-Tag Readiness
 
-- Confirm `version.json` matches the release target `X.Y.Z` across all 8 ports
-  (`c64`, `c128`, `plus4`, `apple2`, `cx16`, `atari8`, `bbcmaster`, `cpm`).
+- Confirm `version.json` matches the release target `X.Y.Z` across all 9 ports
+  (`c64`, `c128`, `plus4`, `apple2`, `cx16`, `atari8`, `bbcmaster`, `cpm`,
+  `cpm8080`).
 - Add `docs/release_notes/release_notes-vX.Y.Z.md` and confirm versioned
   download URLs (`.../releases/download/vX.Y.Z/moria8-*-vX.Y.Z.<ext>`) and
   notes links in `README.md` and `docs/index.html` match `vX.Y.Z`.
@@ -102,7 +103,7 @@ the matching `vX.Y.Z` or `vX.Y.Z-rcN` tag unless `ALLOW_DIRTY_RELEASE=1`), signs
 with GPG, and is intended to run from your own interactive terminal after
 preparing or unlocking the signing key. Use `make artifact-checksums` (with
 optional `BUILD_CHANNEL=dev|rc|release BUILD_NUM=N`) when you only need to
-rebuild all 18 unversioned images in `build/`, stage versioned copies under
+rebuild all 20 unversioned images in `build/`, stage versioned copies under
 `build/release/`, and write `build/release/SHA256SUMS` without touching GPG.
 
 Expected staged release artifacts (`RELEASE_ARTIFACTS` under `build/release/`,
@@ -127,8 +128,10 @@ or `vX.Y.Z` for final release):
 - `build/release/moria8-cpm-kaypro2-<ver>.dsk` (Kaypro II SSDD disk)
 - `build/release/moria8-cpm-kaypro4-<ver>.dsk` (Kaypro 4 DSDD disk)
 - `build/release/moria8-cpm-c128-<ver>.d71` (Commodore 128 CP/M Plus 1571 disk)
+- `build/release/moria8-cpm8080-<ver>.zip` (universal CP/M 2.2 Intel 8080 bundle)
+- `build/release/moria8-cpm8080-8inch-<ver>.dsk` (IBM 8-inch SSSD disk)
 - `build/release/SHA256SUMS`
-- `build/release/*.asc` (detached GPG signatures for all 18 versioned artifacts and `SHA256SUMS`)
+- `build/release/*.asc` (detached GPG signatures for all 20 versioned artifacts and `SHA256SUMS`)
 
 ## License & Source-Offer Compliance (`AGENTS.md` Rule 7)
 
@@ -171,12 +174,25 @@ assert "$.LICENSE" in names_ssd and "$.SRCOFFR" in names_ssd, names_ssd
 print("ATR and SSD legal files verified.")
 EOF
 
-# CP/M 2.2 Z80 zip bundle, disk images, and MORIA8.DAT container
-unzip -l build/moria8-cpm.zip | grep -E 'LICENSE|SOURCE-OFFER|README\.TXT'
+# CP/M 2.2 Z80 & Intel 8080 zip bundles, disk images, and MORIA8.DAT containers
+for z in build/moria8-cpm.zip build/moria8-cpm8080.zip; do
+  echo "=== $z ==="
+  unzip -l "$z" | grep -E 'LICENSE|SOURCE-OFFER|README\.TXT'
+done
 for d in build/moria8-cpm-kaypro2.dsk build/moria8-cpm-kaypro4.dsk build/moria8-cpm-c128.d71; do
   echo "=== $d ==="
   tools/ctools/ctools "$d" d | grep -E 'LICENSE\.TXT|SRCOFFR\.TXT'
 done
+python3 -B - <<'EOF'
+import sys
+sys.path.insert(0, "tools")
+import make_cpm_disk
+from pathlib import Path
+img = Path("build/moria8-cpm8080-8inch.dsk").read_bytes()
+entries, _free = make_cpm_disk.read_sssd8_image(img)
+assert "LICENSE.TXT" in entries and "SRCOFFR.TXT" in entries, entries.keys()
+print("8-inch SSSD legal files verified.")
+EOF
 
 # All 5 cartridges (verifies embedded ROM assets including LICENSE & SOURCE-OFFER)
 python3 -B tools/check_easyflash.py build/moria8-c64.crt build/c64-cart
@@ -215,18 +231,21 @@ For focused iteration during candidate fixes:
 - `make testatari8`
 - `make testbbcmaster`
 - `make testcpm` (`make testcpm-memory-contract`)
+- `make testcpm8080` (`make testcpm8080-memory-contract`)
 
 `make check-zp && make check-6502-lint`, `REQUIRE_ALL_ROMS=1 make -j8 -O test`
-(failing non-zero if any required ROM/emulator env var is missing), and
-`make playtest-gate` (with zero skipped targets) remain the mandatory release
-gates.
+(failing non-zero if any required ROM/emulator env var is missing, and running
+all 9 stages including `test-stage-cpm8080`), and `make playtest-gate` (with
+zero skipped targets across all 9 ports and 5 cartridges, alongside
+`make testcpm8080` `z80pack` parity) remain the mandatory release gates.
 
 ## Manual Smokes
 
 - **Cross-Geometry Save Compatibility Check:** Confirm pre-`$22` saves fail
   cleanly with `Unsupported save.` and note that `80x48` (**C64**, **Plus/4**,
   **Atari 8-bit**) saves are incompatible with `198x66` (**C128**, **Apple
-  IIe**, **Commander X16**, **BBC Master 128**, **CP/M 2.2 Z80**) saves
+  IIe**, **Commander X16**, **BBC Master 128**, **CP/M 2.2 Z80**, **CP/M 2.2
+  Intel 8080**) saves
   (`Save file corrupt!` across C64/C128 shared `"MORIA01"` disks;
   `Unsupported save.` on Plus/4).
 
@@ -259,14 +278,19 @@ gates.
   `MORIA8 /M`); confirm TPA check, ADM-3A default and ANSI color/mono modes
   (`M` / `=`), Title `A` / Help `L`, Disk Setup (`A:`–`P:`), town entry,
   dungeon descent, and atomic save/reload.
+- **CP/M 2.2 Intel 8080 (`.zip`, 8-inch SSSD `.dsk`):** Boot under
+  `build/cpm8080/runner/cpm_runner --cpu 8080`, `tools/z80pack/cpmsim -8`, or ≥52 KB
+  TPA 8080 hardware (`MORIA8`, `MORIA8 /V`, `MORIA8 /M`); confirm TPA check,
+  ADM-3A and ANSI modes (`M` / `=`), Title `A` / Help `L`, Disk Setup (`A:`–`P:`),
+  town entry, dungeon descent, and atomic save/reload.
 
 ## Artifact Review
 
-- Verify all 18 unversioned `BUILD_ARTIFACTS` (`build/moria8-<port>.<ext>`) and
-  all 18 versioned `RELEASE_ARTIFACTS` (`build/release/moria8-<port>-vX.Y.Z.<ext>`)
+- Verify all 20 unversioned `BUILD_ARTIFACTS` (`build/moria8-<port>.<ext>`) and
+  all 20 versioned `RELEASE_ARTIFACTS` (`build/release/moria8-<port>-vX.Y.Z.<ext>`)
   plus `version.json` version strings on title screens.
-- Verify `build/release/SHA256SUMS` covers all 18 uploaded artifacts.
-- Verify detached GPG signatures (`build/release/*.asc`) for all 18 versioned
+- Verify `build/release/SHA256SUMS` covers all 20 uploaded artifacts.
+- Verify detached GPG signatures (`build/release/*.asc`) for all 20 versioned
   artifacts and `SHA256SUMS`.
 - Confirm generated outputs are not staged as source (`git status --ignored -s`
   shows clean source directories with no stray `.prg`, `.sym`, `.vs`, `.ovl`,
@@ -304,5 +328,5 @@ If a bug is discovered after `vX.Y.Z` is published:
 1. Leave the published `vX.Y.Z` tag untouched.
 2. Land the fix on `main` (or a `release/X.Y` branch if `main` has already
    bumped to `X.(Y+1).0`).
-3. Bump `version.json` to `X.Y.(Z+1)` across all 8 ports.
+3. Bump `version.json` to `X.Y.(Z+1)` across all 9 ports.
 4. Optionally cut `vX.Y.(Z+1)-rc1`, validate, then tag and publish `vX.Y.(Z+1)`.
