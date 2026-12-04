@@ -166,7 +166,7 @@ def save_brain(brain: Brain, snapshot: Path) -> bool:
     return True
 
 
-FILLED_ON_LOAD = ("Brain", "Magic", "LevelMemory")   # classes load_brain completes from a fresh brain
+FILLED_ON_LOAD = ("Brain", "Magic", "LevelMemory", "MotionLore")   # classes load_brain completes from a fresh brain
 
 
 def load_brain(snapshot: Path, goal: Goal) -> Brain:
@@ -175,7 +175,8 @@ def load_brain(snapshot: Path, goal: Goal) -> Brain:
     a Balrog start then plays the current bot (queue.same_game_and_brain)."""
     brain = _BrainUnpickler(brain_pickle_path(snapshot).read_bytes(), goal).load()
     fresh = Brain(goal)
-    for obj, new in ((brain, fresh), (brain.magic, fresh.magic), (brain.level, fresh.level)):
+
+    def _fill(obj: object, new: object) -> None:
         assert type(obj).__name__ in FILLED_ON_LOAD
         for name, value in vars(new).items():
             if name not in vars(obj):
@@ -188,6 +189,11 @@ def load_brain(snapshot: Path, goal: Goal) -> Brain:
                 saved = getattr(obj, name)
                 for key, default in value.items():
                     saved.setdefault(key, default)
+
+    # Backfill Brain before dereferencing sub-objects added in newer bot versions.
+    _fill(brain, fresh)
+    for attr in ("magic", "level", "motion"):
+        _fill(getattr(brain, attr), getattr(fresh, attr))
     # The book list is listed again before the first cast: a save's can be
     # wrong for the books carried. A clvl 19 Elf Ranger's held
     # ["Beginners-Magick"] with only Magick I carried, one book either way,
@@ -196,6 +202,7 @@ def load_brain(snapshot: Path, goal: Goal) -> Brain:
     brain.magic.books = None
     # Disk saves can resume on a newer build with different creature speeds.
     brain._moves_steps = None
+    brain._moves_version = -1
     return brain
 
 

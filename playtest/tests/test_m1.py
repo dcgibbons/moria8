@@ -70,6 +70,92 @@ def prepared(brain: Brain) -> Brain:
     return brain
 
 
+def _clear_motion_transient(brain: Brain) -> None:
+    brain.motion.prev_dlvl = None
+    brain.motion.prev_turn = None
+    brain.motion.prev_pos = None
+    brain.motion.prev_creatures.clear()
+    brain.motion.still_turns.clear()
+    brain.motion.attacked_at.clear()
+    brain.motion.after_attack_turns.clear()
+    brain.motion.awake_stats.clear()
+
+
+def observe_stationary(brain: Brain, creature: Creature, *, dlvl: int = 1,
+                       player: tuple[int, int] = (5, 5), pos: tuple[int, int] = (7, 5)) -> None:
+    """Observe a creature remaining on one tile within range across 3 turns."""
+    view = town_view(player, (40, 40), dlvl=dlvl)
+    view.creatures = {pos: creature}
+    for step in range(1, 5):
+        o = command_obs(pos=player, dlvl=dlvl, clvl=3)
+        o.step = step
+        brain.motion.observe(o, view)
+    _clear_motion_transient(brain)
+
+
+def observe_fast(brain: Brain, creature: Creature, *, moves: int = 2, dlvl: int = 1,
+                 player: tuple[int, int] = (5, 5)) -> None:
+    """Observe a creature moving ``moves`` tiles in a single player turn."""
+    v1 = town_view(player, (40, 40), dlvl=dlvl)
+    v1.creatures = {(player[0] + 5, player[1]): creature}
+    o1 = command_obs(pos=player, dlvl=dlvl, clvl=3)
+    o1.step = 1
+    brain.motion.observe(o1, v1, speed_steps=brain.speed_steps(), hasted=brain.hasted)
+    v2 = town_view(player, (40, 40), dlvl=dlvl)
+    v2.creatures = {(player[0] + 5 - moves, player[1]): creature}
+    o2 = command_obs(pos=player, dlvl=dlvl, clvl=3)
+    o2.step = 2
+    brain.motion.observe(o2, v2, speed_steps=brain.speed_steps(), hasted=brain.hasted)
+    _clear_motion_transient(brain)
+
+
+def observe_slow(brain: Brain, creature: Creature, *, dlvl: int = 1,
+                 player: tuple[int, int] = (5, 5)) -> None:
+    """Observe a mobile creature act once then skip an unobstructed awake turn."""
+    v1 = town_view(player, (40, 40), dlvl=dlvl)
+    v1.creatures = {(player[0] + 4, player[1]): creature}
+    o1 = command_obs(pos=player, dlvl=dlvl, clvl=3)
+    o1.step = 1
+    brain.motion.observe(o1, v1)
+    v2 = town_view(player, (40, 40), dlvl=dlvl)
+    v2.creatures = {(player[0] + 3, player[1]): creature}
+    o2 = command_obs(pos=player, dlvl=dlvl, clvl=3)
+    o2.step = 2
+    brain.motion.observe(o2, v2)
+    o3 = command_obs(pos=player, dlvl=dlvl, clvl=3)
+    o3.step = 3
+    brain.motion.observe(o3, v2)
+    _clear_motion_transient(brain)
+
+
+def observe_normal(brain: Brain, creature: Creature, *, dlvl: int = 1,
+                   player: tuple[int, int] = (5, 5)) -> None:
+    """Observe a creature acting on 3 consecutive turns."""
+    for i, dx in enumerate((5, 4, 3, 2), start=1):
+        v = town_view(player, (40, 40), dlvl=dlvl)
+        v.creatures = {(player[0] + dx, player[1]): creature}
+        o = command_obs(pos=player, dlvl=dlvl, clvl=3)
+        o.step = i
+        brain.motion.observe(o, v)
+    _clear_motion_transient(brain)
+
+
+def observe_outpaced(brain: Brain, creature: Creature, *, dlvl: int = 1,
+                     player: tuple[int, int] = (5, 5)) -> None:
+    """Observe a creature taking an unobstructed perpendicular step."""
+    v1 = town_view(player, (40, 40), dlvl=dlvl)
+    v1.creatures = {(player[0] + 2, player[1]): creature}
+    o1 = command_obs(pos=player, dlvl=dlvl, clvl=3)
+    o1.step = 1
+    brain.motion.observe(o1, v1)
+    v2 = town_view(player, (40, 40), dlvl=dlvl)
+    v2.creatures = {(player[0] + 2, player[1] - 1): creature}
+    o2 = command_obs(pos=player, dlvl=dlvl, clvl=3)
+    o2.step = 2
+    brain.motion.observe(o2, v2)
+    _clear_motion_transient(brain)
+
+
 class ViewBrainTest(unittest.TestCase):
     def test_descends_when_on_stairs(self) -> None:
         brain = Brain(GOALS["enter_dungeon"])
@@ -1240,6 +1326,7 @@ class LightTest(unittest.TestCase):
         # M5b round 53: four Human Priests fought DL5 Green Nagas from full HP.
         brain = Brain(GOALS["reach_dl8"])
         brain.food, brain.phase = 3, 2
+        observe_outpaced(brain, Creature("n", 5))
         view = town_view((5, 5), (40, 40), dlvl=5)
         view.creatures[(5, 6)] = Creature("n", 5)
         brain.adjacent = [view.creatures[(5, 6)]]
@@ -2537,12 +2624,15 @@ class StationaryTest(unittest.TestCase):
     """M3 round 9: never fight creatures that never move; walk around them."""
 
     def test_stationary_glyphs_come_from_the_shipped_tier_data(self) -> None:
-        from moria_playtest import knowledge
-        self.assertIn("J", knowledge.stationary_glyphs())     # jellies (Yellow Jelly)
-        self.assertNotIn("k", knowledge.stationary_glyphs())  # kobolds move
+        brain = Brain(GOALS["reach_clvl2"])
+        observe_stationary(brain, Creature("J", 3))
+        observe_normal(brain, Creature("k", 1))
+        self.assertTrue(brain.stationary(Creature("J", 3)))     # jellies (Yellow Jelly)
+        self.assertFalse(brain.stationary(Creature("k", 1)))    # kobolds move
 
     def test_an_adjacent_jelly_is_not_attacked(self) -> None:
         brain = Brain(GOALS["reach_clvl2"])
+        observe_stationary(brain, Creature("J", 3))
         view = town_view((5, 5), (40, 40), dlvl=1)
         view.creatures = {(6, 5): Creature("J", 3)}
         decision = brain.decide(command_obs(pos=(5, 5), dlvl=1, clvl=3), view)
@@ -2553,6 +2643,7 @@ class StationaryTest(unittest.TestCase):
         """M4 round 36: a mushroom patch has 1 HP; walking past a ring of them
         paralysed seed 1020 at every step."""
         brain = Brain(GOALS["reach_dl2"])
+        observe_stationary(brain, Creature(",", 5))
         view = town_view((5, 5), (40, 40), dlvl=2)
         view.creatures = {(6, 6): Creature(",", 5)}
         decision = brain.decide(command_obs(pos=(5, 5), dlvl=2, clvl=7, hp=30, mhp=80), view)
@@ -2560,12 +2651,14 @@ class StationaryTest(unittest.TestCase):
 
     def test_a_jelly_is_still_never_fought(self) -> None:
         brain = Brain(GOALS["reach_dl2"])
+        observe_stationary(brain, Creature("J", 3))
         view = town_view((5, 5), (40, 40), dlvl=2)
         view.creatures = {(6, 6): Creature("J", 3)}
         self.assertNotEqual(brain.decide(command_obs(pos=(5, 5), dlvl=2, clvl=7), view).layer, "fight")
 
     def test_paths_keep_away_from_a_jelly(self) -> None:
         brain = Brain(GOALS["reach_dl2"])
+        observe_stationary(brain, Creature("J", 3))
         view = town_view((5, 5), (9, 5), dlvl=1)
         view.creatures = {(7, 5): Creature("J", 3)}
         brain.decide(command_obs(pos=(5, 5), dlvl=1, clvl=3), view)    # sets hazards
@@ -2578,6 +2671,8 @@ class StationaryTest(unittest.TestCase):
         Worm is fast), so a White Worm mass walked away from was no hazard and
         the path to the stairs led straight back to it."""
         brain = Brain(GOALS["reach_dl2"])
+        observe_slow(brain, Creature("w", 1))
+        observe_fast(brain, Creature("w", 29))
         view = town_view((5, 5), (9, 5), dlvl=1)
         view.creatures = {(7, 5): Creature("w", 1)}
         brain.decide(command_obs(pos=(5, 5), dlvl=1, clvl=3), view)    # sets hazards
@@ -2606,6 +2701,7 @@ class StationaryTest(unittest.TestCase):
             o.step = step
             return o
         brain = Brain(GOALS["reach_dl2"])
+        observe_slow(brain, Creature("w", 1))
         view = corridor()
         view.creatures = {(6, 5): Creature("w", 1)}
         brain.decide(at((10, 5), 1000), view)
@@ -2807,8 +2903,10 @@ class WornOutTest(unittest.TestCase):
         from moria_playtest import knowledge
         from moria_playtest.view import Creature
         brain = Brain(GOALS["deep"])
-        fast = next(k for k, v in knowledge.moves().items() if v == 2.0 and knowledge.spell_burst().get(k))
-        slow = next(k for k, v in knowledge.moves().items() if v == 1.0 and knowledge.spell_burst().get(k))
+        fast = knowledge.kinds_by_name()["Ancient White Dragon"]
+        slow = knowledge.kinds_by_name()["Young Red Dragon"]
+        observe_fast(brain, Creature(*fast, "Ancient White Dragon"))
+        observe_normal(brain, Creature(*slow, "Young Red Dragon"))
         burst = knowledge.spell_burst()
         o = command_obs(pos=(10, 10), dlvl=34)
         self.assertEqual(brain.turn_burst(Creature(glyph=fast[0], level=fast[1]), o), 2 * burst[fast])
@@ -3371,6 +3469,9 @@ class ThreatDepthTest(unittest.TestCase):
         # observations carry no mana for the Orb's bars).
         brain.resist_heat, brain.wands["Wand of Drain Life"] = 4, 60
         brain.wants_book_trip = lambda obs: False   # type: ignore[method-assign]   # its books bought
+        observe_fast(brain, Creature(*knowledge.kinds_by_name()["Ancient White Dragon"], "Ancient White Dragon"))
+        observe_fast(brain, Creature(*knowledge.kinds_by_name()["Ancient Multi-Hued Dragon"], "Ancient Multi-Hued Dragon"))
+        observe_fast(brain, Creature(*knowledge.kinds_by_name()["Balrog"], "Balrog"), moves=3)
         return brain
 
     def deeper(self, brain: Brain, dlvl: int, clvl: int = 37, mhp: int = 290) -> bool:
@@ -4855,6 +4956,8 @@ class ResistFireTest(unittest.TestCase):
         brain.recall, brain.clw, brain.strong[CSW], brain.phase = 3, 20, 5, 5   # a deep character's stock
         brain.resist_heat, brain.wands["Wand of Drain Life"] = 4, 60
         brain.wants_book_trip = lambda obs: False   # type: ignore[method-assign]
+        observe_fast(brain, Creature(*knowledge.kinds_by_name()["Ancient White Dragon"], "Ancient White Dragon"))
+        observe_fast(brain, Creature(*knowledge.kinds_by_name()["Balrog"], "Balrog"), moves=3)
         return brain
 
     def warrior(self) -> Brain:
@@ -5265,6 +5368,7 @@ class ResistFireTest(unittest.TestCase):
         brain.magic.mana = lambda obs: (157, 157)                                    # type: ignore[method-assign]
         brain.resist_div = lambda obs, element, lasting=False, assume=frozenset(): 9   # type: ignore[method-assign]
         brain.balrog_bound = lambda: True                                            # type: ignore[method-assign]
+        observe_fast(brain, Creature(*knowledge.kinds_by_name()["Balrog"], "Balrog"), moves=2)
         return brain
 
     def test_a_mage_judges_a_dragon_by_its_spells(self) -> None:
@@ -5649,11 +5753,11 @@ class ResistFireTest(unittest.TestCase):
         from moria_playtest.brain import TELEPORT_STAFF
         from moria_playtest.goals import for_character
         from moria_playtest.magic import RESIST_HEAT_COLD
-        infos, moves = knowledge.breath_info(), knowledge.moves()
-        fast = max((k for k, (b, e, _) in infos.items() if "fire" in e and e <= {"fire", "frost"}
-                    and moves.get(k, 1.0) >= 2.0), key=lambda k: infos[k][0])
+        infos = knowledge.breath_info()
+        fast = knowledge.kinds_by_name()["Ancient White Dragon"]
         one_resisted = infos[fast][0] // 3
         brain = Brain(for_character(GOALS["deep"], "half-troll-priest"))
+        observe_fast(brain, Creature(*fast, "Ancient White Dragon"))
         brain.magic.caster = lambda obs: True                          # type: ignore[method-assign]
         brain.magic.can = lambda obs, name: name == RESIST_HEAT_COLD   # type: ignore[method-assign]
         brain.wands[TELEPORT_STAFF] = 3
@@ -5843,9 +5947,10 @@ class ResistFireTest(unittest.TestCase):
         (160), explored on at 137-152/252 and died to its next breath."""
         from moria_playtest.brain import BREATHER_MEMORY, Decision
         brain = Brain(GOALS["deep"])
-        kind = max(knowledge.spell_burst().items(), key=lambda kv: kv[1])[0]
+        kind = knowledge.kinds_by_name()["Ancient Multi-Hued Dragon"]
+        observe_fast(brain, Creature(*kind, "Ancient Multi-Hued Dragon"))
         # A turn's worth: a fast breather breathes twice (review, 2026-11-08)
-        worst = int(knowledge.spell_burst()[kind] * max(1.0, knowledge.moves().get(kind, 1.0)))
+        worst = int(knowledge.spell_burst()[kind] * max(1.0, brain.moves().get(kind, 1.0)))
         seen = town_view((10, 10), (40, 40), dlvl=31)
         seen.creatures = {(16, 10): Creature(*kind)}
         brain.note_breathers(command_obs(pos=(10, 10), dlvl=31, clvl=35, hp=250, mhp=252), seen)
@@ -5988,8 +6093,9 @@ class ResistFireTest(unittest.TestCase):
         deadly, and after a teleport it rested and explored until the next
         breath killed it."""
         brain = Brain(GOALS["deep"])
-        kind = max(knowledge.spell_burst().items(), key=lambda kv: kv[1])[0]
-        worst = int(knowledge.spell_burst()[kind] * max(1.0, knowledge.moves().get(kind, 1.0)))
+        kind = knowledge.kinds_by_name()["Ancient Multi-Hued Dragon"]
+        observe_fast(brain, Creature(*kind, "Ancient Multi-Hued Dragon"))
+        worst = int(knowledge.spell_burst()[kind] * max(1.0, brain.moves().get(kind, 1.0)))
         view = town_view((10, 10), (40, 40), dlvl=31)
         view.creatures = {(30, 10): Creature(*kind)}
         brain.note_breathers(command_obs(pos=(10, 10), dlvl=31, clvl=37, hp=worst + 10, mhp=worst + 10), view)
@@ -6165,8 +6271,9 @@ class BlockerMassTest(unittest.TestCase):
         """2026-11-07: the rest of a worm mass beside the blocker clear_way
         chose undid every step toward it, 100 times (C64, Apple II, a
         level-30 Balrog Warrior on DL2)."""
-        glyph, level = sorted(k for k in knowledge.slow_kinds() if k[0] == "w")[0]
+        glyph, level = "w", 1
         brain = Brain(GOALS["deep"])
+        observe_slow(brain, Creature(glyph, level))
         view = town_view((5, 5), (40, 40), dlvl=2)
         view.creatures = {(6, 5): Creature(glyph, level), (6, 6): Creature(glyph, level)}
         o = command_obs(pos=(5, 5), dlvl=2, clvl=30, hp=300, mhp=300)
@@ -6202,6 +6309,7 @@ class StepAwayTest(unittest.TestCase):
         then walked back: next to a Floating Eye on the way to the stairs it
         did so until paralysed to death. Passing it is one step."""
         brain = Brain(GOALS["reach_dl2"])
+        observe_stationary(brain, Creature("J", 3))
         view = town_view((5, 5), (8, 5), dlvl=1)
         view.types = [WALL] * (COLS * ROWS)
         for x in range(3, 10):
@@ -6365,12 +6473,16 @@ class OutmatchedTest(unittest.TestCase):
     a walking player outpaces them, so the level is left instead."""
 
     def test_nagas_are_outpaced_orcs_are_not(self) -> None:
-        self.assertIn("n", knowledge.outpaced_glyphs())
-        self.assertNotIn("o", knowledge.outpaced_glyphs())
+        brain = Brain(GOALS["reach_dl8"])
+        observe_outpaced(brain, Creature("n", 5))
+        observe_normal(brain, Creature("o", 1))
+        self.assertTrue(brain.outpaced(Creature("n", 5)))
+        self.assertFalse(brain.outpaced(Creature("o", 1)))
 
     def test_a_strong_naga_close_sends_a_diver_to_the_stairs_at_full_hp(self) -> None:
         brain = Brain(GOALS["reach_dl8"])
         brain.food = 5
+        observe_outpaced(brain, Creature("n", 5))
         view = town_view((5, 5), (2, 5), dlvl=6, stairs_type=0xA)
         view.creatures = {(7, 5): Creature("n", 5)}          # Green Naga: lore 40 HP, AC 40
         decision = brain.decide(command_obs(pos=(5, 5), dlvl=6, clvl=6, hp=60, mhp=60), view)
@@ -6435,6 +6547,7 @@ class MemoryTest(unittest.TestCase):
         """Seed 1008 (round 35) fought a nest of Creeping Copper Coins to 3 HP."""
         brain = Brain(GOALS["reach_dl2"])
         brain.food = 3
+        observe_slow(brain, Creature("$", 4))
         view = town_view((5, 5), (40, 40), dlvl=2)          # down stairs only: no way up
         view.types[40 * COLS + 40] = 0x0
         view.creatures = {(6, 5): Creature("$", 4)}
@@ -6447,6 +6560,8 @@ class MemoryTest(unittest.TestCase):
         beside it, it is fought when the odds favour the character."""
         brain = Brain(GOALS["reach_dl2"])
         brain.food = 3
+        observe_slow(brain, Creature("w", 1))
+        observe_slow(brain, Creature("$", 4))
         def beside() -> View:
             view = town_view((5, 5), (40, 40), dlvl=1)
             view.creatures = {(6, 5): Creature("w", 1)}
@@ -6511,6 +6626,7 @@ class MemoryTest(unittest.TestCase):
         """M4 round 61: coins caught up with a bot resting in the dark."""
         brain = prepared(Brain(GOALS["reach_dl2"]))
         brain.food = 3
+        observe_slow(brain, Creature("$", 4))
         view = town_view((5, 5), (40, 40), dlvl=4)
         view.creatures = {(9, 5): Creature("$", 4)}
         brain.decide(command_obs(pos=(5, 5), dlvl=4, clvl=8, hp=40, mhp=60), view)
@@ -6525,6 +6641,7 @@ class MemoryTest(unittest.TestCase):
         """Round 45: each poison touch stacks; slow coins cannot follow."""
         brain = Brain(GOALS["reach_dl2"])
         brain.food = 3
+        observe_slow(brain, Creature("$", 4))
         view = town_view((5, 5), (40, 40), dlvl=4)
         view.creatures = {(6, 5): Creature("$", 4)}
         decision = brain.decide(command_obs(pos=(5, 5), dlvl=4, clvl=8, hp=40, mhp=60), view)
@@ -6534,6 +6651,7 @@ class MemoryTest(unittest.TestCase):
         """M4 round 58: coins fought at full strength still killed 6."""
         brain = Brain(GOALS["reach_dl2"])
         brain.food = 3
+        observe_slow(brain, Creature("$", 4))
         view = town_view((5, 5), (40, 40), dlvl=4)
         view.creatures = {(6, 5): Creature("$", 4)}
         decision = brain.decide(command_obs(pos=(5, 5), dlvl=4, clvl=8, hp=60, mhp=60), view)
@@ -6608,6 +6726,7 @@ class MemoryTest(unittest.TestCase):
         coin nest that hit harder than each potion healed."""
         brain = Brain(GOALS["reach_dl8"])
         brain.food, brain.clw = 5, 3
+        observe_slow(brain, Creature("$", 4))
         view = town_view((5, 5), (40, 40), dlvl=4)
         view.creatures = {(6, 5): Creature("$", 4), (6, 6): Creature("$", 4)}
         o = command_obs(pos=(5, 5), dlvl=4, clvl=7, hp=14, mhp=72)
@@ -6770,6 +6889,7 @@ class MemoryTest(unittest.TestCase):
         """M4 round 49: seed 1013 rested beside a Brown Mold until it died."""
         brain = Brain(GOALS["reach_dl2"])
         brain.food = 3
+        observe_stationary(brain, Creature("m", 3))
         view = town_view((5, 5), (40, 40), dlvl=4, monsters=frozenset())
         view.creatures = {(6, 5): Creature("m", 3)}
         brain.track(command_obs(pos=(5, 5), dlvl=4, clvl=8), view)
@@ -6809,6 +6929,7 @@ class SealedHazardTest(unittest.TestCase):
     def test_sealed_in_a_weak_remembered_stationary_creature_is_hunted(self) -> None:
         brain = Brain(GOALS["clvl10"])
         brain.food = 5
+        observe_stationary(brain, Creature(",", 1))
         view = SealedTest.sealed_room(SealedTest())
         o = command_obs(pos=(5, 5), dlvl=3, clvl=6, hp=60, mhp=60)
         brain.track(o, view)
@@ -6821,6 +6942,7 @@ class SealedHazardTest(unittest.TestCase):
     def test_an_approach_that_went_nowhere_is_blocked_and_rechosen(self) -> None:
         brain = Brain(GOALS["clvl10"])
         brain.food = 5
+        observe_stationary(brain, Creature(",", 1))
         o = command_obs(pos=(5, 5), dlvl=3, clvl=6, hp=60, mhp=60)
         brain.track(o, SealedTest.sealed_room(SealedTest()))
         brain.level.stationary[(7, 6)] = Creature(",", 1)
@@ -6969,6 +7091,7 @@ class MushroomTest(unittest.TestCase):
     def test_an_attack_relabels_an_item_as_the_attacker(self) -> None:
         brain = Brain(GOALS["reach_dl8"])
         brain.food = 5
+        observe_stationary(brain, Creature(",", 1, "White Mushroom patch"))
         view = town_view((5, 5), (40, 40), dlvl=3)
         view.unknown = {(4, 5): ","}
         brain.track(command_obs(pos=(5, 5), dlvl=3, clvl=6), view)
@@ -7469,6 +7592,7 @@ class GearTest(unittest.TestCase):
         two turns, one breath of 234."""
         brain = Brain(GOALS["deep"])
         dragon = Creature("D", 38)
+        observe_fast(brain, dragon)
         o = command_obs(pos=(5, 5), dlvl=38, clvl=38, hp=350, mhp=350)
         self.assertEqual(brain.moves()[("D", 38)], 2.0)
         two = brain.turn_burst(dragon, o, lasting=True)
@@ -8181,11 +8305,12 @@ class CasterPrayerTest(unittest.TestCase):
         # M5f round 13, seed 1006: a Gnome Mage traded 40 blows with a Large
         # Brown Snake (AC 35, speed 0) and died with full mana; its 'R' at
         # level 1 is shared with the faster Large White Snake.
-        from moria_playtest import knowledge
-        self.assertIn("Large Brown Snake", knowledge.slow_names())
-        self.assertNotIn("Large White Snake", knowledge.slow_names())
         brain = Brain(GOALS["clvl10"])
         brain.food = 3
+        observe_slow(brain, Creature("R", 1, "Large Brown Snake"))
+        observe_normal(brain, Creature("R", 1, "Large White Snake"))
+        self.assertIn("Large Brown Snake", brain.motion.slow_names)
+        self.assertNotIn("Large White Snake", brain.motion.slow_names)
         view = town_view((5, 5), (40, 40), dlvl=1)
         view.creatures = {(5, 6): Creature("R", 1)}
         o = command_obs(pos=(5, 5), dlvl=1, clvl=2, hp=16, mhp=16, rows={0: "You miss the Large Brown Snake."})
@@ -8288,13 +8413,15 @@ class MageBookTest(unittest.TestCase):
         # 2026-11-05: a level-26 Gnome Warrior, too afraid to strike, stood
         # beside a Green Mold and a Yellow Worm mass until the mold killed it.
         from moria_playtest import knowledge
-        from moria_playtest.brain import Brain
         names = knowledge.kinds_by_name()
-        mold = Creature(*names["Green Mold"])
-        worm = Creature(*sorted(k for k in knowledge.slow_kinds() if k[0] not in knowledge.stationary_glyphs())[0])
+        mold = Creature(*names["Green Mold"], "Green Mold")
+        worm = Creature(*names["White Worm mass"], "White Worm mass")
+        brain = Brain(GOALS["deep"])
+        observe_stationary(brain, mold)
+        observe_slow(brain, worm)
         view = town_view((5, 5), (30, 30), dlvl=24)
         view.creatures = {(6, 5): mold, (5, 6): worm}                   # the mold east, the worm south
-        decision = Brain.walk_away(view, set(view.creatures))
+        decision = brain.walk_away(view, set(view.creatures))
         self.assertEqual(decision.reason, "walk away from a slower creature")
         step = next(d for d, k in DIRS.items() if k == decision.key)
         to = (5 + step[0], 5 + step[1])
@@ -9637,6 +9764,7 @@ class StationaryMemoryTest(unittest.TestCase):
     def test_a_stationary_creature_out_of_sight_still_blocks_the_path(self) -> None:
         brain = Brain(GOALS["reach_dl2"])
         brain.food = 0                                       # resupply: head for the up stairs
+        observe_stationary(brain, Creature("m", 6))
         # A strong one (lore: 67 HP at level 6): a weak one in the only way
         # on is now killed instead (SealedHazardTest).
         brain.decide(command_obs(pos=(5, 5), dlvl=2, clvl=3), self.corridor({(8, 5): Creature("m", 6)}))
@@ -9647,6 +9775,7 @@ class StationaryMemoryTest(unittest.TestCase):
 
     def test_it_is_forgotten_when_the_player_stands_next_to_an_empty_spot(self) -> None:
         brain = Brain(GOALS["reach_dl2"])
+        observe_stationary(brain, Creature("e", 1))
         brain.decide(command_obs(pos=(5, 5), dlvl=2, clvl=3), self.corridor({(8, 5): Creature("e", 1)}))
         view = self.corridor({})
         view.pos = (7, 5)
@@ -9658,6 +9787,7 @@ class StationaryMemoryTest(unittest.TestCase):
         the only corridor and starved."""
         brain = Brain(GOALS["reach_dl5"])
         brain.food = 3
+        observe_stationary(brain, Creature("e", 1))
         view = self.corridor({(8, 5): Creature("e", 1)})
         view.pos = (7, 5)
         decision = brain.decide(command_obs(pos=(7, 5), dlvl=2, clvl=3, hp=40, mhp=40), view)
@@ -9669,6 +9799,7 @@ class StationaryMemoryTest(unittest.TestCase):
         hazard is no frontier, so the room looked sealed."""
         brain = Brain(GOALS["clvl10"])
         brain.food = 3
+        observe_stationary(brain, Creature("e", 1))
         view = town_view((5, 5), (40, 40), dlvl=2)
         view.types = [WALL] * (COLS * ROWS)
         for x in range(3, 9):
@@ -9688,6 +9819,7 @@ class StationaryMemoryTest(unittest.TestCase):
         entered one square 100 times in 550-830 steps."""
         brain = Brain(GOALS["reach_dl5"])
         brain.food = 3
+        observe_stationary(brain, Creature("e", 1))
         view = self.corridor({(8, 5): Creature("e", 1)})
         view.pos = (5, 5)
         first = brain.clear_way(command_obs(pos=(5, 5), dlvl=2, clvl=3, hp=40, mhp=40), view)
@@ -9712,6 +9844,7 @@ class StationaryMemoryTest(unittest.TestCase):
         from moria_playtest.brain import CLEAR_APPROACHES
         brain = Brain(GOALS["reach_dl5"])
         brain.food = 3
+        observe_stationary(brain, Creature("e", 1))
         view = self.corridor({(8, 5): Creature("e", 1)})
         view.pos = (5, 5)
         o = command_obs(pos=(5, 5), dlvl=2, clvl=3, hp=40, mhp=40)
@@ -9729,6 +9862,7 @@ class StationaryMemoryTest(unittest.TestCase):
         approaches on DL19, 92 on DL1."""
         brain = Brain(GOALS["reach_dl5"])
         brain.food = 3
+        observe_stationary(brain, Creature("e", 1))
         view = self.corridor({(8, 5): Creature("e", 1)})
         view.pos = (5, 5)
         o = command_obs(pos=(5, 5), dlvl=2, clvl=3, hp=40, mhp=40)
@@ -9748,6 +9882,7 @@ class StationaryMemoryTest(unittest.TestCase):
         from unittest import mock
         brain = Brain(GOALS["reach_dl5"])
         brain.food = 3
+        observe_stationary(brain, Creature("e", 1))
         view = self.corridor({(8, 5): Creature("e", 1)})
         view.pos = (6, 5)
         brain.level.clear_target = (8, 5)
@@ -9780,6 +9915,7 @@ class StationaryMemoryTest(unittest.TestCase):
     def test_a_strong_one_blocking_the_only_way_on_is_left(self) -> None:
         brain = Brain(GOALS["reach_dl5"])
         brain.food = 3
+        observe_stationary(brain, Creature("m", 6))
         view = self.corridor({(8, 5): Creature("m", 6)})     # lore: 67 HP at level 6
         view.pos = (7, 5)
         decision = brain.decide(command_obs(pos=(7, 5), dlvl=2, clvl=3, hp=40, mhp=40), view)
@@ -9812,6 +9948,7 @@ class StationaryMemoryTest(unittest.TestCase):
         brain = Brain(GOALS["clvl10"])
         brain.food, brain.clvl = 3, 4
         brain.paralyzers = {"Floating Eye"}
+        observe_stationary(brain, Creature("e", 1))
         room = {(x, y) for x in range(2, 13) for y in range(1, 6)}
         open_ = room | {(5, 6), (5, 7)}                         # the corridor south of the room, a dead end
         walls = [(x, y) for x in range(COLS) for y in range(ROWS) if (x, y) not in open_]
@@ -9827,6 +9964,7 @@ class StationaryMemoryTest(unittest.TestCase):
         view.pos = (5, 7)
         fresh = Brain(GOALS["clvl10"])
         fresh.food, fresh.clvl = 3, 4
+        observe_stationary(fresh, Creature("e", 1))
         self.assertNotEqual(fresh.decide(o, view).layer, "fallback")               # control: never paralysed
 
     def test_a_floating_eye_never_moves_though_a_disenchanter_eye_wanders(self) -> None:
@@ -9839,9 +9977,12 @@ class StationaryMemoryTest(unittest.TestCase):
         knowledge.use_port("plus4")                             # the catalog's creatures
         self.addCleanup(knowledge.use_port, "")
         brain = Brain(GOALS["clvl10"])
+        observe_stationary(brain, Creature("e", 1, "Floating Eye"))
+        observe_normal(brain, Creature("e", 5, "Disenchanter Eye"))
+        observe_stationary(brain, Creature("m", 1))
         self.assertTrue(brain.stationary(Creature("e", 1, "Floating Eye")))
         self.assertFalse(brain.stationary(Creature("e", 5, "Disenchanter Eye")))
-        self.assertFalse(brain.stationary(Creature("e", 1)))  # unnamed: by glyph, as before
+        self.assertFalse(brain.stationary(Creature("e", 5)))
         self.assertTrue(brain.stationary(Creature("m", 1)))   # every mold is still
 
     def test_named_creatures_are_judged_by_their_own_kind(self) -> None:
@@ -9856,6 +9997,12 @@ class StationaryMemoryTest(unittest.TestCase):
 
         def named(name: str) -> Creature:
             return Creature(*kinds[name], name)
+        brain = Brain(GOALS["clvl10"])
+        observe_slow(brain, named("Creeping Copper Coins"))
+        observe_slow(brain, named("Disenchanter Eye"))
+        observe_stationary(brain, named("Floating Eye"))
+        observe_outpaced(brain, named("Blue Worm mass"))
+        observe_fast(brain, named("Giant House Fly"))
         self.assertTrue(Brain.fragile(named("Grey Mushroom patch")))
         self.assertFalse(Brain.fragile(named("Black Mushroom patch")))
         self.assertFalse(Brain.fragile(Creature(",", 1)))              # nameless: by glyph, as before
@@ -9863,17 +10010,18 @@ class StationaryMemoryTest(unittest.TestCase):
         self.assertFalse(Brain.avoided(named("Disenchanter Eye")))
         self.assertFalse(Brain.avoided(named("Violet Mold")))           # walked around, as before
         self.assertTrue(Brain.avoided(Creature("e", 5)))                # nameless: any eye, as before
-        self.assertTrue(Brain.slow(named("Creeping Copper Coins")))
-        self.assertTrue(Brain.slow(named("Disenchanter Eye")))
-        self.assertFalse(Brain.slow(named("Floating Eye")))             # never moves: not "slow"
-        self.assertTrue(Brain.outpaced(named("Blue Worm mass")))
-        self.assertFalse(Brain.outpaced(named("Giant House Fly")))
+        self.assertTrue(brain.slow(named("Creeping Copper Coins")))
+        self.assertTrue(brain.slow(named("Disenchanter Eye")))
+        self.assertFalse(brain.slow(named("Floating Eye")))             # never moves: not "slow"
+        self.assertTrue(brain.outpaced(named("Blue Worm mass")))
+        self.assertFalse(brain.outpaced(named("Giant House Fly")))
 
     def test_explore_never_steps_back_beside_coins(self) -> None:
         """M4 round 78: seed 1026 alternated walking away from Creeping Coins
         and exploring back into them."""
         brain = Brain(GOALS["reach_dl5"])
         brain.food = 3
+        observe_slow(brain, Creature("$", 4))
         o = command_obs(pos=(5, 5), dlvl=2, clvl=3, hp=40, mhp=40)
         view = town_view((5, 5), (40, 40), dlvl=2)
         for y in range(ROWS):
@@ -9890,6 +10038,8 @@ class StationaryMemoryTest(unittest.TestCase):
         shared with the fast Giant Purple Worm)."""
         brain = Brain(GOALS["reach_dl5"])
         brain.food = 3
+        observe_slow(brain, Creature("w", 1))
+        observe_fast(brain, Creature("w", 29))
         o = command_obs(pos=(5, 5), dlvl=2, clvl=3, hp=40, mhp=40)
         view = town_view((5, 5), (40, 40), dlvl=2)
         for y in range(ROWS):
@@ -9902,6 +10052,7 @@ class StationaryMemoryTest(unittest.TestCase):
     def test_no_clearing_a_blocker_with_something_else_coming(self) -> None:
         brain = Brain(GOALS["reach_dl5"])
         brain.food = 3
+        observe_stationary(brain, Creature("e", 1))
         o = command_obs(pos=(7, 5), dlvl=2, clvl=3, hp=40, mhp=40)
         calm = self.corridor({(9, 5): Creature("e", 1)})
         calm.pos = (7, 5)
@@ -9915,6 +10066,7 @@ class StationaryMemoryTest(unittest.TestCase):
         ',' brought a mover into range and a search walked back out."""
         brain = Brain(GOALS["reach_dl5"])
         brain.food = 3
+        observe_stationary(brain, Creature("e", 1))
         view = self.corridor({(9, 5): Creature("e", 1), (1, 5): Creature("k", 1)})
         view.pos = (6, 5)                                     # the 'k' is 5 from here, 8 from the eye
         brain.level.clear_target = (9, 5)
@@ -9929,6 +10081,7 @@ class StationaryMemoryTest(unittest.TestCase):
         steps, the ',' in a corridor below it."""
         brain = Brain(GOALS["reach_dl5"])
         brain.food = 3
+        observe_stationary(brain, Creature(",", 1))
         view = town_view((5, 3), (40, 40), dlvl=2)
         view.types = [WALL] * (COLS * ROWS)
         for x in range(2, 12):
@@ -9949,6 +10102,9 @@ class StationaryMemoryTest(unittest.TestCase):
         paralysing eye (M4 round 78: Creeping Coins ate a paralysed bot)."""
         brain = Brain(GOALS["reach_dl5"])
         brain.food = 3
+        observe_stationary(brain, Creature(",", 1))
+        observe_stationary(brain, Creature("e", 1))
+        observe_slow(brain, Creature("w", 1))
         o = command_obs(pos=(6, 5), dlvl=2, clvl=3, hp=40, mhp=40)
         view = self.corridor({(9, 5): Creature(",", 1), (5, 5): Creature("w", 1)})   # a White Worm mass
         view.pos = (6, 5)
@@ -9963,6 +10119,7 @@ class StationaryMemoryTest(unittest.TestCase):
         back and forth 300 times; it is killed like a blocker that never moves."""
         brain = Brain(GOALS["reach_dl5"])
         brain.food = 3
+        observe_slow(brain, Creature("w", 1))
         view = self.corridor({(8, 5): Creature("w", 1)})          # a White Worm mass
         view.pos = (5, 5)
         decision = brain.clear_way(command_obs(pos=(5, 5), dlvl=2, clvl=10, hp=80, mhp=80), view)
@@ -10045,6 +10202,7 @@ class StationaryMemoryTest(unittest.TestCase):
     def test_hurt_rests_and_does_not_flee_from_a_distant_stationary_creature(self) -> None:
         brain = Brain(GOALS["reach_dl2"])
         brain.food = 3
+        observe_stationary(brain, Creature("e", 1))
         view = self.corridor({(8, 5): Creature("e", 1)})
         decision = brain.decide(command_obs(pos=(5, 5), dlvl=1, clvl=3, hp=20, mhp=40), view)
         self.assertEqual((decision.layer, decision.key), ("rest", KEY_AUTOREST))
@@ -10111,6 +10269,7 @@ class FastAttackerTest(unittest.TestCase):
 
     def test_fights_a_fast_attacker_instead_of_running(self) -> None:
         brain = Brain(GOALS["reach_clvl2"])
+        observe_fast(brain, Creature("G", 3, "Poltergeist"))
         view = town_view((5, 5), (5, 1), dlvl=3, monsters={(6, 5)}, stairs_type=0xA)
         view.creatures = {(6, 5): Creature("G", 3)}          # the Poltergeist, drawn as it is
         o = command_obs(pos=(5, 5), dlvl=3, clvl=3, hp=20, mhp=40, rows={0: "the Poltergeist hits you."})
@@ -10417,6 +10576,7 @@ class FastAttackerTest(unittest.TestCase):
         characters in melee, so a costly slow creature is shot as it creeps."""
         brain = Brain(GOALS["reach_dl5"])
         brain.food, brain.oil, brain.weapon = 3, 2, ("Broad Sword", 0)
+        observe_slow(brain, Creature("w", 4))
         strong = command_obs(pos=(5, 5), dlvl=3, clvl=8, hp=80, mhp=80,
                              rows={19: "ST:18/50 DX:14", 23: "HP:80/80  MP:0/0   AC:20  AU:277"})
         view = town_view((5, 5), (40, 40), dlvl=3)
@@ -10424,6 +10584,7 @@ class FastAttackerTest(unittest.TestCase):
         self.assertNotEqual(brain.decide(strong, view).layer, "throw")
         weak = Brain(GOALS["reach_dl5"])
         weak.food, weak.oil = 3, 2
+        observe_slow(weak, Creature("$", 4))
         coins = town_view((5, 5), (40, 40), dlvl=3)
         coins.creatures[(5, 8)] = Creature("$", 4)   # Creeping Copper Coins, for a Dagger at 30 HP
         o = command_obs(pos=(5, 5), dlvl=3, clvl=3, hp=30, mhp=30)
@@ -10457,9 +10618,13 @@ class FastAttackerTest(unittest.TestCase):
         self.assertEqual(brain.decide(o, view).key, ord(">"))
 
     def test_fast_creatures_come_from_the_tier_data(self) -> None:
-        self.assertIn("Poltergeist", knowledge.fast_creatures())
-        self.assertNotIn("Kobold", knowledge.fast_creatures())
-        self.assertNotIn("Yellow Jelly", knowledge.fast_creatures())   # never moves
+        brain = Brain(GOALS["reach_clvl2"])
+        observe_fast(brain, Creature("G", 3, "Poltergeist"))
+        observe_normal(brain, Creature("k", 1, "Kobold"))
+        observe_stationary(brain, Creature("J", 3, "Yellow Jelly"))
+        self.assertTrue(brain.motion.is_fast_name("Poltergeist"))
+        self.assertFalse(brain.motion.is_fast_name("Kobold"))
+        self.assertFalse(brain.motion.is_fast_name("Yellow Jelly"))   # never moves
 
 
 class PingPongTest(unittest.TestCase):
@@ -10789,6 +10954,8 @@ class PrayerTest(unittest.TestCase):
         self.addCleanup(knowledge.use_port, "")
         brain = Brain(GOALS["deep"])
         brain.recall, brain.food = 1, 20
+        observe_fast(brain, Creature("F", 14))
+        observe_slow(brain, Creature("w", 1))
         view = town_view((5, 5), (40, 40), dlvl=20)
         fleas = {(6, 5): Creature("F", 14), (6, 6): Creature("F", 14), (4, 4): Creature("F", 14)}
         view.creatures = dict(fleas)
@@ -11613,6 +11780,7 @@ class FightOddsTest(unittest.TestCase):
         obs = command_obs(pos=(10, 10), dlvl=39, clvl=39, hp=513, mhp=513,
                           rows={23: "HP:513/513 MP:0/0 AC:60 AU:16770K"})
         white = Creature(*knowledge.kinds_by_name()["Ancient White Dragon"], "Ancient White Dragon")
+        observe_fast(b, white)
         unsped = b.incoming(white, obs)
         b.jewel_names["Ring"] = "Ring of Speed"
         # MON-026 cadence: fast 2 -> 1 with one ring, -> 1/2 with two.
@@ -12215,7 +12383,7 @@ class GenocideTest(unittest.TestCase):
         view.creatures = {(6, 5): Creature(*kind)}
         brain.decide(obs, view)
         self.assertGreater(brain.level.kinds[kind[0]], 0.0)
-        self.assertEqual(brain.level.kinds[kind[0]], Brain.creature_danger(Creature(*kind), 1, obs))
+        self.assertEqual(brain.level.kinds[kind[0]], brain.creature_danger(Creature(*kind), 1, obs))
 
 
 class DrainerLoreTest(unittest.TestCase):
@@ -12405,6 +12573,7 @@ class EscapeRestockTest(unittest.TestCase):
         b = self.brain
         b.jewel_names["Ring"] = "Ring of Speed"
         kind = knowledge.kinds_by_name()["Balrog"]
+        observe_fast(b, Creature(*kind, "Balrog"), moves=2)
         # Saved before the catalog changed its speed from fast to very fast.
         b._moves_steps, b._moves_cache = 1, {kind: 1.0}
         with tempfile.TemporaryDirectory() as tmp:
@@ -12563,6 +12732,7 @@ class HumanMageBalrogPrepTest(unittest.TestCase):
         brain.restore_mana = 13
         brain.strong[HEALING] = 45
         brain.recall = 3
+        observe_fast(brain, Creature(*knowledge.kinds_by_name()["Balrog"], "Balrog"), moves=2)
         return brain
 
     def test_mage_plans_protection_for_the_full_balrog_casting_budget(self) -> None:
@@ -12986,6 +13156,7 @@ class HumanMageBalrogPrepTest(unittest.TestCase):
         brain = self.mage(clvl=39)
         brain.magic.can = lambda obs, name: name == PHASE_DOOR           # type: ignore[method-assign]
         vamp = knowledge.kinds_by_name()["Master Vampire"]
+        observe_normal(brain, Creature(*vamp, "Master Vampire"))
         view = town_view((10, 10), (40, 40), dlvl=39)
         view.creatures = {(11, 10): Creature(*vamp, "Master Vampire")}
         o = command_obs(pos=(10, 10), dlvl=39, clvl=39, hp=352, mhp=352)
@@ -16723,6 +16894,7 @@ class HumanMageBalrogPrepTest(unittest.TestCase):
         kind = knowledge.kinds_by_name()["Floating Eye"]
         priest = Brain(for_character(GOALS["balrog"], "dwarf-priest"))
         priest.clvl, priest.max_dlvl, priest.teleports, priest.phase = 38, 35, 0, 0
+        observe_stationary(priest, Creature(*kind, "Floating Eye"))
         priest.magic.known[PORTAL] = Prayer("b", 1, 1, "Words of Wisdom")
         priest.magic.known[ORB] = Prayer("c", 3, 2, "Words of Wisdom")
         view = town_view((10, 10), (20, 10), dlvl=35, walls=[(11, 9), (11, 11)])
@@ -17882,6 +18054,217 @@ class HumanMageBalrogPrepTest(unittest.TestCase):
         self.assertFalse(brain.more_junk)
         self.assertEqual(brain.pack_listed, [])
         self.assertEqual(brain.drop_after, 100 + DROP_RETRY)
+
+
+class MotionObservationTest(unittest.TestCase):
+    """Backlog item 1: creature stationarity and speed are learned by observation."""
+
+    @staticmethod
+    def _turn_obs(turn: int, *, step: int = 1, pos: tuple[int, int] = (5, 5), dlvl: int = 2,
+                  rows: dict[int, str] | None = None) -> Observation:
+        abi = abimod.Abi(labels={**ABI.labels, "zp_turn_lo": 0x40}, consts=ABI.consts, all_symbols={})
+        obs = command_obs(pos=pos, dlvl=dlvl, clvl=5, hp=40, mhp=40, rows=rows)
+        zp = bytearray(obs.zp)
+        zp[0x40:0x42] = struct.pack("<H", turn)
+        obs = dataclasses.replace(obs, zp=bytes(zp), abi=abi, step=step)
+        return obs
+
+    def test_knowledge_no_longer_reads_speed_or_movement_flags(self) -> None:
+        import ast
+        from pathlib import Path
+        src_path = Path(knowledge.__file__)
+        source = src_path.read_text()
+        tree = ast.parse(source)
+        names = {node.id for node in ast.walk(tree) if isinstance(node, ast.Name)}
+        forbidden_names = {
+            "SPEED_MASK", "RANDOM_MASK", "CF_ATTACK_ONLY",
+            "SPEED_FAST", "SPEED_VERY_FAST", "SPEED_SLOW", "SPEED_NORMAL", "MOVES",
+        }
+        self.assertEqual(names & forbidden_names, set())
+        for removed in ("stationary_glyphs", "stationary_names", "fast_creatures",
+                        "slow_glyphs", "slow_names", "slow_kinds",
+                        "outpaced_glyphs", "outpaced_names", "moves"):
+            self.assertFalse(hasattr(knowledge, removed), f"knowledge.{removed} should be removed")
+        # tables["speed"] may only be inspected in strength/strength_by_name for CR_MAX_HP.
+        for node in tree.body:
+            if isinstance(node, ast.FunctionDef) and node.name not in ("strength", "strength_by_name"):
+                for sub in ast.walk(node):
+                    if isinstance(sub, ast.Subscript) and isinstance(sub.slice, ast.Constant):
+                        self.assertNotIn(sub.slice.value, ("speed", "mflags") if node.name == "_creatures" else ("speed",))
+
+    def test_stationary_learning_and_sleeping_mobile_revocation(self) -> None:
+        brain = Brain(GOALS["clvl5"])
+        jelly = Creature("J", 3, "Yellow Jelly")
+        view = town_view((5, 5), (40, 40), dlvl=1)
+        view.creatures = {(7, 5): jelly}
+        for turn in (1, 2, 3, 4):
+            brain.decide(self._turn_obs(turn, step=turn, dlvl=1), view)
+        self.assertTrue(brain.stationary(jelly))
+        self.assertIn((7, 5), brain.level.stationary)
+
+        # A sleeping Kobold sitting still for 3 turns is temporarily marked
+        # stationary, then immediately cleared forever once it moves.
+        kobold = Creature("k", 1, "Kobold")
+        brain2 = Brain(GOALS["clvl5"])
+        kv = town_view((5, 5), (40, 40), dlvl=1)
+        kv.creatures = {(8, 5): kobold}
+        for turn in (1, 2, 3, 4):
+            brain2.decide(self._turn_obs(turn, step=turn, dlvl=1), kv)
+        self.assertTrue(brain2.stationary(kobold))
+        self.assertIn((8, 5), brain2.level.stationary)
+
+        kv_moved = town_view((5, 5), (40, 40), dlvl=1)
+        kv_moved.creatures = {(7, 5): kobold}
+        brain2.decide(self._turn_obs(5, step=5, dlvl=1), kv_moved)
+        self.assertFalse(brain2.stationary(kobold))
+        self.assertEqual(brain2.level.stationary, {})
+
+        # A second Kobold sleeping for 3+ turns is never marked stationary again.
+        kv2 = town_view((5, 5), (40, 40), dlvl=1)
+        kv2.creatures = {(8, 6): kobold}
+        for turn in (6, 7, 8, 9, 10):
+            brain2.decide(self._turn_obs(turn, step=turn, dlvl=1), kv2)
+        self.assertFalse(brain2.stationary(kobold))
+
+    def test_stationary_after_attacking_at_distance_ge_2(self) -> None:
+        brain = Brain(GOALS["clvl5"])
+        mold = Creature("m", 3, "Brown Mold")
+        v1 = town_view((5, 5), (40, 40), dlvl=2)
+        v1.creatures = {(6, 5): mold}
+        brain.decide(self._turn_obs(1, step=1, dlvl=2), v1)
+        brain.decide(self._turn_obs(2, step=2, dlvl=2, rows={0: "the Brown Mold hits you."}), v1)
+        v2 = town_view((3, 5), (40, 40), dlvl=2)
+        v2.creatures = {(6, 5): mold}
+        brain.decide(self._turn_obs(3, step=3, pos=(3, 5), dlvl=2), v2)
+        self.assertFalse(brain.stationary(mold))
+        brain.decide(self._turn_obs(4, step=4, pos=(3, 5), dlvl=2), v2)
+        self.assertTrue(brain.stationary(mold))
+
+    def test_fast_detection_via_displacement_move_attack_and_multi_blows(self) -> None:
+        # 1) 2-tile move in dt == 1
+        brain = Brain(GOALS["deep"])
+        mamba = Creature(*knowledge.kinds_by_name()["Black Mamba"], "Black Mamba")
+        v1 = town_view((5, 5), (40, 40), dlvl=12)
+        v1.creatures = {(10, 5): mamba}
+        v2 = town_view((5, 5), (40, 40), dlvl=12)
+        v2.creatures = {(8, 5): mamba}
+        brain.decide(self._turn_obs(1, step=1, dlvl=12), v1)
+        brain.decide(self._turn_obs(2, step=2, dlvl=12), v2)
+        self.assertEqual(brain.moves()[(mamba.glyph, mamba.level)], 2.0)
+
+        # 2) Move + attack in the same dt == 1 turn
+        brain2 = Brain(GOALS["deep"])
+        polter = Creature(*knowledge.kinds_by_name()["Poltergeist"], "Poltergeist")
+        p1 = town_view((5, 5), (40, 40), dlvl=3)
+        p1.creatures = {(7, 5): polter}
+        p2 = town_view((5, 5), (40, 40), dlvl=3)
+        p2.creatures = {(6, 5): polter}
+        brain2.decide(self._turn_obs(1, step=1, dlvl=3), p1)
+        brain2.decide(self._turn_obs(2, step=2, dlvl=3, rows={0: "the Poltergeist hits you."}), p2)
+        self.assertTrue(brain2.chased)
+        self.assertEqual(brain2.moves()[(polter.glyph, polter.level)], 2.0)
+
+        # 3) Multi-round attack in dt == 1
+        brain3 = Brain(GOALS["deep"])
+        p_adj = town_view((5, 5), (40, 40), dlvl=12)
+        p_adj.creatures = {(6, 5): mamba}
+        brain3.decide(self._turn_obs(1, step=1, dlvl=12), p_adj)
+        brain3.decide(self._turn_obs(2, step=2, dlvl=12, rows={0: "the Black Mamba bites you. the Black Mamba bites you."}), p_adj)
+        self.assertTrue(brain3.chased)
+        self.assertEqual(brain3.moves()[(mamba.glyph, mamba.level)], 2.0)
+
+        # 4) >= 2 spells/breaths in dt == 1
+        brain4 = Brain(GOALS["deep"])
+        awd = Creature(*knowledge.kinds_by_name()["Ancient White Dragon"], "Ancient White Dragon")
+        dv = town_view((5, 5), (40, 40), dlvl=38)
+        dv.creatures = {(12, 5): awd}
+        brain4.decide(self._turn_obs(1, step=1, dlvl=38), dv)
+        brain4.decide(self._turn_obs(2, step=2, dlvl=38, rows={0: "the Ancient White Dragon breathes frost. the Ancient White Dragon breathes frost."}), dv)
+        self.assertEqual(brain4.moves()[(awd.glyph, awd.level)], 2.0)
+
+    def test_search_mode_dt_2_and_zero_turn_prompts_do_not_false_positive_fast(self) -> None:
+        brain = Brain(GOALS["clvl5"])
+        kobold = Creature("k", 1, "Kobold")
+        v1 = town_view((5, 5), (40, 40), dlvl=1)
+        v1.creatures = {(10, 5): kobold}
+        v2 = town_view((5, 5), (40, 40), dlvl=1)
+        v2.creatures = {(8, 5): kobold}
+        # Search* mode advances zp_turn_lo by 2 in a single keypress step: normal kobold moves 2 tiles.
+        brain.decide(self._turn_obs(10, step=1, dlvl=1), v1)
+        brain.decide(self._turn_obs(12, step=2, dlvl=1, rows={0: "the Kobold hits you. the Kobold hits you."}), v2)
+        self.assertFalse(brain.chased)
+        self.assertEqual(brain.motion.moves_for(kobold, 0), 1.0)
+        # dt == 0 prompt/look leaves motion state untouched.
+        v3 = town_view((5, 5), (40, 40), dlvl=1)
+        v3.creatures = {(6, 5): kobold}
+        brain.decide(self._turn_obs(12, step=3, dlvl=1), v3)
+        self.assertEqual(brain.motion.moves_for(kobold, 0), 1.0)
+
+    def test_fast_observation_adjusts_for_player_speed_steps(self) -> None:
+        brain = Brain(GOALS["deep"])
+        brain.jewel_names["Ring"] = "Ring of Speed"
+        balrog = Creature(*knowledge.kinds_by_name()["Balrog"], "Balrog")
+        v1 = town_view((5, 5), (40, 40), dlvl=50)
+        v1.creatures = {(12, 5): balrog}
+        v2 = town_view((5, 5), (40, 40), dlvl=50)
+        v2.creatures = {(10, 5): balrog}
+        brain.decide(self._turn_obs(1, step=1, dlvl=50), v1)
+        brain.decide(self._turn_obs(2, step=2, dlvl=50), v2)
+        self.assertEqual(brain.moves()[(balrog.glyph, balrog.level)], 2.0)
+        brain.jewel_names.clear()
+        self.assertEqual(brain.moves()[(balrog.glyph, balrog.level)], 3.0)
+        brain.jewel_names.update(Ring="Ring of Speed", Ring2="Ring of Speed")
+        self.assertEqual(brain.moves()[(balrog.glyph, balrog.level)], 1.0)
+
+    def test_slow_normal_outpaced_and_pickle_round_trip(self) -> None:
+        import tempfile
+        from pathlib import Path
+        from moria_playtest.session import load_brain, save_brain
+
+        brain = Brain(GOALS["clvl5"])
+        coins = Creature("$", 4, "Creeping Copper Coins")
+        # Move on turn 2 (wakes & acts), idle on turn 3 -> 1/2 <= 0.6 -> slow & outpaced
+        c1 = town_view((5, 5), (40, 40), dlvl=4)
+        c1.creatures = {(9, 5): coins}
+        c2 = town_view((5, 5), (40, 40), dlvl=4)
+        c2.creatures = {(8, 5): coins}
+        brain.decide(self._turn_obs(1, step=1, dlvl=4), c1)
+        brain.decide(self._turn_obs(2, step=2, dlvl=4), c2)
+        brain.decide(self._turn_obs(3, step=3, dlvl=4), c2)
+        self.assertTrue(brain.slow(coins))
+        self.assertTrue(brain.outpaced(coins))
+        self.assertEqual(brain.moves()[(coins.glyph, coins.level)], 0.5)
+
+        # Unobstructed perpendicular step -> outpaced (not slow)
+        naga = Creature("n", 5, "Green Naga")
+        n1 = town_view((5, 5), (40, 40), dlvl=5)
+        n1.creatures = {(8, 5): naga}
+        n2 = town_view((5, 5), (40, 40), dlvl=5)
+        n2.creatures = {(8, 4): naga}
+        brain.decide(self._turn_obs(4, step=4, dlvl=5), n1)
+        brain.decide(self._turn_obs(5, step=5, dlvl=5), n2)
+        self.assertTrue(brain.outpaced(naga))
+        self.assertFalse(brain.slow(naga))
+
+        # 3 consecutive acting turns -> normal (1.0), not slow
+        orc = Creature("o", 2, "Snaga")
+        for turn, dx in ((6, 5), (7, 4), (8, 3), (9, 2)):
+            ov = town_view((5, 5), (40, 40), dlvl=3)
+            ov.creatures = {(5 + dx, 5): orc}
+            brain.decide(self._turn_obs(turn, step=turn, dlvl=3), ov)
+        self.assertFalse(brain.slow(orc))
+        self.assertFalse(brain.outpaced(orc))
+        self.assertEqual(brain.moves()[(orc.glyph, orc.level)], 1.0)
+
+        # Pickle round-trip preserves learned MotionLore
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "motion_brain"
+            self.assertTrue(save_brain(brain, path))
+            restored = load_brain(path, brain.goal)
+        self.assertTrue(restored.slow(coins))
+        self.assertTrue(restored.outpaced(naga))
+        self.assertEqual(restored.moves()[(orc.glyph, orc.level)], 1.0)
+
 
 
 
