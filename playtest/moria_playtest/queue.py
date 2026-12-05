@@ -525,11 +525,18 @@ def newer_build(build: str, platform: str, home: Path = HOME) -> str | None:
     return max(later)[1] if later else None
 
 
+def can_checkpoint(platform: str) -> bool:
+    """Whether Balrog runs on ``platform`` can save a resumable checkpoint
+    in town (either an emulator snapshot or a graduate save disk)."""
+    port = PORTS.get(platform)
+    return bool(port and (port.snapshots or port.graduate_save))
+
+
 def rotate_due(goal: str, dlvl: int, steps: int, build: str, platform: str, home: Path = HOME,
                *, campaign: str | None = None) -> str | None:
     """The newer build a Balrog run in town hands over to (QueueCharacter.
     rotate), looked for every ROTATE_POLL_STEPS; None to play on."""
-    if goal != "balrog" or dlvl != 0 or steps % ROTATE_POLL_STEPS:
+    if goal != "balrog" or dlvl != 0 or steps % ROTATE_POLL_STEPS or not can_checkpoint(platform):
         return None
     if campaign:
         qualified = (read_json(home / "service.json") or {}).get("qualification") or {}
@@ -880,7 +887,7 @@ def run_one(run_dir: Path) -> int:
             step budget, which cut runs off on their way back down to the
             Balrog (maintainer, 2026-11-11). A saved-game port ends after
             the save (press)."""
-            newer = None if self.rotating else (
+            newer = None if (self.rotating or not can_checkpoint(job["platform"])) else (
                 rotate_due(goal.name, obs.dlvl, self.result.steps, job["build"], job["platform"],
                            run_home(run_dir), campaign=job.get("campaign"))
                 or yield_due(run_dir, goal.name, obs.dlvl, self.result.steps))
@@ -2467,6 +2474,9 @@ class Service:
             return
         t = time.time()
         balrog = {r: j for r, j in self.running.items() if j["queue"] == "balrog" and not j.get("cancelled")}
+        for r, j in balrog.items():
+            if not can_checkpoint(j["platform"]):
+                (self.home / "runs" / r / YIELD).unlink(missing_ok=True)
         playing = {f"{j['platform']}/{j['character']}" for j in balrog.values()}
         waiting = [k for k in self.balrog.state["order"] if k not in playing
                    and not self.balrog.state["items"][k].get("won")
@@ -2474,7 +2484,8 @@ class Service:
                    and t - self.balrog.waiting_since(k) > BALROG_SLICE_S]
         flagged = [r for r in balrog if (self.home / "runs" / r / YIELD).exists()]
         due = sorted((j["started"], r) for r, j in balrog.items()
-                     if r not in flagged and t - j["started"] > BALROG_SLICE_S)
+                     if r not in flagged and can_checkpoint(j["platform"])
+                     and t - j["started"] > BALROG_SLICE_S)
         # A shared focus short of its slots does not wait out the slice: the
         # longest-playing other games yield for it at once (maintainer,
         # 2026-11-21: "give the higher level characters priority"; the focus
@@ -2495,6 +2506,7 @@ class Service:
                 waiting = sorted(set(waiting) | set(short))
                 due = sorted((j["started"], r) for r, j in balrog.items()
                              if r not in flagged and j["character"] not in focus
+                             and can_checkpoint(j["platform"])
                              and t - j["started"] > FOCUS_YIELD_MIN_S)
         for _, run_id in due[:max(0, len(waiting) - len(flagged))]:
             (self.home / "runs" / run_id).mkdir(parents=True, exist_ok=True)

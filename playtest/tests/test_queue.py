@@ -1590,6 +1590,53 @@ class BalrogQueueTest(unittest.TestCase):
         self.assertIsNone(queue.yield_due(run, "balrog", 0, 1001))                # at the poll steps
         self.assertIsNone(queue.yield_due(service.home / "runs" / "new", "balrog", 0, 1000))
 
+    def test_non_checkpoint_ports_never_yield_or_rotate(self) -> None:
+        self.assertTrue(queue.can_checkpoint("c64"))
+        self.assertTrue(queue.can_checkpoint("plus4"))
+        for port in ("plus4-cart", "atari8-cart", "apple2", "bbcmaster", "cx16-cart", "cpm", "cpm8080"):
+            self.assertFalse(queue.can_checkpoint(port))
+
+        service = self.service(4, 2)
+        balrog = service.balrog
+        for combo in ("human-paladin", "human-priest", "dwarf-warrior", "elf-mage"):
+            balrog.graduate("c64", combo, {})
+        t = time.time()
+        balrog.state["items"]["c64/dwarf-warrior"]["graduated"] = {"ended": t - queue.BALROG_SLICE_S - 60}
+        stale_yield = service.home / "runs" / "cart" / queue.YIELD
+        stale_yield.parent.mkdir(parents=True, exist_ok=True)
+        stale_yield.touch()
+        service.running = {
+            "cart": {"queue": "balrog", "platform": "plus4-cart", "character": "human-paladin", "started": t - 6 * 3600},
+            "a8": {"queue": "balrog", "platform": "atari8-cart", "character": "human-priest", "started": t - 5 * 3600},
+            "cpm8": {"queue": "balrog", "platform": "cpm8080", "character": "elf-mage", "started": t - 4 * 3600},
+            "ckpt": {"queue": "balrog", "platform": "c64", "character": "human-warrior", "started": t - 3.5 * 3600},
+        }
+        service.balrog_yield()
+        self.assertFalse(stale_yield.exists())
+        self.assertFalse((service.home / "runs" / "a8" / queue.YIELD).exists())
+        self.assertFalse((service.home / "runs" / "cpm8" / queue.YIELD).exists())
+        self.assertTrue((service.home / "runs" / "ckpt" / queue.YIELD).exists())
+
+        # Focus yield must also spare non-checkpoint ports.
+        (service.home / "runs" / "ckpt" / queue.YIELD).unlink()
+        service.config.update(balrog_characters=["elf-priest"], balrog_focus_workers=1)
+        balrog.graduate("c64", "elf-priest", {})
+        balrog.state["items"]["c64/elf-priest"]["graduated"] = {"ended": t - 120}
+        service.balrog_yield()
+        self.assertFalse(stale_yield.exists())
+        self.assertFalse((service.home / "runs" / "a8" / queue.YIELD).exists())
+        self.assertFalse((service.home / "runs" / "cpm8" / queue.YIELD).exists())
+        self.assertTrue((service.home / "runs" / "ckpt" / queue.YIELD).exists())
+
+        # rotate_due skips non-checkpoint ports even when a newer bot build exists for the campaign.
+        queue.write_json(service.home / "service.json", {
+            "qualification": {"active": "g1", "build": "g1-bot-new"},
+        })
+        self.assertEqual(queue.rotate_due("balrog", 0, 500, "g1-bot-old", "c64", service.home, campaign="g1"),
+                         "g1-bot-new")
+        for port in ("plus4-cart", "atari8-cart", "cpm", "cpm8080", "apple2", "bbcmaster", "cx16-cart"):
+            self.assertIsNone(queue.rotate_due("balrog", 0, 500, "g1-bot-old", port, service.home, campaign="g1"))
+
     def test_a_focus_short_of_its_slots_has_other_games_yield_at_once(self) -> None:
         """2026-11-21: the focus set for the clvl 37 characters found every
         slot taken by games 20 minutes old; they waited for the 3-hour slice.

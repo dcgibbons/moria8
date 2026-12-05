@@ -74,8 +74,8 @@
   .box.short { background: rgba(224, 96, 60, .14); color: var(--red); border-color: rgba(224, 96, 60, .35); }
   .box.none { background: transparent; }
   .box.playing { background: repeating-linear-gradient(45deg, #4a3c20 0 2px, var(--track) 2px 4px); color: var(--text); }
-  /* Port coverage (M6): primary characters down, the seven ports across. */
-  .pgrid { display: grid; grid-template-columns: 8rem repeat(7, minmax(0, 1fr)); gap: 3px; font-size: 11px; }
+  /* Port coverage (M6) and Smoke grid: characters down, ports across (column count set dynamically). */
+  .pgrid { display: grid; grid-template-columns: 8rem repeat(9, minmax(0, 1fr)); gap: 3px; font-size: 11px; }
   .pgrid .h { color: var(--dim); text-align: center; padding-bottom: 2px; }
   .pgrid .h b { display: block; color: var(--muted); font-weight: normal; }
   .pgrid .r { color: var(--muted); align-self: center; }
@@ -553,6 +553,7 @@ function renderPorts() {
       }).join("") + `</div>`;
     });
   });
+  $("pgrid").style.gridTemplateColumns = cover.ports.length ? `8rem repeat(${cover.ports.length}, minmax(0, 1fr))` : "";
   $("pgrid").innerHTML = html;
   $("pcount").textContent = `${frozen} of ${total} suites frozen`;
 }

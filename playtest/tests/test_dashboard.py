@@ -1138,3 +1138,59 @@ console.log(JSON.stringify({{
         self.assertNotIn("old balrog bug", out["bline"])
         self.assertIn(f"{smoke_run}: hang: smoke hang", out["balrog"])
         self.assertNotIn("old balrog bug", out["balrog"])
+
+    def test_cpm8080_and_all_ports_mapped_and_pgrid_columns_dynamic(self) -> None:
+        import shutil
+        import subprocess
+        from moria_playtest import ports as port_defs
+        from moria_playtest import queue as q
+
+        ports_payload = dashboard.ports()
+        self.assertIn("cpm8080", ports_payload["ports"])
+        cfg = q.read_json(q.CONFIG)
+        self.assertIn("cpm8080", cfg["build_platforms"])
+        self.assertIn("cpm8080", cfg["qualification_platforms"])
+        expected_ports = sorted(set(port_defs.PORTS) | set(ports_payload["ports"]) |
+                                set(cfg["build_platforms"]) | set(cfg["qualification_platforms"]))
+
+        node = shutil.which("node")
+        if not node:
+            self.skipTest("node not installed")
+        page = (Path(__file__).resolve().parents[1] / "dashboard" / "index.html").read_text()
+        start = page.index("<script>") + len("<script>")
+        end = page.index("</script>", start)
+        script = page[start:end]
+        harness = """
+const elems = {};
+const cls = () => ({toggle(){}, remove(){}, add(){}});
+const el = id => (elems[id] ||= {id, innerHTML: "", textContent: "", title: "", hidden: false, style: {}, classList: cls(), addEventListener(){}, closest(){return {classList: cls()};}, querySelector(){return null;}, querySelectorAll(){return [];}, options: []});
+globalThis.window = {innerWidth: 1200};
+globalThis.location = {hash: ""};
+globalThis.setInterval = () => 0;
+globalThis.localStorage = {getItem(){return null;}, setItem(){}};
+globalThis.document = {
+  getElementById: el,
+  querySelector: () => null,
+  querySelectorAll: () => [],
+  addEventListener: () => {},
+  body: {},
+};
+globalThis.history = {replaceState(){}};
+globalThis.fetch = async () => ({ok: false, status: 500, json: async () => ({})});
+""" + script + f"""
+cover = {json.dumps(ports_payload)};
+renderPorts();
+console.log(JSON.stringify({{
+  portNames: PORT_NAMES,
+  pgridCols: elems.pgrid.style.gridTemplateColumns,
+  pgridHtml: elems.pgrid.innerHTML,
+}}));
+"""
+        proc = subprocess.run([node], input=harness, capture_output=True, text=True)
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        out = json.loads(proc.stdout)
+        for p in expected_ports:
+            self.assertIn(p, out["portNames"])
+        self.assertEqual(out["portNames"]["cpm8080"], "CP/M (8080)")
+        self.assertEqual(out["pgridCols"], f"8rem repeat({len(ports_payload['ports'])}, minmax(0, 1fr))")
+        self.assertIn("CP/M (8080)", out["pgridHtml"])
