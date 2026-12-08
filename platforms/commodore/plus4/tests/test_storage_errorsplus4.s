@@ -13,6 +13,7 @@
 //  9. Load CHKIN fail ($05) + detached ($ff) -> LOAD_RESULT_IOERR + HSTR_SAVE_IOERR + detail ($05/$b2)
 // 10. Save OPEN fail ($05) + detached ($ff) -> HSTR_SAVE_IOERR + detail ($05/$a1)
 // 11. Plus/4 disk_save_media_status preserves 26/72/74, maps 62 -> WRONG_MEDIA, 31 -> UNKNOWN
+// 12. Plus/4 disk_reset_session_state honors pinned boot-chain ABI, falls back to $aa/$ae, rejects invalid devices, defaults to 8
 
 .pc = $1000 "Plus/4 storage error test"
 
@@ -742,7 +743,112 @@ test_start:
     beq *+5
     jmp test_fail
 
+    // 12a. Valid Plus/4 boot-chain handoff (drive 9) with $aa/$ae cleared
+    ldx #PLUS4_CHAIN_MAGIC_LEN - 1
+!t12_magic:
+    lda t12_expected_magic,x
+    sta PLUS4_CHAIN_MAGIC_ADDR,x
+    dex
+    bpl !t12_magic-
+    lda #9
+    sta PLUS4_CHAIN_DEVICE_ADDR
+    lda #0
+    sta $aa
+    sta $ae
+    jsr disk_reset_session_state
+    lda program_device
+    cmp #9
+    beq *+5
+    jmp test_fail
+    lda save_device
+    cmp #8
+    beq *+5
+    jmp test_fail
+
+    // 12b. Corrupt chain magic falls back to $aa (drive 11)
+    lda #0
+    sta PLUS4_CHAIN_MAGIC_ADDR
+    lda #10
+    sta PLUS4_CHAIN_DEVICE_ADDR
+    lda #11
+    sta $aa
+    lda #0
+    sta $ae
+    jsr disk_reset_session_state
+    lda program_device
+    cmp #11
+    beq *+5
+    jmp test_fail
+    lda save_device
+    cmp #9
+    beq *+5
+    jmp test_fail
+
+    // 12c. Corrupt magic and invalid $aa falls back to $ae (drive 10)
+    lda #0
+    sta $aa
+    lda #10
+    sta $ae
+    jsr disk_reset_session_state
+    lda program_device
+    cmp #10
+    beq *+5
+    jmp test_fail
+    lda save_device
+    cmp #9
+    beq *+5
+    jmp test_fail
+
+    // 12d. Valid magic with out-of-range chain device (7, 31) falls back to $ae
+    ldx #PLUS4_CHAIN_MAGIC_LEN - 1
+!t12_magic2:
+    lda t12_expected_magic,x
+    sta PLUS4_CHAIN_MAGIC_ADDR,x
+    dex
+    bpl !t12_magic2-
+    lda #7
+    sta PLUS4_CHAIN_DEVICE_ADDR
+    lda #0
+    sta $aa
+    lda #9
+    sta $ae
+    jsr disk_reset_session_state
+    lda program_device
+    cmp #9
+    beq *+5
+    jmp test_fail
+
+    lda #31
+    sta PLUS4_CHAIN_DEVICE_ADDR
+    lda #0
+    sta $aa
+    lda #10
+    sta $ae
+    jsr disk_reset_session_state
+    lda program_device
+    cmp #10
+    beq *+5
+    jmp test_fail
+
+    // 12e. Corrupt magic and invalid $aa/$ae defaults to drive 8
+    lda #0
+    sta PLUS4_CHAIN_MAGIC_ADDR
+    sta $aa
+    sta $ae
+    jsr disk_reset_session_state
+    lda program_device
+    cmp #8
+    beq *+5
+    jmp test_fail
+    lda save_device
+    cmp #9
+    beq *+5
+    jmp test_fail
+
     jmp test_pass
+
+t12_expected_magic:
+    .byte $4d,$4f,$52,$49,$41,$34 // Independent PETSCII "MORIA4"
 
 test_fail:
     jmp test_fail

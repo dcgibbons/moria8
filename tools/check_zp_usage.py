@@ -109,13 +109,16 @@ def classify_operand(path: Path, line_no: int, line: str) -> list[Finding]:
                 "platforms/commodore/c128/boot128.s",
                 "platforms/commodore/c128/bootsect128.s",
                 "platforms/commodore/c128/title_cache_runtime.s",
-                "platforms/commodore/common/disk_swap.s",
+                "platforms/commodore/common/disk_reset_boot.s",
                 "platforms/commodore/c64/tests/test_disk_swap.s",
                 "platforms/commodore/c128/tests/test_disk_swap128.s",
             }
             if rel.as_posix() in allowed_paths:
                 continue
-        if addr in (0xaa, 0xae) and rel.as_posix() == "platforms/commodore/plus4/boot.s":
+        if addr in (0xaa, 0xae) and rel.as_posix() in {
+            "platforms/commodore/plus4/boot.s",
+            "platforms/commodore/common/disk_reset_boot.s",
+        }:
             continue
         if addr in (0x3c, 0x3d, 0x3e, 0x3f, 0x42, 0x43) and rel.as_posix() == "platforms/apple2/memory_aux.s":
             continue

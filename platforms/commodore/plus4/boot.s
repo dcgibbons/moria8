@@ -11,12 +11,14 @@ basic_stub_end:
 
 .pc = $100e "Boot"
 
+#import "boot_chain_abi.s"
+
 .const LOGICAL_FILE    = 2
 .const DEVICE_NUM      = 8
 .const LOAD_USE_HEADER = 1
 .const TED_BG          = $ff15
 .const TED_BORDER      = $ff19
-.const CHAIN_STUB_ADDR = $0600
+.const CHAIN_STUB_ADDR = PLUS4_CHAIN_STUB_ADDR
 
 boot_entry:
     jsr capture_boot_device
@@ -37,7 +39,7 @@ load_main_program:
     bpl !copy_stub-
     lda boot_device
     sta chain_boot_device
-    jmp chain_entry
+    jmp CHAIN_STUB_ADDR
 
 print_loading_msg:
     lda #$05            // White color code
@@ -83,6 +85,14 @@ loading_msg:
 
 chain_stub:
 .pseudopc CHAIN_STUB_ADDR {
+    jmp chain_entry
+chain_game_filename:
+    .byte $4d,$4f,$52,$49,$41,$34          // "MORIA4"
+chain_game_filename_end:
+chain_boot_device:
+    .byte DEVICE_NUM
+chain_probe_device:
+    .byte DEVICE_NUM
 chain_entry:
     lda chain_boot_device
     sta chain_probe_device
@@ -124,15 +134,6 @@ chain_try_load:
     bne !msg-
 !spin:
     jmp !spin-
-chain_game_filename:
-    .byte $4d,$4f,$52,$49,$41,$34          // "MORIA4"
-chain_game_filename_end:
-
-chain_boot_device:
-    .byte DEVICE_NUM
-
-chain_probe_device:
-    .byte DEVICE_NUM
 }
 chain_stub_end:
 
@@ -144,4 +145,9 @@ boot_device:
     .byte DEVICE_NUM
 
 .assert "Plus/4 boot chain stub starts after Plus/4 KERNAL file tables", CHAIN_STUB_ADDR >= $0600, true
+.assert "Plus/4 boot chain magic ABI address", chain_game_filename, PLUS4_CHAIN_MAGIC_ADDR
+.assert "Plus/4 boot chain magic ABI length", chain_game_filename_end - chain_game_filename, PLUS4_CHAIN_MAGIC_LEN
+.assert "Plus/4 boot chain device ABI address", chain_boot_device, PLUS4_CHAIN_DEVICE_ADDR
+.assert "Plus/4 boot chain stub fits BPL copy loop", chain_stub_end - chain_stub <= 128, true
+.assert "Plus/4 boot chain stub stays below KERNAL high workspace ($07B0)", CHAIN_STUB_ADDR + (chain_stub_end - chain_stub) <= $07b0, true
 .assert "Plus/4 boot chain stub stays in low RAM", CHAIN_STUB_ADDR + (chain_stub_end - chain_stub) <= $0800, true

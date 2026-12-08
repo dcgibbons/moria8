@@ -775,7 +775,9 @@ save_append_disk_detail_plus4:
 #import "../common/save_slot_menu.s"
 .segment Default
 #import "hal/storage_policy.s"
+#define DISK_RESET_SESSION_EXTERNAL
 #import "../common/disk_swap.s"
+#undef DISK_RESET_SESSION_EXTERNAL
 #define WIZARD_PROMPT_HELPERS_EXTERNAL
 #import "../../../core/6502/wizard.s"
 #undef WIZARD_PROMPT_HELPERS_EXTERNAL
@@ -2147,6 +2149,9 @@ plus4_boot_init_tail:
     sta TED_BG
     rts
 .assert "Plus/4 cold boot tail lives past catalog boot load", plus4_boot_init_tail >= catalog_boot_end, true
+
+#import "../common/disk_reset_boot.s"
+.assert "Cold boot disk session reset lives in the init-only tail", disk_reset_session_state >= program_end, true
 
 // init_load_banked — Load banked runtime payload to $F000.
 // Called once at startup before any $F000 trampoline is used.
