@@ -22,7 +22,7 @@ test_bootstrap:
     :BankOutBasic()
     jmp test_start
 test_exit_trampoline:
-    ldx #71                     // tc_results' 72 bytes
+    ldx #72                     // tc_results' 73 bytes
 !tc_copy:
     lda tc_results,x
     sta $0400,x
@@ -407,7 +407,7 @@ audit_door_y:  .byte 0
 audit_check_x: .byte 0
 audit_check_y: .byte 0
 audit_pair_count: .byte 0
-tc_results: .fill 72, $ff              // Test results buffer (copied to $0400 before brk)
+tc_results: .fill 73, $ff              // Test results buffer (copied to $0400 before brk)
 t38_rockfall_name: .text "falling rock." ; .byte 0
 t67_trials: .byte 0
 run_cycle_expected:
@@ -434,7 +434,7 @@ count_spells_known:
 
 test_start:
     // Initialize result area to $ff (untested)
-    ldx #71
+    ldx #72
     lda #$ff
 !clr:
     sta tc_results,x
@@ -5227,8 +5227,179 @@ test_start:
     lda #$ff
     sta td_dig_ability
 
+    // ============================================================
+    // Test 73: Corridor junction doors never carry FLAG_LIT ($08)
+    // ============================================================
+    // Part A: try_junction_door produces TILE_SECRET, TILE_DOOR_OPEN, and
+    // TILE_DOOR_CLOSED with FLAG_LIT clear (exact byte checks).
+    jsr fill_map_rock
+    lda #19
+    ldy #20
+    jsr write_tile_at_xy
+    lda #TILE_FLOOR
+    sta (zp_ptr0),y
+    ldy #21
+    sta (zp_ptr0),y
+    lda #0
+    sta t16_counter
+!t73_unit_loop:
+    lda #20
+    ldy #20
+    jsr write_tile_at_xy
+    lda #TILE_FLOOR
+    sta (zp_ptr0),y
+    lda #20
+    sta dg_room_x
+    sta dg_room_y
+    lda #0
+    sta dg_door_flag
+    sta test_rng_idx
+    lda #DUN_TUNNEL_DOORS
+    sta test_rng_script
+    lda t16_counter
+    sta test_rng_script + 1
+    jsr td_patch_rng
+    jsr try_junction_door
+    jsr td_restore_rng
+    lda #20
+    ldy #20
+    jsr write_tile_at_xy
+    lda (zp_ptr0),y
+    ldx t16_counter
+    cmp t73_expected_doors,x
+    beq !t73_unit_ok+
+    jmp !t73_fail+
+!t73_unit_ok:
+    inc t16_counter
+    lda t16_counter
+    cmp #3
+    bne !t73_unit_loop-
+
+    // Part B: Full dungeon_generate pipeline (including place_secrets and
+    // darken_rooms) across 6 deterministic seeds leaves zero FLAG_LIT bits on
+    // any door tile outside room perimeter rectangles.
+    lda #0
+    sta t19_found
+    sta t68_trials
+!t73_seed_loop:
+    lda t68_trials
+    asl
+    asl
+    tax
+    ldy #0
+!t73_seed_copy:
+    lda t73_seeds,x
+    sta zp_rng_0,y
+    inx
+    iny
+    cpy #4
+    bne !t73_seed_copy-
+
+    lda #1
+    sta zp_player_dlvl
+    lda #0
+    sta level_entry_dir
+    jsr dungeon_generate
+
+    lda #1
+    sta audit_door_y
+!t73_row:
+    ldx audit_door_y
+    lda map_row_lo,x
+    sta zp_ptr0
+    lda map_row_hi,x
+    sta zp_ptr0_hi
+    lda #1
+    sta audit_door_x
+!t73_col:
+    ldy audit_door_x
+    :MapRead_ptr0_y()
+    sta t19_tile
+    and #TILE_TYPE_MASK
+    cmp #TILE_DOOR_OPEN
+    beq !t73_chk_door+
+    cmp #TILE_DOOR_CLOSED
+    beq !t73_chk_door+
+    cmp #TILE_SECRET
+    bne !t73_next_col+
+!t73_chk_door:
+    ldx #0
+!t73_room_chk:
+    cpx room_count
+    bcs !t73_corridor_door+
+    lda room_x,x
+    sec
+    sbc #1
+    cmp audit_door_x
+    beq !t73_rx_lo_ok+
+    bcs !t73_next_room+
+!t73_rx_lo_ok:
+    lda room_x,x
+    clc
+    adc room_w,x
+    cmp audit_door_x
+    bcc !t73_next_room+
+    lda room_y,x
+    sec
+    sbc #1
+    cmp audit_door_y
+    beq !t73_ry_lo_ok+
+    bcs !t73_next_room+
+!t73_ry_lo_ok:
+    lda room_y,x
+    clc
+    adc room_h,x
+    cmp audit_door_y
+    bcs !t73_next_col+          // Inside room rectangle -> room door
+!t73_next_room:
+    inx
+    jmp !t73_room_chk-
+!t73_corridor_door:
+    lda #1
+    sta t19_found
+    lda t19_tile
+    and #FLAG_LIT
+    bne !t73_fail+
+!t73_next_col:
+    inc audit_door_x
+    lda audit_door_x
+    cmp #MAP_COLS - 1
+    beq !t73_col_done+
+    jmp !t73_col-
+!t73_col_done:
+    inc audit_door_y
+    lda audit_door_y
+    cmp #MAP_ROWS - 1
+    beq !t73_row_done+
+    jmp !t73_row-
+!t73_row_done:
+
+    inc t68_trials
+    lda t68_trials
+    cmp #6
+    beq !t73_seeds_done+
+    jmp !t73_seed_loop-
+!t73_seeds_done:
+    lda t19_found
+    beq !t73_fail+
+    lda #$01
+    .byte $2c
+!t73_fail:
+    lda #$00
+    sta tc_results + 72
+
     // Done — jump to exit trampoline (copies tc_results to $0400, then brk)
     jmp test_exit_trampoline
+
+t73_expected_doors:
+    .byte TILE_SECRET, TILE_DOOR_OPEN, TILE_DOOR_CLOSED
+t73_seeds:
+    .byte $11, $22, $33, $44
+    .byte $55, $66, $77, $88
+    .byte $aa, $bb, $cc, $dd
+    .byte $de, $ad, $be, $ef
+    .byte $ca, $fe, $ba, $be
+    .byte $13, $37, $42, $99
 
 t70_rubble_msg: .text "There is rubble blocking your way." ; .byte 0
 

@@ -1715,6 +1715,7 @@ try_junction_door:
     jsr junction_door_geometry_ok
     bcc !tjd_no+
     jsr random_door_type
+    and #~FLAG_LIT & $ff        // Corridor junction doors are unlit (outside rooms)
     ldy dg_room_x
     :MapWrite_ptr0_y()
     inc dg_door_flag

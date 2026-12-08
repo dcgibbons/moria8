@@ -2164,6 +2164,7 @@ dg_try_junction_door:
     CALL dg_junction_door_geometry_ok
     RET  NC
     CALL dg_random_door_type
+    AND  (~FLAG_LIT) & 0xFF     ; Corridor junction doors are unlit (outside rooms)
     CALL dg_write_bc
     LD   A, 1
     LD   (dg_door_flag), A

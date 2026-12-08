@@ -118,12 +118,14 @@ tmp_x: .byte 0
 tmp_y: .byte 0
 audit_door_x: .byte 0
 audit_door_y: .byte 0
+audit_door_tile: .byte 0
 audit_check_x: .byte 0
 audit_check_y: .byte 0
 audit_pair_count: .byte 0
 audit_up_count: .byte 0
 audit_dn_count: .byte 0
 stairs_seen: .byte 0                  // bit 0: a level with 2 up, bit 1: one with 4 down
+corridor_door_seen: .byte 0           // non-zero once >=1 corridor junction door audited
 audit_mineral_lo: .byte 0
 audit_mineral_hi: .byte 0
 // Seen flags, not counts: a byte count wrapped to 0 at 256 quartz tiles
@@ -252,6 +254,9 @@ test_start:
     beq !secret_door_ok+
     jmp test_fail
 !secret_door_ok:
+
+    lda #0
+    sta corridor_door_seen
 
 !seed_loop:
     lda #SOAK_ITERS
@@ -676,6 +681,10 @@ test_fail:
     beq !all_done+
     jmp !seed_loop-
 !all_done:
+    lda corridor_door_seen
+    bne !corridor_doors_ok+
+    jmp test_fail
+!corridor_doors_ok:
 #if SOAK128_LONG
     lda stairs_seen
     cmp #3
@@ -1034,6 +1043,7 @@ audit_final_door_chokepoints128:
     ldx audit_door_x
     ldy audit_door_y
     jsr map_get_tile
+    sta audit_door_tile
     and #TILE_TYPE_MASK
     cmp #TILE_DOOR_OPEN
     beq !afd128_check+
@@ -1043,6 +1053,8 @@ audit_final_door_chokepoints128:
     bne !afd128_next+
 !afd128_check:
     jsr audit_one_door_chokepoint128
+    bcs !afd128_fail+
+    jsr audit_one_corridor_door_unlit128
     bcs !afd128_fail+
 !afd128_next:
     inc audit_door_x
@@ -1180,6 +1192,56 @@ audit_room_lighting128:
     clc
     rts
 !arl128_fail:
+    sec
+    rts
+
+// Audit one validated door at (audit_door_x, audit_door_y) with raw tile
+// audit_door_tile: any door outside all room perimeter rectangles is a
+// corridor junction door and must never carry FLAG_LIT.
+audit_one_corridor_door_unlit128:
+    ldx #0
+!aocdu_room:
+    cpx room_count
+    bcs !aocdu_corridor+
+    lda room_x,x
+    sec
+    sbc #1
+    cmp audit_door_x
+    beq !aocdu_rx_lo_ok+
+    bcs !aocdu_next_room+
+!aocdu_rx_lo_ok:
+    lda room_x,x
+    clc
+    adc room_w,x
+    cmp audit_door_x
+    bcc !aocdu_next_room+
+    lda room_y,x
+    sec
+    sbc #1
+    cmp audit_door_y
+    beq !aocdu_ry_lo_ok+
+    bcs !aocdu_next_room+
+!aocdu_ry_lo_ok:
+    lda room_y,x
+    clc
+    adc room_h,x
+    cmp audit_door_y
+    bcs !aocdu_inside_room+
+!aocdu_next_room:
+    inx
+    jmp !aocdu_room-
+!aocdu_inside_room:
+    clc
+    rts
+!aocdu_corridor:
+    lda #1
+    sta corridor_door_seen
+    lda audit_door_tile
+    and #FLAG_LIT
+    bne !aocdu_fail+
+    clc
+    rts
+!aocdu_fail:
     sec
     rts
 

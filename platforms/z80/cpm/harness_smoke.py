@@ -3286,6 +3286,7 @@ dg_res_ok: DB 0
             cli.call({"cmd": "add_breakpoint", "addr": syms["dg_case_brk"]})
             seen_traps: set[int] = set()
             seen_room_types: set[int] = set()
+            corridor_doors_seen = 0
             for idx, (seed, dlvl, ed) in enumerate(cases):
                 res = cli.call({"cmd": "run", "max_steps": 3000000})
                 assert res["reason"] == "breakpoint" and res["pc"] == syms["dg_case_brk"], (
@@ -3307,11 +3308,13 @@ dg_res_ok: DB 0
                 rl = cli.read_mem(syms["room_lit"], rc)
                 rt = cli.read_mem(syms["room_type"], rc)
                 seen_room_types.update(rt)
+                room_cells: set[tuple[int, int]] = set()
                 for ri in range(rc):
                     expect_lit = 0x08 if rl[ri] else 0x00
                     for yy in range(ry[ri] - 1, ry[ri] + rh[ri] + 1):
                         row_off = yy * 198
                         for xx in range(rx[ri] - 1, rx[ri] + rw[ri] + 1):
+                            room_cells.add((xx, yy))
                             tile = grid[row_off + xx]
                             assert (tile & 0x08) == expect_lit, (
                                 f"case {idx}: room {ri} (lit={rl[ri]}) tile at ({xx},{yy})=${tile:02x} bad FLAG_LIT"
@@ -3342,6 +3345,11 @@ dg_res_ok: DB 0
                             ok_h = n_w and s_w and (not w_w) and (not e_w)
                             ok_v = w_w and e_w and (not n_w) and (not s_w)
                             assert ok_h or ok_v, f"case {idx}: malformed door jamb at ({x},{y}) nib={nib:#x}"
+                            if (x, y) not in room_cells:
+                                corridor_doors_seen += 1
+                                assert (grid[row_off + x] & 0x08) == 0, (
+                                    f"case {idx}: corridor junction door at ({x},{y})=${grid[row_off + x]:02x} carries FLAG_LIT"
+                                )
 
                 # Verify door states (DGN-015) and traps (DGN-019)
                 dc = cli.read_mem(syms["door_state_count"], 1)[0]
@@ -3396,6 +3404,7 @@ dg_res_ok: DB 0
             assert 0 in seen_room_types and (3 in seen_room_types or 2 in seen_room_types), (
                 f"expected special room types, saw {sorted(seen_room_types)}"
             )
+            assert corridor_doors_seen > 0, "expected at least one corridor junction door across soak seeds"
             fin = cli.run_until_exit()
             assert fin["exit_code"] == 0 and cli.read_mem(syms["dg_res_ok"], 1) == b"\x55"
             assert cli.read_stack_canary() == STACK_CANARY_BYTES
