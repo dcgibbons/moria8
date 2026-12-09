@@ -3869,7 +3869,14 @@ class Brain:
             wanted = any(w.startswith((*FOODS, LANTERN, OIL, TORCH)) for w in self.shopping_list(self.gold(obs), obs))
         finally:
             self.at_store = here
-        return wanted and self.gold(obs) > self.general_gold
+        return wanted and (self.supplies_low() or self.town_light_short(obs) or self.gold(obs) > self.general_gold)
+
+    def town_light_short(self, obs: Observation) -> bool:
+        """True in town when an 80-col no-Recall torch character is still below torch_reserve()
+        (light_low() resets climb=0 in town) and can afford torches."""
+        return (not (self.lamp or self.lamp_packed) and not self.recall
+                and self.map_scale > 1.0 and self.torches < self.torch_reserve()
+                and self.store_or_status_gold(obs) >= SUPPLY_GOLD)
 
     def leave_store(self, obs: Observation) -> None:
         """The Alchemist is done once left; the General Store keeps its food
@@ -3887,15 +3894,19 @@ class Brain:
         elif self.at_store == WEAPONSMITH:
             self.weapons_done = True
         else:
-            self.general_gold = -1 if self.general_bought else self.gold(obs)
+            self.general_gold = (-1 if (self.general_bought or self.supplies_low()
+                                        or self.town_light_short(obs)
+                                        or self.refused_at == GENERAL_STORE)
+                                 else self.store_or_status_gold(obs))
             self.general_bought = False
             self.end_visit(obs)
 
     def reopen_refused(self) -> None:
         """The store whose sale a full pack refused is open again this visit."""
-        store, self.refused_at = self.refused_at, None
+        store, self.refused_at, self.refused_item = self.refused_at, None, None
         if store == GENERAL_STORE:
             self.shopped = False
+            self.general_gold = -1
         elif store == TEMPLE:
             self.potions_done = False
         elif store == BLACK_MARKET:
@@ -3918,7 +3929,7 @@ class Brain:
         if self.out_of_cures(obs):
             # Should the Temple have none either, not straight back up for them.
             self.resupply_after = obs.step + RESTOCK_WAIT
-        if not self.supplies_low():
+        if not (self.supplies_low() or self.town_light_short(obs)):
             self.hops = 0
         elif self.hops < RESTOCK_HOPS:
             self.hops += 1   # the store had no food or light: hop to DL1 and back
@@ -4896,6 +4907,9 @@ class Brain:
             self.level = LevelMemory()
             if obs.dlvl >= 2:
                 self.restock_scum_after = 0   # descended past DL1: a genuine town return may scum again
+                self.general_gold = -1        # genuine dungeon trip: re-check General Store on return
+            if obs.dlvl > 0:
+                self.refused_at = self.refused_item = None
             if obs.dlvl == 0:
                 self.recall_trip_after = obs.step + RESTOCK_WAIT   # one try per visit: the Alchemist may have none
                 self.gear_trip_after = obs.step + GEAR_TRIP_WAIT   # the stores restock slowly
@@ -7625,14 +7639,13 @@ class Brain:
         leave town already below light_low() at DL4."""
         if self.lamp or self.lamp_packed:
             return TORCH_RESERVE
-        if self.max_dlvl >= SCOUT_FROM:
-            return TORCH_RESERVE_DEEP
+        base = TORCH_RESERVE_DEEP if self.max_dlvl >= SCOUT_FROM else TORCH_RESERVE
         if self.map_scale > 1.0 and not self.recall:
-            depth = max(self.max_dlvl, self.trip_dlvl, 4)
+            depth = min(max(self.max_dlvl, self.trip_dlvl, 4), SCOUT_FROM)
             climb_turns = (LIGHT_RESERVE + CLIMB_LIGHT * depth) * self.map_scale
             need = math.ceil(climb_turns / TORCH_TURNS) + 1
-            return max(TORCH_RESERVE, min(max(TORCH_RESERVE_DEEP, 10), need))
-        return TORCH_RESERVE
+            return max(base, min(12, need))
+        return base
 
     def recall_reserve(self) -> int:
         """Word of Recall scrolls to carry. Early, one: a level-1 Paladin spent
@@ -7744,6 +7757,12 @@ class Brain:
         step = view.step_toward({door}, avoid_monsters=True) or view.step_toward({door}, avoid_monsters=False)
         return self.move(view, step, "shop", why)
 
+    def healing_scum_cooled(self, obs: Observation) -> bool:
+        """True while below clvl 40 and cooling down after fruitless Healing scums."""
+        return (obs.clvl < MAX_CLVL
+                and obs.step < self.healing_scum_after
+                and (self.strong.get(HEALING, 0) > 0 or self.healing_scum_misses >= 2))
+
     def restock_needed(self, obs: Observation) -> str | None:
         """Supply or Balrog-prep shortfall worth a town-DL1 restock trip when rich."""
         if self.curse_scroll_wanted():
@@ -7757,6 +7776,7 @@ class Brain:
         if (self.goal.threat_depth and "strong_potions" in self.goal.tactics
                 and self.clvl >= STRONG_LEVEL and self.goal.klass not in ("priest", "paladin")
                 and not any(s in self.magic.known for s in (HOLY_WORD, HEAL))
+                and not self.healing_scum_cooled(obs)
                 and self.strong.get(HEALING, 0) < (HEALING_RESERVE if self.clvl >= MAX_CLVL else HEALING_DEEP_SCUM)):
             return "Healing"
         if (self.goal.threat_depth
@@ -7904,6 +7924,9 @@ class Brain:
             if not ready or self.max_dlvl < RECALL_FROM or self.supplies_low() or self.recall < 2:
                 # The last scroll is the way home, not the way down (M5a).
                 return None
+            if self.healing_scum_after and (obs.step >= self.healing_scum_after or self.strong.get(HEALING, 0) >= HEALING_DEEP_SCUM):
+                self.healing_scum_after = 0
+                self.healing_scum_misses = 0
             need = self.restock_needed(obs)
             scum_cap = (RESTOCK_SCUMS_MARKET if (self.balrog_bound() and not self.balrog_ready(obs)
                                                  and (need in ("Resist Heat", "Healing")
@@ -7920,15 +7943,8 @@ class Brain:
                                                     and (need in ("Restore Life Levels", "Healing")
                                                          or (need == "Teleportation" and not self.short_escape(obs))))
                         else RESTOCK_SCUMS)
-            if self.healing_scum_after and (obs.step >= self.healing_scum_after or self.strong.get(HEALING, 0) >= HEALING_DEEP_SCUM):
-                self.healing_scum_after = 0
-                self.healing_scum_misses = 0
-            healing_cooled = (need == "Healing" and obs.clvl < MAX_CLVL
-                              and obs.step < self.healing_scum_after
-                              and (self.strong.get(HEALING, 0) > 0 or self.healing_scum_misses >= 2))
             if (need is not None and self.gold(obs) >= MARKET_GEAR_GOLD and self.recall >= 3
                     and not self.level.restock_done
-                    and not healing_cooled
                     and obs.step >= getattr(self, "restock_scum_after", 0)
                     and (self.restock_scumming or self.restock_scums < scum_cap)):
                 down = self.descend(obs, view)
@@ -8021,6 +8037,7 @@ class Brain:
         if (self.mapping_scrolls > MAPPING_DEEP_KEEP
                 and self.mapping_scrolls - MAPPING_DEEP_KEEP >= max(1, target - obs.dlvl)
                 and not self.far_above_deepest(obs)
+                and not self.supplies_low()
                 and not self.level.mapped
                 and obs.step >= self.blind_until and not self.unseen_attack and not self.close_threats(obs, view)):
             self.level.mapped = True
@@ -8076,6 +8093,18 @@ class Brain:
         trips and bought nothing dear (2026-11-06)."""
         match = STATUS_GOLD.search(obs.rows[23])
         return int(match.group(1)) * (1000 if match.group(2) else 1) if match else 0
+
+    @staticmethod
+    def store_or_status_gold(obs: Observation) -> int:
+        """Gold from the status line (row 23) or the store screen's ``Gold: N`` line."""
+        gold = Brain.gold(obs)
+        if gold:
+            return gold
+        if len(obs.rows) > STORE_GOLD_ROW:
+            store_match = re.search(r"Gold:\s*(\d+)", obs.rows[STORE_GOLD_ROW])
+            if store_match:
+                return int(store_match.group(1))
+        return 0
 
     def curse_scroll_wanted(self) -> bool:
         prayer = self.magic.known.get("Remove Curse")
@@ -8800,6 +8829,7 @@ class Brain:
                 # The fresh list says there is room: the estimate ran over.
                 self.dropping = self.pack_full = self.too_heavy = self.headroom_shed = False
                 return Decision(KEY_RUNSTOP, "prompt", f"room enough: {carried} of {limit} tenths carried")
+            total_torches = sum(counts[j] for j, mj in enumerate(matches) if mj and names[j].startswith(TORCH))
             if self.too_heavy and (obs.dlvl == 0 or self.room_for_food):
                 # A store refused for the weight limit with nothing spare: the
                 # heaviest stack of a supply past its pickup limit
@@ -8815,6 +8845,8 @@ class Brain:
                 # no supply lost, and the stack there may be its only light.
                 surplus = [((stack_weight(names[i], counts[i]), counts[i]), i) for i, m in enumerate(matches)
                            if m and names[i].startswith(STACKING)
+                           and not (not (self.lamp or self.lamp_packed) and names[i].startswith(TORCH)
+                                    and counts[i] <= 12 and total_torches - counts[i] < self.torch_reserve())
                            and (held := self.carry_limit(names[i])) is not None and counts[i] >= held[1]]
                 if not surplus and self.refused_at != WEAPONSMITH:
                     # Nothing past its limit: a drained STR lowered the limit
@@ -8888,14 +8920,15 @@ class Brain:
                     self.reopen_refused()
                 return Decision(ord(slot.group(1).upper()), "prompt", reason)
 
-            def duplicate_slot() -> int | None:
+            def duplicate_slot(exclude_prefixes: tuple[str, ...] = ()) -> int | None:
+                protected = (RECALL, HEALING, INVULNERABILITY, RESIST_HEAT, RESTORE_MANA, RESTORE_LIFE)
                 by_name: dict[str, list[int]] = {}
                 for i, m in enumerate(matches):
                     if m and names[i].startswith(STACKING):
                         by_name.setdefault(names[i], []).append(i)
-                dups = [idxs for name, idxs in by_name.items() if len(idxs) > 1 and not name.startswith(RECALL)]
-                if not dups:
-                    dups = [idxs for name, idxs in by_name.items() if len(idxs) > 1]
+                dups = [idxs for name, idxs in by_name.items()
+                        if len(idxs) > 1 and not name.startswith(protected)
+                        and not (exclude_prefixes and name.startswith(exclude_prefixes))]
                 if not dups:
                     return None
                 return min((min(idxs, key=lambda i: counts[i]) for idxs in dups), key=lambda i: counts[i])
@@ -8906,11 +8939,16 @@ class Brain:
                         else LANTERN if ((self.refused_item or "").startswith(LANTERN)
                                          and not (self.lamp or self.lamp_packed))
                         else OIL if ((self.refused_item or "").startswith(OIL)
-                                     and self.lamp and self.light_low())
+                                     and (self.lamp or self.lamp_packed) and self.oil < OIL_RESERVE)
                         else TORCH if ((self.refused_item or "").startswith(TORCH)
-                                       and not self.lamp and self.light_low())
+                                       and not (self.lamp or self.lamp_packed) and self.torches < self.torch_reserve())
                         else self.refused_item if (
-                            self.refused_item and self.refused_item.startswith(FOODS) and self.food_low())
+                            self.refused_item and self.refused_item.startswith(FOODS)
+                            and self.food < max(
+                                self.food_reserve(),
+                                math.ceil((FOOD_RESERVE + (0 if self.recall else self.max_dlvl // FOOD_PER_DEPTH))
+                                          * self.map_scale),
+                            ))
                         else "Restore Life Levels" if (
                             (self.refused_item or "").startswith(RESTORE_LIFE[:20]) and self.life_restore_wanted())
                         else "Resist Heat" if (
@@ -8958,6 +8996,8 @@ class Brain:
                 past = [(counts[i] / held[1], i) for i, m in enumerate(matches)
                         if m and names[i].startswith(STACKING)
                         and not names[i].startswith((RECALL, HEALING, INVULNERABILITY, RESIST_HEAT))
+                        and not (not (self.lamp or self.lamp_packed) and names[i].startswith(TORCH)
+                                 and total_torches - counts[i] < self.torch_reserve())
                         and (held := self.carry_limit(names[i])) is not None and counts[i] > held[1]]
                 if past:
                     shed = max(past)[1]
@@ -8965,18 +9005,17 @@ class Brain:
                     assert full is not None
                     return drop_slot(shed, f"drop {counts[shed]} {names[shed]}: room for {room_for}")
                 slots_full = sum(1 for m in matches if m) >= PACK_KINDS
-                if slots_full and (dup := duplicate_slot()) is not None:
-                    return drop_slot(dup, f"drop {counts[dup]} {names[dup]}: duplicate stack for {room_for}")
                 # No stack past its limit: the least use of the 22 kinds goes,
                 # as a player drops one for the way home. A clvl 33 Human
                 # Paladin and a clvl 30 Half-Troll Priest held 22 kinds, none
                 # over its limit and no Word of Recall, and went between town
                 # and DL1-5 for 37 and 26 hours (C64 Balrog, 2026-11-21).
+                has_lamp = self.lamp or self.lamp_packed
                 order = (
-                    *(() if self.lamp else (OIL,)),
+                    *(() if has_lamp else (OIL,)),
                     SLOW_WAND, RESIST_COLD, HEROISM,
                     *(("Slime Mold",) if self.food >= FOOD_RESERVE + 1 else ()),
-                    *((TORCH,) if self.lamp else ()),
+                    *((TORCH,) if has_lamp else ()),
                     *((CLW,) if self.clw_replaced() else ()),
                     *((CSW,) if self.strong.get(HEALING, 0) >= 10 else ()),
                     *((CCW,) if self.strong.get(HEALING, 0) >= 10 else ()),
@@ -8994,25 +9033,41 @@ class Brain:
                     *((TELEPORT_STAFF,) if self.balrog_bound() and (self.teleports > 0 or TELEPORT_SELF in self.magic.known) else ()),
                     *(("Wand of Fire Balls",) if self.balrog_bound() else ()),
                 )
+                room_prefixes = {
+                    "Word of Recall": RECALL,
+                    "Restore Life Levels": RESTORE_LIFE,
+                    "Restore Mana": RESTORE_MANA,
+                    "Invulnerability": INVULNERABILITY,
+                    "Resist Heat": RESIST_HEAT,
+                    "Healing": HEALING,
+                    "Teleportation": TELEPORT_SCROLL,
+                    "Phase Door": PHASE,
+                }
+                refused_base = self.refused_item.split(" (", 1)[0] if self.refused_item else None
+                exclude = tuple(dict.fromkeys(p for p in (room_prefixes.get(room_for, room_for), refused_base) if p))
                 spare_at = next((i for kind in order for i, m in enumerate(matches)
                                  if m and names[i].startswith(kind)
-                                 and not names[i].startswith(room_for)), None) if slots_full else None
+                                 and not (exclude and names[i].startswith(exclude))), None) if slots_full else None
                 if spare_at is not None:
                     spare = matches[spare_at]
                     assert spare is not None
                     return drop_slot(spare_at, f"drop {names[spare_at]}: room for {room_for}")
-            if obs.dlvl == 0 and self.refused_item is not None and sum(1 for m in matches if m) >= PACK_KINDS:
+                if slots_full and (dup := duplicate_slot(exclude_prefixes=exclude)) is not None:
+                    return drop_slot(dup, f"drop {counts[dup]} {names[dup]}: duplicate stack for {room_for}")
+            if obs.dlvl == 0 and self.refused_at is not None and self.refused_item is not None and sum(1 for m in matches if m) >= PACK_KINDS:
+                refused_base = self.refused_item.split(" (", 1)[0]
                 town_obsolete = (
-                    *((TORCH,) if self.lamp else ()),
+                    *((TORCH,) if (self.lamp or self.lamp_packed) else ()),
                     *((SLOW_WAND,) if self.clvl >= STRONG_LEVEL else ()),
                     *((PHASE,) if PHASE_DOOR in self.magic.known else ()),
                     *((CLW,) if self.clw_replaced() else ()),
                 )
                 spare_at = next((i for kind in town_obsolete for i, m in enumerate(matches)
-                                 if m and names[i].startswith(kind)), None)
+                                 if m and names[i].startswith(kind)
+                                 and not (refused_base and names[i].startswith(refused_base))), None)
                 if spare_at is not None:
                     return drop_slot(spare_at, f"drop {names[spare_at]}: free full pack slot in town")
-                if (dup := duplicate_slot()) is not None:
+                if (dup := duplicate_slot(exclude_prefixes=(refused_base,) if refused_base else ())) is not None:
                     return drop_slot(dup, f"drop {counts[dup]} {names[dup]}: free duplicate slot in town")
             if obs.dlvl > 0 and sum(1 for m in matches if m) >= PACK_KINDS:
                 dungeon_order = (
