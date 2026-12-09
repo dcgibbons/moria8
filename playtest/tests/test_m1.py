@@ -7220,6 +7220,37 @@ class OscillationTest(unittest.TestCase):
         self.assertIsNot(decision, on)               # and the circuit is broken within four
         self.assertIn(there, brain.level.bumped)     # by blocking the square it would enter again
 
+    def test_a_fourteen_square_room_lap_is_blocked_and_rechosen(self) -> None:
+        """2026-12-07: a 14-square corridor/room lap (LLLLLL N HHHHHH Y)
+        on DL2 evaded LOOP_SQUARES=12 for 300 entries; town (dlvl=0) stays
+        exempt so store shopping trips cannot trigger circuit blocks."""
+        from moria_playtest.brain import Decision
+        lap = ([(x, 10) for x in range(15, 8, -1)]
+               + [(8, 9)]
+               + [(x, 9) for x in range(9, 16)])
+        brain = Brain(GOALS["reach_dl2"])
+        brain.track(command_obs(pos=lap[0], dlvl=2, clvl=8), town_view(lap[0], (30, 15), dlvl=2))
+        for i in range(5 * len(lap)):
+            here, there = lap[i % len(lap)], lap[(i + 1) % len(lap)]
+            on = Decision(DIRS[(there[0] - here[0], there[1] - here[1])], "explore", "on")
+            decision = brain.break_oscillation(command_obs(pos=here, dlvl=2, clvl=8),
+                                               town_view(here, (30, 15), dlvl=2), on)
+            if decision is not on:
+                break
+        self.assertGreaterEqual(i, len(lap))
+        self.assertIsNot(decision, on)
+        self.assertIn(there, brain.level.bumped)
+
+        town_brain = Brain(GOALS["reach_dl2"])
+        town_brain.track(command_obs(pos=lap[0], dlvl=0, clvl=8), town_view(lap[0], (30, 15), dlvl=0))
+        for i in range(5 * len(lap)):
+            here, there = lap[i % len(lap)], lap[(i + 1) % len(lap)]
+            on = Decision(DIRS[(there[0] - here[0], there[1] - here[1])], "shop", "town lap")
+            decision = town_brain.break_oscillation(command_obs(pos=here, dlvl=0, clvl=8),
+                                                    town_view(here, (30, 15), dlvl=0), on)
+            self.assertIs(decision, on)
+        self.assertEqual(town_brain.level.bumped, {})
+
     def test_walking_on_through_a_room_is_not_a_circuit(self) -> None:
         from moria_playtest.brain import Decision
         brain = Brain(GOALS["reach_dl2"])
@@ -17457,6 +17488,90 @@ class HumanMageBalrogPrepTest(unittest.TestCase):
         dec_mm = ranger.drop_prompt(listing)
         self.assertNotEqual(dec_mm.key, KEY_RUNSTOP, dec_mm.reason)
 
+    def test_town_full_pack_drops_duplicate_stack_and_far_above_deepest_yields_when_supplies_low(self) -> None:
+        from moria_playtest.brain import ARMOURY, GENERAL_STORE, KEY_RUNSTOP, OIL, RESTORE_LIFE
+        from moria_playtest.goals import for_character
+
+        pack = {
+            0: "Inventory",
+            1: " a) 18 Scroll of Phase Door",
+            2: " b) 10 Scroll of Word of Recall",
+            3: " c) 2 Scroll of Phase Door",
+            4: " d) 5 Potion of Neutralize Poison",
+            5: " e) Holy Book of Prayers Exorcism and Dispelling",
+            6: " f) 18 Ration of Food",
+            7: " g) Potion of Neutralize Poison",
+            8: " h) 3 Ration of Food",
+            9: " i) Holy Book of Prayers Beginners-Magick",
+            10: " j) 5 Potion of Resist Heat",
+            11: " k) 2 Potion of Resist Heat",
+            12: " l) 8 Potion of Cure Serious Wounds",
+            13: " m) 2 Potion of Restore Strength",
+            14: " n) Holy Book of Prayers Words of Wisdom",
+            15: " o) 3 Potion of Cure Serious Wounds",
+            16: " p) 5 Potion of Restore Life Levels",
+            17: " q) 6 Potion of Cure Light Wounds",
+            18: " r) 4 Potion of Cure Critical Wounds",
+            19: " s) 3 Potion of Healing",
+            20: " t) 2 Potion of Cure Light Wounds",
+            21: " u) Holy Book of Prayers Chants and Blessings",
+            22: " v) Staff of Dispel Evil (8 charges)",
+        }
+
+        paladin = Brain(for_character(GOALS["balrog"], "half-elf-paladin"))
+        paladin.clvl, paladin.max_dlvl, paladin.gold_seen = 38, 40, 2_900_000
+        paladin.lamp, paladin.oil, paladin.torches = True, 0, 0
+        paladin.light_left, paladin.food, paladin.recall = 500, 21.0, 10
+        paladin.phase = 18
+        paladin.restores = {RESTORE_LIFE: 5}
+        paladin.jewel_names["Amulet"] = "Amulet of the Magi"
+        paladin.jewel_names["Ring2"] = "Ring of Resist Fire"
+        paladin.regrouped.update({
+            "Scroll of Phase Door", "Potion of Neutralize Poison", "Ration of Food",
+            "Potion of Resist Heat", "Potion of Cure Serious Wounds", "Potion of Cure Light Wounds",
+        })
+
+        # 1. Refused Flask of Oil at General Store: room_for covers OIL and drops smallest non-Recall duplicate ('g', qty 1).
+        paladin.shopped = True
+        paladin.at_store, paladin.buying = GENERAL_STORE, f"{OIL} (250 turns)"
+        refused = command_obs(pos=(5, 5), dlvl=0, clvl=38, rows={23: " Your pack is full."})
+        refused.stage = "message"
+        paladin.store(refused)
+        paladin.dropping, paladin.listed = True, True
+        listing = command_obs(pos=(5, 5), dlvl=0, clvl=38, rows=pack)
+        listing.stage = "list"
+        dec_oil = paladin.drop_prompt(listing)
+        self.assertNotEqual(dec_oil.key, KEY_RUNSTOP, dec_oil.reason)
+        self.assertEqual(dec_oil.key, ord("G"), dec_oil.reason)
+        self.assertFalse(paladin.shopped)
+
+        # 2. Refused an armour upgrade in town (and a generic unprioritized item) also drops smallest duplicate, not cancel.
+        paladin.gear["Ribbed Plate Armor [28,+1]"] = ("armour", ("ICAT_ARMOR", 29))
+        paladin.at_store, paladin.buying = ARMOURY, "Ribbed Plate Armor [28,+1]"
+        paladin.store(refused)
+        paladin.dropping, paladin.listed = True, True
+        dec_armour = paladin.drop_prompt(listing)
+        self.assertEqual(dec_armour.key, ord("G"), dec_armour.reason)
+
+        paladin.at_store, paladin.buying = ARMOURY, "Unrelated Filler Item"
+        paladin.store(refused)
+        paladin.dropping, paladin.listed = True, True
+        dec_other = paladin.drop_prompt(listing)
+        self.assertEqual(dec_other.key, ord("G"), dec_other.reason)
+
+        # 3. With supplies_low() (lamp=True, oil=0, torches=0), DL1 far_above_deepest must yield so bot walks down instead of burning Word of Recall.
+        dl1 = command_obs(pos=(5, 5), dlvl=1, clvl=38, hp=422, mhp=422,
+                          rows={23: "HP:422/422  MP:153/153   AC:56  AU:2927456"})
+        dl1.step = 500
+        self.assertTrue(paladin.recall_returns(dl1))
+        self.assertTrue(paladin.supplies_low())
+        self.assertFalse(paladin.far_above_deepest(dl1))
+        self.assertIsNone(paladin.recall_trip(dl1, town_view((5, 5), (2, 2), dlvl=1)))
+
+        paladin.oil = 5
+        self.assertFalse(paladin.supplies_low())
+        self.assertTrue(paladin.far_above_deepest(dl1))
+
     def test_walking_down_and_press_on_yield_while_restock_scumming_or_recalling(self) -> None:
         from moria_playtest.brain import CCW, HEALING, RESTORE_LIFE
         from moria_playtest.goals import for_character
@@ -18264,6 +18379,829 @@ class MotionObservationTest(unittest.TestCase):
         self.assertTrue(restored.slow(coins))
         self.assertTrue(restored.outpaced(naga))
         self.assertEqual(restored.moves()[(orc.glyph, orc.level)], 1.0)
+
+    def test_leave_deadly_opens_closed_door_on_stairs_path(self) -> None:
+        from moria_playtest.view import TYPE_DOOR_CLOSED
+
+        brain = Brain(GOALS["deep"])
+        obs = command_obs(pos=(5, 5), dlvl=2, clvl=12, hp=40, mhp=40,
+                          rows={23: "HP:40/40  MP:10/10  AC:10  AU:200   Full"})
+        walls = [(6, 4), (6, 6)]
+        view = town_view((5, 5), (7, 5), walls=walls, dlvl=2, stairs_type=TYPE_STAIRS_UP)
+        view.types[5 * COLS + 6] = TYPE_DOOR_CLOSED
+        brain.track(obs, view)
+        brain.level.deadly = (2, 5)
+        brain.level.deadly_oneshot = True
+        brain.recall = 0
+
+        decision = brain.leave_deadly(obs, view)
+        self.assertIsNotNone(decision)
+        self.assertEqual((decision.layer, decision.key), ("leave", ord("O")))
+        self.assertEqual(brain.pending, DIRS[(1, 0)])
+
+    def test_visibility_swap_does_not_mark_stationary_creature_mobile(self) -> None:
+        knowledge.use_port("c64")
+        self.addCleanup(knowledge.use_port, "")
+        eye = Creature(*knowledge.kinds_by_name()["Floating Eye"], "Floating Eye")
+
+        # 1) Previous tile unseen (out of torchlight) when a second Floating Eye appears
+        brain = Brain(GOALS["deep"])
+        v1 = town_view((5, 5), (40, 40), dlvl=2)
+        v1.types[5 * COLS + 8] = UNKNOWN
+        v1.creatures = {(3, 5): eye}
+        brain.decide(self._turn_obs(1, step=1, pos=(5, 5), dlvl=2), v1)
+
+        v2 = town_view((6, 5), (40, 40), dlvl=2)
+        v2.creatures = {(8, 5): eye}
+        brain.decide(self._turn_obs(2, step=2, pos=(6, 5), dlvl=2), v2)
+        self.assertFalse(brain.motion.is_confirmed_mobile(eye))
+        self.assertNotIn("Floating Eye", brain.motion.mobile_names)
+
+        # 2) Corner occlusion in a lit room hides p1 behind a wall when player steps
+        brain2 = Brain(GOALS["deep"])
+        w1 = town_view((5, 5), (40, 40), walls=[(5, 6)], dlvl=2)
+        w1.creatures = {(4, 7): eye}
+        brain2.decide(self._turn_obs(10, step=1, pos=(5, 5), dlvl=2), w1)
+
+        w2 = town_view((6, 5), (40, 40), walls=[(5, 6)], dlvl=2)
+        w2.creatures = {(8, 5): eye}
+        brain2.decide(self._turn_obs(11, step=2, pos=(6, 5), dlvl=2), w2)
+        self.assertFalse(brain2.motion.is_confirmed_mobile(eye))
+
+        # 3) Genuine movement in open visible tiles is still recorded
+        kobold = Creature("k", 1, "Kobold")
+        brain3 = Brain(GOALS["deep"])
+        k1 = town_view((5, 5), (40, 40), dlvl=2)
+        k1.creatures = {(7, 5): kobold}
+        brain3.decide(self._turn_obs(20, step=1, pos=(5, 5), dlvl=2), k1)
+
+        k2 = town_view((5, 5), (40, 40), dlvl=2)
+        k2.creatures = {(6, 5): kobold}
+        brain3.decide(self._turn_obs(21, step=2, pos=(5, 5), dlvl=2), k2)
+        self.assertTrue(brain3.motion.is_confirmed_mobile(kobold))
+
+    def test_clear_way_approaches_and_kills_unobserved_weak_paralyzer(self) -> None:
+        knowledge.use_port("c64")
+        self.addCleanup(knowledge.use_port, "")
+        kind = knowledge.kinds_by_name()["Floating Eye"]
+        eye = Creature(*kind, "Floating Eye")
+        mushroom = Creature(*knowledge.kinds_by_name()["White Mushroom patch"], "White Mushroom patch")
+
+        # Choke at x=11 so the paralyzer blocks the only path to stairs=(15, 10)
+        walls = [(11, y) for y in range(48) if y != 10]
+        for label, blocker in (("Floating Eye", eye), ("White Mushroom patch", mushroom)):
+            priest = Brain(for_character(GOALS["balrog"], "dwarf-priest"))
+            priest.clvl, priest.max_dlvl, priest.teleports, priest.phase = 16, 14, 0, 0
+            priest.paralyzers.add(label)
+            v1 = town_view((9, 10), (15, 10), walls=walls, dlvl=4)
+            v1.creatures = {(11, 10): blocker}
+            o1 = command_obs(pos=(9, 10), dlvl=4, clvl=16, hp=140, mhp=140,
+                             rows={23: "HP:140/140 MP:0/0 AC:20 AU:500"})
+            d_app = priest.clear_way(o1, v1)
+            self.assertIsNotNone(d_app)
+            self.assertEqual((d_app.layer, priest.level.clear_target), ("fight", (11, 10)))
+
+            # Adjacent on the next step: shake_paralyzer yields to committed clear_way
+            v2 = town_view((10, 10), (15, 10), walls=walls, dlvl=4)
+            v2.creatures = {(11, 10): blocker}
+            o2 = command_obs(pos=(10, 10), dlvl=4, clvl=16, hp=140, mhp=140,
+                             rows={23: "HP:140/140 MP:0/0 AC:20 AU:500"})
+            self.assertIsNone(priest.shake_paralyzer(o2, v2))
+            d_atk = priest.chosen_blocker(o2, v2)
+            self.assertIsNotNone(d_atk)
+            self.assertEqual(d_atk.layer, "fight")
+
+    def test_sealed_dark_caster_casts_portal_instead_of_fallback_and_respects_cap(self) -> None:
+        from moria_playtest.magic import PORTAL, Prayer
+
+        paladin = Brain(for_character(GOALS["balrog"], "half-elf-paladin"))
+        paladin.clvl, paladin.dark, paladin.light_left, paladin.food = 26, True, 0, 10
+        paladin.torches, paladin.lamp, paladin.oil = 0, False, 0
+        paladin.magic.study_due = False
+        paladin.magic.listed = True
+        paladin.magic.known[PORTAL] = Prayer("b", 8, 9, "Words of Wisdom")
+
+        walls = [(10 + dx, 10 + dy)
+                 for dx in range(-2, 3) for dy in range(-2, 3)
+                 if (dx, dy) != (0, 0)]
+        view = town_view((10, 10), (40, 40), walls=walls, dlvl=12)
+        obs = command_obs(pos=(10, 10), dlvl=12, clvl=26, hp=190, mhp=190,
+                          rows={21: "bot            Search*    LV:26  DL:12",
+                                23: "HP:190/190 MP:27/27 AC:40 AU:100"})
+        paladin.track(obs, view)
+        paladin.level.exercise_after = 999
+
+        d1 = paladin.choose(obs, view)
+        self.assertEqual((d1.layer, paladin.magic.wanted), ("pray", PORTAL))
+        self.assertEqual(paladin.level.sealed_teleports, 1)
+
+        paladin.level.sealed_teleports = 6
+        d2 = paladin.choose(obs, view)
+        self.assertEqual((d2.layer, d2.key), ("fallback", KEY_SEARCH))
+
+    def test_paralyzers_in_view_does_not_smear_named_mushroom_onto_harmless_mushroom(self) -> None:
+        from moria_playtest import knowledge
+
+        knowledge.use_port("cpm")
+        self.addCleanup(knowledge.use_port, "")
+
+        brain = Brain(GOALS["balrog"])
+        brain.paralyzers = {"White Mushroom patch"}
+        view = town_view((10, 10), (30, 10), dlvl=4)
+        view.creatures = {
+            (11, 10): Creature(",", 4, "Black Mushroom patch"),
+            (15, 10): Creature(",", 5, "White Mushroom patch"),
+        }
+        obs = command_obs(pos=(10, 10), dlvl=4, clvl=16, hp=134, mhp=136)
+        self.assertEqual(brain.paralyzers_in_view(view), [(15, 10)])
+        self.assertIsNone(brain.shake_paralyzer(obs, view))
+
+    def test_remembered_paralyzer_detours_after_phase_door_instead_of_looping(self) -> None:
+        from moria_playtest import knowledge
+
+        knowledge.use_port("cpm")
+        self.addCleanup(knowledge.use_port, "")
+
+        open_ = (
+            {(x, 10) for x in range(5, 21)}
+            | {(10, 9), (11, 9), (12, 9)}
+            | {(10, 11), (11, 11), (12, 11)}
+        )
+        walls = [(x, y) for x in range(COLS) for y in range(ROWS) if (x, y) not in open_]
+
+        brain = Brain(GOALS["balrog"])
+        brain.clvl = 16
+        brain.food = 5
+        brain.torches = 0
+        brain.phase = 2
+        brain.light_left = 10
+        brain.equip_checked = True
+        brain.last_dlvl = 4
+        brain.level.route = [(14, 10), (13, 10), (12, 9), (11, 10), (10, 10),
+                             (9, 10), (8, 10), (7, 10), (6, 10), (5, 10)]
+
+        v1 = town_view((12, 9), (5, 10), walls=walls, dlvl=4, stairs_type=TYPE_STAIRS_UP)
+        v1.creatures = {(11, 9): Creature(",", 5, "White Mushroom patch")}
+        o1 = command_obs(pos=(12, 9), dlvl=4, clvl=16, hp=134, mhp=136)
+        o1.step = 100
+        d1 = brain.decide(o1, v1)
+        self.assertEqual(d1.layer, "phase")
+        self.assertIn((11, 9), brain.level.paralyzers_seen)
+        self.assertEqual(brain.level.route, [])
+
+        # Phase Door completes and lands out of sight east of the blind corner at (13, 9)
+        brain.picking = None
+        v2 = town_view((14, 10), (5, 10), walls=walls, dlvl=4, stairs_type=TYPE_STAIRS_UP)
+        o2 = command_obs(pos=(14, 10), dlvl=4, clvl=16, hp=134, mhp=136)
+        o2.step = 102
+        d2 = brain.decide(o2, v2)
+        self.assertEqual((d2.layer, d2.key), ("resupply", DIRS[(-1, 0)]))
+
+        # At (13, 10), the mushroom is out of view behind (13, 9), so detour south onto (12, 11)
+        v3 = town_view((13, 10), (5, 10), walls=walls, dlvl=4, stairs_type=TYPE_STAIRS_UP)
+        o3 = command_obs(pos=(13, 10), dlvl=4, clvl=16, hp=134, mhp=136)
+        o3.step = 103
+        d3 = brain.decide(o3, v3)
+        self.assertEqual((d3.layer, d3.key), ("resupply", DIRS[(-1, 1)]))
+
+    def test_sealed_shallow_paladin_casts_portal_in_stair_scum_after_search_budget(self) -> None:
+        from moria_playtest.brain import SEARCH_BUDGET
+        from moria_playtest.goals import for_character
+        from moria_playtest.magic import PORTAL, Prayer
+
+        paladin = Brain(for_character(GOALS["balrog"], "half-elf-paladin"))
+        paladin.clvl, paladin.max_dlvl, paladin.food = 15, 11, 5
+        paladin.magic.study_due = False
+        paladin.magic.listed = True
+        paladin.magic.known[PORTAL] = Prayer("b", 8, 9, "Words of Wisdom")
+
+        walls = [(10 + dx, 10 + dy) for dx in (-1, 0, 1) for dy in (-1, 0, 1) if (dx, dy) != (0, 0)]
+        view = town_view((10, 10), (30, 30), dlvl=2, walls=walls)
+        view.types[30 * COLS + 30] = WALL
+        obs = command_obs(pos=(10, 10), dlvl=2, clvl=15, hp=113, mhp=113,
+                          rows={21: "bot Search* LV:15 DL:2",
+                                23: "HP:113/113 MP:16/16 AC:7 AU:959"})
+        paladin.level.searches[(10, 10)] = SEARCH_BUDGET
+
+        d = paladin.stair_scum(obs, view)
+        self.assertIsNotNone(d)
+        self.assertEqual((d.layer, paladin.magic.wanted), ("pray", PORTAL))
+        self.assertEqual(paladin.level.sealed_teleports, 1)
+        self.assertEqual(paladin.level.searches, {})
+
+    def test_sealed_small_lit_pocket_casts_portal_before_clearing_searches(self) -> None:
+        from moria_playtest.brain import SEALED_SEARCHES
+        from moria_playtest.goals import for_character
+        from moria_playtest.magic import PORTAL, Prayer
+
+        paladin = Brain(for_character(GOALS["balrog"], "half-elf-paladin"))
+        paladin.clvl, paladin.max_dlvl, paladin.food = 15, 11, 5
+        paladin.equip_checked = True
+        paladin.last_dlvl = 2
+        paladin.level.exercise_after = 999
+        paladin.level.find_traps_after = 999
+        paladin.magic.study_due = False
+        paladin.magic.listed = True
+        paladin.magic.known[PORTAL] = Prayer("b", 8, 9, "Words of Wisdom")
+
+        walls = [(10 + dx, 10 + dy) for dx in (-1, 0, 1) for dy in (-1, 0, 1) if (dx, dy) != (0, 0)]
+        view = town_view((10, 10), (30, 30), dlvl=2, walls=walls)
+        view.types[30 * COLS + 30] = WALL
+        obs = command_obs(pos=(10, 10), dlvl=2, clvl=15, hp=113, mhp=113,
+                          rows={21: "bot Search* LV:15 DL:2",
+                                23: "HP:113/113 MP:16/16 AC:7 AU:959"})
+        paladin.level.searches = {(10, 10): SEALED_SEARCHES}
+
+        d = paladin.choose(obs, view)
+        self.assertEqual((d.layer, paladin.magic.wanted), ("pray", PORTAL))
+        self.assertEqual(paladin.level.sealed_teleports, 1)
+
+    def test_unengaged_corridor_blocker_is_remembered_out_of_sight(self) -> None:
+        """2026-12-07: an unengaged Novice Priest in an east corridor was
+        forgotten as soon as the bot walked out of sight west, flipping
+        explore back east on DL2."""
+        from moria_playtest.brain import UNKNOWN
+
+        open_ = {(x, 10) for x in range(1, 25)}
+        walls = [(x, y) for x in range(COLS) for y in range(ROWS) if (x, y) not in open_]
+
+        def corridor_view(pos: tuple[int, int], *, priest: bool = False) -> View:
+            v = town_view(pos, (2, 10), walls=walls, dlvl=2, stairs_type=TYPE_STAIRS_UP)
+            v.types[10 * COLS + 25] = UNKNOWN   # closer eastern frontier beyond priest
+            v.types[10 * COLS + 0] = UNKNOWN    # farther western frontier
+            if priest:
+                v.creatures = {(18, 10): Creature("p", 2, "Novice Priest")}
+            return v
+
+        brain = Brain(GOALS["balrog"])
+        brain.clvl = 8
+        brain.food = 5
+        brain.torches = 4
+        brain.light_left = 500
+        brain.equip_checked = True
+        brain.last_dlvl = 2
+        brain.tough["Novice Priest"] = 8   # unengaged blocker -> explore must avoid rather than hunt
+
+        # Seeing the priest at (18, 10) blocks the eastern frontier so explore walks west.
+        v1 = corridor_view((15, 10), priest=True)
+        o1 = command_obs(pos=(15, 10), dlvl=2, clvl=8, hp=60, mhp=60)
+        o1.step = 100
+        d1 = brain.decide(o1, v1)
+        self.assertEqual((d1.layer, d1.key), ("explore", DIRS[(-1, 0)]))
+        self.assertIn((18, 10), brain.level.blockers_seen)
+
+        # After walking west out of sight, (18, 10) stays in view.remembered so explore keeps going west.
+        v2 = corridor_view((13, 10), priest=False)
+        o2 = command_obs(pos=(13, 10), dlvl=2, clvl=8, hp=60, mhp=60)
+        o2.step = 102
+        d2 = brain.decide(o2, v2)
+        self.assertIn((18, 10), v2.remembered)
+        self.assertEqual((d2.layer, d2.key), ("explore", DIRS[(-1, 0)]))
+
+        # If the western frontier closes (no other way), soft block falls back east.
+        v3 = corridor_view((16, 10), priest=False)
+        v3.types[10 * COLS + 0] = WALL
+        o3 = command_obs(pos=(16, 10), dlvl=2, clvl=8, hp=60, mhp=60)
+        o3.step = 103
+        d3 = brain.decide(o3, v3)
+        self.assertIn((18, 10), v3.remembered)
+        self.assertEqual((d3.layer, d3.key), ("explore", DIRS[(1, 0)]))
+
+        # Standing beside the empty tile forgets it.
+        v4 = corridor_view((17, 10), priest=False)
+        o4 = command_obs(pos=(17, 10), dlvl=2, clvl=8, hp=60, mhp=60)
+        o4.step = 104
+        brain.decide(o4, v4)
+        self.assertNotIn((18, 10), brain.level.blockers_seen)
+        self.assertNotIn((18, 10), v4.remembered)
+
+    def test_light_low_uses_trip_dlvl_and_80col_torch_reserve_covers_climb(self) -> None:
+        from moria_playtest.view import TYPE_STAIRS_DN, TYPE_STAIRS_UP, View
+
+        def view80(dlvl: int, stair: int) -> View:
+            types = [0] * (198 * 66)
+            types[10 * 198 + 20] = stair
+            return View(198, 66, types, (20, 10), dlvl, {})
+
+        brain = Brain(GOALS["balrog"])
+        brain.lamp, brain.lamp_packed, brain.recall = False, False, 0
+        brain.torches, brain.light_left, brain.food = 3, 0, 30.0
+        brain.max_dlvl = 13
+
+        dl4_view = view80(4, TYPE_STAIRS_UP)
+        dl4 = command_obs(pos=(20, 10), dlvl=4, clvl=15, hp=150, mhp=150,
+                          rows={23: "HP:150/150  MP:0/0  AC:20  AU:500"})
+        dl4.step = 100
+        brain.track(dl4, dl4_view)
+        self.assertGreater(brain.map_scale, 3.0)
+        self.assertEqual(brain.trip_dlvl, 4)
+        self.assertTrue(brain.light_low())
+
+        # Ascending DL4 -> DL3 keeps trip_dlvl == 4 so light_low() stays True
+        # and press_on() refuses to walk back down to DL4.
+        dl3_view = view80(3, TYPE_STAIRS_DN)
+        dl3_view.types[10 * 198 + 22] = TYPE_STAIRS_UP
+        dl3 = command_obs(pos=(20, 10), dlvl=3, clvl=15, hp=150, mhp=150,
+                          rows={23: "HP:150/150  MP:0/0  AC:20  AU:500"})
+        dl3.step = 101
+        brain.track(dl3, dl3_view)
+        self.assertEqual(brain.trip_dlvl, 4)
+        self.assertTrue(brain.light_low())
+        self.assertIsNone(brain.press_on(dl3, dl3_view))
+        d_up = brain.resupply(dl3, dl3_view)
+        self.assertIsNotNone(d_up)
+        self.assertEqual(d_up.layer, "resupply", d_up.reason)
+
+        # Town resets trip_dlvl and scales torch_reserve() for the DL13 climb.
+        dl0 = command_obs(pos=(20, 10), dlvl=0, clvl=15, hp=150, mhp=150,
+                          rows={23: "HP:150/150  MP:0/0  AC:20  AU:500"})
+        dl0.step = 102
+        brain.track(dl0, view80(0, TYPE_STAIRS_DN))
+        self.assertEqual(brain.trip_dlvl, 0)
+        reserve = brain.torch_reserve()
+        self.assertGreaterEqual(reserve, 8)
+
+        brain.torches = reserve
+        brain.light_left = 0
+        brain.track(dl4, dl4_view)
+        self.assertFalse(brain.light_low())
+        dl13 = command_obs(pos=(20, 10), dlvl=13, clvl=15, hp=150, mhp=150,
+                           rows={23: "HP:150/150  MP:0/0  AC:20  AU:500"})
+        dl13.step = 103
+        brain.track(dl13, view80(13, TYPE_STAIRS_UP))
+        self.assertFalse(brain.light_low())
+
+    def test_clvl39_healing_scum_cooldown_survives_short_deep_trips(self) -> None:
+        from moria_playtest.brain import (CCW, GEAR_TRIP_WAIT, HEALING, HEALING_DEEP_SCUM,
+                                          RESTORE_LIFE, RESTORE_LIFE_DEEP_SCUM,
+                                          RESTOCK_SCUMS_DEEP, RESTOCK_SCUMS_DEEP_SOFT)
+        from moria_playtest.goals import for_character
+
+        def shopped(b: Brain) -> None:
+            b.shopped = b.potions_done = b.magic_done = b.alchemist_done = True
+            b.market_done = b.weapons_done = b.armoury_done = True
+
+        self.assertEqual(HEALING_DEEP_SCUM, 2)
+        warrior = Brain(for_character(GOALS["balrog"], "human-warrior"))
+        warrior.jewel_names = {"Ring2": "Ring of Resist Fire", "Amulet": "Amulet of the Magi"}
+        warrior.mapping_scrolls = 5
+        warrior.clvl, warrior.food, warrior.max_dlvl, warrior.recall, warrior.teleports = 39, 20.0, 42, 10, 5
+        warrior.gold_seen = 16_000_000
+        warrior.lamp, warrior.light_left, warrior.oil = True, 9000, 5
+        warrior.resist_heat = 30
+        warrior.restores = {RESTORE_LIFE: RESTORE_LIFE_DEEP_SCUM}
+        warrior.strong = {CCW: 30, HEALING: 1}
+        shopped(warrior)
+
+        on_stairs = town_view((5, 5), (5, 5))
+        view_town = town_view((5, 5), (2, 2), dlvl=0)
+        view_town.stores = [(2, 2), (3, 2), (4, 2), (5, 2), (6, 2), (7, 2), (5, 9)]
+
+        def town_obs(step: int, clvl: int = 39) -> Observation:
+            obs = command_obs(pos=(5, 5), dlvl=0, clvl=clvl, hp=513, mhp=513,
+                              rows={23: "HP:513/513 MP:0/0 AC:55 AU:16777K"})
+            obs.step = step
+            return obs
+
+        # 1. At HEALING == 1, hitting the soft cap sets a cross-trip cooldown surviving a short DL41 trip.
+        t0 = town_obs(1000)
+        self.assertEqual(warrior.restock_needed(t0), "Healing")
+        warrior.restock_scums = RESTOCK_SCUMS_DEEP_SOFT
+        warrior.restock_scumming = False
+        d_stop = warrior.recall_trip(t0, on_stairs)
+        self.assertTrue(d_stop is None or d_stop.layer != "restock")
+        self.assertEqual(warrior.healing_scum_after, 1000 + 4 * GEAR_TRIP_WAIT)
+
+        dl41 = command_obs(pos=(5, 5), dlvl=41, clvl=39, hp=513, mhp=513,
+                           rows={23: "HP:513/513 MP:0/0 AC:55 AU:16777K"})
+        dl41.step = 1900
+        warrior.track(dl41, town_view((5, 5), (2, 2), dlvl=41))
+        self.assertEqual(warrior.restock_scum_after, 0)
+
+        t1 = town_obs(2000)
+        warrior.track(t1, view_town)
+        shopped(warrior)
+        self.assertIsNone(warrior.restock_needed(t1))
+        d_cooled = warrior.recall_trip(t1, on_stairs)
+        self.assertIsNotNone(d_cooled)
+        self.assertEqual(d_cooled.layer, "recall", d_cooled.reason)
+
+        # Lower-priority needs are never shadowed during healing_scum_cooled().
+        warrior.teleports = 0
+        self.assertEqual(warrior.restock_needed(t1), "Teleportation")
+        warrior.teleports = 5
+        warrior.drained = {"CO"}
+        self.assertEqual(warrior.restock_needed(t1), "Restore Constitution")
+        warrior.drained = set()
+        warrior.mapping_scrolls = 1
+        self.assertEqual(warrior.restock_needed(t1), "Magic Mapping")
+        warrior.mapping_scrolls = 5
+        warrior.resist_heat = 0
+        self.assertEqual(warrior.restock_needed(t1), "Resist Heat")
+        warrior.resist_heat = 30
+
+        # 2. Once step >= healing_scum_after, a fresh Town return resumes scumming.
+        dl41_a = command_obs(pos=(5, 5), dlvl=41, clvl=39, hp=513, mhp=513,
+                             rows={23: "HP:513/513 MP:0/0 AC:55 AU:16777K"})
+        dl41_a.step = 1000 + 4 * GEAR_TRIP_WAIT - 100
+        warrior.track(dl41_a, town_view((5, 5), (2, 2), dlvl=41))
+        t2 = town_obs(1000 + 4 * GEAR_TRIP_WAIT)
+        warrior.track(t2, view_town)
+        shopped(warrior)
+        d_resumed = warrior.recall_trip(t2, on_stairs)
+        self.assertIsNotNone(d_resumed)
+        self.assertEqual((d_resumed.layer, d_resumed.key), ("restock", ord(">")), d_resumed.reason)
+        self.assertEqual(warrior.healing_scum_misses, 0)
+
+        # 3. At HEALING == 0, two consecutive fruitless RESTOCK_SCUMS_DEEP bursts trigger the cross-trip cooldown.
+        warrior.strong[HEALING] = 0
+        warrior.healing_scum_after, warrior.healing_scum_misses = 0, 0
+        for step in (30000, 31000):
+            dl_hop = command_obs(pos=(5, 5), dlvl=41, clvl=39, hp=513, mhp=513,
+                                 rows={23: "HP:513/513 MP:0/0 AC:55 AU:16777K"})
+            dl_hop.step = step - 100
+            warrior.track(dl_hop, town_view((5, 5), (2, 2), dlvl=41))
+            obs = town_obs(step)
+            warrior.track(obs, view_town)
+            shopped(warrior)
+            warrior.restock_scums = RESTOCK_SCUMS_DEEP
+            warrior.restock_scumming = False
+            d_cap = warrior.recall_trip(obs, on_stairs)
+            self.assertTrue(d_cap is None or d_cap.layer != "restock")
+        self.assertEqual(warrior.healing_scum_misses, 2)
+
+        dl41_b = command_obs(pos=(5, 5), dlvl=41, clvl=39, hp=513, mhp=513,
+                             rows={23: "HP:513/513 MP:0/0 AC:55 AU:16777K"})
+        dl41_b.step = 31900
+        warrior.track(dl41_b, town_view((5, 5), (2, 2), dlvl=41))
+        t3 = town_obs(32000)
+        warrior.track(t3, view_town)
+        shopped(warrior)
+        d_cooled0 = warrior.recall_trip(t3, on_stairs)
+        self.assertIsNotNone(d_cooled0)
+        self.assertEqual(d_cooled0.layer, "recall", d_cooled0.reason)
+
+        # 4. At clvl 40 (MAX_CLVL), healing_scum_after never blocks Balrog-prep Healing scums.
+        warrior.clvl = 40
+        dl41_c = command_obs(pos=(5, 5), dlvl=41, clvl=40, hp=530, mhp=530,
+                             rows={23: "HP:530/530 MP:0/0 AC:55 AU:16777K"})
+        dl41_c.step = 32400
+        warrior.track(dl41_c, town_view((5, 5), (2, 2), dlvl=41))
+        t40 = town_obs(32500, clvl=40)
+        warrior.track(t40, view_town)
+        shopped(warrior)
+        d40 = warrior.recall_trip(t40, on_stairs)
+        self.assertIsNotNone(d40)
+        self.assertEqual((d40.layer, d40.key), ("restock", ord(">")), d40.reason)
+
+    def test_town_drop_prompt_protects_rare_duplicates_prefers_order_and_uses_reserves(self) -> None:
+        from moria_playtest.brain import (ALCHEMIST, ARMOURY, BLACK_MARKET, GENERAL_STORE,
+                                          HEALING, INVULNERABILITY, KEY_RUNSTOP, OIL,
+                                          RECALL, RESIST_HEAT, TORCH)
+        from moria_playtest.goals import for_character
+
+        # 1. Refused Healing with duplicate Healing AND disposable Wooden Torch (lamp=True) drops the torch ('u'), not Healing ('b').
+        warrior = Brain(for_character(GOALS["balrog"], "human-warrior"))
+        warrior.clvl, warrior.max_dlvl, warrior.gold_seen = 40, 42, 16_000_000
+        warrior.lamp, warrior.oil, warrior.recall = True, 3, 10
+        warrior.strong[HEALING] = 6
+        warrior.extra[INVULNERABILITY] = 3
+        warrior.resist_heat = 20
+        warrior.regrouped.update({HEALING, INVULNERABILITY, "Scroll of Word of Recall"})
+        pack_order = {
+            2: " a) 5 Potion of Healing",
+            3: " b) 1 Potion of Healing",
+            4: " c) 2 Potion of Invulnerability",
+            5: " d) 1 Potion of Invulnerability",
+            6: " e) 10 Scroll of Word of Recall",
+            7: " f) 20 Potion of Resist Heat",
+            8: " g) 20 Potion of Cure Critical Wounds",
+            9: " h) 10 Potion of Restore Life Levels",
+            10: " i) 10 Ration of Food",
+            11: " j) 3 Flask of Oil (250 turns)",
+            12: " k) 10 Scroll of Teleportation",
+            13: " l) 10 Scroll of Phase Door",
+            14: " m) 5 Potion of Neutralize Poison",
+            15: " n) 3 Potion of Restore Strength",
+            16: " o) 2 Potion of Restore Constitution",
+            17: " p) 2 Potion of Restore Dexterity",
+            18: " q) 2 Potion of Restore Intelligence",
+            19: " r) 2 Potion of Restore Wisdom",
+            20: " s) 2 Potion of Restore Charisma",
+            21: " t) 5 Scroll of Magic Mapping",
+            22: " u) Wooden Torch (100 turns)",
+            23: " v) Staff of Teleportation (5 charges)",
+        }
+        warrior.at_store, warrior.buying = BLACK_MARKET, HEALING
+        refused = command_obs(pos=(5, 5), dlvl=0, clvl=40, rows={23: " Your pack is full."})
+        refused.stage = "message"
+        warrior.store(refused)
+        warrior.dropping, warrior.listed = True, True
+        listing = command_obs(pos=(5, 5), dlvl=0, clvl=40, rows=pack_order)
+        listing.stage = "list"
+        d_heal = warrior.drop_prompt(listing)
+        self.assertEqual(d_heal.key, ord("U"), d_heal.reason)
+        # reopen_refused() cleared refused_item, so a subsequent non-refusal drop does not trigger town fallback.
+        self.assertIsNone(warrior.refused_at)
+        self.assertIsNone(warrior.refused_item)
+
+        # 2. Pack whose only duplicates are protected stacks (Healing/Invuln/Recall) cancels on unprioritized refusal.
+        protected_pack = dict(pack_order)
+        protected_pack[7] = " f) 5 Scroll of Word of Recall"
+        protected_pack[22] = " u) 50 Bolt (+1,+1)"
+        warrior.at_store, warrior.buying = ARMOURY, "Unrelated Filler Item"
+        warrior.store(refused)
+        warrior.dropping, warrior.listed = True, True
+        listing_prot = command_obs(pos=(5, 5), dlvl=0, clvl=40, rows=protected_pack)
+        listing_prot.stage = "list"
+        d_prot = warrior.drop_prompt(listing_prot)
+        self.assertEqual(d_prot.key, KEY_RUNSTOP, d_prot.reason)
+
+        # 3. Non-refusal town drop (refused_at=None) ignores both town_obsolete and duplicate_slot() even with duplicates/torch present.
+        np_dup_pack = dict(protected_pack)
+        warrior.regrouped.add("Potion of Neutralize Poison")
+        np_dup_pack[22] = " u) Wooden Torch (100 turns)"
+        np_dup_pack[23] = " v) Potion of Neutralize Poison"
+        warrior.refused_at = None
+        warrior.refused_item = RECALL
+        warrior.dropping, warrior.listed = True, True
+        listing_np_dup = command_obs(pos=(5, 5), dlvl=0, clvl=40, rows=np_dup_pack)
+        listing_np_dup.stage = "list"
+        d_nonref = warrior.drop_prompt(listing_np_dup)
+        self.assertEqual(d_nonref.key, KEY_RUNSTOP, d_nonref.reason)
+
+        # 4. OIL, TORCH, FOODS in room_for check reserves rather than town-zeroed light_low()/food_low().
+        warrior.refused_item = None
+        # 4a. OIL with lamp=True, oil=0, light_left=5000 (light_low()==False in town): General Store refusal
+        # keeps general_gold=-1, drops disposable torch 'u', and general_worth_it() stays True with row 19 Gold: 500.
+        helper = BrainM2Test()
+        refused_store = helper.store_obs("message", {19: " B)uy  S)ell  Q)uit  Gold: 500",
+                                                     23: " Your pack is full."})
+        oil_pack = dict(pack_order)
+        oil_pack[11] = " j) 10 Potion of Cure Serious Wounds"
+        listing_oil = command_obs(pos=(5, 5), dlvl=0, clvl=40, rows=oil_pack)
+        listing_oil.stage = "list"
+        warrior.oil, warrior.torches, warrior.light_left, warrior.food = 0, 1, 5000, 10.0
+        self.assertFalse(warrior.supplies_low())
+        self.assertFalse(warrior.light_low())
+        warrior.at_store, warrior.buying = GENERAL_STORE, f"{OIL} (250 turns)"
+        warrior.general_bought = False
+        warrior.store(refused_store)
+        self.assertEqual(warrior.general_gold, -1)
+        warrior.dropping, warrior.listed = True, True
+        d_oil = warrior.drop_prompt(listing_oil)
+        self.assertEqual(d_oil.key, ord("U"), d_oil.reason)
+        self.assertIn("room for Flask of Oil", d_oil.reason)
+        self.assertEqual(warrior.general_gold, -1)
+        self.assertTrue(warrior.general_worth_it(command_obs(pos=(5, 5), dlvl=0, clvl=40,
+                                                             rows={23: "HP:200/200  MP:0/0  AC:40  AU:500"})))
+
+        # Direct reopen_refused() resets both shopped and general_gold when refused_at == GENERAL_STORE.
+        warrior.refused_at, warrior.refused_item, warrior.shopped, warrior.general_gold = GENERAL_STORE, OIL, True, 500
+        warrior.reopen_refused()
+        self.assertFalse(warrior.shopped)
+        self.assertEqual(warrior.general_gold, -1)
+
+        # 4b. OIL with lamp=False, lamp_packed=True, oil=0 also triggers room_for.
+        warrior.lamp, warrior.lamp_packed, warrior.oil = False, True, 0
+        warrior.at_store, warrior.buying = GENERAL_STORE, f"{OIL} (250 turns)"
+        warrior.store(refused)
+        warrior.dropping, warrior.listed = True, True
+        d_oil_packed = warrior.drop_prompt(listing_oil)
+        self.assertEqual(d_oil_packed.key, ord("U"), d_oil_packed.reason)
+        self.assertIn("room for Flask of Oil", d_oil_packed.reason)
+        warrior.lamp, warrior.lamp_packed = True, False
+
+        # 4c. TORCH on 80-col map (lamp=False, torches=3, light_low()==False in town): room_for drops 'j' Oil (unused).
+        warrior.lamp, warrior.torches, warrior.map_scale, warrior.recall = False, 3, 3.4, 0
+        self.assertFalse(warrior.light_low())
+        warrior.at_store, warrior.buying = GENERAL_STORE, f"{TORCH} (100 turns)"
+        warrior.store(refused)
+        warrior.dropping, warrior.listed = True, True
+        d_torch = warrior.drop_prompt(listing)
+        self.assertEqual(d_torch.key, ord("J"), d_torch.reason)
+        self.assertIn("room for Wooden Torch", d_torch.reason)
+
+        # 4d. FOODS on 80-col map (food=4, food_low()==False in town, max_dlvl=13): room_for drops 'u' Torch (when lamp=True).
+        food_drop_pack = dict(pack_order)
+        food_drop_pack[10] = " i) 4 Ration of Food"
+        food_drop_pack[12] = " k) 5 Scroll of Teleportation"
+        listing_food_drop = command_obs(pos=(5, 5), dlvl=0, clvl=40, rows=food_drop_pack)
+        listing_food_drop.stage = "list"
+        warrior.lamp, warrior.food, warrior.max_dlvl, warrior.recall = True, 4.0, 13, 0
+        self.assertFalse(warrior.food_low())
+        warrior.at_store, warrior.buying = GENERAL_STORE, "Ration of Food"
+        warrior.store(refused)
+        warrior.dropping, warrior.listed = True, True
+        d_food = warrior.drop_prompt(listing_food_drop)
+        self.assertEqual(d_food.key, ord("U"), d_food.reason)
+        self.assertIn("room for Ration of Food", d_food.reason)
+
+        # 5. Canonical self-drop exclusion prevents dropping the item being bought (Phase Door / Torch / Teleportation / recall<reserve Food).
+        from moria_playtest.brain import PHASE, PHASE_DOOR, TELEPORT_SCROLL
+        from moria_playtest.magic import Prayer
+        mage = Brain(for_character(GOALS["balrog"], "human-mage"))
+        mage.clvl, mage.max_dlvl, mage.gold_seen, mage.recall = 39, 42, 16_000_000, 10
+        mage.lamp, mage.oil, mage.phase, mage.teleports = True, 3, 2, 2
+        mage.drained = {"DX", "IN", "WI", "CH"}
+        mage.magic.known[PHASE_DOOR] = Prayer("b", 1, 2, "Beginners-Magick")
+        mage.regrouped.update({HEALING, INVULNERABILITY, "Scroll of Word of Recall",
+                               PHASE, TELEPORT_SCROLL, "Ration of Food"})
+        self_pack = dict(protected_pack)
+        self_pack[23] = " v) 50 Arrows (+1,+1)"
+        mage.at_store, mage.buying = ALCHEMIST, PHASE
+        mage.store(refused)
+        mage.dropping, mage.listed = True, True
+        listing_self = command_obs(pos=(5, 5), dlvl=0, clvl=39, rows=self_pack)
+        listing_self.stage = "list"
+        d_phase = mage.drop_prompt(listing_self)
+        self.assertEqual(d_phase.key, KEY_RUNSTOP, d_phase.reason)
+
+        # Refused Wooden Torch when lamp=True does not self-drop Wooden Torch via town_obsolete.
+        torch_self_pack = dict(protected_pack)
+        torch_self_pack[22] = f" u) 2 {TORCH} (100 turns)"
+        warrior.lamp, warrior.oil, warrior.recall = True, 3, 10
+        warrior.at_store, warrior.buying = GENERAL_STORE, f"{TORCH} (100 turns)"
+        warrior.store(refused_store)
+        warrior.dropping, warrior.listed = True, True
+        listing_torch_self = command_obs(pos=(5, 5), dlvl=0, clvl=40, rows=torch_self_pack)
+        listing_torch_self.stage = "list"
+        d_torch_self = warrior.drop_prompt(listing_torch_self)
+        self.assertEqual(d_torch_self.key, KEY_RUNSTOP, d_torch_self.reason)
+
+        # Duplicate Scroll of Teleportation refused Teleportation -> never drops 'k' or 'm'.
+        tp_pack = dict(self_pack)
+        tp_pack[13] = " l) 50 Iron Shot"
+        tp_pack[14] = " m) 1 Scroll of Teleportation"
+        mage.magic.known.pop(PHASE_DOOR, None)
+        mage.at_store, mage.buying = ALCHEMIST, TELEPORT_SCROLL
+        mage.store(refused)
+        mage.dropping, mage.listed = True, True
+        listing_tp = command_obs(pos=(5, 5), dlvl=0, clvl=39, rows=tp_pack)
+        listing_tp.stage = "list"
+        d_tp = mage.drop_prompt(listing_tp)
+        self.assertEqual(d_tp.key, KEY_RUNSTOP, d_tp.reason)
+
+        # Even when recall < recall_reserve() (room_for == "Word of Recall"), duplicate Ration of Food is not dropped for Ration of Food.
+        food_pack = dict(tp_pack)
+        food_pack[14] = " m) 2 Ration of Food"
+        mage.recall = 8
+        mage.at_store, mage.buying = GENERAL_STORE, "Ration of Food"
+        mage.store(refused)
+        mage.dropping, mage.listed = True, True
+        listing_food = command_obs(pos=(5, 5), dlvl=0, clvl=39, rows=food_pack)
+        listing_food.stage = "list"
+        d_food_self = mage.drop_prompt(listing_food)
+        self.assertEqual(d_food_self.key, KEY_RUNSTOP, d_food_self.reason)
+
+    def test_80col_torch_reserve_monotonic_and_empty_store_hops_and_press_on_mapping(self) -> None:
+        from moria_playtest.brain import (GENERAL_STORE, RESTOCK_HOPS, RESTOCK_WAIT,
+                                          RECALL, TORCH)
+        from moria_playtest.view import View
+
+        # 1. torch_reserve() stays monotonic past SCOUT_FROM (20) on 80-col maps without Recall or lamp.
+        brain = Brain(GOALS["balrog"])
+        brain.lamp, brain.lamp_packed, brain.recall = False, False, 0
+        brain.map_scale = (198 * 66) / (80 * 48)
+        brain.max_dlvl = 19
+        r19 = brain.torch_reserve()
+        brain.max_dlvl = 20
+        r20 = brain.torch_reserve()
+        self.assertGreaterEqual(r20, r19)
+        self.assertEqual(r20, 12)
+        brain.torches, brain.light_left = r20, 0
+        brain.trip_dlvl, brain.last_dlvl = 20, 20
+        self.assertFalse(brain.light_low())
+
+        # 2. Buying 9 torches then buying 1 Recall (cutting carry_limit to 6) must NOT drop the sole 9-torch stack in `past` or `too_heavy` `surplus`,
+        #    and `past` protects split torch stacks using self.torch_reserve() (not hardcoded 3).
+        b_drop = Brain(GOALS["balrog"])
+        b_drop.clvl, b_drop.lamp, b_drop.torches, b_drop.recall, b_drop.max_dlvl = 15, False, 9, 1, 13
+        b_drop.map_scale = brain.map_scale
+        pack_sole_torch = {
+            2: " a) 9 Wooden Torch (100 turns)",
+            3: " b) 10 Ration of Food",
+            4: " c) 1 Scroll of Word of Recall",
+            5: " d) 4 Potion of Cure Light Wounds",
+            6: " e) 4 Potion of Neutralize Poison",
+            7: " f) 3 Potion of Resist Heat",
+            8: " g) 3 Potion of Resist Cold",
+            9: " h) 4 Potion of Cure Serious Wounds",
+            10: " i) 4 Scroll of Phase Door",
+            11: " j) 4 Potion of Restore Life Levels",
+            12: " k) 3 Potion of Restore Strength",
+            13: " l) 2 Potion of Restore Constitution",
+            14: " m) 2 Potion of Restore Dexterity",
+            15: " n) 2 Potion of Restore Intelligence",
+            16: " o) 2 Potion of Restore Wisdom",
+            17: " p) 2 Potion of Restore Charisma",
+            18: " q) 4 Scroll of Magic Mapping",
+            19: " r) 4 Scroll of Teleportation",
+            20: " s) 4 Potion of Healing",
+            21: " t) 4 Potion of Invulnerability",
+            22: " u) 50 Bolt (+1,+1)",
+            23: " v) Staff of Teleportation (5 charges)",
+        }
+        b_drop.at_store, b_drop.refused_at, b_drop.refused_item = 3, 3, RECALL
+        b_drop.dropping, b_drop.listed = True, True
+        obs_t = command_obs(pos=(5, 5), dlvl=0, clvl=15, rows=pack_sole_torch)
+        obs_t.stage = "list"
+        d_keep = b_drop.drop_prompt(obs_t)
+        self.assertEqual(d_keep.key, ord("G"), d_keep.reason)
+        self.assertIn("room for Word of Recall", d_keep.reason)
+
+        b_drop.too_heavy, b_drop.dropping, b_drop.listed = True, True, True
+        b_drop.at_store, b_drop.refused_at, b_drop.refused_item = 3, 3, RECALL
+        d_heavy_keep = b_drop.drop_prompt(obs_t)
+        self.assertEqual(d_heavy_keep.key, ord("U"), d_heavy_keep.reason)
+        self.assertIn("too heavy to buy", d_heavy_keep.reason)
+
+        split_pack = dict(pack_sole_torch)
+        split_pack[2] = " a) 25 Wooden Torch (100 turns)"
+        split_pack[4] = " c) 50 Arrows (+1,+1)"
+        split_pack[22] = " u) 5 Wooden Torch (134 turns)"
+        b_drop.too_heavy, b_drop.max_dlvl, b_drop.recall, b_drop.torches = False, 20, 0, 30
+        b_drop.regrouped.add("Wooden Torch")
+        b_drop.at_store, b_drop.refused_at, b_drop.refused_item = 3, 3, RECALL
+        b_drop.dropping, b_drop.listed = True, True
+        obs_split = command_obs(pos=(5, 5), dlvl=0, clvl=15, rows=split_pack)
+        obs_split.stage = "list"
+        d_split = b_drop.drop_prompt(obs_split)
+        self.assertEqual(d_split.key, ord("G"), d_split.reason)
+        self.assertIn("room for Word of Recall", d_split.reason)
+
+        # 3. Empty General Store on real Mode.STORE screen (row 19 Gold, blank row 23) keeps general_gold=-1 and backs off hops.
+        b_shop = Brain(GOALS["balrog"])
+        b_shop.lamp, b_shop.lamp_packed, b_shop.recall = False, False, 0
+        b_shop.map_scale, b_shop.max_dlvl, b_shop.torches = brain.map_scale, 13, 3
+        b_shop.food, b_shop.light_left = 30.0, 2000
+        helper = BrainM2Test()
+        for hop in range(RESTOCK_HOPS):
+            o_store = helper.store_obs("menu", {3: " a) Iron Spike                 1 GP",
+                                                 19: " B)uy  S)ell  Q)uit  Gold: 500"})
+            o_store.step = 1000 + hop * 10
+            b_shop.shopped = False
+            b_shop.at_store = GENERAL_STORE
+            b_shop.general_bought = False
+            dec_q = b_shop.store(o_store)
+            self.assertIsNotNone(dec_q)
+            self.assertEqual(dec_q.key, ord("Q"))
+            self.assertEqual(b_shop.general_gold, -1)
+            self.assertEqual(b_shop.hops, hop + 1)
+            self.assertTrue(b_shop.general_worth_it(command_obs(pos=(5, 5), dlvl=0, clvl=15, hp=150, mhp=150,
+                                                                 rows={23: "HP:150/150  MP:0/0  AC:20  AU:500"})))
+        o_end = helper.store_obs("menu", {3: " a) Iron Spike                 1 GP",
+                                          19: " B)uy  S)ell  Q)uit  Gold: 500"})
+        o_end.step = 2000
+        b_shop.shopped = False
+        b_shop.at_store = GENERAL_STORE
+        b_shop.store(o_end)
+        self.assertEqual(b_shop.hops, 0)
+        self.assertEqual(b_shop.resupply_after, 2000 + RESTOCK_WAIT)
+
+        # 3b. Empty General Store at exact gold cap sets general_gold, skips while fed at AU:16777K,
+        #     re-opens immediately on supplies_low() even after spending gold, and resets on dlvl >= 2.
+        b_cap = Brain(GOALS["balrog"])
+        b_cap.lamp, b_cap.oil, b_cap.light_left, b_cap.food, b_cap.clvl, b_cap.max_dlvl = True, 3, 5000, 10.0, 30, 30
+        b_cap.shopped, b_cap.at_store, b_cap.general_bought = False, GENERAL_STORE, False
+        self.assertFalse(b_cap.supplies_low())
+        o_cap = helper.store_obs("menu", {3: " a) Iron Spike                 1 GP",
+                                          19: " B)uy  S)ell  Q)uit  Gold: 16777215"})
+        o_cap.step = 3000
+        b_cap.store(o_cap)
+        self.assertEqual(b_cap.general_gold, 16_777_215)
+        self.assertFalse(b_cap.general_worth_it(command_obs(pos=(5, 5), dlvl=0, clvl=30, hp=300, mhp=300,
+                                                            rows={23: "HP:300/300  MP:0/0  AC:40  AU:16777K"})))
+        b_cap.food = 0.0
+        self.assertTrue(b_cap.supplies_low())
+        self.assertTrue(b_cap.general_worth_it(command_obs(pos=(5, 5), dlvl=0, clvl=30, hp=300, mhp=300,
+                                                           rows={23: "HP:300/300  MP:0/0  AC:40  AU:16777K"})))
+        self.assertTrue(b_cap.general_worth_it(command_obs(pos=(5, 5), dlvl=0, clvl=30, hp=300, mhp=300,
+                                                           rows={23: "HP:300/300  MP:0/0  AC:40  AU:100"})))
+        b_cap.food = 10.0
+        b_cap.track(command_obs(pos=(5, 5), dlvl=2, clvl=30), View(80, 48, [0] * (80 * 48), (5, 5), 2, {}))
+        self.assertEqual(b_cap.general_gold, -1)
+        self.assertTrue(b_cap.general_worth_it(command_obs(pos=(5, 5), dlvl=0, clvl=30, hp=300, mhp=300,
+                                                           rows={23: "HP:300/300  MP:0/0  AC:40  AU:16777K"})))
+
+        # 4. press_on() with supplies_low() does not burn Magic Mapping scrolls.
+        from moria_playtest.brain import CCW, RESTORE_LIFE
+        from moria_playtest.goals import for_character
+        b_map = Brain(for_character(GOALS["balrog"], "human-warrior"))
+        b_map.clvl, b_map.max_dlvl, b_map.recall = 38, 40, 10
+        b_map.lamp, b_map.oil, b_map.torches, b_map.light_left, b_map.food = True, 0, 0, 500, 20.0
+        b_map.strong, b_map.restores = {CCW: 25}, {RESTORE_LIFE: 5}
+        b_map.phase, b_map.teleports, b_map.mapping_scrolls = 10, 5, 35
+        b_map.jewel_names = {"Ring2": "Ring of Resist Fire", "Amulet": "Amulet of the Magi"}
+        b_map.gear_trip_after = b_map.restock_trip_after = b_map.resupply_after = 5000
+        dl2 = command_obs(pos=(5, 5), dlvl=2, clvl=38, hp=420, mhp=420,
+                          rows={23: "HP:420/420  MP:0/0  AC:50  AU:100000"})
+        dl2.step = 100
+        v_dl2 = View(80, 48, [0] * (80 * 48), (5, 5), 2, {})
+        self.assertTrue(b_map.walking_down(dl2))
+        self.assertIsNone(b_map.press_on(dl2, v_dl2))
+
+
 
 
 

@@ -54,6 +54,9 @@ class PublishTest(unittest.TestCase):
             page = (Path(tmp) / "index.html").read_text()
             self.assertIn(publish.STATIC_META, page)
             self.assertEqual(json.loads((Path(tmp) / "data" / "overview.json").read_text())["rounds"], ["r1"])
+            for slice_name in ("queue-summary", "queue-live", "queue-builds", "queue-balrog",
+                               "queue-coverage", "queue-monsters", "queue-history"):
+                self.assertTrue((Path(tmp) / "data" / f"{slice_name}.json").is_file())
             self.assertEqual(counts, {"suites": 0, "workers": 0})
 
 
@@ -1138,3 +1141,254 @@ console.log(JSON.stringify({{
         self.assertNotIn("old balrog bug", out["bline"])
         self.assertIn(f"{smoke_run}: hang: smoke hang", out["balrog"])
         self.assertNotIn("old balrog bug", out["balrog"])
+
+    def test_cpm8080_and_all_ports_mapped_and_pgrid_columns_dynamic(self) -> None:
+        import shutil
+        import subprocess
+        from moria_playtest import ports as port_defs
+        from moria_playtest import queue as q
+
+        ports_payload = dashboard.ports()
+        self.assertIn("cpm8080", ports_payload["ports"])
+        cfg = q.read_json(q.CONFIG)
+        self.assertIn("cpm8080", cfg["build_platforms"])
+        self.assertIn("cpm8080", cfg["qualification_platforms"])
+        expected_ports = sorted(set(port_defs.PORTS) | set(ports_payload["ports"]) |
+                                set(cfg["build_platforms"]) | set(cfg["qualification_platforms"]))
+
+        node = shutil.which("node")
+        if not node:
+            self.skipTest("node not installed")
+        page = (Path(__file__).resolve().parents[1] / "dashboard" / "index.html").read_text()
+        start = page.index("<script>") + len("<script>")
+        end = page.index("</script>", start)
+        script = page[start:end]
+        harness = """
+const elems = {};
+const cls = () => ({toggle(){}, remove(){}, add(){}});
+const el = id => (elems[id] ||= {id, innerHTML: "", textContent: "", title: "", hidden: false, style: {}, classList: cls(), addEventListener(){}, closest(){return {classList: cls()};}, querySelector(){return null;}, querySelectorAll(){return [];}, options: []});
+globalThis.window = {innerWidth: 1200};
+globalThis.location = {hash: ""};
+globalThis.setInterval = () => 0;
+globalThis.localStorage = {getItem(){return null;}, setItem(){}};
+globalThis.document = {
+  getElementById: el,
+  querySelector: () => null,
+  querySelectorAll: () => [],
+  addEventListener: () => {},
+  body: {},
+};
+globalThis.history = {replaceState(){}};
+globalThis.fetch = async () => ({ok: false, status: 500, json: async () => ({})});
+""" + script + f"""
+cover = {json.dumps(ports_payload)};
+renderPorts();
+console.log(JSON.stringify({{
+  portNames: PORT_NAMES,
+  pgridCols: elems.pgrid.style.gridTemplateColumns,
+  pgridHtml: elems.pgrid.innerHTML,
+}}));
+"""
+        proc = subprocess.run([node], input=harness, capture_output=True, text=True)
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        out = json.loads(proc.stdout)
+        for p in expected_ports:
+            self.assertIn(p, out["portNames"])
+        self.assertEqual(out["portNames"]["cpm8080"], "CP/M (8080)")
+        self.assertEqual(out["pgridCols"], f"8rem repeat({len(ports_payload['ports'])}, minmax(0, 1fr))")
+        self.assertIn("CP/M (8080)", out["pgridHtml"])
+
+    def test_split_queue_and_http_sections(self) -> None:
+        import io
+        from unittest import mock
+        sample = {
+            "now": 1000.0,
+            "service": {"up": True, "updated": 995.0, "build": "g1-bot-b1",
+                        "build_state": {"playing": {"commit": "g1", "build": "g1-bot-b1"}},
+                        "log": ["tick ok"], "build_queue_build": "g1-bot-b1",
+                        "build_queue_state": {"playing": {"commit": "g1"}}},
+            "config": {"qualification_platforms": ["c64", "plus4"], "build_platforms": ["c64", "plus4"]},
+            "races": ["human"], "classes": ["warrior"], "characters": ["human-warrior"],
+            "goal": {"name": "clvl10", "what": "Reach clvl 10."},
+            "runs": 5, "recent": [], "subqueues": [], "archived": [{"name": "old"}],
+            "platforms": {}, "ratings": {}, "features": {}, "difficulty": {},
+            "slowest_success": None, "budget": 2000000,
+            "live": [{
+                "id": "run-1", "queue": "balrog", "platform": "c64", "character": "human-warrior",
+                "goal": "balrog", "build": "g1-bot-b1", "paused": False,
+                "status": {"clvl": 35, "dlvl": 40, "hp": 300, "mhp": 350, "xp": 99999,
+                           "steps_per_s": 500, "rows": ["top-row"], "colors": "0f0f0f0f0f0f0f", "timeline": [[1, 10]]},
+            }, {
+                "id": "run-2", "queue": "balrog", "platform": "plus4", "character": "elf-mage",
+                "goal": "balrog", "build": "g1-bot-b1", "paused": False,
+                "status": {"clvl": 10, "dlvl": 5, "hp": 50, "mhp": 60, "xp": 1000,
+                           "steps_per_s": 300, "rows": ["low-row"], "colors": "0f0f0f0f0f0f0f", "timeline": [[1, 10]]},
+            }],
+            "balrog": {"items": {
+                "c64/human-warrior": {"platform": "c64", "character": "human-warrior", "won": 1, "runs": 2,
+                                      "best": {"clvl": 40, "max_dlvl": 50, "run": "win-1"},
+                                      "last": {"id": "win-1", "outcome": "reached", "steps": 12345, "ended": 950.0},
+                                      "wins": [{"id": "win-1", "restores": 0, "ended": 950.0}]},
+                "plus4/human-warrior": {"platform": "plus4", "character": "human-warrior", "won": 0, "runs": 1,
+                                        "blocked": {"run": "smoke-fail", "reason": "smoke finding"}},
+            }, "order": []},
+            "qualification_campaign": {"enabled": True, "active": "g1", "commit": "g1",
+                                       "platforms": ["c64", "plus4"], "planned_total": 2,
+                                       "passed": 1, "blocked": {"plus4": {"run": "smoke-fail", "reason": "smoke finding"}}},
+            "balrog_qualification": {}, "balrog_kills": {"total": {"Balrog": 1}, "runs": 1},
+            "balrog_findings": [], "balrog_findings_summary": {"blocking": 0, "cleared": 0, "stalls": 0},
+            "monsters": {"creatures": {"Kobold": {"slain": {"build": 2}, "met": {"build": 3}, "killed": {}}}, "runs": 2},
+            "coverage": {"spells": {}, "items": {}, "monsters": {}, "runs_with_uses": 1},
+            "build_queue": {"platforms": {"c64": {"build": "g1-bot-b1", "next": 1, "items": {"human-warrior": {}}}}},
+            "builds": [{"build": "g1-bot-b1", "ordinal": 0, "commit": "g1", "tags": [], "subject": "fix",
+                        "start": 900.0, "end": None, "games": 2, "reached": 1, "lo": 0.1, "hi": 0.9,
+                        "median_clvl": 8, "findings": 1, "notes": 0, "ports": {"c64": [1, 1], "plus4": [1, 0]},
+                        "detail": {"c64": {"games": 1, "reached": 1, "died": 0, "played": 1, "findings": []},
+                                   "plus4": {"games": 1, "reached": 0, "died": 1, "played": 1,
+                                             "findings": [{"id": "smoke-fail", "character": "human-warrior", "text": "hang: boom"}]}}}],
+        }
+        slices = dashboard.split_queue(sample)
+        self.assertEqual(set(slices), {"queue-summary", "queue-live", "queue-builds", "queue-balrog",
+                                       "queue-coverage", "queue-monsters", "queue-history"})
+        summary = slices["queue-summary"]
+        by_id = {r["id"]: r for r in summary["live"]}
+        # Only the top-ranked live run retains its screen in queue-summary; others are stripped.
+        self.assertEqual(by_id["run-1"]["status"]["rows"], ["top-row"])
+        self.assertIn("colors", by_id["run-1"]["status"])
+        self.assertNotIn("timeline", by_id["run-1"]["status"])
+        self.assertNotIn("rows", by_id["run-2"]["status"])
+        self.assertNotIn("colors", by_id["run-2"]["status"])
+        self.assertEqual(by_id["run-1"]["status"]["clvl"], 35)
+        self.assertEqual(summary["balrog_summary"]["won"], 1)
+        self.assertEqual(summary["balrog_summary"]["total"], 2)
+        self.assertEqual(summary["balrog_summary"]["blocked"], 1)
+        self.assertEqual(summary["balrog_summary"]["winners"][0]["run"], "win-1")
+        self.assertEqual(summary["smoke_summary"]["findings"], 1)
+        self.assertEqual(slices["queue-live"]["live"][0]["status"]["rows"], ["top-row"])
+        self.assertEqual(slices["queue-live"]["live"][1]["status"]["rows"], ["low-row"])
+        self.assertEqual(slices["queue-balrog"]["smoke_findings"][0]["id"], "smoke-fail")
+
+        # Verify every /api/queue_* route serves its slice via make_handler().
+        handler_cls = dashboard.make_handler()
+        for sec in ("summary", "live", "builds", "balrog", "coverage", "monsters", "history"):
+            with mock.patch.object(dashboard, "queue_section", return_value={"section": sec}) as mocked:
+                h = object.__new__(handler_cls)
+                h.path = f"/api/queue_{sec}"
+                h.request_version = "HTTP/1.1"
+                h.requestline = f"GET /api/queue_{sec} HTTP/1.1"
+                h.command = "GET"
+                h.headers = {}
+                h.client_address = ("127.0.0.1", 12345)
+                h.wfile = io.BytesIO()
+                h._headers_buffer = []
+                h.do_GET()
+                mocked.assert_called_once_with(sec)
+                raw = h.wfile.getvalue().decode()
+                self.assertIn(f'"section": "{sec}"', raw)
+
+    def test_dashboard_html_overview_views_and_filters(self) -> None:
+        import shutil
+        import subprocess
+        node = shutil.which("node")
+        if not node:
+            self.skipTest("node is required to execute dashboard UI script tests")
+        page = (Path(__file__).resolve().parents[1] / "dashboard" / "index.html").read_text()
+        script = page[page.index("<script>") + len("<script>"):page.index("</script>")]
+        payload = {
+            "now": 1000.0,
+            "service": {"up": True, "updated": 995.0, "build": "abc12345-bot-deadbeef",
+                        "build_state": {"playing": {"commit": "abc12345", "build": "abc12345-bot-deadbeef"}},
+                        "log": ["ok line"], "build_queue_build": "abc12345-bot-deadbeef",
+                        "build_queue_state": {"playing": {"commit": "abc12345"}}},
+            "config": {"qualification_platforms": ["c64"], "build_platforms": ["c64"]},
+            "races": ["human"], "classes": ["warrior"], "characters": ["human-warrior"],
+            "goal": {"name": "clvl10", "what": "Reach clvl 10."},
+            "runs": 10, "recent": [], "subqueues": [],
+            "qualification_campaign": {"enabled": True, "active": "abc12345", "commit": "abc12345",
+                                       "platforms": ["c64"], "planned_total": 1, "passed": 1, "blocked": {}},
+            "balrog_findings": [], "balrog_findings_summary": {"blocking": 0, "cleared": 0, "stalls": 0},
+            "balrog_kills": {"total": {"Balrog": 1}, "runs": 1},
+            "balrog_summary": {
+                "total": 1, "won": 1, "playing": 1, "blocked": 0,
+                "winners": [{"platform": "c64", "character": "human-warrior", "clvl": 40, "max_dlvl": 50,
+                             "steps": 123456, "ended": 950.0, "run": "win-1"}],
+                "by_port": {"c64": {"won": 1, "total": 1, "blocked": 0, "live": 1}},
+            },
+            "smoke_summary": {
+                "current": {"commit": "abc12345", "games": 2, "reached": 2, "findings": 0},
+                "games": 2, "reached": 2, "findings": 0, "played": 2, "combos": 2,
+                "by_port": {"c64": {"games": 2, "reached": 2, "findings": 0, "played": 2, "combos": 2, "live": 0}},
+            },
+            "live": [
+                {"id": "low", "queue": "balrog", "platform": "c64", "character": "human-warrior",
+                 "build": "abc12345-bot-deadbeef", "paused": False,
+                 "status": {"clvl": 5, "dlvl": 3, "hp": 20, "mhp": 30, "xp": 100, "steps_per_s": 200}},
+                {"id": "high", "queue": "balrog", "platform": "c64", "character": "human-paladin",
+                 "build": "abc12345-bot-deadbeef", "paused": False,
+                 "status": {"clvl": 38, "dlvl": 45, "hp": 400, "mhp": 500, "xp": 5000000, "steps_per_s": 400,
+                            "rows": ["@...#"], "colors": "010707070b"}},
+            ],
+            "monsters": {"creatures": {
+                "Kobold": {"slain": {"build": 5}, "met": {"build": 8}, "killed": {"build": 1}},
+                "Grid Bug": {"slain": {"build": 3}, "met": {"build": 4}, "killed": {}},
+            }, "runs": 10, "since": "20261201"},
+        }
+        harness = """
+const elems = {};
+const cls = () => {
+  const s = new Set();
+  return {toggle(k, f){ if (f === undefined) f = !s.has(k); f ? s.add(k) : s.delete(k); },
+          remove(k){ s.delete(k); }, add(k){ s.add(k); }, contains(k){ return s.has(k); }};
+};
+const el = id => (elems[id] ||= {id, innerHTML: "", textContent: "", title: "", hidden: false, style: {}, classList: cls(), addEventListener(){}, closest(){return {classList: cls()};}, querySelector(){return null;}, querySelectorAll(){return [];}, options: []});
+globalThis.window = {innerWidth: 1200};
+globalThis.location = {hash: ""};
+globalThis.setInterval = () => 0;
+globalThis.localStorage = {getItem(){return null;}, setItem(){}};
+globalThis.document = {
+  getElementById: el,
+  querySelector: () => null,
+  querySelectorAll: () => [],
+  addEventListener: () => {},
+  body: {},
+};
+globalThis.history = {replaceState(){}};
+globalThis.fetch = async () => ({ok: false, status: 500, json: async () => ({})});
+""" + script + f"""
+qdata = {json.dumps(payload)};
+renderQueue();
+setView("balrog", {{updateHash: false}});
+const afterBalrogOn = elems["view-balrog"].classList.contains("on");
+const afterOverviewOn = elems["view-overview"].classList.contains("on");
+monQuery = "kobold";
+renderMonsters(qdata);
+console.log(JSON.stringify({{
+  alerts: elems["ov-alerts"].innerHTML,
+  kpis: elems["ov-kpis"].innerHTML,
+  spotlight: elems["ov-spotlight"].innerHTML,
+  contenders: elems["ov-contenders"].innerHTML,
+  wins: elems["ov-wins"].innerHTML,
+  ports: elems["ov-ports"].innerHTML,
+  afterBalrogOn,
+  afterOverviewOn,
+  montable: elems["montable"].innerHTML,
+}}));
+"""
+        proc = subprocess.run([node], input=harness, capture_output=True, text=True)
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        out = json.loads(proc.stdout)
+        self.assertIn("All systems nominal", out["alerts"])
+        self.assertIn("abc12345", out["kpis"])
+        self.assertIn("bot-deadbeef", out["kpis"])
+        self.assertIn("spotlight-scr", out["spotlight"])
+        self.assertIn("Human Paladin", out["spotlight"])
+        self.assertIn("@", out["spotlight"])
+        self.assertIn("Human Paladin", out["contenders"])
+        # Higher clvl run must appear before lower clvl run.
+        self.assertLess(out["contenders"].index("Human Paladin"), out["contenders"].index("Human Warrior"))
+        self.assertIn("Human Warrior", out["wins"])
+        self.assertIn("C64", out["ports"])
+        self.assertTrue(out["afterBalrogOn"])
+        self.assertFalse(out["afterOverviewOn"])
+        self.assertIn("Kobold", out["montable"])
+        self.assertNotIn("Grid Bug", out["montable"])

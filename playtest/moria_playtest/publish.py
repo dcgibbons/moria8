@@ -68,6 +68,8 @@ def snapshot(out: Path = OUT) -> dict[str, int]:
     write_json(data / "disk.json", dashboard.disk())
     queue = dashboard.queue()
     write_json(data / "queue.json", queue)
+    for name, payload in dashboard.split_queue(queue).items():
+        write_json(data / f"{name}.json", payload)
     for run in queue["live"]:
         if run.get("paused"):
             continue
