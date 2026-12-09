@@ -788,6 +788,19 @@ def _has_unobstructed_step(p: tuple[int, int], view: Any, prev_creatures: dict[t
     return False
 
 
+def _clear_los(view: Any, a: tuple[int, int], b: tuple[int, int]) -> bool:
+    dx, dy = b[0] - a[0], b[1] - a[1]
+    steps = max(abs(dx), abs(dy))
+    if steps <= 1:
+        return True
+    for i in range(1, steps):
+        x = a[0] + round(dx * i / steps)
+        y = a[1] + round(dy * i / steps)
+        if not (view.inside(x, y) and view.passable(x, y, avoid_monsters=False, doors=False)):
+            return False
+    return True
+
+
 @dataclass
 class MotionLore:
     """Learned creature stationarity and speed from watching monster turns."""
@@ -831,6 +844,9 @@ class MotionLore:
         self.attacked_at.clear()
         self.after_attack_turns.clear()
         self.awake_stats.clear()
+
+    def is_confirmed_mobile(self, creature: Any) -> bool:
+        return self._is_confirmed_mobile(creature)
 
     def _is_confirmed_mobile(self, c: Any) -> bool:
         if c.name and c.name in self.mobile_names:
@@ -1025,6 +1041,7 @@ class MotionLore:
         confused: set[tuple[str, int, str]] | frozenset[tuple[str, int, str]] = frozenset(),
         slept: set[tuple[str, int, str]] | frozenset[tuple[str, int, str]] = frozenset(),
         dark_prev: set[tuple[int, int]] | frozenset[tuple[int, int]] = frozenset(),
+        unseen_prev: set[tuple[int, int]] | frozenset[tuple[int, int]] = frozenset(),
     ) -> None:
         if self.prev_dlvl != obs.dlvl:
             self._reset_level(obs, view)
@@ -1095,6 +1112,14 @@ class MotionLore:
                     if not (1 <= dist <= max_reach):
                         continue
                     if p1 in dark_prev and (dist >= 2 or _chebyshev(p1, self.prev_pos) > 2 or _chebyshev(p2, view.pos) > 2):
+                        continue
+                    if p2 != self.prev_pos and (p2 in unseen_prev or not _clear_los(view, self.prev_pos, p2)):
+                        continue
+                    if p1 in dark_prev and p2 != self.prev_pos and _chebyshev(p2, self.prev_pos) > 1:
+                        continue
+                    if (p1 not in dark_prev and self.prev_pos != view.pos
+                            and not _clear_los(view, view.pos, p1)
+                            and p2 != self.prev_pos and _chebyshev(p2, self.prev_pos) > 1):
                         continue
                     by_prev.setdefault(p1, []).append(p2)
                     by_cur.setdefault(p2, []).append(p1)

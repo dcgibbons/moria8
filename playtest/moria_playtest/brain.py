@@ -249,9 +249,9 @@ UNSEEN_BLOW = re.compile(r"You (?:hit|miss) the ([A-Z][\w' -]*?)(?: \(|[.!])")
 LOOP_BLOCK_DOUBLINGS = 10   # an oscillation's tile, blocked again, twice as long each time: up to 10,240 steps
 UNSEEN_STEPS = 20        # steps an attack from something unseen keeps the bot from resting (M4)
 OSCILLATION_STEPS = 6    # command stops alternating between two squares before one is blocked (M4)
-LOOP_WINDOW = 40         # moves kept to catch a longer circuit (M6) ...
+LOOP_WINDOW = 100        # moves kept to catch a longer circuit (M6, enlarged for room/corridor laps) ...
 LOOP_VISITS = 4          # ... a square entered this often within them ...
-LOOP_SQUARES = 12        # ... while they cover no more than this many squares is a loop
+LOOP_SQUARES = 24        # ... while they cover no more than this many squares is a loop
 CASTER_MEMORY = 100      # steps a caster seen or heard on the level still counts (M5f)
 CASTER_BURSTS = 2        # its biggest spells in a row that must not be able to kill (M5f round 8)
 NEAR_STEPS = 5           # steps a creature seen within 2 squares keeps the bot from resting (M4)
@@ -287,6 +287,7 @@ CLEAR_APPROACHES = 100   # approaches to one paralysing blocker before it too is
                          # 3,000 steps and starved there, twice (C64 Balrog, 2026-11-23)
 STILL_STEPS = 20         # steps a creature stays on one square before it counts as not coming (asleep)
 SLOW_MEMORY = 30         # steps a slow creature out of sight still counts as a hazard (M4 round 47)
+PARALYZER_MEMORY = 60    # steps a paralyser out of sight still counts as a hazard (keeps Phase Door from walking straight back beside it)
 SLOW_AVOID = 300         # ... and is avoided as if seen, unless the player stands beside its empty tile
 FIRST_STRIKE_WAITS = 2   # turns to wait for an approaching creature to step into contact
 ATTACK_WORDS = ("hits you", "misses you", "bites you", "touches you", "casts")
@@ -1039,8 +1040,10 @@ class LevelMemory:
     collect_walks: dict[Pos, int] = field(default_factory=dict)   # walk decisions toward each
     slow_seen: dict[Pos, int] = field(default_factory=dict)   # slow creature tile -> step last seen
     drainers_seen: dict[Pos, int] = field(default_factory=dict)   # drainer tile -> step last seen
+    paralyzers_seen: dict[Pos, int] = field(default_factory=dict)   # paralyser tile -> step last seen
     loop_blocks: dict[Pos, int] = field(default_factory=dict)   # tile -> times it ended an oscillation here
     breeders_seen: dict[Pos, int] = field(default_factory=dict)   # breeding creature tile -> step last seen
+    blockers_seen: dict[Pos, int] = field(default_factory=dict)   # unengaged creature tile -> step last seen
     still: dict[Pos, tuple[str, int]] = field(default_factory=dict)   # creature tile -> (glyph, step first seen there)
     kinds: dict[str, float] = field(default_factory=dict)   # glyph -> worst creature_danger seen beside (Genocide)
     up_target: Pos | None = None   # the up staircase a walk up is committed to
@@ -1080,6 +1083,8 @@ class LevelMemory:
     rest_strikes: int = 0           # ... town rests since that gained nothing (TOWN_REST_STRIKES)
     last_threat: Pos | None = None   # where the nearest creature that could reach the player was last seen
     seen: list[int] | None = None    # tile types as last seen: the game forgets unlit floor
+    prev_raw_types: list[int] | None = None
+    prev_blind: bool = False
     restock_done: bool = False       # restock scum cap spent on this town visit: leave town
 
 
@@ -1234,6 +1239,8 @@ class Brain:
         self.gear_trip_gold = GEAR_TRIP_GOLD   # gold that makes a trip for armour and weapons worth it
         self.restock_trip_after = 0            # ... for strong potions and Phase Door alone
         self.restock_scum_after = 0            # cooldown after scum_cap ends so DL1 bounces don't restart 50 scums
+        self.healing_scum_after = 0            # cross-trip cooldown after fruitless clvl < 40 Healing scums
+        self.healing_scum_misses = 0           # consecutive fruitless Healing scum bursts below clvl 40
         self.restock_wait = GEAR_TRIP_WAIT     # ... doubled by each visit that left without them
         self.trip_had_escape = False           # left town carrying Scroll or Staff of Teleportation
         self.trip_had_phase = False            # left town carrying > PHASE_DRAINER_KEEP Phase Door scrolls
@@ -1462,6 +1469,9 @@ class Brain:
             target, self.aimed = self.aimed, None
             if "flies away" in messages or not HIT_NEWS.search(messages):
                 self.level.identified[target] = ("item", "nothing there")
+                self.level.blockers_seen.pop(target[0], None)
+            elif re.search(r"dies|destroyed|slain", messages):
+                self.level.blockers_seen.pop(target[0], None)
         self.clvl = obs.clvl
         self.max_clvl = max(getattr(self, "max_clvl", 0), obs.clvl)
         self.book_next = self.book_wanted(obs)
@@ -1469,6 +1479,16 @@ class Brain:
         self.track(obs, view)
         dark_prev = {p for p in self.motion.prev_creatures
                      if view.inside(*p) and view.type_at(*p) == UNKNOWN}
+        if self.level.prev_blind:
+            unseen_prev = {p for p in view.creatures if p != self.motion.prev_pos}
+        elif self.level.prev_raw_types is not None and len(self.level.prev_raw_types) == len(view.types):
+            unseen_prev = {p for p in view.creatures
+                           if p != self.motion.prev_pos
+                           and self.level.prev_raw_types[p[1] * view.cols + p[0]] == UNKNOWN}
+        else:
+            unseen_prev = set()
+        self.level.prev_raw_types = list(view.types)
+        self.level.prev_blind = "Blind" in status_states(obs)
         self.remember_tiles(view)
         # Rough time: search mode spends two turns a step. Never below none:
         # the count ran to -133,633 with the torch still lit (no "gone out"
@@ -1528,6 +1548,7 @@ class Brain:
             confused=self.level.confused,
             slept=self.level.slept,
             dark_prev=dark_prev,
+            unseen_prev=unseen_prev,
         )
         self.chased = attacker is not None and self.motion.is_fast_name(attacker, self.speed_steps())
         self.remember_stationary(view)
@@ -1559,6 +1580,20 @@ class Brain:
             for pos in [p for p in self.level.drainers_seen
                         if p not in view.creatures and chebyshev(p, view.pos) <= 1]:
                 del self.level.drainers_seen[pos]
+        if self.free_action():
+            paralyzers: list[Pos] = []
+            self.level.paralyzers_seen.clear()
+        else:
+            paralyzers = self.paralyzers_in_view(view)
+            new_paralyzer = any(p not in self.level.paralyzers_seen for p in paralyzers)
+            self.level.paralyzers_seen.update(dict.fromkeys(paralyzers, obs.step))
+            for pos in [p for p in self.level.paralyzers_seen
+                        if p not in view.creatures and chebyshev(p, view.pos) <= 1]:
+                del self.level.paralyzers_seen[pos]
+            if new_paralyzer:
+                self.level.route = []
+        if jumped or magic_teleport:
+            self.level.route = []
         # How long each creature has stood where it is: one seen on a square
         # not recorded for its kind moved, and so may every one of its kind.
         moved = {c.glyph for p, c in view.creatures.items() if self.level.still.get(p, ("",))[0] != c.glyph}
@@ -1575,6 +1610,22 @@ class Brain:
         # (C128, 2026-11-06).
         view.remembered |= {p for p, seen in self.level.breeders_seen.items()
                             if obs.step - seen < SLOW_AVOID and p not in view.creatures and chebyshev(p, view.pos) > 1}
+        if obs.dlvl > 0:
+            will_hunt = (not self.afraid
+                         and (self.goal.want_xp or self.underleveled(obs) or self.standing)
+                         and not (self.walking_down(obs) and not self.standing)
+                         and not (self.goal.klass == "mage" and obs.clvl < MAGE_MELEE_LEVEL)
+                         and (obs.hp >= HUNT_HP * obs.mhp or self.standing)
+                         and not self.under_spell(obs, view))
+            blockers = {p for p, c in view.creatures.items()
+                        if not (will_hunt and self.engageable(c, obs))}
+            self.level.blockers_seen.update(dict.fromkeys(blockers, obs.step))
+            for pos in [p for p in self.level.blockers_seen
+                        if (p not in view.creatures and chebyshev(p, view.pos) <= 1)
+                        or (p in view.creatures and p not in blockers)]:
+                del self.level.blockers_seen[pos]
+            view.remembered |= {p for p, seen in self.level.blockers_seen.items()
+                                if obs.step - seen < SLOW_AVOID and p not in view.creatures}
         for c in view.creatures.values():   # what Genocide would wipe out (genocide_key)
             self.level.kinds[c.glyph] = max(self.level.kinds.get(c.glyph, 0.0), self.creature_danger(c, 1, obs))
         if (obs.clvl < BREEDER_LEVEL or obs.mhp < BREEDER_MHP) and len(self.level.breeders_seen) >= BREEDERS_LEAVE:
@@ -1593,6 +1644,8 @@ class Brain:
             # loop counts stay, so a loop that comes back is blocked longer.
             self.level.slow_seen.clear()
             self.level.drainers_seen.clear()
+            self.level.paralyzers_seen.clear()
+            self.level.blockers_seen.clear()
             self.level.bumped.clear()
             view.remembered = set()
         if obs.mode == Mode.COMMAND and (not self.positions or self.positions[-1] != view.pos):
@@ -1604,7 +1657,9 @@ class Brain:
                if (kind := knowledge.kinds_by_name().get(name)) is not None and burst.get(kind)], obs.step))
         view.hazards = set(self.level.stationary) | {
             p for p, seen in self.level.slow_seen.items() if obs.step - seen < SLOW_MEMORY} | {
-            p for p, seen in self.level.drainers_seen.items() if obs.step - seen < SLOW_MEMORY}
+            p for p, seen in self.level.drainers_seen.items() if obs.step - seen < SLOW_MEMORY} | {
+            p for p, seen in self.level.paralyzers_seen.items() if obs.step - seen < PARALYZER_MEMORY} | set(
+            paralyzers)
         if any(self.dangerous(c, obs) for c in view.creatures.values()):
             self.level.scum = True
         if sum((c.glyph, c.level) in knowledge.breeder_kinds() for c in view.creatures.values()) >= BREEDERS_LEAVE:
@@ -1776,6 +1831,15 @@ class Brain:
         decision = self.grope(view, obs)   # feeling into the dark costs less than searching walls
         if decision is not None:
             return decision
+        if (obs.dlvl > 0 and not self.adjacent and self.sealed(view)
+                and self.level.sealed_teleports < 6 and obs.step >= self.blind_until):
+            for spell in (TELEPORT_SELF, PORTAL, PHASE_DOOR):
+                if self.magic.can(obs, spell):
+                    self.level.sealed_teleports += 1
+                    self.level.searches.clear()
+                    self.level.groped.clear()
+                    self.level.dead_frontier.clear()
+                    return Decision(*self.magic.pray(spell, f"sealed in with nothing to search: cast {spell}"))
         if self.level.searches and (obs.dlvl >= self.goal.target_dlvl or self.sealed(view)):
             # Searching again finds secret doors a pass missed (§14.3 round 4):
             # at goal depth, or when sealed in (round 7). Otherwise stair-scum
@@ -2586,8 +2650,9 @@ class Brain:
                 # Priest explored and picked up gold for 2,000 steps, and it
                 # came back healed to 874 (C64 Balrog replay, 2026-11-23).
                 step = view.step_toward({pos}, avoid_monsters=True)
-                if step is not None and step != (0, 0) and pos != view.pos:
-                    return Decision(DIRS[step], "fight", f"the Balrog gone from view: after it, to {pos}")
+                decision = self.move(view, step, "fight", f"the Balrog gone from view: after it, to {pos}")
+                if decision is not None:
+                    return decision
                 self.level.balrog_pos = None   # there, and not in view: the scouting and exploring find it
             return None
         self.level.balrog_seen = obs.step
@@ -2801,7 +2866,7 @@ class Brain:
 
     def paralyzers_in_view(self, view: View) -> list[Pos]:
         """Where the creatures in view whose touch has paralysed the bot are
-        (by glyph); none with Free Action."""
+        (by name when identified, else by glyph); none with Free Action."""
         if self.free_action():
             return []
         glyphs = knowledge.glyphs_of()
@@ -2811,7 +2876,8 @@ class Brain:
         # again and again, its "paralyzes y" cut by -more- and never learned,
         # and spent its one free turn on Resist Heat (C64 Balrog, 2026-11-24).
         lore = knowledge.paralyzer_kinds()
-        return [p for p, c in view.creatures.items() if c.glyph in bad or (c.glyph, c.level) in lore]
+        return [p for p, c in view.creatures.items()
+                if (c.name in self.paralyzers if c.name else c.glyph in bad) or (c.glyph, c.level) in lore]
 
     def shake_paralyzer(self, obs: Observation, view: View) -> None | Decision:
         """Beside a creature whose touch has paralysed the bot (learned from
@@ -2830,34 +2896,44 @@ class Brain:
             return None
         near = [p for p in self.paralyzers_in_view(view)
                 if chebyshev(p, view.pos) == 1
-                and not (p == self.level.clear_target and self.stationary(view.creatures[p]))]
+                and not (p == self.level.clear_target
+                         and (self.stationary(view.creatures[p])
+                              or self.avoided(view.creatures[p])
+                              or not self.motion.is_confirmed_mobile(view.creatures[p])))]
         if not near:
             return None
         why = f"beside the '{view.creatures[near[0]].glyph}' that paralyses"
         magic = self.magic
-        far = self.far_escape(obs, why)
-        if far is not None:
-            return far
-        for spell in (TELEPORT_SELF, PORTAL):
-            if magic.can(obs, spell):
-                return Decision(*magic.pray(spell, f"{why}: cast {spell}"))
-        mobile = [p for p in near if not self.stationary(view.creatures[p])]
-        if mobile and self.wands.get(TELEPORT_AWAY, 0) > 0 and obs.step >= self.blind_until:
-            step = (mobile[0][0] - view.pos[0], mobile[0][1] - view.pos[1])
-            self.picking, self.listed, self.pending, self.last_aimed = TELEPORT_AWAY, False, DIRS[step], TELEPORT_AWAY
-            return Decision(KEY_AIM, "phase", f"{why}: aim the {TELEPORT_AWAY} at it")
-        if self.phase and obs.step >= self.blind_until:
-            self.picking, self.listed = PHASE, False
-            self.level.phased = obs.step
-            return Decision(ord("R"), "phase", f"{why}: read Phase Door")
-        if magic.can(obs, PHASE_DOOR):
-            self.level.phased = obs.step
-            return Decision(*magic.pray(PHASE_DOOR, f"{why}: cast Phase Door"))
-        for (dx, dy), key in DIRS.items():
-            x, y = view.pos[0] + dx, view.pos[1] + dy
-            if view.passable(x, y, avoid_monsters=True) and all(chebyshev(p, (x, y)) > 1 for p in near):
-                return Decision(key, "retreat", f"{why}: out of its reach")
-        return None
+
+        def _escape() -> Decision | None:
+            far = self.far_escape(obs, why)
+            if far is not None:
+                return far
+            for spell in (TELEPORT_SELF, PORTAL):
+                if magic.can(obs, spell):
+                    return Decision(*magic.pray(spell, f"{why}: cast {spell}"))
+            mobile = [p for p in near if not self.stationary(view.creatures[p])]
+            if mobile and self.wands.get(TELEPORT_AWAY, 0) > 0 and obs.step >= self.blind_until:
+                step = (mobile[0][0] - view.pos[0], mobile[0][1] - view.pos[1])
+                self.picking, self.listed, self.pending, self.last_aimed = TELEPORT_AWAY, False, DIRS[step], TELEPORT_AWAY
+                return Decision(KEY_AIM, "phase", f"{why}: aim the {TELEPORT_AWAY} at it")
+            if self.phase and obs.step >= self.blind_until:
+                self.picking, self.listed = PHASE, False
+                self.level.phased = obs.step
+                return Decision(ord("R"), "phase", f"{why}: read Phase Door")
+            if magic.can(obs, PHASE_DOOR):
+                self.level.phased = obs.step
+                return Decision(*magic.pray(PHASE_DOOR, f"{why}: cast Phase Door"))
+            for (dx, dy), key in DIRS.items():
+                x, y = view.pos[0] + dx, view.pos[1] + dy
+                if view.passable(x, y, avoid_monsters=True) and all(chebyshev(p, (x, y)) > 1 for p in near):
+                    return Decision(key, "retreat", f"{why}: out of its reach")
+            return None
+
+        decision = _escape()
+        if decision is not None:
+            self.level.route = []
+        return decision
 
     def note_breathers(self, obs: Observation, view: View) -> None:
         """The biggest turn's worth of breath or spells of a creature in view
@@ -3441,9 +3517,7 @@ class Brain:
         if self.recalling and (far is None or far > walk):
             return None
         step = view.step_toward(stairs, avoid_monsters=True) if stairs else None
-        if step is not None and step != (0, 0):
-            return Decision(DIRS[step], "leave", "a creature here could kill in one breath: to the stairs")
-        return None
+        return self.move(view, step, "leave", "a creature here could kill in one breath: to the stairs")
 
     def heroism_now(self, obs: Observation, view: View) -> Decision | None:
         """The one-breath killer on the level breathes at most HEROISM_HP more
@@ -4707,7 +4781,8 @@ class Brain:
         two_squares = (len(self.trail) == OSCILLATION_STEPS and len(set(self.trail)) == 2
                        and not any(a == b for a, b in zip(self.trail, self.trail[1:]))
                        and target in self.trail)
-        circuit = (self.loop_trail.count(target) >= LOOP_VISITS
+        circuit = (obs.dlvl > 0
+                   and self.loop_trail.count(target) >= LOOP_VISITS
                    and len(set(self.loop_trail)) <= LOOP_SQUARES)
         if not (two_squares or circuit):
             return decision
@@ -5117,7 +5192,7 @@ class Brain:
         # Without Word of Recall the way home is every staircase up: a
         # level-23 Warrior went dark on DL20 with none and died groping DL1
         # 49,000 steps later (C128, 2026-11-06).
-        climb = 0 if self.recall else CLIMB_LIGHT * (self.last_dlvl or 0)
+        climb = 0 if self.recall else CLIMB_LIGHT * max(self.trip_dlvl, self.last_dlvl or 0)
         if refill and climb and not self.lamp_packed:
             # With spares but no Recall, all the light carried must last the
             # climb: one spare torch felt plenty on DL14, and a level-18
@@ -7243,11 +7318,11 @@ class Brain:
             self.collect_to = None
             return None
         step = view.step_toward({self.collect_to}, avoid_monsters=True)
-        if step is None or step == (0, 0):
+        decision = self.move(view, step, "collect",
+                             f"walk to the '{self.items_seen[self.collect_to][0]}' at {self.collect_to}")
+        if decision is None:
             self.collect_to = None
-            return None
-        return Decision(DIRS[step], "collect", f"walk to the '{self.items_seen[self.collect_to][0]}' "
-                                               f"at {self.collect_to}")
+        return decision
 
     def chest(self, obs: Observation, view: View) -> Decision | None:
         """Open a chest in view, as a player does: walk beside it, search it
@@ -7545,10 +7620,19 @@ class Brain:
 
     def torch_reserve(self) -> int:
         """Spare torches to carry: TORCH_RESERVE, or TORCH_RESERVE_DEEP from
-        SCOUT_FROM deep with no lantern. Three spares sent level-37 Priests
-        home by Word of Recall every 4,000 steps (C64 Balrog, 2026-11-09)."""
-        deep = self.max_dlvl >= SCOUT_FROM and not (self.lamp or self.lamp_packed)
-        return TORCH_RESERVE_DEEP if deep else TORCH_RESERVE
+        SCOUT_FROM deep with no lantern. On larger maps without Recall, carry
+        enough spares to cover the climb from max_dlvl so characters do not
+        leave town already below light_low() at DL4."""
+        if self.lamp or self.lamp_packed:
+            return TORCH_RESERVE
+        if self.max_dlvl >= SCOUT_FROM:
+            return TORCH_RESERVE_DEEP
+        if self.map_scale > 1.0 and not self.recall:
+            depth = max(self.max_dlvl, self.trip_dlvl, 4)
+            climb_turns = (LIGHT_RESERVE + CLIMB_LIGHT * depth) * self.map_scale
+            need = math.ceil(climb_turns / TORCH_TURNS) + 1
+            return max(TORCH_RESERVE, min(max(TORCH_RESERVE_DEEP, 10), need))
+        return TORCH_RESERVE
 
     def recall_reserve(self) -> int:
         """Word of Recall scrolls to carry. Early, one: a level-1 Paladin spent
@@ -7836,8 +7920,15 @@ class Brain:
                                                     and (need in ("Restore Life Levels", "Healing")
                                                          or (need == "Teleportation" and not self.short_escape(obs))))
                         else RESTOCK_SCUMS)
+            if self.healing_scum_after and (obs.step >= self.healing_scum_after or self.strong.get(HEALING, 0) >= HEALING_DEEP_SCUM):
+                self.healing_scum_after = 0
+                self.healing_scum_misses = 0
+            healing_cooled = (need == "Healing" and obs.clvl < MAX_CLVL
+                              and obs.step < self.healing_scum_after
+                              and (self.strong.get(HEALING, 0) > 0 or self.healing_scum_misses >= 2))
             if (need is not None and self.gold(obs) >= MARKET_GEAR_GOLD and self.recall >= 3
                     and not self.level.restock_done
+                    and not healing_cooled
                     and obs.step >= getattr(self, "restock_scum_after", 0)
                     and (self.restock_scumming or self.restock_scums < scum_cap)):
                 down = self.descend(obs, view)
@@ -7849,6 +7940,9 @@ class Brain:
                                                          f"{self.gold(obs)} gold: {down.reason} for a restock")
             if need is not None and self.restock_scums >= scum_cap:
                 self.restock_scum_after = obs.step + GEAR_TRIP_WAIT
+                if need == "Healing" and obs.clvl < MAX_CLVL:
+                    self.healing_scum_misses += 1
+                    self.healing_scum_after = obs.step + 4 * GEAR_TRIP_WAIT
             self.restock_scums = 0
             self.level.restock_done = True
             if not self.recall_returns(obs):
@@ -7955,7 +8049,7 @@ class Brain:
         checkpoint saved on DL1, and level-38 Priests walked down from there,
         bouncing DL3-DL4, toward DL37 (C64 Balrog, 2026-11-09)."""
         return (obs.dlvl > 0 and self.recall >= 2 and self.max_dlvl - obs.dlvl > RECALL_WALK_LEVELS
-                and self.recall_returns(obs))
+                and self.recall_returns(obs) and not self.supplies_low())
 
     def still_there(self, pos: Pos, obs: Observation) -> bool:
         """The creature at ``pos`` has stood there STILL_STEPS or more."""
@@ -8379,9 +8473,7 @@ class Brain:
             return Decision(ord("<") if here == TYPE_STAIRS_UP else ord(">"), "retreat",
                             f"{swarm} breeders in view: take the stairs")
         step = view.step_toward(view.stairs_up() | view.stairs_down(), avoid_monsters=False)
-        if step is None or step == (0, 0):
-            return None
-        return Decision(DIRS[step], "retreat", f"{swarm} breeders in view: fight through to the stairs")
+        return self.move(view, step, "retreat", f"{swarm} breeders in view: fight through to the stairs")
 
     def phase_due(self, obs: Observation) -> bool:
         """``phase_door`` will act now: an escape at hand, and badly hurt in
@@ -8796,11 +8888,29 @@ class Brain:
                     self.reopen_refused()
                 return Decision(ord(slot.group(1).upper()), "prompt", reason)
 
+            def duplicate_slot() -> int | None:
+                by_name: dict[str, list[int]] = {}
+                for i, m in enumerate(matches):
+                    if m and names[i].startswith(STACKING):
+                        by_name.setdefault(names[i], []).append(i)
+                dups = [idxs for name, idxs in by_name.items() if len(idxs) > 1 and not name.startswith(RECALL)]
+                if not dups:
+                    dups = [idxs for name, idxs in by_name.items() if len(idxs) > 1]
+                if not dups:
+                    return None
+                return min((min(idxs, key=lambda i: counts[i]) for idxs in dups), key=lambda i: counts[i])
+
             room_for = ("Word of Recall" if self.recall < self.recall_reserve()
                         else REMOVE_CURSE_SCROLL if (self.cursed_equipment
                             and (self.refused_item or "").startswith(REMOVE_CURSE_SCROLL))
                         else LANTERN if ((self.refused_item or "").startswith(LANTERN)
                                          and not (self.lamp or self.lamp_packed))
+                        else OIL if ((self.refused_item or "").startswith(OIL)
+                                     and self.lamp and self.light_low())
+                        else TORCH if ((self.refused_item or "").startswith(TORCH)
+                                       and not self.lamp and self.light_low())
+                        else self.refused_item if (
+                            self.refused_item and self.refused_item.startswith(FOODS) and self.food_low())
                         else "Restore Life Levels" if (
                             (self.refused_item or "").startswith(RESTORE_LIFE[:20]) and self.life_restore_wanted())
                         else "Resist Heat" if (
@@ -8854,6 +8964,9 @@ class Brain:
                     full = matches[shed]
                     assert full is not None
                     return drop_slot(shed, f"drop {counts[shed]} {names[shed]}: room for {room_for}")
+                slots_full = sum(1 for m in matches if m) >= PACK_KINDS
+                if slots_full and (dup := duplicate_slot()) is not None:
+                    return drop_slot(dup, f"drop {counts[dup]} {names[dup]}: duplicate stack for {room_for}")
                 # No stack past its limit: the least use of the 22 kinds goes,
                 # as a player drops one for the way home. A clvl 33 Human
                 # Paladin and a clvl 30 Half-Troll Priest held 22 kinds, none
@@ -8881,7 +8994,6 @@ class Brain:
                     *((TELEPORT_STAFF,) if self.balrog_bound() and (self.teleports > 0 or TELEPORT_SELF in self.magic.known) else ()),
                     *(("Wand of Fire Balls",) if self.balrog_bound() else ()),
                 )
-                slots_full = sum(1 for m in matches if m) >= PACK_KINDS
                 spare_at = next((i for kind in order for i, m in enumerate(matches)
                                  if m and names[i].startswith(kind)
                                  and not names[i].startswith(room_for)), None) if slots_full else None
@@ -8900,6 +9012,8 @@ class Brain:
                                  if m and names[i].startswith(kind)), None)
                 if spare_at is not None:
                     return drop_slot(spare_at, f"drop {names[spare_at]}: free full pack slot in town")
+                if (dup := duplicate_slot()) is not None:
+                    return drop_slot(dup, f"drop {counts[dup]} {names[dup]}: free duplicate slot in town")
             if obs.dlvl > 0 and sum(1 for m in matches if m) >= PACK_KINDS:
                 dungeon_order = (
                     *((TORCH,) if self.lamp else ()),
@@ -9656,8 +9770,10 @@ class Brain:
         # characters back from it 100 times in 400-1,200 steps (2026-11-06).
         gaze = (self.avoided(known[committed]) if committed is not None
                 else any(self.avoided(c) for c in view.creatures.values()))
+        paralyzers = set(self.paralyzers_in_view(view))
         if any(chebyshev(p, calm_from) <= CLEAR_WAY_CALM and not self.stationary(c)
                and not self.avoided(c) and not self.still_there(p, obs)
+               and not (p in paralyzers and not self.motion.is_confirmed_mobile(c))
                and (gaze or not self.slow(c)) for p, c in view.creatures.items()):
             # Not while something else is coming: paralysed beside an eye,
             # the bot was eaten by the Creeping Coins it had walked away from
@@ -9704,7 +9820,7 @@ class Brain:
             step = (view.step_toward(beside, avoid_monsters=True)
                     or view.step_toward(beside, avoid_monsters=False))
             decision = self.move(view, step, "fight", f"the '{creature.glyph}' blocks the only way on: approach it",
-                                 past=committed if self.stationary(creature) else None)
+                                 past=committed)
             if decision is not None:
                 return decision
             self.level.clear_target = None
@@ -9716,7 +9832,7 @@ class Brain:
             # level-22 Warrior went 26 squares west and 28 east along one DL2
             # corridor 300 times (C128, 2026-11-07).
             if not (self.stationary(creature) or self.avoided(creature)
-                    or self.slow(creature)) or \
+                    or self.slow(creature) or pos in paralyzers) or \
                     strength_of(creature)[0] > bound:
                 continue
             # Without it: the edge beside it counts again (no frontier square
@@ -9742,10 +9858,10 @@ class Brain:
                 return Decision(DIRS[(pos[0] - view.pos[0], pos[1] - view.pos[1])], "fight",
                                 f"the '{creature.glyph}' blocks the only way on: attack it")
             decision = self.move(view, step, "fight", f"the '{creature.glyph}' blocks the only way on: approach it",
-                                 past=pos if self.stationary(creature) else None)
+                                 past=pos)
             if decision is not None:
                 self.level.clear_target = pos
-            return decision
+                return decision
         # Sealed in: no search spot is next to a creature that never moves,
         # so a weak one, seen or remembered, may hide the secret door: kill it
         # (M4 round 91: seed 1006 searched 21,700 turns, a remembered
@@ -9950,19 +10066,20 @@ class Brain:
         if decision is not None:
             return decision
         search_cap = SEARCH_BUDGET // 3 if self.level.sealed_teleports else SEARCH_BUDGET
-        if (self.hunting_deep(obs) or self.walking_down(obs)) and sum(self.level.searches.values()) >= search_cap:
+        if (self.hunting_deep(obs) or self.walking_down(obs) or self.sealed(view)) \
+                and sum(self.level.searches.values()) >= search_cap:
             sealed_cap = 6 if not self.recall_returns(obs) else 2
             jump = None
-            if self.level.sealed_teleports < sealed_cap and (
-                    self.teleports > 1 or self.wands.get(TELEPORT_STAFF, 0) > 1
-                    or self.magic.can(obs, TELEPORT_SELF)):
-                jump = self.far_escape(obs, "no staircase after searching: teleport out of sealed wing")
-                if jump is None and self.magic.can(obs, TELEPORT_SELF):
-                    jump = Decision(*self.magic.pray(TELEPORT_SELF, "no staircase after searching: cast Teleport Self"))
-            elif self.level.sealed_teleports < sealed_cap:
-                if self.magic.can(obs, PHASE_DOOR):
+            if self.level.sealed_teleports < sealed_cap:
+                for spell in (TELEPORT_SELF, PORTAL):
+                    if self.magic.can(obs, spell):
+                        jump = Decision(*self.magic.pray(spell, f"no staircase after searching: cast {spell}"))
+                        break
+                if jump is None and (self.teleports > 1 or self.wands.get(TELEPORT_STAFF, 0) > 1):
+                    jump = self.far_escape(obs, "no staircase after searching: teleport out of sealed wing")
+                if jump is None and self.magic.can(obs, PHASE_DOOR):
                     jump = Decision(*self.magic.pray(PHASE_DOOR, "no staircase after searching: cast Phase Door out of sealed wing"))
-                elif self.phase > 1 and obs.step >= self.blind_until:
+                if jump is None and self.phase > 1 and obs.step >= self.blind_until:
                     self.picking, self.listed = PHASE, False
                     jump = Decision(ord("R"), "phase", "no staircase after searching: read Phase Door out of sealed wing")
             if jump is not None:

@@ -1127,11 +1127,14 @@ def queue_features(records: list[dict[str, Any]]) -> dict[str, Any]:
     return classes
 
 
-def queue_live(home: Path, run_id: str, job: dict[str, Any], full: bool = False) -> dict[str, Any]:
+def queue_live(home: Path, run_id: str, job: dict[str, Any], full: bool = False, include_screen: bool = True) -> dict[str, Any]:
     run_dir = home / "runs" / run_id
     status = next((read_json(p) for p in sorted(run_dir.glob("status-w*.json"))), None) or {}
     if not full:
         status.pop("decisions", None)
+    if not include_screen:
+        for drop in ("rows", "colors", "timeline"):
+            status.pop(drop, None)
     progress = read_json(run_dir / "progress.json") or {}
     return {"id": run_id, **{k: job.get(k) for k in ("queue", "platform", "character", "goal", "seed", "step_budget",
                                                      "paused", "started", "commit", "dirty", "build")},
@@ -1304,7 +1307,314 @@ def balrog_findings(
     return balrog_findings_with_summary(home, active_campaign, blocked)[0]
 
 
-def queue() -> dict[str, Any]:
+_SLIM_STATUS_DROP = ("rows", "colors", "decisions", "timeline")
+_SLIM_SCREEN_KEEP_DROP = ("decisions", "timeline")
+
+
+def _best_live_id(live: list[dict[str, Any]]) -> str | None:
+    """Return the id of the highest-ranked non-paused live run that has a screen."""
+    best_key: tuple[int, int, int, int, str] | None = None
+    best_id: str | None = None
+    for run in live:
+        if run.get("paused"):
+            continue
+        status = run.get("status")
+        if not isinstance(status, dict) or not status.get("rows"):
+            continue
+        rid = str(run.get("id") or "")
+        key = (
+            int(status.get("clvl") or 0),
+            int(status.get("dlvl") or 0),
+            int(status.get("xp") or 0),
+            int(status.get("step") or 0),
+            rid,
+        )
+        if best_key is None or key > best_key:
+            best_key = key
+            best_id = rid
+    return best_id or None
+
+
+def _slim_live(live: list[dict[str, Any]], keep_screen_ids: frozenset[str] = frozenset()) -> list[dict[str, Any]]:
+    """Copy live run descriptors, stripping multi-KB screen frames unless kept."""
+    slim: list[dict[str, Any]] = []
+    for run in live:
+        status = run.get("status")
+        drop = _SLIM_SCREEN_KEEP_DROP if str(run.get("id") or "") in keep_screen_ids else _SLIM_STATUS_DROP
+        if isinstance(status, dict):
+            slim_status = {k: v for k, v in status.items() if k not in drop}
+        else:
+            slim_status = status
+        slim.append({**run, "status": slim_status})
+    return slim
+
+
+def _balrog_summary(q: dict[str, Any], slim_live: list[dict[str, Any]]) -> dict[str, Any]:
+    """Compact Balrog campaign rollup and latest winners for the Overview slice."""
+    balrog = q.get("balrog") or {}
+    items = balrog.get("items") or {}
+    camp = q.get("qualification_campaign") or {}
+    cfg = q.get("config") or {}
+    blocked_map = camp.get("blocked") or {}
+    ports = list(camp.get("platforms") or cfg.get("qualification_platforms") or cfg.get("balrog_platforms") or [])
+    by_port: dict[str, dict[str, int]] = {
+        p: {"won": 0, "total": 0, "blocked": 0, "live": 0} for p in ports
+    }
+    winners: list[dict[str, Any]] = []
+    won_count = 0
+    for key, it in items.items():
+        if not isinstance(it, dict):
+            continue
+        port = str(it.get("platform") or (key.split("/", 1)[0] if "/" in key else "?"))
+        ch = str(it.get("character") or (key.split("/", 1)[1] if "/" in key else key))
+        bucket = by_port.setdefault(port, {"won": 0, "total": 0, "blocked": 0, "live": 0})
+        bucket["total"] += 1
+        if it.get("won"):
+            won_count += 1
+            bucket["won"] += 1
+            wins_list = it.get("wins") or []
+            latest_win = wins_list[-1] if wins_list and isinstance(wins_list[-1], dict) else {}
+            last = it.get("last") or {}
+            best = it.get("best") or {}
+            ended = latest_win.get("ended") or (last.get("ended") if last.get("outcome") == "reached" else None) or 0
+            winners.append({
+                "platform": port,
+                "character": ch,
+                "won": int(it.get("won") or 0),
+                "clvl": best.get("clvl") if best.get("clvl") is not None else last.get("clvl"),
+                "max_dlvl": best.get("max_dlvl") if best.get("max_dlvl") is not None else last.get("max_dlvl"),
+                "steps": last.get("steps") if last.get("outcome") == "reached" else None,
+                "restores": latest_win.get("restores"),
+                "ended": ended,
+                "run": latest_win.get("id") or best.get("run") or last.get("id"),
+            })
+        if it.get("blocked"):
+            bucket["blocked"] += 1
+    for port in blocked_map:
+        bucket = by_port.setdefault(str(port), {"won": 0, "total": 0, "blocked": 0, "live": 0})
+        if bucket["blocked"] == 0:
+            bucket["blocked"] = 1
+    playing = 0
+    for run in slim_live:
+        if run.get("queue") == "balrog" and not run.get("paused"):
+            playing += 1
+            port = str(run.get("platform") or "?")
+            by_port.setdefault(port, {"won": 0, "total": 0, "blocked": 0, "live": 0})["live"] += 1
+    winners.sort(key=lambda w: (float(w.get("ended") or 0), str(w.get("run") or "")), reverse=True)
+    return {
+        "total": camp.get("planned_total") or camp.get("total") or len(items),
+        "won": camp.get("passed") if camp.get("passed") is not None and not items else won_count,
+        "playing": playing,
+        "blocked": len(blocked_map),
+        "winners": winners,
+        "by_port": by_port,
+    }
+
+
+def _smoke_summary(q: dict[str, Any], slim_live: list[dict[str, Any]]) -> dict[str, Any]:
+    """Compact smoke-queue per-port and current-build summary without full matrix items."""
+    cfg = q.get("config") or {}
+    svc = q.get("service") or {}
+    cstate = svc.get("build_queue_state") or {}
+    cbuild = str((cstate.get("playing") or {}).get("commit") or "")
+    cid = str(svc.get("build_queue_build") or "")
+    builds = list(q.get("builds") or [])
+    bq_platforms = (q.get("build_queue") or {}).get("platforms") or {}
+    cports = list(cfg.get("build_platforms") or sorted(bq_platforms.keys()))
+    cur = next((b for b in reversed(builds) if cid and b.get("build") == cid), None)
+    if cur is None and cbuild:
+        cur = next((b for b in reversed(builds) if str(b.get("commit") or "")[:12] == cbuild[:12]), None)
+    if cur is None and builds:
+        cur = builds[-1]
+
+    def on_build(commit: Any) -> bool:
+        return bool(cbuild and commit and str(commit)[:12] == cbuild[:12])
+
+    same_builds = sorted(
+        [b for b in builds if (cid and b.get("build") == cid) or on_build(b.get("commit"))],
+        key=lambda b: float(b.get("start") or 0),
+        reverse=True,
+    )
+    recent_all = sorted(builds, key=lambda b: float(b.get("start") or 0), reverse=True)
+    characters_len = len(q.get("characters") or [])
+
+    by_port: dict[str, dict[str, Any]] = {}
+    tot_games = tot_reached = tot_findings = tot_played = tot_combos = 0
+    for port in cports:
+        pinfo = bq_platforms.get(port) or {}
+        combos = len(pinfo.get("items") or {}) or characters_len
+        ds = [
+            d for d in ((b.get("detail") or {}).get(port) for b in same_builds)
+            if d and (d.get("games") or d.get("findings") or d.get("notes"))
+        ]
+        if len(ds) == 1:
+            det = ds[0]
+        elif len(ds) > 1:
+            det = {
+                "games": sum(d.get("games", 0) for d in ds),
+                "reached": sum(d.get("reached", 0) for d in ds),
+                "died": sum(d.get("died", 0) for d in ds),
+                "played": min(combos, sum(d.get("played", 0) for d in ds)) if combos else sum(d.get("played", 0) for d in ds),
+                "findings": [f for d in ds for f in (d.get("findings") or [])],
+            }
+        elif cstate.get("game_unchanged"):
+            start_idx = recent_all.index(cur) if cur in recent_all else 0
+            det = next(
+                (d for d in ((b.get("detail") or {}).get(port) for b in recent_all[start_idx:]) if d and d.get("games")),
+                {"games": 0, "reached": 0, "died": 0, "played": 0, "findings": []},
+            )
+        else:
+            det = {"games": 0, "reached": 0, "died": 0, "played": 0, "findings": []}
+        ci_on = bool(pinfo and (not cid or pinfo.get("build") == cid))
+        ci_next = int(pinfo.get("next") or 0) if ci_on else 0
+        retry = pinfo.get("retry") if ci_on else None
+        ci_retry = len(retry) if isinstance(retry, list) else (1 if retry else 0)
+        live_all = [r for r in slim_live if r.get("queue") == "build" and r.get("platform") == port]
+        live_on = sum(1 for r in live_all if not cid or r.get("build") == cid)
+        played = max(
+            int(det.get("played") or 0),
+            min(max(0, ci_next - live_on - ci_retry), combos) if combos else max(0, ci_next - live_on - ci_retry),
+        )
+        games = int(det.get("games") or 0)
+        reached = int(det.get("reached") or 0)
+        findings = len(det.get("findings") or [])
+        by_port[port] = {
+            "games": games,
+            "reached": reached,
+            "died": int(det.get("died") or 0),
+            "findings": findings,
+            "played": played,
+            "combos": combos,
+            "live": sum(1 for r in live_all if not r.get("paused")),
+        }
+        tot_games += games
+        tot_reached += reached
+        tot_findings += findings
+        tot_played += played
+        tot_combos += combos
+
+    compact_cur = None
+    if isinstance(cur, dict):
+        keys = ("build", "ordinal", "commit", "tags", "subject", "start", "end",
+                "games", "reached", "lo", "hi", "median_clvl", "findings", "notes", "ports")
+        compact_cur = {k: cur.get(k) for k in keys}
+    return {
+        "current": compact_cur,
+        "games": tot_games,
+        "reached": tot_reached,
+        "findings": tot_findings,
+        "played": tot_played,
+        "combos": tot_combos,
+        "by_port": by_port,
+    }
+
+
+def split_queue(q: dict[str, Any]) -> dict[str, dict[str, Any]]:
+    """Split a full queue() payload into lean per-view slices."""
+    now = q.get("now")
+    raw_live = list(q.get("live") or [])
+    slim_live = _slim_live(raw_live)
+    best_id = _best_live_id(raw_live)
+    summary_live = _slim_live(raw_live, keep_screen_ids=frozenset([best_id]) if best_id else frozenset())
+    smoke_findings = [
+        f
+        for b in (q.get("builds") or [])
+        for d in (b.get("detail") or {}).values()
+        for f in (d.get("findings") or [])
+        if isinstance(f, dict) and f.get("id")
+    ]
+    return {
+        "queue-summary": {
+            "now": now,
+            "service": q.get("service") or {},
+            "config": q.get("config") or {},
+            "races": q.get("races") or [],
+            "classes": q.get("classes") or [],
+            "characters": q.get("characters") or [],
+            "goal": q.get("goal") or {},
+            "runs": q.get("runs", 0),
+            "recent": q.get("recent") or [],
+            "subqueues": q.get("subqueues") or [],
+            "qualification_campaign": q.get("qualification_campaign") or {},
+            "balrog_qualification": q.get("balrog_qualification") or {},
+            "balrog_kills": q.get("balrog_kills") or {},
+            "balrog_findings": q.get("balrog_findings") or [],
+            "balrog_findings_summary": q.get("balrog_findings_summary") or {},
+            "balrog_summary": _balrog_summary(q, slim_live),
+            "smoke_summary": _smoke_summary(q, slim_live),
+            "live": summary_live,
+        },
+        "queue-live": {
+            "now": now,
+            "service": q.get("service") or {},
+            "config": q.get("config") or {},
+            "races": q.get("races") or [],
+            "classes": q.get("classes") or [],
+            "subqueues": q.get("subqueues") or [],
+            "live": raw_live,
+        },
+        "queue-builds": {
+            "now": now,
+            "service": q.get("service") or {},
+            "config": q.get("config") or {},
+            "characters": q.get("characters") or [],
+            "builds": q.get("builds") or [],
+            "build_queue": q.get("build_queue") or {"platforms": {}},
+            "live": slim_live,
+        },
+        "queue-balrog": {
+            "now": now,
+            "service": q.get("service") or {},
+            "config": q.get("config") or {},
+            "races": q.get("races") or [],
+            "classes": q.get("classes") or [],
+            "balrog": q.get("balrog") or {"items": {}, "order": []},
+            "balrog_qualification": q.get("balrog_qualification") or {},
+            "qualification_campaign": q.get("qualification_campaign") or {},
+            "balrog_findings": q.get("balrog_findings") or [],
+            "balrog_findings_summary": q.get("balrog_findings_summary") or {},
+            "balrog_kills": q.get("balrog_kills") or {},
+            "smoke_findings": smoke_findings,
+            "live": slim_live,
+        },
+        "queue-coverage": {
+            "now": now,
+            "coverage": q.get("coverage"),
+        },
+        "queue-monsters": {
+            "now": now,
+            "monsters": q.get("monsters") or {"creatures": {}, "runs": 0, "since": ""},
+        },
+        "queue-history": {
+            "now": now,
+            "service": q.get("service") or {},
+            "config": q.get("config") or {},
+            "races": q.get("races") or [],
+            "classes": q.get("classes") or [],
+            "goal": q.get("goal") or {},
+            "slowest_success": q.get("slowest_success"),
+            "budget": q.get("budget"),
+            "platforms": q.get("platforms") or {},
+            "archived": q.get("archived") or [],
+            "ratings": q.get("ratings") or {},
+            "features": q.get("features") or {},
+            "difficulty": q.get("difficulty") or {},
+            "live": slim_live,
+        },
+    }
+
+
+def _queue_data(
+    *,
+    include_coverage: bool = True,
+    include_monsters: bool = True,
+    include_live_screens: bool = True,
+    include_archived: bool = True,
+    include_runs: bool = True,
+    include_balrog: bool = True,
+    include_builds: bool = True,
+    include_subs: bool = True,
+) -> dict[str, Any]:
     from . import queue as q
     from . import qualification
     home = q.HOME
@@ -1313,25 +1623,35 @@ def queue() -> dict[str, Any]:
     state = read_json(q.state_path(home, config["goal"], config.get("epoch", ""))) or {}
     running = read_json(home / "running.json") or {}
     since = config.get("stats_since", "")
-    balrog_state = read_json(home / "state-balrog.json") or {"items": {}, "order": []}
-    balrog_ports = config.get("balrog_platforms") or sorted({k.split("/", 1)[0] for k in balrog_state["items"]})
-    qualified = qualification.report(home, qualification.current_builds(home, balrog_ports))
-    campaign = {}
-    if config.get("qualification_enabled"):
-        campaigns = q.QualificationCampaigns(home)
-        campaign = {**campaigns.view(), "enabled": True,
-                    "planned_total": len(config.get("qualification_platforms") or config.get("build_platforms") or []) * len(CHARACTERS)}
-        pinned = campaigns.balrog()
-        balrog_state = pinned.state if pinned else {"items": {}, "order": []}
-    active_findings, findings_summary = balrog_findings_with_summary(
-        home,
-        campaign.get("active") if campaign else None,
-        campaign.get("blocked") if campaign else {},
-    )
-    if campaign:
-        campaign["findings"] = active_findings
-        campaign["findings_summary"] = findings_summary
-    runs = queue_runs(home, config["goal"], q.COUNTED, config.get("epoch", ""), since)
+
+    balrog_state: dict[str, Any] = {"items": {}, "order": []}
+    qualified: dict[str, Any] = {}
+    campaign: dict[str, Any] = {}
+    active_findings: list[dict[str, Any]] = []
+    findings_summary: dict[str, int] = {"blocking": 0, "cleared": 0, "stalls": 0, "groups": 0, "shown_groups": 0}
+    if include_balrog:
+        balrog_state = read_json(home / "state-balrog.json") or {"items": {}, "order": []}
+        balrog_ports = config.get("balrog_platforms") or sorted({k.split("/", 1)[0] for k in balrog_state["items"]})
+        qualified = qualification.report(home, qualification.current_builds(home, balrog_ports))
+        if config.get("qualification_enabled"):
+            campaigns = q.QualificationCampaigns(home)
+            campaign = {**campaigns.view(), "enabled": True,
+                        "planned_total": len(config.get("qualification_platforms") or config.get("build_platforms") or []) * len(CHARACTERS)}
+            pinned = campaigns.balrog()
+            balrog_state = pinned.state if pinned else {"items": {}, "order": []}
+        active_findings, findings_summary = balrog_findings_with_summary(
+            home,
+            campaign.get("active") if campaign else None,
+            campaign.get("blocked") if campaign else {},
+        )
+        if campaign:
+            campaign["findings"] = active_findings
+            campaign["findings_summary"] = findings_summary
+
+    runs = (queue_runs(home, config["goal"], q.COUNTED, config.get("epoch", ""), since)
+            if include_runs
+            else {"ratings": {}, "features": {}, "difficulty": {}, "builds": [], "runs": 0, "recent": []})
+
     def summary(path: Path) -> dict[str, Any]:
         sub = cached(path, read_json) or {}
         return ({k: sub.get(k) for k in ("name", "created", "finished", "build", "note", "done", "cancelled",
@@ -1343,41 +1663,131 @@ def queue() -> dict[str, Any]:
                  "goal": goal_summary(sub, q.COUNTED)})
 
     newest = {"key": lambda p: p.stat().st_mtime, "reverse": True}
-    subs = [summary(path) for path in sorted((home / "subqueues").glob("*.json"), **newest)[:12]]
-    # Moved out of subqueues/ when done (maintainer, 2026-11-04: "clean up the
-    # old queues and move them to history"): the History tab lists them.
-    archived = [summary(path) | {"archive": path.parent.name}
-                for path in sorted(home.glob("archive/*-subqueues/*.json"), **newest)]
-    return {"now": time.time(), "service": {"up": time.time() - service.get("updated", 0) < 60,
-                                            "updated": service.get("updated"), "build": service.get("build"),
-                                            "build_state": service.get("build_state", {}), "log": service.get("log", [])[-12:],
-                                            "build_queue_build": service.get("build_queue_build"),
-                                            "build_queue_state": service.get("build_queue_state", {})},
-            "config": config, "races": list(RACE_KEYS), "classes": list(CLASSES), "characters": sorted(CHARACTERS),
-            "goal": {"name": config["goal"], "what": GOALS[config["goal"]].description.split(". ")[0].rstrip(".") + "."
-                     if config["goal"] in GOALS else ""},
-            "slowest_success": state.get("slowest_success"),
-            "budget": max(int(state["slowest_success"] * config["budget_factor"]), int(config["budget_floor"]))
-            if state.get("slowest_success") else config["start_budget"],
-            "platforms": state.get("platforms", {}),
-            "live": [queue_live(home, run_id, job) for run_id, job in running.items()],
-            "subqueues": subs, "archived": archived, "balrog": balrog_state,
-            "balrog_qualification": qualified,
-            "qualification_campaign": campaign,
-            "balrog_findings": active_findings,
-            "balrog_findings_summary": findings_summary,
-            "balrog_kills": balrog_kills(home, since),
-            "monsters": monster_stats(home, since),
-            "coverage": coverage(home),
-            "build_queue": read_json(home / "state-build.json") or {"platforms": {}},
-            "ratings": runs["ratings"], "features": runs["features"], "difficulty": runs["difficulty"],
-            "builds": runs["builds"],
-            "runs": runs["runs"], "recent": [{k: r.get(k) for k in ("id", "queue", "character", "platform", "outcome",
-                                                                    "clvl", "max_dlvl", "steps", "ended")}
-                                             | {"cause": (r.get("death") or {}).get("cause")}
-                                             for r in runs["recent"]
-                                             # Only queues still shown: an archived subqueue's runs leave too
-                                             if r.get("queue") in {"main", "balrog", "build"} | {s["name"] for s in subs}]}
+    subs = [summary(path) for path in sorted((home / "subqueues").glob("*.json"), **newest)[:12]] if include_subs else []
+    archived = ([summary(path) | {"archive": path.parent.name}
+                 for path in sorted(home.glob("archive/*-subqueues/*.json"), **newest)]
+                if include_archived else [])
+    return {
+        "now": time.time(),
+        "service": {
+            "up": time.time() - service.get("updated", 0) < 60,
+            "updated": service.get("updated"),
+            "build": service.get("build"),
+            "build_state": service.get("build_state", {}),
+            "log": service.get("log", [])[-12:],
+            "build_queue_build": service.get("build_queue_build"),
+            "build_queue_state": service.get("build_queue_state", {}),
+        },
+        "config": config,
+        "races": list(RACE_KEYS),
+        "classes": list(CLASSES),
+        "characters": sorted(CHARACTERS),
+        "goal": {"name": config["goal"], "what": GOALS[config["goal"]].description.split(". ")[0].rstrip(".") + "."
+                 if config["goal"] in GOALS else ""},
+        "slowest_success": state.get("slowest_success"),
+        "budget": max(int(state["slowest_success"] * config["budget_factor"]), int(config["budget_floor"]))
+        if state.get("slowest_success") else config["start_budget"],
+        "platforms": state.get("platforms", {}),
+        "live": [queue_live(home, run_id, job, include_screen=include_live_screens) for run_id, job in running.items()],
+        "subqueues": subs,
+        "archived": archived,
+        "balrog": balrog_state,
+        "balrog_qualification": qualified,
+        "qualification_campaign": campaign,
+        "balrog_findings": active_findings,
+        "balrog_findings_summary": findings_summary,
+        "balrog_kills": balrog_kills(home, since) if include_balrog else {},
+        "monsters": monster_stats(home, since) if include_monsters else {"creatures": {}, "runs": 0, "since": ""},
+        "coverage": coverage(home) if include_coverage else None,
+        "build_queue": (read_json(home / "state-build.json") or {"platforms": {}}) if include_builds else {"platforms": {}},
+        "ratings": runs["ratings"],
+        "features": runs["features"],
+        "difficulty": runs["difficulty"],
+        "builds": runs["builds"],
+        "runs": runs["runs"],
+        "recent": [
+            {k: r.get(k) for k in ("id", "queue", "character", "platform", "outcome", "clvl", "max_dlvl", "steps", "ended")}
+            | {"cause": (r.get("death") or {}).get("cause")}
+            for r in runs["recent"]
+            if r.get("queue") in {"main", "balrog", "build"} | {s["name"] for s in subs}
+        ],
+    }
+
+
+def queue() -> dict[str, Any]:
+    return _queue_data()
+
+
+def queue_section(section: str) -> dict[str, Any]:
+    """Compute and return one dashboard view's split queue slice."""
+    from . import queue as q
+    home = q.HOME
+    if section == "coverage":
+        return {"now": time.time(), "coverage": coverage(home)}
+    if section == "monsters":
+        since = q.load_config().get("stats_since", "")
+        return {"now": time.time(), "monsters": monster_stats(home, since)}
+    if section == "live":
+        data = _queue_data(
+            include_coverage=False,
+            include_monsters=False,
+            include_live_screens=True,
+            include_archived=False,
+            include_runs=False,
+            include_balrog=False,
+            include_builds=False,
+            include_subs=True,
+        )
+        return split_queue(data)["queue-live"]
+    if section == "builds":
+        data = _queue_data(
+            include_coverage=False,
+            include_monsters=False,
+            include_live_screens=False,
+            include_archived=False,
+            include_runs=True,
+            include_balrog=False,
+            include_builds=True,
+            include_subs=False,
+        )
+        return split_queue(data)["queue-builds"]
+    if section == "balrog":
+        data = _queue_data(
+            include_coverage=False,
+            include_monsters=False,
+            include_live_screens=False,
+            include_archived=False,
+            include_runs=True,
+            include_balrog=True,
+            include_builds=False,
+            include_subs=False,
+        )
+        return split_queue(data)["queue-balrog"]
+    if section == "history":
+        data = _queue_data(
+            include_coverage=False,
+            include_monsters=False,
+            include_live_screens=False,
+            include_archived=True,
+            include_runs=True,
+            include_balrog=False,
+            include_builds=False,
+            include_subs=False,
+        )
+        return split_queue(data)["queue-history"]
+    if section == "summary":
+        data = _queue_data(
+            include_coverage=False,
+            include_monsters=False,
+            include_live_screens=True,
+            include_archived=False,
+            include_runs=True,
+            include_balrog=True,
+            include_builds=True,
+            include_subs=True,
+        )
+        return split_queue(data)["queue-summary"]
+    raise ValueError(f"unknown queue section: {section}")
 
 
 def queue_run(run_id: str) -> dict[str, Any] | None:
@@ -1428,6 +1838,12 @@ def make_handler() -> type[BaseHTTPRequestHandler]:
                 kind = "application/json"
             elif url.path == "/api/queue":
                 body = json.dumps(queue(), default=str).encode()
+                kind = "application/json"
+            elif url.path.startswith("/api/queue_") and url.path[len("/api/queue_"):] in (
+                "summary", "live", "builds", "balrog", "coverage", "monsters", "history"
+            ):
+                section = url.path[len("/api/queue_"):]
+                body = json.dumps(queue_section(section), default=str).encode()
                 kind = "application/json"
             elif url.path == "/api/coverage":
                 from .queue import HOME
