@@ -35,6 +35,9 @@
 // status_draw — Redraw the full status bar (3 rows)
 // Preserves: nothing
 status_draw:
+#if HAL_PLATFORM_STATUS_DRAW_NATIVE
+    jmp hal_status_draw_native
+#else
     // Dirty row bitmask in status_dirty_rows:
     // bit0=row21, bit1=row22, bit2=row23
     lda #$07
@@ -570,6 +573,7 @@ status_hp_color:
     lda #COL_HP_CRIT
     sta zp_text_color
     rts
+#endif
 
 // status_mark_dirty — Set the status bar dirty flag
 // Preserves: A, X, Y
@@ -595,6 +599,7 @@ status_lv_str:
     .text "LV:" ; .byte $00
 status_dl_str:
     .text "DL:" ; .byte $00
+#if !HAL_PLATFORM_STATUS_DRAW_NATIVE
 stat_st_str:
     .text "ST:" ; .byte $00
 stat_in_str:
@@ -607,16 +612,20 @@ stat_co_str:
     .text "CO:" ; .byte $00
 stat_ch_str:
     .text "CH:" ; .byte $00
+#endif
 status_hp_str:
     .text "HP:" ; .byte $00
+#if !HAL_PLATFORM_STATUS_DRAW_NATIVE
 status_mp_str:
     .text "MP:" ; .byte $00
+#endif
 status_ac_str:
     .text "AC:" ; .byte $00
 status_au_str:
     .text "AU:" ; .byte $00
 status_exp_str:
     .text "EXP:" ; .byte $00
+#if !HAL_PLATFORM_STATUS_DRAW_NATIVE
 status_searching_str:
     .text "Search*" ; .byte $00
 status_resting_str:
@@ -636,11 +645,13 @@ status_state:
     ora #$80
 !ss_done:
     rts
+#endif
 .assert "Search mode is not bit 7", PLF_SEARCHING & $80, 0
 .assert "Rest mode is not bit 7", PLF_RESTING & $80, 0
 
 :StatusTextRestoreSegment()
 
+#if !HAL_PLATFORM_STATUS_DRAW_NATIVE
 // status_put_state — Row 21's state word at X/Y (lo/hi) in colour A, after a
 // space, when it ends before LV:'s space; once one does not, none after it
 // (the cursor goes to LV:), so a less urgent word never shows in its place.
@@ -693,3 +704,4 @@ status_prev_gold_bank:.byte 0
 status_prev_hunger: .byte 0
 status_prev_searching: .byte 0   // status_state at the last redraw
 status_dirty_rows:  .byte 0
+#endif

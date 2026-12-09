@@ -123,7 +123,11 @@ monster_cast_breath_ovl:
     ldx mm_divisor
     bne !mcb_acid_done+        // Divisor 1..9: only acid damages worn armour
 !mcb_acid:
+#if HAL_PLATFORM_MONSTER_MAGIC_IN_AUX
+    jsr tramp_mon_atk_acid_armour // C=1 if worn piece damaged or resisted
+#else
     jsr mon_atk_acid_armour   // C=1 if worn piece damaged or resisted
+#endif
     ldx #1
     stx mm_divisor            // 1 = pack unprotected against acid
     bcc !mcb_acid_res+

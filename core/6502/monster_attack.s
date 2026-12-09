@@ -43,6 +43,9 @@ mon_atk_base_tohit:
 // ============================================================
 // Scratch variables (static RAM, safe across subroutine calls)
 // ============================================================
+#if HAL_PLATFORM_MONSTER_STATE_RESIDENT
+:MonsterStateResidentSegment()
+#endif
 mat_type2:        .byte 0   // Creature type index
 mat_atk_type:     .byte 0   // Current attack's type ID
 mat_any_hit:      .byte 0   // Nonzero: at least one blow connected this round
@@ -51,6 +54,9 @@ mat_dice:         .byte 0   // Current attack dice count
 mat_sides:        .byte 0   // Current attack sides (0..15)
 mat_cur_verb:     .byte 0   // Current attack ADESC_* verb (0..19)
 mat_hit_verb:     .byte 0   // Connecting blow ADESC_* verb for round summary
+#if HAL_PLATFORM_MONSTER_STATE_RESIDENT
+:MonsterAttackRestoreSegment()
+#endif
 
 // SoA pointer table for the 4 monster attack slots (atk0..atk3)
 mat_arr_lo:
@@ -166,7 +172,11 @@ monster_attack_player:
     // Track attack in recall
     ldx mat_type2
 #if HAL_PLATFORM_MONSTER_CATALOG
+#if HAL_PLATFORM_MONSTER_TURN_TRAMPOLINE
+    jsr tramp_recall_inc_attacks_slot
+#else
     jsr recall_inc_attacks_slot
+#endif
 #else
     :AuxIncX(recall_attacks)
 #endif
@@ -209,7 +219,11 @@ monster_attack_player:
 !map_player_dead:
     ldx mat_type2
 #if HAL_PLATFORM_MONSTER_CATALOG
+#if HAL_PLATFORM_MONSTER_TURN_TRAMPOLINE
+    jsr tramp_recall_inc_deaths_slot
+#else
     jsr recall_inc_deaths_slot
+#endif
 #else
     :AuxIncX(recall_deaths)
 #endif
@@ -348,7 +362,13 @@ mon_atk_apply_damage_16:
     sec                         // Dead
     rts
 
+#if HAL_PLATFORM_MONSTER_STATE_RESIDENT
+:MonsterStateResidentSegment()
+#endif
 mad_dmg_hi: .byte 0
+#if HAL_PLATFORM_MONSTER_STATE_RESIDENT
+:MonsterAttackRestoreSegment()
+#endif
 
 // mon_atk_ac_reduce — AC damage reduction for normal/physical status attacks
 // damage -= (player_AC * damage) / 200; effective AC >= 200 reduces damage to 0
@@ -479,7 +499,13 @@ mon_atk_sat_add_y:
     sta zp_eff_blind
     rts
 
+#if HAL_PLATFORM_MONSTER_STATE_RESIDENT
+:MonsterStateResidentSegment()
+#endif
 mep_was_poisoned: .byte 0
+#if HAL_PLATFORM_MONSTER_STATE_RESIDENT
+:MonsterAttackRestoreSegment()
+#endif
 
 // mon_atk_effect_poison — Set/stack poison timer (randint(level) + 5)
 mon_atk_effect_poison:

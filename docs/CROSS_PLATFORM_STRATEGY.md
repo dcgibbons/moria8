@@ -24,6 +24,7 @@ ensure native performance and idiomatic hardware utilization.
 │   │   ├── c64/           # VIC-II, SID, D64 Serial Bus
 │   │   ├── c128/          # VDC, MMU, 2MHz mode
 │   │   ├── plus4/         # TED chip, 64KB RAM
+│   │   ├── vic20/         # VIC-I 160x192 40-col bitmap, UltiMem 512 KB
 │   │   └── common/        # Shared KERNAL/VIC-II/SID/TED logic
 │   ├── z80/               # Zilog Z80 machines
 │   │   ├── cpm/           # CP/M 2.2 Z80 (52 KB TPA, ADM-3A/ANSI terminal, BDOS 6/33/34)
@@ -391,16 +392,24 @@ systems (IMSAI 8080, MITS Altair 8800, S-100) while leaving `cpm` Z80 untouched:
   (`28/28` `harness_smoke.py` scenarios), and authentic CP/M 2.2 boot parity in
   **`z80pack` `cpmsim -8`** (`tools/ensure_z80pack.sh`).
 
-## 11. Current Codebase Assessment & Next Steps
+## 11. Commodore VIC-20 (`UltiMem 512 KB`) Track
 
-Moria8 now spans **9 active ports** (7 on 6502/65C02 via `core/6502/`, 1 on Z80
+The Commodore VIC-20 port lives under `platforms/commodore/vic20/` (`docs/VIC20_PORT_PLAN.md`, `docs/VIC20_MEMORY_CONTRACT.md`), targeting a stock unexpanded **Commodore VIC-20** (`MOS 6502`, NTSC `6560` / PAL `6561` VIC-I) equipped with an **UltiMem 512 KB** (`cartconv -t um`, `xvic -cartcrt`) cartridge:
+
+* **Display (`160×192` VIC-I Bitmap, `40×24` Everywhere):** Uses `$9005=$CC`, `$9002=$14`, `$9003=$19` (`20×12` `8×16` cells) with fixed Screen Matrix `$1000–$10EF` (`$10..$FF`) and disjoint bitmap `$1100–$1FFF` (`3,840` B), rendering `40×24` text via a pre-shifted 128-glyph C64-screen-code-ordered `3×7`-in-`4×8` roguelike font (`font_4x8_left`/`right`). The `38×18` dungeon viewport (`Rows 2–19`) aligns cleanly to `8×16` Color RAM cell rows (`Cell Rows 1–9`), using priority-arbitrated `2×2` cell colors plus a runtime Monochrome toggle (`=` / Title `M`).
+* **UltiMem Memory & Banking (`$9FF0–$9FFF`):** `RAM123` (`$0400–$0FFF`) and `BLK1..3` (`$2000–$7FFF`) permanently map `27 KB` of UltiMem SRAM (`MAP_BASE` `80×48` at `$2000–$2EFF`, `VicResident` at `$3300–$7FFF`). `BLK5` (`$A000–$BFFF`) banks across `512 KB` Flash (`Banks 0..23` read-only game ROM: boot/fonts, resident cold-copy payload, `VicPlaySlot` Bank 4, `VicRuntime` Bank 5, 13 in-place overlays Banks 6..18, `LEGALUI` + `MONSTER.EXT` Bank 19, `VicAuxData` Bank 20, `VicHuffData` Bank 21, `MONSTER.CAT` Bank 22, `ITEM.CAT` Bank 23; and `Sectors 3–7` Banks `24, 32, 40, 48, 56` for 4 Save V3 slots + `HALL.OF.FAME`) and SRAM (`VIC_SRAM_AUX` Bank 4 for `recall[279]`/`store_*`/`ovl_vars`, `VIC_SRAM_SAVEBUF` Bank 5 for save staging).
+* **Audio & Dual Persistence:** Synthesizes all 10 `SFX_*` IDs across the 4-voice VIC-I (`$900A–$900E` + `$9004` raster pacing), and ships diskless out of the box with on-cartridge UltiMem Flash saves + optional Commodore IEC `1541`/SD2IEC `.d64` saves via Disk Setup (`D`).
+
+## 12. Current Codebase Assessment & Next Steps
+
+Moria8 now spans **10 active ports** (8 on 6502/65C02 via `core/6502/`, 1 on Z80
 CP/M 2.2 via `core/z80/`, and 1 on Intel 8080 CP/M 2.2 via `core/8080/`) with
 verified 100% gameplay parity.
 
 **Strategic Phasing:**
 
 1. **6502 Shared Core:** Maintain shared 6502/65C02 gameplay rules in `core/6502/`
-   across all 7 MOS-era ports behind thin platform HALs.
+   across all 8 MOS-era ports behind thin platform HALs.
 2. **Z80 & 8080 Parallel Cores:** Maintain parity between `core/6502/`,
    `core/z80/` (`platforms/z80/cpm/`), and `core/8080/` (`platforms/8080/cpm/`).
 3. **Future Z80 Targets:** New Z80 platforms (`platforms/z80/zxspectrum/`,

@@ -35,7 +35,7 @@ EXPANSION = re.compile(r"^\s*:(\w+)\(")
 TERMINATOR = re.compile(r"^(rts|rti|jmp|bra|brl|brk)\b", re.IGNORECASE)
 REGION_END = re.compile(r"^(\.segment\b|\w*_end:)")
 CODE_REGION_END = re.compile(
-    r"^(\.segment\b|(?:ovl_|legal_code_|program_|banked_code_|a2_play_|beeb_play_|c128_resident_(?:play|persist)_|low_helpers_|cart_reader_)\w*end:)"
+    r"^(\.segment\b|(?:ovl_|legal_code_|program_|banked_code_|a2_play_|beeb_play_|c128_resident_(?:play|persist)_|vic_(?:low_tramp|blk3main|blk3mon|blk3aux|runtime|auxdata|huffdata)_|low_helpers_|cart_reader_)\w*end:)"
 )
 NON_EMITTING = re.compile(
     r"^(?:#(?:if|ifdef|ifndef|elif|else|endif|define|undef|importonce)\b"

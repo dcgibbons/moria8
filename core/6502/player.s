@@ -129,6 +129,88 @@ player_data:
 player_background:
     .fill 160, 0
 
+#if HAL_PLATFORM_PLAYER_CODE_BANKED
+player_sync_to_zp:                   :BankedBlk3Call(player_sync_to_zp_body)
+player_sync_from_zp:                 :BankedBlk3Call(player_sync_from_zp_body)
+player_sum_eq_y:                     :BankedBlk3Call(player_sum_eq_y_body)
+player_calc_stats:                   :BankedBlk3Call(player_calc_stats_body)
+equip_stat_mask_x:                   :BankedBlk3Call(equip_stat_mask_x_body)
+equip_stat_index:                    :BankedBlk3Call(equip_stat_index_body)
+player_step_equip_stat_y:            :BankedBlk3Call(player_step_equip_stat_y_body)
+pses_zero_res_write_y:               :BankedBlk3Call(pses_zero_res_write_y_body)
+pses_write_cur_y:                    :BankedBlk3Call(pses_write_cur_y_body)
+#if HAL_PLATFORM_PLAYER_HOT_COMBAT_IN_MAIN
+player_award_xp_a:                   :BankedBlk3MainCall(player_award_xp_a_body)
+player_sync_max_xp:                  :BankedBlk3MainCall(player_sync_max_xp_body)
+#else
+player_award_xp_a:                   :BankedBlk3Call(player_award_xp_a_body)
+player_sync_max_xp:                  :BankedBlk3Call(player_sync_max_xp_body)
+#endif
+player_apply_slaying_bonuses:        :BankedBlk3Call(player_apply_slaying_bonuses_body)
+player_drain_stat_y:                 :BankedBlk3Call(player_drain_stat_y_body)
+#if HAL_PLATFORM_STAT_BONUS_INLINE
+stat_bonus_index:
+    cmp #19
+    bcc !sbi_normal+
+    ldx #15
+    rts
+!sbi_normal:
+    cmp #3
+    bcs !sbi_above_min+
+    lda #3
+!sbi_above_min:
+    sec
+    sbc #3
+    tax
+    rts
+#else
+stat_bonus_index:                    :BankedBlk3Call(stat_bonus_index_body)
+#endif
+player_calc_combat:                  :BankedBlk3Call(player_calc_combat_body)
+player_calc_hp:                      :BankedBlk3Call(player_calc_hp_body)
+mul_x_by_a:                          :BankedBlk3Call(mul_x_by_a_body)
+#if HAL_PLATFORM_PLAYER_HOT_COMBAT_IN_MAIN
+player_search_mode_on:
+    lda player_data + PL_FLAGS
+    ora #PLF_SEARCHING
+    bne !psm_set+
+player_search_mode_off:
+    lda player_data + PL_FLAGS
+    and #($ff - PLF_SEARCHING)
+!psm_set:
+    cmp player_data + PL_FLAGS
+    beq !psm_done+
+    sta player_data + PL_FLAGS
+    lda zp_ui_dirty
+    ora #$01
+    sta zp_ui_dirty
+!psm_done:
+    rts
+player_search_clear_transient_state: :BankedBlk3MainCall(player_search_clear_transient_state_body)
+#else
+player_search_mode_on:               :BankedBlk3Call(player_search_mode_on_body)
+player_search_mode_off:              :BankedBlk3Call(player_search_mode_off_body)
+player_search_clear_transient_state: :BankedBlk3Call(player_search_clear_transient_state_body)
+#endif
+#if HAL_PLATFORM_PLAYER_HOT_SEARCH_IN_MAIN
+player_search_has_no_light:          :BankedBlk3MainCall(player_search_has_no_light_body)
+player_search_get_base_chance:       :BankedBlk3MainCall(player_search_get_base_chance_body)
+player_search_get_fos:               :BankedBlk3MainCall(player_search_get_fos_body)
+player_get_stealth:                  :BankedBlk3MainCall(player_get_stealth_body)
+player_search_get_effective_chance:  :BankedBlk3MainCall(player_search_get_effective_chance_body)
+player_search_divide_by_10:          :BankedBlk3MainCall(player_search_divide_by_10_body)
+player_get_race_class_property_tramp: :BankedBlk3MainCall(player_get_race_class_property)
+#else
+player_search_has_no_light:          :BankedBlk3Call(player_search_has_no_light_body)
+player_search_get_base_chance:       :BankedBlk3Call(player_search_get_base_chance_body)
+player_search_get_fos:               :BankedBlk3Call(player_search_get_fos_body)
+player_get_stealth:                  :BankedBlk3Call(player_get_stealth_body)
+player_search_get_effective_chance:  :BankedBlk3Call(player_search_get_effective_chance_body)
+player_search_divide_by_10:          :BankedBlk3Call(player_search_divide_by_10_body)
+#endif
+:PlayerCodeSegment()
+#endif
+
 // ============================================================
 // Subroutines
 // ============================================================
@@ -140,7 +222,11 @@ player_background:
 // player_sync_to_zp — Copy hot fields from struct to ZP
 // Called after loading a save or modifying the struct directly.
 // Preserves: nothing
+#if HAL_PLATFORM_PLAYER_CODE_BANKED
+player_sync_to_zp_body:
+#else
 player_sync_to_zp:
+#endif
     lda player_data + PL_MAP_X
     sta zp_player_x
     lda player_data + PL_MAP_Y
@@ -180,7 +266,11 @@ player_sync_to_zp:
 // by player_calc_stats) or race/class (immutable after creation).
 // light_radius IS synced because it's mutable (torch/lamp/spell).
 // Preserves: nothing
+#if HAL_PLATFORM_PLAYER_CODE_BANKED
+player_sync_from_zp_body:
+#else
 player_sync_from_zp:
+#endif
     lda zp_player_x
     sta player_data + PL_MAP_X
     lda zp_player_y
@@ -209,7 +299,11 @@ player_sync_from_zp:
 // Overlay-safe (never calls pflags recalc or modifies player stats).
 // Output: A = stat_work = signed eq_mod[Y] (N/Z reflect A).
 // Preserves: Y. Clobbers: X, stat_step_cnt.
+#if HAL_PLATFORM_PLAYER_CODE_BANKED
+player_sum_eq_y_body:
+#else
 player_sum_eq_y:
+#endif
     tya
     pha
     lda #1
@@ -227,7 +321,11 @@ player_sum_eq_y:
     ldy inv_item_id,x
     iny
     beq !pseq_nx+
+#if HAL_PLATFORM_PLAYER_CODE_BANKED
+    jsr equip_stat_mask_x_body  // A = 6-bit PL_STR..PL_CHR mask, preserves X
+#else
     jsr equip_stat_mask_x       // A = 6-bit PL_STR..PL_CHR mask, preserves X
+#endif
     and stat_step_cnt
     beq !pseq_nx+
     lda stat_work
@@ -258,13 +356,21 @@ player_sum_eq_y:
 // on every load and restoration.
 // Stats use single-byte encoding: 3-18 literal, 19-118 = 18/01 to 18/100.
 // Preserves: nothing
+#if HAL_PLATFORM_PLAYER_CODE_BANKED
+player_calc_stats_body:
+#else
 player_calc_stats:
+#endif
     // Sum each stat's signed equipment p1 across worn items and apply per-point
     // VMS 18/xx stepping (in_statt/de_statt) from PL_STR_BASE,y so
     // load/restoration rebuilds deterministically match wear/takeoff.
     ldy #STAT_COUNT - 1
 !pcs_zp:
+#if HAL_PLATFORM_PLAYER_CODE_BANKED
+    jsr player_sum_eq_y_body
+#else
     jsr player_sum_eq_y
+#endif
     pha
     lda player_data + PL_STR_BASE,y
     cmp #$c0
@@ -279,9 +385,15 @@ player_calc_stats:
     bcc !pcs_set+
     lda #118
 !pcs_set:
+#if HAL_PLATFORM_PLAYER_CODE_BANKED
+    jsr pses_zero_res_write_y_body
+    pla
+    jsr player_step_equip_stat_y_body
+#else
     jsr pses_zero_res_write_y
     pla
     jsr player_step_equip_stat_y
+#endif
     dey
     bpl !pcs_zp-
 .assert "The ZP stat mirrors follow PL_*_CUR order", zp_player_chr - zp_player_str == PL_CHR_CUR - PL_STR_CUR && STAT_COUNT == 6, true
@@ -313,7 +425,11 @@ player_calc_stats:
 
 // equip_stat_mask_x — X = equipment slot: A = 6-bit stat mask (bit 0=STR, 1=INT,
 // 2=WIS, 3=DEX, 4=CON, 5=CHR; 0 if none), Z reflects A. Preserves X.
+#if HAL_PLATFORM_PLAYER_CODE_BANKED
+equip_stat_mask_x_body:
+#else
 equip_stat_mask_x:
+#endif
     lda inv_ego,x
     and #EGO_ID_MASK
     beq !esm_item+
@@ -365,8 +481,16 @@ esm_p1_masks:
 
 // equip_stat_index — X = equipment slot: carry set and Y = primary stat (0..5)
 // for its p1 modifier; carry clear if none. Preserves X.
+#if HAL_PLATFORM_PLAYER_CODE_BANKED
+equip_stat_index_body:
+#else
 equip_stat_index:
+#endif
+#if HAL_PLATFORM_PLAYER_CODE_BANKED
+    jsr equip_stat_mask_x_body
+#else
     jsr equip_stat_mask_x
+#endif
     beq !esi_none+
     ldy #$ff
 !esi_bit:
@@ -380,11 +504,17 @@ equip_stat_index:
     rts
 .assert "The stat items' slots run from the head to the left hand", EQUIP_HEAD < EQUIP_RING && EQUIP_RING < EQUIP_AMULET && EQUIP_AMULET < EQUIP_RING2, true
 
+#if HAL_PLATFORM_PLAYER_CODE_BANKED
+:PlayerDataSegment()
+#endif
 // Working bytes for stat modification (survive across increment/decrement calls)
 stat_work: .byte 0
 stat_step_cnt: .byte 0
 // Signed (unclamped - clamped) residual per stat when clamped at 3 or 118.
 player_stat_res: .fill STAT_COUNT, 0
+#if HAL_PLATFORM_PLAYER_CODE_BANKED
+:PlayerCodeSegment()
+#endif
 
 // player_step_equip_stat_y — Apply signed equipment bonus A (-128..+127)
 // one point at a time to stat Y (0..5) via VMS in_statt/de_statt (moria.inc:33,
@@ -392,7 +522,11 @@ player_stat_res: .fill STAT_COUNT, 0
 // Residual invariant (preserved by all stat mutators here):
 // cur == 3 => res <= 0; 4..117 => res == 0; cur == 118 => res >= 0.
 // Preserves: X, Y. Clobbers: A, stat_step_cnt.
+#if HAL_PLATFORM_PLAYER_CODE_BANKED
+player_step_equip_stat_y_body:
+#else
 player_step_equip_stat_y:
+#endif
     cmp #0
     beq !pses_ret+
     bmi !pses_dec_init+
@@ -436,16 +570,28 @@ player_step_equip_stat_y:
 !pses_inc_next:
     dec stat_step_cnt
     bne !pses_inc_lp-
+#if HAL_PLATFORM_PLAYER_CODE_BANKED
+    beq pses_write_cur_y_body
+#else
     beq pses_write_cur_y
+#endif
 !pses_ret:
     rts
 
+#if HAL_PLATFORM_PLAYER_CODE_BANKED
+pses_zero_res_write_y_body:
+#else
 pses_zero_res_write_y:
+#endif
     pha
     lda #0
     sta player_stat_res,y
     pla
+#if HAL_PLATFORM_PLAYER_CODE_BANKED
+pses_write_cur_y_body:
+#else
 pses_write_cur_y:
+#endif
     sta player_data + PL_STR_CUR,y
     sta zp_player_str,y
     rts
@@ -468,7 +614,11 @@ pses_write_cur_y:
     bne !pses_dec_next+
 !pses_dec_drop118:
     adc #108                    // C=0 from bcc above
+#if HAL_PLATFORM_PLAYER_CODE_BANKED
+    jsr pses_zero_res_write_y_body
+#else
     jsr pses_zero_res_write_y
+#endif
     bne !pses_dec_next+
 !pses_dec_not118:
     cmp #28
@@ -496,10 +646,18 @@ pses_write_cur_y:
 !pses_dec_next:
     dec stat_step_cnt
     bne !pses_dec_lp-
+#if HAL_PLATFORM_PLAYER_CODE_BANKED
+    beq pses_write_cur_y_body
+#else
     beq pses_write_cur_y
+#endif
 !pses_dec_sat:
     lda #3
+#if HAL_PLATFORM_PLAYER_CODE_BANKED
+    bne pses_write_cur_y_body   // Saturated at (3, -128): early-exit
+#else
     bne pses_write_cur_y        // Saturated at (3, -128): early-exit
+#endif
 
 #if !PLAYER_GAIN_STAT_HELPERS_EXTERNAL
 #import "player_gain_stat_helpers.s"
@@ -507,17 +665,34 @@ pses_write_cur_y:
 
 // player_award_xp_a — Add 8-bit A to 24-bit PL_XP and ratchet PL_MAX_XP.
 // Preserves: X, Y. Clobbers: A.
+#if HAL_PLATFORM_PLAYER_HOT_COMBAT_IN_MAIN
+:PlayerHotSearchSegment()
+#endif
+#if HAL_PLATFORM_PLAYER_CODE_BANKED
+player_award_xp_a_body:
+#else
 player_award_xp_a:
+#endif
     clc
     adc player_data + PL_XP_0
     sta player_data + PL_XP_0
+#if HAL_PLATFORM_PLAYER_CODE_BANKED
+    bcc player_sync_max_xp_body
+    inc player_data + PL_XP_1
+    bne player_sync_max_xp_body
+#else
     bcc player_sync_max_xp
     inc player_data + PL_XP_1
     bne player_sync_max_xp
+#endif
     inc player_data + PL_XP_2
 // player_sync_max_xp — Ratchet 24-bit PL_MAX_XP up to PL_XP when PL_XP > PL_MAX_XP.
 // Preserves: X, Y. Clobbers: A.
+#if HAL_PLATFORM_PLAYER_CODE_BANKED
+player_sync_max_xp_body:
+#else
 player_sync_max_xp:
+#endif
     lda player_data + PL_MAX_XP_0
     cmp player_data + PL_XP_0
     lda player_data + PL_MAX_XP_1
@@ -534,6 +709,9 @@ player_sync_max_xp:
 !psmx_done:
     rts
 
+#if HAL_PLATFORM_PLAYER_CODE_BANKED
+:PlayerDataSegment()
+#endif
 // Persistent equipment-granted effect flags, recomputed by player_calc_stats.
 player_pflags:      .byte 0
 player_pflags2:     .byte 0
@@ -548,12 +726,19 @@ wield_flags_1:      .byte 0
 wield_flags_2:      .byte 0
 wield_flags_3:      .byte 0
 .assert "wield_* fields are contiguous", wield_flags_3 - wield_weight_lo, 7
+#if HAL_PLATFORM_PLAYER_CODE_BANKED
+:PlayerCodeSegment()
+#endif
 
 #if !HAL_PLATFORM_COMPACT_PLAY_SLOT
 // player_apply_slaying_bonuses — Add Ring of Slaying / Damage / To-Hit,
 // Slaying glove, and Enveloping cloak bonuses to pcc_eq_tohit/pcc_eq_todam.
 // Clobbers: A, X, Y
+#if HAL_PLATFORM_PLAYER_CODE_BANKED
+player_apply_slaying_bonuses_body:
+#else
 player_apply_slaying_bonuses:
+#endif
     .assert "Combat-bonus rings live on Page 1", ITEM_PAGE_RING_OF_SLAYING == ITEM_PAGE_BIT && ITEM_PAGE_RING_OF_INCREASE_DAMAGE == ITEM_PAGE_BIT && ITEM_PAGE_RING_OF_INCREASE_TO_HIT == ITEM_PAGE_BIT, true
     ldx #EQUIP_RING
 !pasb_ring:
@@ -606,7 +791,11 @@ player_apply_slaying_bonuses:
 // Input: Y = stat index (0..5)
 // Output: C = 1 if stat was >= 4 (drained), C = 0 if stat < 4 (unchanged).
 // Preserves: Y. Clobbers: A, X, zp_temp3, zp_temp4, zp_math_a.
+#if HAL_PLATFORM_PLAYER_CODE_BANKED
+player_drain_stat_y_body:
+#else
 player_drain_stat_y:
+#endif
     lda player_data + PL_STR_CUR,y
     cmp #4
     bcc !pds_done+              // < 4: C = 0, unchanged
@@ -632,7 +821,11 @@ player_drain_stat_y:
 !pds_dec_cur:
     jsr decrement_stat
 !pds_store:
+#if HAL_PLATFORM_PLAYER_CODE_BANKED
+    jsr pses_zero_res_write_y_body
+#else
     jsr pses_zero_res_write_y
+#endif
     sec
     rts
 
@@ -678,7 +871,12 @@ decrement_stat:
 // Input: A = stat value (3-118)
 // Output: X = bonus table index (0-15)
 // Preserves: Y
+#if !HAL_PLATFORM_STAT_BONUS_INLINE
+#if HAL_PLATFORM_PLAYER_CODE_BANKED
+stat_bonus_index_body:
+#else
 stat_bonus_index:
+#endif
     cmp #19
     bcc !normal+
     ldx #15                 // 18/xx → use same bonus as stat 18
@@ -692,6 +890,7 @@ stat_bonus_index:
     sbc #3                  // index = stat - 3
     tax
     rts
+#endif
 
 // Umoria combat/stat adjustment helpers. These intentionally do not use
 // stat_bonus_index because exceptional 18/xx values have distinct thresholds.
@@ -832,7 +1031,11 @@ player_con_hp_adj:
 // level-up, load or stat restore keeps them.
 // Updates: PL_TOHIT, PL_TODMG, PL_AC, zp_player_ac, PL_BLOWS
 // Preserves: nothing
+#if HAL_PLATFORM_PLAYER_CODE_BANKED
+player_calc_combat_body:
+#else
 player_calc_combat:
+#endif
     // STR to-hit bonus
     lda player_data + PL_STR_CUR
     jsr player_str_tohit_adj
@@ -917,6 +1120,9 @@ pcc_ac_add:
     sta pcc_ac_accum
     rts
 
+#if HAL_PLATFORM_PLAYER_CODE_BANKED
+:PlayerDataSegment()
+#endif
 // Scratch for player_calc_combat
 pcc_ac_accum: .byte 0          // AC accumulator (signed during calculation)
 // Equipment bonuses player_recalc_equipment collects and player_calc_combat
@@ -924,14 +1130,25 @@ pcc_ac_accum: .byte 0          // AC accumulator (signed during calculation)
 pcc_eq_tohit: .byte 0          // weapon + Rings of Slaying to-hit (signed)
 pcc_eq_todam: .byte 0          // weapon + Rings of Slaying to-damage (signed)
 pcc_eq_ac:    .byte 0          // weapon ego AC (Defender, Holy Avenger)
+#if HAL_PLATFORM_PLAYER_CODE_BANKED
+:PlayerCodeSegment()
+#endif
 
 // player_calc_hp — Calculate max HP based on level, class HD, CON bonus
 // Preserves: nothing
+#if HAL_PLATFORM_PLAYER_CODE_BANKED
+player_calc_hp_body:
+#else
 player_calc_hp:
+#endif
     // Combined hit die = class_HD (offset 0) + race_HD (offset 0)
     ldx #0
     ldy #0
+#if HAL_PLATFORM_PLAYER_HOT_SEARCH_IN_MAIN
+    jsr player_get_race_class_property_tramp
+#else
     jsr player_get_race_class_property
+#endif
     sta zp_temp0            // Combined HD
 
     // CON HP bonus
@@ -982,7 +1199,11 @@ player_calc_hp:
 // mul_x_by_a — Helper: multiply X by A, result in A
 // Only works for small products (<256)
 // Preserves: Y
+#if HAL_PLATFORM_PLAYER_CODE_BANKED
+mul_x_by_a_body:
+#else
 mul_x_by_a:
+#endif
     sta zp_temp3
     txa
     ldx zp_temp3
@@ -994,16 +1215,25 @@ mul_x_by_a:
 // Search mode and derived search/perception helpers
 // ============================================================
 
+#if !HAL_PLATFORM_PLAYER_HOT_COMBAT_IN_MAIN
 // player_search_mode_on — Enable persistent search mode
 // Preserves: nothing
+#if HAL_PLATFORM_PLAYER_CODE_BANKED
+player_search_mode_on_body:
+#else
 player_search_mode_on:
+#endif
     lda player_data + PL_FLAGS
     ora #PLF_SEARCHING
     bne !psm_set+           // always (PLF_SEARCHING != 0)
 
 // player_search_mode_off — Disable persistent search mode
 // Preserves: nothing
+#if HAL_PLATFORM_PLAYER_CODE_BANKED
+player_search_mode_off_body:
+#else
 player_search_mode_off:
+#endif
     lda player_data + PL_FLAGS
     and #($ff - PLF_SEARCHING)
 !psm_set:
@@ -1015,17 +1245,36 @@ player_search_mode_off:
     sta zp_ui_dirty
 !done:
     rts
+#endif
 
 // player_search_clear_transient_state — Reset non-persistent search runtime state
+#if HAL_PLATFORM_PLAYER_HOT_COMBAT_IN_MAIN
+:PlayerHotSearchSegment()
+#endif
+#if HAL_PLATFORM_PLAYER_CODE_BANKED
+player_search_clear_transient_state_body:
+#else
 player_search_clear_transient_state:
+#endif
+#if HAL_PLATFORM_PLAYER_CODE_BANKED && !HAL_PLATFORM_PLAYER_HOT_COMBAT_IN_MAIN
+    jsr player_search_mode_off_body
+#else
     jsr player_search_mode_off
+#endif
     lda #0
     sta zp_search_count
     rts
 
 // player_search_has_light — Returns carry set when the player has no local light
 // source and is not standing on a lit tile.
+#if HAL_PLATFORM_PLAYER_HOT_SEARCH_IN_MAIN
+:PlayerHotSearchSegment()
+#endif
+#if HAL_PLATFORM_PLAYER_CODE_BANKED
+player_search_has_no_light_body:
+#else
 player_search_has_no_light:
+#endif
     lda zp_light_radius
     bne !has_light+
 
@@ -1044,14 +1293,22 @@ player_search_has_no_light:
 
 // player_search_get_base_chance — Race/class-derived active search chance
 // Output: A = base search chance
+#if HAL_PLATFORM_PLAYER_CODE_BANKED
+player_search_get_base_chance_body:
+#else
 player_search_get_base_chance:
+#endif
     ldx #8                      // Class search offset
     ldy #4                      // Race search offset
     jmp player_get_race_class_property
 
 // player_search_get_fos — Race/class-derived passive auto-search frequency
 // Output: A = fos (<=1 means always search on movement)
+#if HAL_PLATFORM_PLAYER_CODE_BANKED
+player_search_get_fos_body:
+#else
 player_search_get_fos:
+#endif
     ldx #9                      // Class fos offset
     ldy #6                      // Race fos offset
     jsr player_get_race_class_property
@@ -1074,7 +1331,11 @@ player_search_get_fos:
 // player_get_stealth — Race/class-derived stealth used by monster waking.
 // Output: A = stealth threshold in 0..9 for the shipped property tables.
 // Clobbers: X, Y, zp_temp0/1, zp_math_a/b/tmp0/tmp1.
+#if HAL_PLATFORM_PLAYER_CODE_BANKED
+player_get_stealth_body:
+#else
 player_get_stealth:
+#endif
     ldx #7                      // Class stealth offset
     ldy #5                      // Race stealth offset
     jsr player_get_race_class_property
@@ -1126,24 +1387,44 @@ player_get_race_class_property:
 
 // player_search_get_effective_chance — Apply live status/light penalties
 // Output: A = effective chance used by active and passive search scans
+#if HAL_PLATFORM_PLAYER_CODE_BANKED
+player_search_get_effective_chance_body:
+#else
 player_search_get_effective_chance:
+#endif
+#if HAL_PLATFORM_PLAYER_CODE_BANKED
+    jsr player_search_get_base_chance_body
+#else
     jsr player_search_get_base_chance
+#endif
     sta player_search_work
 
     lda zp_eff_confuse
     beq !not_confused+
     lda player_search_work
+#if HAL_PLATFORM_PLAYER_CODE_BANKED
+    jsr player_search_divide_by_10_body
+#else
     jsr player_search_divide_by_10
+#endif
     sta player_search_work
 !not_confused:
 
     lda zp_eff_blind
     bne !dim_penalty+
+#if HAL_PLATFORM_PLAYER_CODE_BANKED
+    jsr player_search_has_no_light_body
+#else
     jsr player_search_has_no_light
+#endif
     bcc !done+
 !dim_penalty:
     lda player_search_work
+#if HAL_PLATFORM_PLAYER_CODE_BANKED
+    jsr player_search_divide_by_10_body
+#else
     jsr player_search_divide_by_10
+#endif
     sta player_search_work
 !done:
     lda player_search_work
@@ -1151,7 +1432,11 @@ player_search_get_effective_chance:
 
 // player_search_divide_by_10 — Floor(A / 10)
 // Output: A = quotient
+#if HAL_PLATFORM_PLAYER_CODE_BANKED
+player_search_divide_by_10_body:
+#else
 player_search_divide_by_10:
+#endif
     sta zp_math_a
     lda #0
     sta zp_math_b
@@ -1166,6 +1451,10 @@ player_search_work: .byte 0
 // player_bg_draw_cold.s so tight ports can host it in UiOverlay via UI_CHAR_BG_EXTERNAL.
 #if !UI_CHAR_BG_EXTERNAL
 #import "player_bg_draw_cold.s"
+#endif
+
+#if HAL_PLATFORM_PLAYER_CODE_BANKED
+:PlayerCodeRestoreSegment()
 #endif
 
 // ============================================================

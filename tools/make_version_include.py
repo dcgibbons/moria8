@@ -15,7 +15,7 @@ import version_info  # noqa: E402
 def load_versions(path: Path) -> dict[str, str]:
     resolved = version_info.resolve_versions(
         path,
-        ports=("c64", "c128", "plus4", "apple2", "cx16", "atari8", "bbcmaster"),
+        ports=("c64", "c128", "plus4", "vic20", "apple2", "cx16", "atari8", "bbcmaster"),
     )
     return {p: pv.display for p, pv in resolved.ports.items()}
 
@@ -34,6 +34,11 @@ def emit_include(dst: Path, versions: dict[str, str]) -> None:
 .const TITLE_VERSION_LEN = {len(versions["plus4"])}
 .macro EmitTitleVersion() {{
     .text "{versions["plus4"]}"
+}}
+#elif VIC20
+.const TITLE_VERSION_LEN = {len(versions["vic20"])}
+.macro EmitTitleVersion() {{
+    .text "{versions["vic20"]}"
 }}
 #elif APPLE2
 .const TITLE_VERSION_LEN = {len(versions["apple2"])}

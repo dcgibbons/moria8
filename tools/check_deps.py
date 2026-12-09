@@ -320,7 +320,7 @@ def _check_vice_roms(vice_paths: list[str], os_family: str) -> CheckResult:
             "no VICE ROM directory found (see docs/BUILDING.md)",
             hint_for("vice_roms", os_family),
         )
-    required = (("C64", "kernal*"), ("C128", "kernal*"), ("PLUS4", "kernal*"), ("DRIVES", "dos1541*"))
+    required = (("C64", "kernal*"), ("C128", "kernal*"), ("PLUS4", "kernal*"), ("VIC20", "kernal*"), ("DRIVES", "dos1541*"))
     missing: list[str] = []
     matched_dirs: list[str] = []
     for subdir, pattern in required:
@@ -450,6 +450,17 @@ def check_dependencies(mode: str, os_family: str) -> list[CheckResult]:
         if c1541_path
         else CheckResult("c1541", "MISSING", "VICE disk tool not found", hint_for("vice", os_family))
     )
+    cartconv_path = shutil.which("cartconv")
+    results.append(
+        CheckResult("cartconv", "OK", cartconv_path)
+        if cartconv_path
+        else CheckResult(
+            "cartconv",
+            "MISSING",
+            "VICE cartridge tool not found (needed for buildvic20 UltiMem .crt and test*-cartridge)",
+            hint_for("vice", os_family),
+        )
+    )
 
     if mode in ("test", "all"):
         git_path = shutil.which("git")
@@ -474,15 +485,9 @@ def check_dependencies(mode: str, os_family: str) -> list[CheckResult]:
                     )
                 )
 
-        cartconv_path = shutil.which("cartconv")
-        results.append(
-            CheckResult("cartconv", "OK", cartconv_path)
-            if cartconv_path
-            else CheckResult("cartconv", "MISSING", "VICE cartridge tool not found (needed for test*-cartridge)", hint_for("vice", os_family))
-        )
-        vice_env = {"x64sc": "VICE64", "x128": "VICE128", "xplus4": "VICEPLUS4"}
+        vice_env = {"x64sc": "VICE64", "x128": "VICE128", "xplus4": "VICEPLUS4", "xvic": "VICEVIC20"}
         found_vice_paths: list[str] = []
-        for vice_emu in ("x64sc", "x128", "xplus4"):
+        for vice_emu in ("x64sc", "x128", "xplus4", "xvic"):
             path = _resolve_tool(vice_env[vice_emu], vice_emu)
             if path:
                 found_vice_paths.append(path)
@@ -595,7 +600,7 @@ def run_selftest() -> int:
     assert not has_module("nonexistent_moria8_pkg.Image")
     env_keys = (
         "MAKE", "JAVA", "CC", "CXX", "SHA256", "SHASUM", "C1541",
-        "VICE64", "VICE128", "VICEPLUS4", "MAME", "X16EMU",
+        "VICE64", "VICE128", "VICEPLUS4", "VICEVIC20", "MAME", "X16EMU",
         "KICKASS", "AC_BIN", "PRODOS", "SJASMPLUS", "RUNCPM", "CTOOLS",
         "Z80PACK_CPMSIM", "A2ROMS", "ATARI8ROMS", "BBCMROMS", "X16ROM",
     )
@@ -617,7 +622,7 @@ def run_selftest() -> int:
             return (0, "GNU Make 4.4.1")
         if name == "java":
             return (0, 'openjdk version "21.0.4"')
-        if name in ("x64sc", "x128", "xplus4"):
+        if name in ("x64sc", "x128", "xplus4", "xvic"):
             return (0, f"{name} (VICE 3.10)")
         if name == "mame":
             return (0, "0.289 (mame0289)")
@@ -663,6 +668,7 @@ def run_selftest() -> int:
                 ("C64", "kernal-901227-03.bin"),
                 ("C128", "kernal-318020-05.bin"),
                 ("PLUS4", "kernal-318004-05.bin"),
+                ("VIC20", "kernal-901486-07.bin"),
                 ("DRIVES", "dos1541-325302-01.bin"),
             ):
                 (vice_rom_dir / sub).mkdir(parents=True, exist_ok=True)
@@ -682,6 +688,7 @@ def run_selftest() -> int:
             assert res_bad["$A2ROMS"].status == "WARN"
             assert res_bad["KickAss.jar"].status == "MISSING"
             assert res_bad["VICE ROMs"].status == "OK"
+            assert res_bad["xvic"].status == "OK"
             assert res_bad["git"].status == "OK"
             assert res_bad["isolated.sh (netns)"].status == "OK"
             os.environ["A2ROMS"] = str(ROOT)
@@ -711,7 +718,7 @@ def run_selftest() -> int:
             assert "python-pillow" in linux_res["Pillow (PIL)"].hint
 
             shutil.which = lambda cmd, *a, **kw: None if cmd == "cartconv" else fake_which(cmd)
-            assert "cartconv" not in {r.name for r in check_dependencies("build", "arch")}
+            assert {r.name: r for r in check_dependencies("build", "arch")}["cartconv"].status == "MISSING"
             assert {r.name: r for r in check_dependencies("test", "arch")}["cartconv"].status == "MISSING"
 
             shutil.which = lambda cmd, *a, **kw: None if cmd in ("gcc", "g++") else fake_which(cmd)

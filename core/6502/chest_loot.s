@@ -134,6 +134,10 @@ chest_fulfill_loot:
     bne !cfl_load+
     rts
 !cfl_load:
+#if HAL_PLATFORM_CHEST_LOOT_RESTORE_OVERLAY
+    lda current_overlay
+    pha
+#endif
 #if PICKER_IN_CHEST_OVERLAY
     lda #OVL_CHEST
 #else
@@ -179,6 +183,10 @@ chest_product_after_generate_sym:
     jsr item_pickup_cache_warm_floor
 #endif
 !cfl_clear:
+#if HAL_PLATFORM_CHEST_LOOT_RESTORE_OVERLAY
+    pla
+    jsr overlay_load_no_kernal
+#endif
     lda #0
     sta chest_loot_pending
     sta md_count

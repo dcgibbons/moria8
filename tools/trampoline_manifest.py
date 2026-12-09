@@ -3,8 +3,8 @@
 tools/trampoline_manifest.py
 Module ownership: platform-tooling trampoline manifest (Phase 3 cross-port).
 Owns the single declarative source of truth for 100% of non-test ``tramp_*``
-labels across all 7 Moria8 ports (``apple2``, ``bbcmaster``, ``cx16``,
-``atari8``, ``c64``, ``plus4``, ``c128``).
+labels across all 8 Moria8 ports (``apple2``, ``bbcmaster``, ``cx16``,
+``atari8``, ``c64``, ``plus4``, ``c128``, ``vic20``).
 
 Each entry is either:
 - ``kind != "custom"``: a standard generated dispatch/restore stub whose exact
@@ -29,9 +29,10 @@ PORTS: Tuple[str, ...] = (
     "c64",
     "plus4",
     "c128",
+    "vic20",
 )
 
-COMMODORE_PORTS: Tuple[str, ...] = ("c64", "plus4", "c128")
+COMMODORE_PORTS: Tuple[str, ...] = ("c64", "plus4", "c128", "vic20")
 
 
 # Standard template kinds supported by tools/gen_trampolines.py.
@@ -886,6 +887,122 @@ C128_ENTRIES: Tuple[TrampolineEntry, ...] = (
 )
 
 
+# ---------------------------------------------------------------------------
+# Commodore VIC-20 (platforms/commodore/vic20/main.s + legal.s + look_trampoline.s)
+# ---------------------------------------------------------------------------
+VIC20_ENTRIES: Tuple[TrampolineEntry, ...] = (
+    # Simple / resync / direct (6)
+    _custom("vic20", "tramp_sr_epilogue", "platforms/commodore/vic20/main.s", "Lives in Default (< $6000) so BLK3/BLK5 callers can exit through vic_sr_epilogue", target="vic_sr_epilogue"),
+    _gen("vic20", "tramp_game_over_disk_setup_failed", "clc_rts"),
+    _gen("vic20", "tramp_restore_spell_overlay", "restore_spell_overlay", overlay="OVL_SPELL"),
+    _gen("vic20", "tramp_assign_special_room", "direct_jmp", target="assign_special_room"),
+    _gen("vic20", "tramp_vault_seal_entrance", "direct_jmp", target="vault_seal_entrance"),
+    _gen("vic20", "tramp_spawn_special_room_monsters", "ay_dispatch", overlay="OVL_DUNGEON_GEN", target="spawn_special_room_monsters", dispatcher="vic_disp_gen"),
+    # Generated: select_filtered_inv in OVL_ITEMS returning to OVL_SPELL (2)
+    _gen("vic20", "tramp_select_filtered_inv", "select_filtered_inv_spell", overlay="OVL_ITEMS", target="piw_select_filtered_inv"),
+    _gen("vic20", "tramp_select_filtered_inv_key_spell", "select_filtered_inv_key_spell", overlay="OVL_ITEMS", target="piw_select_filtered_inv_key"),
+    # Command overlays: ay_dispatch / custom swap / VicBlk3Monster (37)
+    _gen("vic20", "tramp_ui_char_display", "ay_dispatch", overlay="OVL_TITLE", target="ui_char_display_modal", dispatcher="vic_disp_title"),
+    _gen("vic20", "tramp_magic_recalc_mana", "ay_dispatch", overlay="OVL_SPELL", target="magic_recalc_mana", dispatcher="vic_disp_spell"),
+    _gen("vic20", "tramp_magic_check_new_spells", "ay_dispatch", overlay="OVL_SPELL", target="magic_check_new_spells", dispatcher="vic_disp_spell"),
+    _gen("vic20", "tramp_ui_equip_display", "ay_dispatch", overlay="OVL_HELP", target="ui_equip_display", dispatcher="vic_disp_help"),
+    _custom("vic20", "tramp_item_pickup", "platforms/commodore/vic20/main.s", "UltiMem: dispatches OVL_ITEMS item_pickup via vic_disp_items; omitted on VIC20_P3DCR where HAL_PLATFORM_ITEM_PICKUP_IN_MAIN calls resident item_pickup", overlay="OVL_ITEMS", target="item_pickup"),
+    _gen("vic20", "tramp_item_read_scroll", "ay_dispatch", overlay="OVL_ITEMS", target="item_read_scroll", dispatcher="vic_disp_items"),
+    _gen("vic20", "tramp_item_aim_wand", "ay_dispatch", overlay="OVL_ITEMS", target="item_aim_wand", dispatcher="vic_disp_items"),
+    _gen("vic20", "tramp_item_use_staff", "ay_dispatch", overlay="OVL_ITEMS", target="item_use_staff", dispatcher="vic_disp_items"),
+    _gen("vic20", "tramp_item_refuel", "ay_dispatch", overlay="OVL_ITEMS", target="item_refuel", dispatcher="vic_disp_items"),
+    _gen("vic20", "tramp_item_exchange", "ay_dispatch", overlay="OVL_ITEMS", target="item_exchange", dispatcher="vic_disp_items"),
+    _gen("vic20", "tramp_ranged_fire", "ay_dispatch", overlay="OVL_ITEMS", target="ranged_fire", dispatcher="vic_disp_items"),
+    _gen("vic20", "tramp_throw_item", "ay_dispatch", overlay="OVL_ITEMS", target="throw_item", dispatcher="vic_disp_items"),
+    _gen("vic20", "tramp_bash_command", "ay_dispatch", overlay="OVL_TITLE", target="bash_command", dispatcher="vic_disp_title"),
+    _gen("vic20", "tramp_disarm_command", "ay_dispatch", overlay="OVL_CHEST", target="disarm_command", dispatcher="vic_disp_chest"),
+    _gen("vic20", "tramp_cmd_jam", "ay_dispatch", overlay="OVL_CHEST", target="door_jam_command", dispatcher="vic_disp_chest"),
+    _gen("vic20", "tramp_door_try_open", "ay_dispatch", overlay="OVL_CHEST", target="door_try_open", dispatcher="vic_disp_chest"),
+    _gen("vic20", "tramp_door_try_close", "ay_dispatch", overlay="OVL_CHEST", target="door_try_close", dispatcher="vic_disp_chest"),
+    _gen("vic20", "tramp_chest_open", "ay_dispatch", overlay="OVL_CHEST", target="chest_open_command", dispatcher="vic_disp_chest"),
+    _gen("vic20", "tramp_player_tunnel", "ay_dispatch", overlay="OVL_TITLE", target="player_tunnel", dispatcher="vic_disp_title"),
+    _gen("vic20", "tramp_ui_wizard_display", "ay_dispatch", overlay="OVL_MODAL_MISC", target="ui_wizard_display", dispatcher="vic_disp_modal"),
+    _gen("vic20", "tramp_store_init_all", "ay_dispatch", overlay="OVL_CHEST", target="store_init_all", dispatcher="vic_disp_chest"),
+    _gen("vic20", "tramp_store_restock_all", "ay_dispatch", overlay="OVL_CHEST", target="store_restock_all", dispatcher="vic_disp_chest"),
+    _gen("vic20", "tramp_init_starting_kit", "ay_dispatch", overlay="OVL_HELP", target="init_starting_kit", dispatcher="vic_disp_help"),
+    _custom("vic20", "tramp_monster_breath_player", "platforms/commodore/vic20/main.s", "Lives in Default (< $6000) for VicBlk3Monster: dispatches OVL_DEATH monster_cast_breath_ovl", overlay="OVL_DEATH", target="monster_cast_breath_ovl"),
+    _custom("vic20", "tramp_monster_breath", "platforms/commodore/vic20/main.s", "Lives in Default (< $6000) for VicBlk3Monster: dispatches OVL_CHEST mbb_finish_and_ball", overlay="OVL_CHEST", target="mbb_finish_and_ball"),
+    _custom("vic20", "tramp_monster_pack_damage", "platforms/commodore/vic20/main.s", "Lives in Default (< $6000) for VicBlk3Monster: dispatches OVL_TOWN mbb_inven_damage", overlay="OVL_TOWN", target="mbb_inven_damage"),
+    _gen("vic20", "tramp_ui_inv_display", "ay_dispatch", overlay="OVL_UI", target="ui_inv_display", dispatcher="vic_disp_ui"),
+    _gen("vic20", "tramp_repeat_parse_prefix", "ay_dispatch", overlay="OVL_STARTUP", target="repeat_parse_prefix", dispatcher="vic_disp_start"),
+    _gen("vic20", "tramp_rpp_arm_command", "ay_dispatch", overlay="OVL_SPELL", target="rpp_arm_command", dispatcher="vic_disp_spell"),
+    _gen("vic20", "tramp_item_init_identification", "ay_dispatch", overlay="OVL_STORAGE", target="item_init_identification", dispatcher="vic_disp_storage"),
+    _gen("vic20", "tramp_player_cast_spell", "ay_dispatch", overlay="OVL_SPELL", target="player_cast_spell", dispatcher="vic_disp_spell"),
+    _gen("vic20", "tramp_player_pray", "ay_dispatch", overlay="OVL_SPELL", target="player_pray", dispatcher="vic_disp_spell"),
+    _gen("vic20", "tramp_item_gain_spell", "ay_dispatch", overlay="OVL_SPELL", target="item_gain_spell", dispatcher="vic_disp_spell"),
+    _custom("vic20", "tramp_spell_list_display", "platforms/commodore/vic20/main.s", "Loads OVL_SPELL via vic_ovl_swap_dispatch_x preserving caller overlay", overlay="OVL_SPELL", target="spell_list_display"),
+    _custom("vic20", "tramp_spell_execute_selected", "platforms/commodore/vic20/main.s", "Loads OVL_SPELL via vic_ovl_swap_dispatch_x preserving caller overlay", overlay="OVL_SPELL", target="spell_execute_selected"),
+    _gen("vic20", "tramp_reveal_floorplan", "ay_dispatch", overlay="OVL_SPELL", target="eff_reveal_floorplan", dispatcher="vic_disp_spell"),
+    _gen("vic20", "tramp_eff_identify_scroll_resident", "ay_dispatch", overlay="OVL_SPELL", target="eff_identify_prompt", dispatcher="vic_disp_spell"),
+    # Generated: ovl_death_restore_spell_fatal (4)
+    _gen("vic20", "tramp_eff_earthquake", "ovl_death_restore_spell_fatal", overlay="OVL_MODAL_MISC", target="eff_earthquake"),
+    _gen("vic20", "tramp_eff_map_area", "ovl_death_restore_spell_fatal", overlay="OVL_TITLE", target="eff_map_area"),
+    _gen("vic20", "tramp_eff_destroy_area", "ovl_death_restore_spell_fatal", overlay="OVL_MODAL_MISC", target="da_devastate"),
+    _gen("vic20", "tramp_eff_item_p1", "ovl_death_restore_spell_fatal", overlay="OVL_HOME", target="eff_item_p1_exec"),
+    # Generated: title + death entry wrappers (3)
+    _gen("vic20", "tramp_title_load_and_draw", "plus4_title_ovl", overlay="OVL_TITLE", target="vic_title_load_menu_ovl"),
+    _gen("vic20", "tramp_game_over_prepare", "game_over_prepare_ovl", overlay="OVL_DEATH", target="creature_get_name"),
+    _gen("vic20", "tramp_game_over", "game_over_direct", target="tramp_game_over_run"),
+    # Custom (50)
+    _custom("vic20", "tramp_load_resume_reset", "platforms/commodore/vic20/main.s", "Runs load_resume_reset in OVL_STORAGE and invalidates current_overlay", overlay="OVL_STORAGE", target="load_resume_reset"),
+    _custom("vic20", "tramp_trap_trigger", "platforms/commodore/vic20/main.s", "Maps OVL_CHEST, reloads X=df_disarm_trap_idx, runs trap_trigger, exits via tramp_sr_epilogue", overlay="OVL_CHEST", target="trap_trigger"),
+    _custom("vic20", "tramp_item_drop", "platforms/commodore/vic20/main.s", "Loads OVL_HELP via vic_ovl_caller_dispatch preserving caller overlay", overlay="OVL_HELP", target="item_drop"),
+    _custom("vic20", "tramp_help_cmd_body", "platforms/commodore/vic20/main.s", "Loads OVL_HELP via vic_ovl_caller_dispatch preserving caller overlay", overlay="OVL_HELP", target="vic_help_cmd_body"),
+    _custom("vic20", "tramp_spawn_nest_gold", "platforms/commodore/vic20/main.s", "Checks RT_NEST in Default first, loads OVL_DUNGEON_GEN, and restores caller overlay", overlay="OVL_DUNGEON_GEN", targets=("tramp_find_special_room", "spawn_nest_gold")),
+    _custom("vic20", "tramp_item_wear", "platforms/commodore/vic20/main.s", "Loads OVL_ITEMS via vic_ovl_caller_dispatch preserving caller overlay", overlay="OVL_ITEMS", target="item_wear"),
+    _custom("vic20", "tramp_item_takeoff", "platforms/commodore/vic20/main.s", "Loads OVL_ITEMS via vic_ovl_caller_dispatch preserving caller overlay", overlay="OVL_ITEMS", target="item_takeoff"),
+    _custom("vic20", "tramp_item_eat", "platforms/commodore/vic20/main.s", "Loads OVL_ITEMS via vic_ovl_caller_dispatch preserving caller overlay", overlay="OVL_ITEMS", target="item_eat"),
+    _custom("vic20", "tramp_item_quaff", "platforms/commodore/vic20/main.s", "Loads OVL_ITEMS via vic_ovl_caller_dispatch preserving caller overlay", overlay="OVL_ITEMS", target="item_quaff"),
+    _custom("vic20", "tramp_item_recalc", "platforms/commodore/vic20/main.s", "Loads OVL_ITEMS for player_recalc_equipment preserving caller BLK5 and current_overlay", overlay="OVL_ITEMS", target="player_recalc_equipment"),
+    _custom("vic20", "tramp_inv_add_carried", "platforms/commodore/vic20/main.s", "Loads OVL_ITEMS for inv_add_carried_items preserving caller overlay, Carry, and X", overlay="OVL_ITEMS", target="inv_add_carried_items"),
+    _custom("vic20", "tramp_ui_inv_select_display", "platforms/commodore/vic20/main.s", "Propagates vic_caller_ovl_restore into piw_return_overlay before loading OVL_UI", overlay="OVL_UI", target="ui_inv_select_display"),
+    _custom("vic20", "tramp_ui_equip_select_display", "platforms/commodore/vic20/main.s", "Loads OVL_HELP then restores caller overlay via vic_ovl_caller_epilogue", overlay="OVL_HELP", target="ui_equip_select_display"),
+    _custom("vic20", "tramp_ui_view_restore_spell_overlay", "platforms/commodore/vic20/main.s", "Restores modal view then reloads OVL_SPELL", overlay="OVL_SPELL", target="ui_view_restore_modal_overlay"),
+    _custom("vic20", "tramp_ui_view_restore_items_overlay", "platforms/commodore/vic20/main.s", "Restores modal view then reloads OVL_ITEMS", overlay="OVL_ITEMS", target="ui_view_restore_modal_overlay"),
+    _custom("vic20", "tramp_eff_ext_eat", "platforms/commodore/vic20/main.s", "Loads OVL_DEATH then restores caller overlay via vic_ovl_caller_epilogue", overlay="OVL_DEATH", target="eff_ext_eat_piw"),
+    _custom("vic20", "tramp_eff_ext_quaff", "platforms/commodore/vic20/main.s", "Loads OVL_DEATH then restores caller overlay via vic_ovl_caller_epilogue", overlay="OVL_DEATH", target="eff_ext_quaff_piw"),
+    _custom("vic20", "tramp_level_generate", "platforms/commodore/vic20/main.s", "Loads OVL_DUNGEON_GEN, runs level_generate, exits via tramp_sr_epilogue", overlay="OVL_DUNGEON_GEN", target="level_generate"),
+    _custom("vic20", "tramp_find_special_room", "platforms/commodore/vic20/main.s", "Resident find_special_room alias in Default", target="find_special_room"),
+    _custom("vic20", "tramp_ego_append_suffix", "platforms/commodore/vic20/main.s", "Decodes ego suffix via item_cat_decode_ego (Flash Bank 23) into combat_msg_buf", target="item_cat_decode_ego"),
+    _custom("vic20", "tramp_ego_apply_damage", "platforms/commodore/vic20/main.s", "Maps VicRuntime Bank 5 preserving caller BLK5 around ego_apply_damage", target="ego_apply_damage"),
+    _custom("vic20", "tramp_ego_get_ac_bonus", "platforms/commodore/vic20/main.s", "Maps VicRuntime Bank 5 preserving caller BLK5 and return A around ego_get_ac_bonus", target="ego_get_ac_bonus"),
+    _custom("vic20", "tramp_roll_ego_type", "platforms/commodore/vic20/main.s", "Calls roll_ego_type in VicRuntime (Bank 5) via vic_call_runtime preserving caller BLK5", target="roll_ego_type"),
+    _custom("vic20", "tramp_ui_recall", "platforms/commodore/vic20/main.s", "Runs ui_recall_display in OVL_DEATH via vic_ovl_swap_dispatch_x preserving caller overlay", overlay="OVL_DEATH", target="ui_recall_display"),
+    _custom("vic20", "tramp_catalog_recall_match_and_fill", "platforms/commodore/vic20/main.s", "Calls catalog_recall_match_and_fill in VicBlk3Aux (Bank 18) via vic_call_blk3_aux", target="catalog_recall_match_and_fill"),
+    _custom("vic20", "tramp_disk_setup", "platforms/commodore/vic20/main.s", "Runs disk_setup_run in OVL_STORAGE", overlay="OVL_STORAGE", target="disk_setup_run"),
+    _custom("vic20", "tramp_disk_prepare_selected", "platforms/commodore/vic20/main.s", "Runs disk_setup_prepare_selected in OVL_STORAGE via vic_ovl_swap_dispatch_x preserving caller overlay", overlay="OVL_STORAGE", target="disk_setup_prepare_selected"),
+    _custom("vic20", "tramp_store_enter", "platforms/commodore/vic20/main.s", "Dispatches home_enter (OVL_HOME) vs store_enter (OVL_TOWN)", targets=("store_enter", "home_enter")),
+    _custom("vic20", "tramp_player_create", "platforms/commodore/vic20/main.s", "Runs player_create in OVL_STARTUP", overlay="OVL_STARTUP", target="player_create"),
+    _custom("vic20", "tramp_game_over_disk_setup", "platforms/commodore/vic20/main.s", "Prepares death overlay, runs disk setup, restores OVL_DEATH cleanly", targets=("tramp_game_over_prepare", "tramp_disk_setup")),
+    _custom("vic20", "tramp_game_over_run", "platforms/commodore/vic20/main.s", "DeathOverlay tail routine running score_calculate, high score I/O, and score_death_screen", overlay="OVL_DEATH", targets=("score_calculate", "score_death_screen")),
+    _custom("vic20", "tramp_winner_royal", "platforms/commodore/vic20/main.s", "Runs retirement bonus and royal_screen in OVL_MODAL_MISC", overlay="OVL_MODAL_MISC", targets=("winner_apply_retirement_bonus_overlay", "royal_screen")),
+    _custom("vic20", "tramp_ui_legal_display", "platforms/commodore/vic20/legal.s", "Maps SRAM Bank 19 LEGALUI, snapshots ZP, invokes legal_viewer, restores caller BLK5", target="legal_viewer"),
+    _custom("vic20", "tramp_ui_sysinfo_display", "platforms/commodore/vic20/legal.s", "System Info modal entry into SRAM Bank 19 LEGALUI", target="legal_viewer"),
+    _custom("vic20", "tramp_do_look", "platforms/commodore/vic20/look_trampoline.s", "LOOK modal overlay dispatch in OVL_MODAL_MISC", overlay="OVL_MODAL_MISC", target="do_look"),
+    _custom("vic20", "tramp_mbb_vuln_floor", "platforms/commodore/vic20/main.s", "Swaps to OVL_ITEMS for mbb_item_vulnerable_floor preserving caller overlay and Carry", overlay="OVL_ITEMS", target="mbb_item_vulnerable_floor"),
+    _custom("vic20", "tramp_mbb_vuln_inv", "platforms/commodore/vic20/main.s", "Swaps to OVL_ITEMS for mbb_scan_inv_vuln preserving caller overlay and Carry", overlay="OVL_ITEMS", target="mbb_scan_inv_vuln"),
+    _custom("vic20", "tramp_monster_ai_tick", "platforms/commodore/vic20/main.s", "Calls monster_ai_tick in VicBlk3Monster (Bank 4) via vic_call_blk3_mon", target="monster_ai_tick"),
+    _custom("vic20", "tramp_mon_atk_apply_damage_16", "platforms/commodore/vic20/main.s", "Calls mon_atk_apply_damage_16 in VicBlk3Monster (Bank 4) via vic_call_blk3_mon preserving caller BLK3", target="mon_atk_apply_damage_16"),
+    _custom("vic20", "tramp_player_death_check", "platforms/commodore/vic20/main.s", "Calls player_death_check in VicBlk3Monster (Bank 4) via vic_call_blk3_mon", target="player_death_check"),
+    _custom("vic20", "tramp_mon_atk_acid_armour", "platforms/commodore/vic20/main.s", "Calls mon_atk_acid_armour in VicBlk3Monster (Bank 4) via vic_call_blk3_mon", target="mon_atk_acid_armour"),
+    _custom("vic20", "tramp_tile_is_walkable", "platforms/commodore/vic20/main.s", "Resident tile_is_walkable alias in Default", target="tile_is_walkable"),
+    _custom("vic20", "tramp_eff_teleport_apply_target", "platforms/commodore/vic20/main.s", "Calls eff_teleport_apply_target in VicBlk3Main (Bank 3) via vic_call_blk3_main", target="eff_teleport_apply_target"),
+    _custom("vic20", "tramp_status_mark_dirty", "platforms/commodore/vic20/main.s", "Calls status_mark_dirty in VicRuntime (Bank 5) via vic_call_runtime", target="status_mark_dirty"),
+    _custom("vic20", "tramp_status_draw", "platforms/commodore/vic20/main.s", "Calls status_draw in VicRuntime (Bank 5) via VicBlk3Main (Bank 3) preserving caller BLK3 and BLK5", targets=("vic_status_draw_blk3", "status_draw")),
+    _custom("vic20", "tramp_player_update_hunger_state", "platforms/commodore/vic20/main.s", "Calls player_update_hunger_state in VicRuntime (Bank 5) via vic_call_runtime", target="player_update_hunger_state"),
+    _custom("vic20", "tramp_recall_inc_attacks_slot", "platforms/commodore/vic20/main.s", "Alias for Default recall_inc_attacks_slot wrapper (invokes recall_inc_attacks_slot_body in VicBlk3Aux via :BankedBlk3Call)", target="recall_inc_attacks_slot"),
+    _custom("vic20", "tramp_recall_inc_deaths_slot", "platforms/commodore/vic20/main.s", "Alias for Default recall_inc_deaths_slot wrapper (invokes recall_inc_deaths_slot_body in VicBlk3Aux via :BankedBlk3Call)", target="recall_inc_deaths_slot"),
+    _custom("vic20", "tramp_recall_or_spell_slot", "platforms/commodore/vic20/main.s", "Alias for Default recall_or_spell_slot wrapper (invokes recall_or_spell_slot_body in VicBlk3Aux via :BankedBlk3Call)", target="recall_or_spell_slot"),
+    _custom("vic20", "tramp_put_tool_ego_prefix", "platforms/commodore/vic20/main.s", "Calls put_tool_ego_prefix in VicBlk3Main (Bank 3) via vic_call_blk3_main", target="put_tool_ego_prefix"),
+    _custom("vic20", "tramp_banked_ego_put_suffix", "platforms/commodore/vic20/main.s", "Calls banked_ego_put_suffix in VicBlk3Main (Bank 3) via vic_call_blk3_main", target="banked_ego_put_suffix"),
+)
+
+
 PORT_ENTRIES: Dict[str, Tuple[TrampolineEntry, ...]] = {
     "apple2": APPLE2_ENTRIES,
     "bbcmaster": BBCMASTER_ENTRIES,
@@ -894,6 +1011,7 @@ PORT_ENTRIES: Dict[str, Tuple[TrampolineEntry, ...]] = {
     "c64": C64_ENTRIES,
     "plus4": PLUS4_ENTRIES,
     "c128": C128_ENTRIES,
+    "vic20": VIC20_ENTRIES,
 }
 
 

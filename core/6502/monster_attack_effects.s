@@ -16,9 +16,15 @@
 //     22..24): HomeOverlay on C128/Plus4/Atari8, ModalMiscOverlay on C64, and
 //     HelpOverlay on Apple2/BBC/CX16 (Default in standalone unit tests).
 
+#if HAL_PLATFORM_MONSTER_STATE_RESIDENT
+:MonsterStateResidentSegment()
+#endif
 mae_mode:        .byte 0        // Shared with mae_tmp (non-overlapping lifetimes)
 .label mae_tmp = mae_mode
 mae_idx:         .byte 0
+#if HAL_PLATFORM_MONSTER_STATE_RESIDENT
+:MonsterAttackRestoreSegment()
+#endif
 
 // ============================================================
 // Unified 1-pass uniform reservoir slot picker (Default resident)
@@ -202,8 +208,14 @@ mav_bits:
 // Extended ATK_* Effect Dispatcher (Default resident)
 // Input: A = mat_atk_type (2, 9, 12, 13, 15..24)
 // ============================================================
+#if HAL_PLATFORM_MONSTER_STATE_RESIDENT
+:MonsterStateResidentSegment()
+#endif
 mae_dmg_lo:      .byte 0
 mae_recalc_pend: .byte 0
+#if HAL_PLATFORM_MONSTER_STATE_RESIDENT
+:MonsterAttackRestoreSegment()
+#endif
 
 mon_atk_effect_ext:
     cmp #ATK_LOSE_STR
@@ -227,8 +239,13 @@ mon_atk_effect_ext:
     bmi !maee_gold_ui+
     jmp mat_recalc_equip
 !maee_gold_ui:
+#if HAL_PLATFORM_MONSTER_TURN_TRAMPOLINE
+    jsr tramp_status_mark_dirty
+    jmp tramp_status_draw
+#else
     jsr status_mark_dirty
     jmp status_draw
+#endif
 
 // ============================================================
 // ATK_CORRODE (9) — VMS corrode_gas (moria.inc:1672): minus_ac, else +1d8 HP
@@ -347,7 +364,9 @@ mae_cold_call:
     jsr mae_cold_body
 !mcc_skip:
     pla
+#if !HAL_PLATFORM_MONSTER_TURN_TRAMPOLINE
     beq !mcc_done+
+#endif
     jmp overlay_load
 !mcc_done:
     rts
@@ -899,7 +918,11 @@ mae_add_sub24:
 .assert "ccl_adj_0..2 are contiguous", ccl_adj_1 == ccl_adj_0 + 1 && ccl_adj_2 == ccl_adj_1 + 1, true
 
 #if PLATFORM_PRODUCT_OVERLAY_RUNTIME
+#if HAL_PLATFORM_MONSTER_TURN_TRAMPOLINE
+:MonsterAttackRestoreSegment()
+#else
 .segment Default
+#endif
 #endif
 #else
 // Legacy C64 spell/item unit tests import monster_attack.s into 4 KB

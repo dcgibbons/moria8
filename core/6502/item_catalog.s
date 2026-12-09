@@ -69,6 +69,34 @@ icat_toac:          .byte 0
 icat_ego_cost_lo:   .byte 0
 icat_ego_cost_hi:   .byte 0
 
+#if HAL_PLATFORM_ITEM_CAT_BANKED && !HAL_PLATFORM_ITEM_CAT_NATIVE
+#if HAL_PLATFORM_ITEM_CAT_IN_MAIN
+item_cat_select_id:        :BankedBlk3MainCall(item_cat_select_id_body)
+item_cat_get_cost:         :BankedBlk3MainCall(item_cat_get_cost_body)
+item_cat_get_weight:       :BankedBlk3MainCall(item_cat_get_weight_body)
+item_cat_get_dmg_packed:   :BankedBlk3MainCall(item_cat_get_dmg_packed_body)
+item_cat_get_missile_type: :BankedBlk3MainCall(item_cat_get_missile_type_body)
+item_cat_get_effects:      :BankedBlk3MainCall(item_cat_get_effects_body)
+item_cat_get_ego:          :BankedBlk3MainCall(item_cat_get_ego_body)
+item_cat_decode_item:      :BankedBlk3MainCall(item_cat_decode_item_body)
+item_cat_decode_flavour:   :BankedBlk3MainCall(item_cat_decode_flavour_body)
+item_cat_decode_ego:       :BankedBlk3MainCall(item_cat_decode_ego_body)
+#else
+item_cat_select_id:        :BankedBlk3Call(item_cat_select_id_body)
+item_cat_get_cost:         :BankedBlk3Call(item_cat_get_cost_body)
+item_cat_get_weight:       :BankedBlk3Call(item_cat_get_weight_body)
+item_cat_get_dmg_packed:   :BankedBlk3Call(item_cat_get_dmg_packed_body)
+item_cat_get_missile_type: :BankedBlk3Call(item_cat_get_missile_type_body)
+item_cat_get_effects:      :BankedBlk3Call(item_cat_get_effects_body)
+item_cat_get_ego:          :BankedBlk3Call(item_cat_get_ego_body)
+item_cat_decode_item:      :BankedBlk3Call(item_cat_decode_item_body)
+item_cat_decode_flavour:   :BankedBlk3Call(item_cat_decode_flavour_body)
+item_cat_decode_ego:       :BankedBlk3Call(item_cat_decode_ego_body)
+#endif
+:ItemCatCodeSegment()
+#endif
+
+#if !HAL_PLATFORM_ITEM_CAT_NATIVE
 // Lazy canonical Huffman tables cache (loaded once from ITEM.CAT on first decode)
 icat_canon_loaded:  .byte 0
 icat_canon_counts:  .fill ITMCAT_CANON_MAX_LEN + 1, 0
@@ -131,7 +159,11 @@ icat_add_off_ya:
 // Input: A = slot_lo (0..254), item_cur_page ($00 or $40).
 // Output: icat_sel_lo/hi = 9-bit logical ID, icat_rec_0..3 loaded.
 // Clobbers: A, Y (preserves X).
+#if HAL_PLATFORM_ITEM_CAT_BANKED
+item_cat_select_id_body:
+#else
 item_cat_select_id:
+#endif
     ldy #0
     sty icat_sel_hi
     bit item_cur_page
@@ -185,7 +217,11 @@ item_cat_select_16:
 
 // item_cat_get_cost — Load 16-bit cost of currently selected item.
 // Output: A = lo, Y = hi (also icat_cost_lo/hi). Preserves: X.
+#if HAL_PLATFORM_ITEM_CAT_BANKED
+item_cat_get_cost_body:
+#else
 item_cat_get_cost:
+#endif
     lda icat_rec_0
     and #ITMCAT_REC_COST_MASK
     jsr icat_idx_x2
@@ -208,7 +244,11 @@ item_cat_is_depth_variant:
 
 // item_cat_get_weight — Load 16-bit weight (0.1 lb) of selected item.
 // Output: A = lo, Y = hi (also icat_weight_lo/hi). Preserves: X.
+#if HAL_PLATFORM_ITEM_CAT_BANKED
+item_cat_get_weight_body:
+#else
 item_cat_get_weight:
+#endif
     jsr icat_seek_wd
     jsr hal_item_cat_read_byte   // weight_idx
     jsr icat_idx_x2
@@ -241,7 +281,11 @@ item_cat_get_dmg:
     rts
 
 // item_cat_get_dmg_packed — Output: A = (dice << 4) | (sides & $0F). Preserves: X.
+#if HAL_PLATFORM_ITEM_CAT_BANKED
+item_cat_get_dmg_packed_body:
+#else
 item_cat_get_dmg_packed:
+#endif
     jsr item_cat_get_dmg
     asl
     asl
@@ -269,7 +313,11 @@ item_cat_get_level:
     rts
 
 // item_cat_get_missile_type — Output: A = 0, 1..3 (launcher), $81..$83 (ammo). Preserves: X, Y.
+#if HAL_PLATFORM_ITEM_CAT_BANKED
+item_cat_get_missile_type_body:
+#else
 item_cat_get_missile_type:
+#endif
     lda icat_rec_3
     asl
     rol
@@ -283,7 +331,11 @@ item_cat_get_missile_type:
 
 // item_cat_get_effects — Load icat_flags_0..3 and icat_p1_lo/hi, tohit, todam, toac
 // for currently selected item. Preserves: X.
+#if HAL_PLATFORM_ITEM_CAT_BANKED
+item_cat_get_effects_body:
+#else
 item_cat_get_effects:
+#endif
     lda icat_rec_2
 // item_cat_load_effect_a — Load flags/bonuses for effect index A. Preserves: X.
 item_cat_load_effect_a:
@@ -344,7 +396,11 @@ item_cat_load_effect_a:
 // Input: A = ego_id (0..EGO_COUNT).
 // Output: icat_ego_cost_lo/hi, icat_flags_0..3, icat_p1_lo/hi, tohit, todam, toac.
 // Preserves: X.
+#if HAL_PLATFORM_ITEM_CAT_BANKED
+item_cat_get_ego_body:
+#else
 item_cat_get_ego:
+#endif
     beq !icge_zero+
     cmp #EGO_COUNT + 1
     bcs !icge_zero+
@@ -569,7 +625,11 @@ icat_read_sym:
 // item_cat_decode_item — Decode paged item name A (slot_lo, with item_cur_page) into item_name_decode_buf.
 // item_cat_decode_item_at_dst — Same, appending at item_name_dst_idx.
 // Output: zp_ptr0/hi = item_name_decode_buf, NUL-terminated. Preserves: X.
+#if HAL_PLATFORM_ITEM_CAT_BANKED
+item_cat_decode_item_body:
+#else
 item_cat_decode_item:
+#endif
     ldy #0
     sty item_name_dst_idx
 item_cat_decode_item_at_dst:
@@ -588,7 +648,11 @@ item_cat_decode_item_at_dst:
 // item_cat_decode_ego — Decode ego name A (1..EGO_COUNT) into item_name_decode_buf.
 // Out-of-range ego IDs (0 or >= EGO_COUNT + 1) write an empty NUL-terminated buffer.
 // Output: zp_ptr0/hi = item_name_decode_buf, NUL-terminated. Preserves: X.
+#if HAL_PLATFORM_ITEM_CAT_BANKED
+item_cat_decode_ego_body:
+#else
 item_cat_decode_ego:
+#endif
     ldy #0
     sty item_name_dst_idx
 item_cat_decode_ego_at_dst:
@@ -615,7 +679,11 @@ icde_finish_buf:
 
 // item_cat_decode_flavour — Decode flavour A (0..FLAVOUR_COUNT-1) into item_name_decode_buf.
 // Output: zp_ptr0/hi = item_name_decode_buf, NUL-terminated. Preserves: X.
+#if HAL_PLATFORM_ITEM_CAT_BANKED
+item_cat_decode_flavour_body:
+#else
 item_cat_decode_flavour:
+#endif
     ldy #0
     sty item_name_dst_idx
 item_cat_decode_flavour_at_dst:
@@ -682,3 +750,7 @@ item_cat_decode_entry_uncached:
     dey
     bpl !icde_rest_outer-
     jmp !icde_loop-
+#if HAL_PLATFORM_ITEM_CAT_BANKED
+:ItemCatCodeRestoreSegment()
+#endif
+#endif

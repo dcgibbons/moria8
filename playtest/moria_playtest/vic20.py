@@ -1,0 +1,119 @@
+"""Commodore VIC-20 UltiMem 8 MB backend for Moria8 playtest."""
+
+from __future__ import annotations
+
+import struct
+from pathlib import Path
+
+from .game import Game, find_jsr
+from .screen import ROWS
+from .vice import CMD_MEM_SET, MEMSPACE_MAIN, StopInfo
+
+ULTIMEM_CFG2 = 0x9FF2
+ULTIMEM_BLK3_BANK_LO = 0x9FFC
+ULTIMEM_BLK5_BANK_LO = 0x9FFE
+ULTIMEM_CFG2_SRAM = 0xFF
+
+VIC_BANK_BLK3_MAIN = 3
+VIC_BANK_RUNTIME = 5
+VIC_BANK_AUXDATA = 20
+
+VIC_SCREEN_ROWS = 24
+
+
+class Vic20Game(Game):
+    """``Game`` driver for VIC-20 + UltiMem 8 MB cartridge under ``xvic``."""
+
+    def arm(self, crash: bool = True) -> None:
+        mon = self.mon
+        if not mon.bank_ids:
+            mon.load_bank_ids()
+        self.ram = mon.bank("cpu" if "cpu" in mon.bank_ids else "ram")
+        self.io = mon.bank("io") if "io" in mon.bank_ids else self.ram
+        self.screen_bank = self.ram
+        self.map_bank = self.ram
+        self.reg_ids = mon.load_register_ids()
+        for cp in mon.checkpoint_list():
+            mon.checkpoint_delete(cp.number)
+        self.input_cps = {mon.checkpoint_set(addr): addr for addr in self.key_stops()}
+        self.input_cp = next(iter(self.input_cps))
+        self.crash_cps = {}
+        if crash:
+            self.arm_crash()
+        self.seed_cp = None
+        self.stop_hooks = {}
+
+    def _write_ultimem(self, addr: int, data: bytes) -> None:
+        body = struct.pack("<BHHBH", 1, addr, addr + len(data) - 1, MEMSPACE_MAIN, self.ram) + data
+        self.mon.wait(self.mon.send(CMD_MEM_SET, body), CMD_MEM_SET)
+
+    def _read_blk5_sram(self, bank: int, addr: int, length: int) -> bytes:
+        saved = self.mon.mem_get(self.abi.vic_blk5_cfg, 2, self.ram)
+        cfg, cur_bank = saved[0], saved[1]
+        try:
+            self._write_ultimem(ULTIMEM_CFG2, bytes([ULTIMEM_CFG2_SRAM]))
+            self._write_ultimem(ULTIMEM_BLK5_BANK_LO, bytes([bank, 0]))
+            return self.mon.mem_get(addr, length, self.ram)
+        finally:
+            self._write_ultimem(ULTIMEM_CFG2, bytes([cfg]))
+            self._write_ultimem(ULTIMEM_BLK5_BANK_LO, bytes([cur_bank, 0]))
+
+    def _read_blk3_sram(self, bank: int, addr: int, length: int) -> bytes:
+        cur_bank = self.mon.mem_get(self.abi.vic_blk3_bank, 1, self.ram)[0]
+        try:
+            self._write_ultimem(ULTIMEM_BLK3_BANK_LO, bytes([bank, 0]))
+            return self.mon.mem_get(addr, length, self.ram)
+        finally:
+            self._write_ultimem(ULTIMEM_BLK3_BANK_LO, bytes([cur_bank, 0]))
+
+    def game_loaded(self) -> bool:
+        code = self._read_blk5_sram(VIC_BANK_RUNTIME, self.abi.vic_input_get_command_rt, 64)
+        return any(bytes([0x20, entry & 0xFF, entry >> 8]) in code for entry in self.key_entries())
+
+    def resolve_sites(self) -> None:
+        abi = self.abi
+        entries = self.key_entries()
+        cmd_base = abi.vic_input_get_command_rt
+        code = self._read_blk5_sram(VIC_BANK_RUNTIME, cmd_base, 64)
+        self.command_ret = find_jsr(code, cmd_base, entries) - 1
+        self.resident_prompts = {}
+        offset = self.command_ret + 1 - cmd_base
+        try:
+            run_ret = find_jsr(code[offset:], self.command_ret + 1, entries) - 1
+            self.resident_prompts[run_ret] = "run_direction"
+        except RuntimeError:
+            pass
+        dir_code = self.mon.mem_get(abi.get_direction_target, 64, self.ram)
+        direction_ret = find_jsr(dir_code, abi.get_direction_target, entries) - 1
+        self.resident_prompts[direction_ret] = "direction"
+        self.resolve_seed_site()
+
+    def resolve_seed_site(self) -> None:
+        code = self._read_blk3_sram(VIC_BANK_BLK3_MAIN, self.abi.game_new_start, 160)
+        self.seed_site = find_jsr(code, self.abi.game_new_start, self.abi.rng_seed)
+
+    def _apply_seed(self) -> None:
+        if self.mon.mem_get(self.abi.vic_blk3_bank, 1, self.ram)[0] == VIC_BANK_BLK3_MAIN:
+            super()._apply_seed()
+
+    def _rom_status(self, stop: StopInfo) -> str | None:
+        if self.port.rom_status == "always":
+            return "KERNAL"
+        return super()._rom_status(stop)
+
+    def read_screen(self) -> bytes:
+        cols = self.port.screen_cols
+        raw = self.mon.mem_get(self.abi.SCREEN_RAM, cols * VIC_SCREEN_ROWS, self.screen_bank)
+        pad = b"\x20" * (cols * max(0, ROWS - VIC_SCREEN_ROWS))
+        return raw + pad
+
+    def colors(self) -> bytes:
+        return b"\x01" * (self.port.screen_cols * ROWS)
+
+    def read_map(self) -> bytes:
+        size = self.abi.hal_layout_map_cols * self.abi.hal_layout_map_rows
+        return self._read_blk5_sram(VIC_BANK_AUXDATA, self.abi.MAP_BASE, size)
+
+    def screenshot(self, path: Path) -> bool:
+        self.mon.screenshot(path)
+        return True

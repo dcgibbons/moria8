@@ -8,7 +8,7 @@ from pathlib import Path
 
 
 ROOT = Path(__file__).resolve().parents[1]
-PLATFORMS = ("c64", "c128", "plus4", "apple2", "cx16", "atari8", "bbcmaster")
+PLATFORMS = ("c64", "c128", "plus4", "vic20", "apple2", "cx16", "atari8", "bbcmaster")
 REQUIRED_TOP_KEYS = ("platform", "machine", "display", "storage", "memory", "capabilities")
 REQUIRED_CAPABILITIES = (
     "reu_overlay_cache",
@@ -69,6 +69,22 @@ EXPECTED = {
         "memory_file": "platforms/commodore/plus4/memory.s",
         "screen_file": "platforms/commodore/plus4/screen.s",
         "direct_display_consts": True,
+    },
+    "vic20": {
+        "columns": 40,
+        "rows": 24,
+        "viewport": {"x": 1, "y": 2, "width": 38, "height": 18},
+        "display": "vic_i_bitmap_4x8",
+        "banking": "$9ff0-$9fff",
+        "map_base": "$a000",
+        "default_program_device": 0,
+        "default_save_device": 8,
+        "requires_drives": {"ultimem_flash", "1541"},
+        "manifest_file": "platforms/commodore/vic20/hal/manifest.json",
+        "layout_file": "platforms/commodore/vic20/hal/layout.s",
+        "memory_file": "platforms/commodore/vic20/memory.s",
+        "screen_file": "platforms/commodore/vic20/screen.s",
+        "direct_display_consts": False,
     },
     "apple2": {
         "columns": 80,
@@ -239,8 +255,9 @@ def validate_manifest(platform: str, data: dict) -> list[str]:
     for key in ("bus", "program_media", "save_media", "default_program_device", "default_save_device", "compatible_drives"):
         if key not in storage:
             fail(errors, platform, f"storage missing {key}")
-    if storage.get("default_program_device") != 8:
-        fail(errors, platform, "default_program_device must be 8")
+    expected_prog_dev = expected.get("default_program_device", 8)
+    if storage.get("default_program_device") != expected_prog_dev:
+        fail(errors, platform, f"default_program_device must be {expected_prog_dev}")
     expected_save_dev = expected.get("default_save_device", 9)
     if storage.get("default_save_device") != expected_save_dev:
         fail(errors, platform, f"default_save_device must be {expected_save_dev}")

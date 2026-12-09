@@ -2,8 +2,8 @@
 """Cross-port 0..360 item catalog Name, Category, Hot-Table & Cold-Record verifier.
 
 Verifies all 9 Moria8 disk ports (c64, plus4, c128, apple2, cx16, atari8,
-bbcmaster, cpm, cpm8080) AND all 5 shipping cartridges (c64-cart, plus4-cart, c128-cart,
-cx16-cart, atari8-cart): compiled hot tables and 'ITM2' ITEM.CAT payload
+bbcmaster, cpm, cpm8080) AND all 6 shipping cartridges (c64-cart, plus4-cart, c128-cart,
+vic20, cx16-cart, atari8-cart): compiled hot tables and 'ITM2' ITEM.CAT payload
 against item_catalog_spec.json across all 361 item IDs (0..360), 55 egos, and
 174 flavours without emulating CPU instructions or port banking registers.
 """
@@ -32,7 +32,7 @@ SPEC_PATH = REPO_ROOT / "platforms/shared/item_catalog/item_catalog_spec.json"
 DEFAULT_BUILD_ROOT = REPO_ROOT / "build"
 
 CANONICAL_PORTS = ("c64", "plus4", "c128", "apple2", "cx16", "atari8", "bbcmaster", "cpm", "cpm8080")
-CANONICAL_CARTS = ("c64-cart", "plus4-cart", "c128-cart", "cx16-cart", "atari8-cart")
+CANONICAL_CARTS = ("c64-cart", "plus4-cart", "c128-cart", "vic20", "cx16-cart", "atari8-cart")
 ALL_TARGETS = CANONICAL_PORTS + CANONICAL_CARTS
 CPM_COM_BASE = 0x0100
 
@@ -49,6 +49,7 @@ PORT_HOT_PRGS: dict[str, tuple[str, ...]] = {
     "c64-cart": ("moria8.prg", "64.bank"),
     "plus4-cart": ("moria4.prg", "4.bank"),
     "c128-cart": ("128.play.prg", "128.item.prg", "moria128.prg", "128.bank.prg"),
+    "vic20": ("vic.auxdata", "moria8.res.prg", "vic.blk3main", "vic.blk3aux"),
     "cx16-cart": ("CX16.AUXDATA", "MORIA8.PRG"),
     "atari8-cart": ("MORIA8.RES", "ATARI.BNK"),
 }
@@ -71,6 +72,7 @@ CART_IMAGE_FILENAME: dict[str, str] = {
     "c64-cart": "moria8-c64.crt",
     "plus4-cart": "moria8-plus4.crt",
     "c128-cart": "moria8-c128.crt",
+    "vic20": "moria8-vic20.crt",
     "cx16-cart": "moria8-cx16.crt",
     "atari8-cart": "moria8-atari8.car",
 }
@@ -175,6 +177,17 @@ def read_cart_item_cat(port: str, build_root: Path = DEFAULT_BUILD_ROOT) -> byte
         bank, addr, _dest, size, _flags = struct.unpack_from("<BHHHB", rom, desc_off)
         start = bank * bank_size + (addr - 0x8000)
         return rom[start : start + size]
+
+    if port == "vic20":
+        rom = _extract_vice_crt_rom(img_path, b"VIC20 CARTRIDGE ", 64, 8192, 0xA000)
+        bank23 = rom[23 * 8192 : 24 * 8192]
+        disk_icat = build_root / "vic20" / "item.cat"
+        if disk_icat.is_file():
+            file_slice = disk_icat.read_bytes()
+            if bank23[: len(file_slice)] != file_slice:
+                raise ValueError("vic20/item.cat differs from moria8-vic20.crt Bank 23")
+            return file_slice
+        return bank23.rstrip(b"\xff")
 
     if port == "cx16-cart":
         raw = img_path.read_bytes()
@@ -344,7 +357,7 @@ class CheckItemCatalogPortsSelfTest(unittest.TestCase):
     def test_spec_and_synthetic_port_and_cart_roundtrip(self) -> None:
         spec = json.loads(SPEC_PATH.read_text(encoding="utf-8"))
         self.assertEqual(len(spec["items"]), IID.ITEM_TYPE_COUNT)
-        self.assertEqual(len(ALL_TARGETS), 14)
+        self.assertEqual(len(ALL_TARGETS), 15)
         orig_t2s = bic.text_to_screencodes
         orig_s2c = bic.screencode_to_char
         try:
@@ -395,6 +408,27 @@ class CheckItemCatalogPortsSelfTest(unittest.TestCase):
             crt_hdr[:16] = b"CX16 CARTRIDGE\r\n"
             (root / "moria8-cx16.crt").write_bytes(bytes(crt_hdr) + bytes(rom))
             self.assertEqual(verify_port("cx16-cart", build_root=root, spec=spec), [])
+
+            # Synthetic VIC-20 UltiMem CRT Bank 23 verification + mismatch detection
+            vbd = root / "vic20"
+            vbd.mkdir()
+            (vbd / "main.sym").write_text("\n".join(sym_lines) + "\n", encoding="utf-8")
+            (vbd / "vic.auxdata").write_bytes(b"\x00\x40" + bytes(payload))
+            (vbd / "item.cat").write_bytes(blob)
+            vhdr = bytearray(64)
+            vhdr[:16] = b"VIC20 CARTRIDGE "
+            struct.pack_into(">I", vhdr, 0x10, 64)
+            bank23 = blob + b"\xff" * (8192 - len(blob))
+            vchip = struct.pack(">4sIHHHH", b"CHIP", 16 + 8192, 0, 23, 0xA000, 8192) + bank23
+            (root / "moria8-vic20.crt").write_bytes(bytes(vhdr) + vchip)
+            self.assertTrue(is_port_built("vic20", build_root=root))
+            self.assertEqual(verify_port("vic20", build_root=root, spec=spec), [])
+
+            bad_bank23 = bytearray(bank23)
+            bad_bank23[0] ^= 0xFF
+            bad_vchip = struct.pack(">4sIHHHH", b"CHIP", 16 + 8192, 0, 23, 0xA000, 8192) + bytes(bad_bank23)
+            (root / "moria8-vic20.crt").write_bytes(bytes(vhdr) + bad_vchip)
+            self.assertIn("differs from moria8-vic20.crt Bank 23", verify_port("vic20", build_root=root, spec=spec)[0])
 
             # Corrupt ITEM.CAT inside CRT -> fails verification
             rom[0x4000] ^= 0xFF
@@ -454,7 +488,7 @@ class CheckItemCatalogPortsSelfTest(unittest.TestCase):
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
-        description="Verify 0..360 item names, categories, and tables across all 9 disk ports and 5 cartridges."
+        description="Verify 0..360 item names, categories, and tables across all 9 disk ports and 6 cartridges."
     )
     parser.add_argument("--selftest", action="store_true", help="Run offline unit self-tests")
     parser.add_argument("--port", action="append", choices=ALL_TARGETS, help="Specific port/cart target(s) to verify")

@@ -30,6 +30,21 @@ recall_tmp:         .byte 0
 recall_tmp2:        .byte 0
 recall_tmp3:        .byte 0
 
+#if HAL_PLATFORM_RECALL_CODE_BANKED
+#if HAL_PLATFORM_RECALL_IN_MAIN
+recall_inc_kills_slot:     :BankedBlk3MainCall(recall_inc_kills_slot_body)
+recall_inc_deaths_slot:    :BankedBlk3MainCall(recall_inc_deaths_slot_body)
+recall_inc_attacks_slot:   :BankedBlk3MainCall(recall_inc_attacks_slot_body)
+recall_or_spell_slot:      :BankedBlk3MainCall(recall_or_spell_slot_body)
+#else
+recall_inc_kills_slot:     :BankedBlk3Call(recall_inc_kills_slot_body)
+recall_inc_deaths_slot:    :BankedBlk3Call(recall_inc_deaths_slot_body)
+recall_inc_attacks_slot:   :BankedBlk3Call(recall_inc_attacks_slot_body)
+recall_or_spell_slot:      :BankedBlk3Call(recall_or_spell_slot_body)
+#endif
+:RecallCodeSegment()
+#endif
+
 #if !HAL_PLATFORM_RECALL_CUSTOM
 // Default RAM/aux-segment accessors over recall_data_start + recall_off_lo/hi.
 // hal_recall_read_byte — Input: recall_off_lo/hi. Output: A. Clobbers: A, Y (preserves X, ZP).
@@ -131,30 +146,54 @@ recall_set_offset_cat:
     rts
 
 // recall_inc_kills_slot / deaths / attacks — Input: X = slot. Clobbers: A, Y (preserves X).
+#if HAL_PLATFORM_RECALL_CODE_BANKED
+recall_inc_kills_slot_body:
+#else
 recall_inc_kills_slot:
+#endif
     ldy #RECALL_FIELD_KILLS
     jmp recall_inc_slot_field
+#if HAL_PLATFORM_RECALL_CODE_BANKED
+recall_inc_deaths_slot_body:
+#else
 recall_inc_deaths_slot:
+#endif
     ldy #RECALL_FIELD_DEATHS
     jmp recall_inc_slot_field
+#if HAL_PLATFORM_RECALL_CODE_BANKED
+recall_inc_attacks_slot_body:
+#else
 recall_inc_attacks_slot:
+#endif
     ldy #RECALL_FIELD_ATTACKS
 recall_inc_slot_field:
     jsr recall_slot_to_cat_id
     bcc !risf_done+
     jsr recall_set_offset_cat
+#if HAL_PLATFORM_RECALL_CODE_BANKED && !HAL_PLATFORM_RECALL_IN_MAIN
+    jsr hal_recall_read_byte_body
+#else
     jsr hal_recall_read_byte
+#endif
     cmp #$ff
     beq !risf_done+
     clc
     adc #1
+#if HAL_PLATFORM_RECALL_CODE_BANKED && !HAL_PLATFORM_RECALL_IN_MAIN
+    jmp hal_recall_write_byte_body
+#else
     jmp hal_recall_write_byte
+#endif
 !risf_done:
     rts
 
 // recall_or_spell_slot — OR spell bit index X (0..7) into recall_spells for slot Y.
 // Preserves: X
+#if HAL_PLATFORM_RECALL_CODE_BANKED
+recall_or_spell_slot_body:
+#else
 recall_or_spell_slot:
+#endif
     stx recall_tmp2
     tya
     tax
@@ -162,10 +201,18 @@ recall_or_spell_slot:
     bcc !ross_done+
     ldy #RECALL_FIELD_SPELLS
     jsr recall_set_offset_cat
+#if HAL_PLATFORM_RECALL_CODE_BANKED && !HAL_PLATFORM_RECALL_IN_MAIN
+    jsr hal_recall_read_byte_body
+#else
     jsr hal_recall_read_byte
+#endif
     ldx recall_tmp2
     ora recall_spell_bit,x
+#if HAL_PLATFORM_RECALL_CODE_BANKED && !HAL_PLATFORM_RECALL_IN_MAIN
+    jsr hal_recall_write_byte_body
+#else
     jsr hal_recall_write_byte
+#endif
 !ross_done:
     ldx recall_tmp2
     rts
@@ -173,14 +220,40 @@ recall_or_spell_slot:
 // recall_load_view_counters — Load kills/deaths/attacks/spells for recall_cat_id_lo/hi
 // into recall_view_kills..recall_view_spells. Returns A = OR of all 4 bytes (Z=1 if unseen).
 // Clobbers: A, Y (preserves X)
+#if HAL_PLATFORM_RECALL_IN_MAIN
+:RecallViewCodeSegment()
+#endif
 recall_load_view_counters:
     lda #0
     sta recall_tmp3
     sta recall_tmp2
+#if HAL_PLATFORM_RECALL_IN_MAIN
+    lda recall_cat_id_lo
+    asl
+    pha
+    lda recall_cat_id_hi
+    rol
+    sta recall_off_hi
+    pla
+    asl
+    rol recall_off_hi
+    sta recall_tmp
+#endif
 !rlvc_loop:
+#if HAL_PLATFORM_RECALL_IN_MAIN
+    lda recall_tmp
+    ora recall_tmp2
+    sta recall_off_lo
+    jsr hal_recall_read_byte
+#else
     ldy recall_tmp2
     jsr recall_set_offset_cat
+#if HAL_PLATFORM_RECALL_CODE_BANKED
+    jsr hal_recall_read_byte_body
+#else
     jsr hal_recall_read_byte
+#endif
+#endif
     ldy recall_tmp2
     sta recall_view_kills,y
     ora recall_tmp3
@@ -191,6 +264,9 @@ recall_load_view_counters:
     bcc !rlvc_loop-
     lda recall_tmp3
     rts
+#if HAL_PLATFORM_RECALL_IN_MAIN
+:RecallCodeSegment()
+#endif
 #endif
 
 // Spell bit lookup table, indexed by spell handler (monster_magic.s): the
@@ -199,6 +275,10 @@ recall_load_view_counters:
 recall_spell_bit:
     .byte 1, 2, 4, 8, 16, 32, 64, 128
     .byte 1
+
+#if HAL_PLATFORM_RECALL_CODE_BANKED
+:RecallCodeRestoreSegment()
+#endif
 
 // Recall is never cleared: Umoria keeps it across deaths as meta-game
 // knowledge, and nothing resets it (recall_clear, unused, went 2026-11-08).

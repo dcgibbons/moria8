@@ -662,7 +662,11 @@ c64_test_seed_point:                // the runner writes the seed here (*_seed.m
     jsr hal_sound_init
 
 	    // Clear screen and do initial render
+#if HAL_PLATFORM_GENERATION_BUSY_NATIVE
+	    jsr hal_screen_clear_native
+#else
 	    jsr hal_screen_clear
+#endif
 	    jsr viewport_update
 	    jsr render_viewport
 	    jsr hal_screen_unblank
@@ -783,7 +787,11 @@ load_resume_game:
     // Recalculate derived stats from loaded base values + pcc_eq_*
     jsr player_calc_stats
     jsr player_calc_hp
+#if HAL_PLATFORM_GENERATION_BUSY_NATIVE
+    jsr hal_screen_clear_native
+#else
     jsr hal_screen_clear
+#endif
 
     // Reset transient tier metadata from any prior runtime state, then
     // load the correct tier for the resumed dungeon level. The save-file
@@ -1073,7 +1081,11 @@ c128_town_move_diag_after_input_get_command:
 #endif
     jsr disk_prompt_save        // Swap to save disk if dual
 #if HAL_PLATFORM_GAME_LOOP_SAVE_CLEARS_SCREEN
+#if HAL_PLATFORM_SAVE_SLOT_NATIVE_COLS
+    jsr hal_screen_clear_native
+#else
     jsr ui_clear_full_screen_safe
+#endif
     jsr ui_reset_message_state
 #endif
 #if !BYPASS_SLOT_PROMPT && !C64_UNIT_TEST
@@ -1184,6 +1196,9 @@ c128_town_move_diag_after_player_try_move:
     jsr repeat_stop
     jmp !move_no_trap+
 !move_check_trap:
+#if HAL_PLATFORM_RENDER_MOVE_BEFORE_AI
+    jsr game_loop_render_relocation
+#endif
     jsr trap_check_at_player
 #if HAL_PLATFORM_GAME_LOOP_PLAYER_MOVE_DIAG_LABELS
 c128_town_move_diag_after_trap_check:
@@ -1201,6 +1216,15 @@ c128_town_move_diag_after_turn_post_action:
     bcc !not_dead+
     jmp !player_died+
 !not_dead:
+#if HAL_PLATFORM_RENDER_MOVE_BEFORE_AI
+    lda player_move_relocated
+    beq !post_ai_vis+
+    lda vis_room_revealed
+    ora turn_scene_dirty
+    ora zp_msg_flags
+    beq !post_move+
+!post_ai_vis:
+#endif
     jsr game_loop_update_visibility_preserve_reveal
     jsr viewport_update
 
@@ -1742,7 +1766,11 @@ level_change_generate_current:
 #endif
     jsr update_visibility
     jsr generation_busy_end_if_dungeon_api
+#if HAL_PLATFORM_GENERATION_BUSY_NATIVE
+    jsr hal_screen_clear_native
+#else
     jsr hal_screen_clear
+#endif
 	    lda #0
 	    sta zp_view_x
 	    sta zp_view_y
@@ -1890,7 +1918,7 @@ cmd_autorest:
 
 cmd_pickup:
     jsr msg_clear
-#if HAL_PLATFORM_ITEM_PICKUP_OVERLAY
+#if HAL_PLATFORM_ITEM_PICKUP_OVERLAY && !HAL_PLATFORM_ITEM_PICKUP_IN_MAIN
     jsr tramp_item_pickup
 #else
     jsr item_pickup
@@ -2201,6 +2229,9 @@ run_step:
 
 	    // Check trap
 	    jsr msg_clear
+#if HAL_PLATFORM_RENDER_MOVE_BEFORE_AI
+    jsr game_loop_render_relocation
+#endif
 	    jsr trap_check_at_player
     bcs !run_trap_stop+         // Trap fired → stop, turn consumed
 
@@ -2223,6 +2254,15 @@ run_step:
     bcc !not_dead+
     jmp !player_died+
 !not_dead:
+#if HAL_PLATFORM_RENDER_MOVE_BEFORE_AI
+    lda player_move_relocated
+    beq !run_post_ai_vis+
+    lda vis_room_revealed
+    ora turn_scene_dirty
+    ora zp_msg_flags
+    beq !run_post+
+!run_post_ai_vis:
+#endif
     jsr game_loop_update_visibility_preserve_reveal
     jsr viewport_update
 
@@ -2636,6 +2676,9 @@ c128_test_force_melee_y: .byte 0
 // Returns: A = ego type (0, 1, or 2)
 // Clobbers: A, X
 // ============================================================
+#if ROLL_TOOL_EGO_SEGMENT_CUSTOM
+:RollToolEgoSegment()
+#endif
 roll_tool_ego_check:
     // A has the category value. ICAT_DIGGING = 0.
     cmp #ICAT_DIGGING           // Re-test A (flags stale from prior CMP in roll_ego_type)
@@ -2662,6 +2705,9 @@ roll_tool_ego_check:
 !rtc_ego1:
     lda #1
     rts
+#if ROLL_TOOL_EGO_SEGMENT_CUSTOM
+:RollToolEgoRestoreSegment()
+#endif
 
 // ============================================================
 // put_tool_ego_prefix — Print ego prefix for digging tools
@@ -2725,3 +2771,37 @@ banked_ego_put_suffix:
     jmp hal_screen_put_string
 !beps_done:
     rts
+
+#if HAL_PLATFORM_RENDER_MOVE_BEFORE_AI
+#if GAME_LOOP_RELOC_SEGMENT_CUSTOM
+:GameLoopRelocSegment()
+#endif
+// game_loop_render_relocation — On 24-col / bank-swapped displays (VIC-20 280K),
+// render the player's relocation (visibility, scroll, room reveal, @ move)
+// before traps and monster_ai_tick can print combat messages or pause on -MORE-.
+game_loop_render_relocation:
+    jsr game_loop_update_visibility_preserve_reveal
+    jsr viewport_update
+    lda zp_view_x
+    cmp old_view_x
+    bne !glrr_full+
+    lda zp_view_y
+    cmp old_view_y
+    bne !glrr_full+
+    lda vis_room_revealed
+    bne !glrr_full+
+    jsr render_local_area
+    jmp !glrr_snap+
+!glrr_full:
+    jsr render_viewport
+    lda #0
+    sta vis_room_revealed
+!glrr_snap:
+#if HAL_PLATFORM_INPUT_POLL_TICK
+    jsr hal_input_poll_tick
+#endif
+    jmp main_loop_snapshot_view
+#if GAME_LOOP_RELOC_SEGMENT_CUSTOM
+:GameLoopRelocRestoreSegment()
+#endif
+#endif

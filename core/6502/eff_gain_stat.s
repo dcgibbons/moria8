@@ -158,7 +158,11 @@ eff_potion_gain_stat:
     adc #HSTR_PIQ_GAIN_STR
     tax
     jsr huff_print_msg
+#if HAL_PLATFORM_MONSTER_TURN_TRAMPOLINE
+    jmp tramp_status_draw
+#else
     jmp status_draw
+#endif
 
 egs_old:  .byte 0
 // Indexed by stat 0..5 (PL_STR_BASE..PL_CHR_BASE): VMS potions are non-contiguous.

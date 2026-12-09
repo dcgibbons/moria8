@@ -22,6 +22,7 @@ from .game import Game, Observation
 from .launch import (PLAYTEST_OUT, SHIPPING, Build, ViceProcess, allocate_port, check_disk,
                      prepare_worker, rom_args, sha256)
 from .mame import MameGame, MameProcess
+from .vic20 import Vic20Game
 from .x16 import X16Game, X16Process
 
 CACHE = PLAYTEST_OUT / "cache"
@@ -118,6 +119,14 @@ class Worker:
             if self.cartridge is not None:
                 boot = abimod.parse_vs(self.build.prg.parent / "cartridge_boot.sym")
                 self.game.boot_cold_start = boot["boot_cold_start"][0]
+            return self.game
+        if port.backend == "vic20":
+            self.vp = ViceProcess(self.worker_id, self.workdir, self.disk,
+                                  allocate_port(self.worker_id), self.emulator, port,
+                                  extra_args=self.extra_args, cartridge=self.cartridge)
+            monitor = self.vp.start(autostart=autostart)
+            self.game = Vic20Game(monitor, self.abi, self.workdir,
+                                  hang_emulated_seconds=self.hang_emulated_seconds, port=port)
             return self.game
         self.vp = ViceProcess(self.worker_id, self.workdir, self.disk,
                               allocate_port(self.worker_id), self.emulator, self.build.target,

@@ -281,6 +281,54 @@ C128 = Port(
     color_bank="vdc", color_const="VDC_ATTRIB_BASE", color_table="vic_to_vdc_color",   # RGBI
 )
 
+VIC20 = Port(
+    name="vic20", emulator="xvic", out="vic20", program="moria8.res.prg", disk="moria8-vic20.crt",
+    cartridge="moria8-vic20.crt", disk_target="cartridgevic20",
+    disk_files={},
+    resource_args=(
+        "-console", "-default", "-config", "VICE_CONFIG", "+saveres",
+        "+sound", "-sounddev", "dummy",
+        "-warp", "-ntsc", "-seed", "1",
+        "-drive8type", "0", "-drive9type", "0",
+    ),
+    rom_env=(),
+    required_roms=(),
+    consts={
+        "SCREEN_RAM": ("platforms/commodore/vic20/memory.s", 0x0600),
+        "MAP_BASE": ("platforms/commodore/vic20/memory.s", 0xA000),
+        **{name: ("platforms/commodore/vic20/hal/layout.s", value) for name, value in (
+            ("hal_layout_map_cols", 80), ("hal_layout_map_rows", 48),
+            ("hal_layout_viewport_x", 1), ("hal_layout_viewport_y", 2),
+            ("hal_layout_viewport_w", 38), ("hal_layout_viewport_h", 18),
+            ("hal_layout_status_row", 21), ("hal_layout_screen_rows", 24), ("hal_layout_input_row", 20))},
+        "KBDBUF_COUNT": ("platforms/commodore/vic20/input.s", 0xC6, "hal_input_kbdbuf_count"),
+    },
+    labels={
+        "input_get_key": "platforms/commodore/vic20/input.s",
+        "input_get_key_raw": "platforms/commodore/vic20/input.s",
+        "input_get_command": "platforms/commodore/vic20/input.s",
+        "vic_input_get_command_rt": "platforms/commodore/vic20/input.s",
+        "vic_blk3_bank": "platforms/commodore/vic20/memory_bank.s",
+        "vic_blk5_cfg": "platforms/commodore/vic20/memory_bank.s",
+        "vic_blk5_bank": "platforms/commodore/vic20/memory_bank.s",
+    },
+    kernal={"KERNAL_KEYD": 0x0277, "KERNAL_JIFFY": 0x00A0},
+    cycles_per_second=1_022_727,
+    crash_entries=(0xFD22,),
+    rom_status="always",
+    screen_bank="ram",
+    screen_const="SCREEN_RAM",
+    screen_cols=40,
+    screen_decoder="vic20",
+    map_bank="ram",
+    color_bank="",
+    color_const="",
+    color_table="",
+    key_entries=("input_get_key", "input_get_key_raw"),
+    snapshots=False,
+    backend="vic20",
+)
+
 APPLE2 = Port(
     name="apple2", emulator="mame", out="apple2", program="moria8a2.prg", disk="moria8-apple2.po",
     disk_target="diskapple2",
@@ -795,5 +843,5 @@ CPM_C128 = replace(
 )
 
 PORTS: dict[str, Port] = {port.name: port for port in
-                          (C64, C64_NOREU, C64_CART, PLUS4, PLUS4_CART, C128, C128_VDC64K, C128_256K, C128_CART, APPLE2, ATARI8,
+                          (C64, C64_NOREU, C64_CART, PLUS4, PLUS4_CART, C128, C128_VDC64K, C128_256K, C128_CART, VIC20, APPLE2, ATARI8,
                            ATARI8_CART, BBCMASTER, CX16, CX16_CART, CPM, CPM8080, CPM_C128)}

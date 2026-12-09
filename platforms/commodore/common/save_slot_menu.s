@@ -35,7 +35,11 @@ save_select_slot_prompt:
 #else
 save_select_slot_prompt_impl:
 #endif
+#if HAL_PLATFORM_SAVE_SLOT_NATIVE_COLS
+    jsr hal_screen_clear_native
+#else
     jsr hal_screen_clear
+#endif
     lda #COL_WHITE
     sta zp_text_color
     lda #SAVE_SLOT_TITLE_ROW
@@ -110,7 +114,11 @@ save_select_slot_prompt_impl:
     sbc #$31
     sta save_slot_index
     jsr save_slot_apply_name
+#if HAL_PLATFORM_SAVE_SLOT_NATIVE_COLS
+    jsr hal_screen_clear_native
+#else
     jsr hal_screen_clear
+#endif
     sec
     rts
 

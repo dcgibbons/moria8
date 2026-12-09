@@ -102,7 +102,11 @@ turn_tick_effects:
     bne !poison_hit-
     lda #DEATH_POISON
     sta zp_death_source
+#if HAL_PLATFORM_MONSTER_TURN_TRAMPOLINE
+    jsr tramp_player_death_check
+#else
     jsr player_death_check
+#endif
 !no_poison:
 
     // Blindness
@@ -412,7 +416,11 @@ turn_tick_hunger:
     jsr turn_apply_one_damage
     lda #DEATH_STARVE
     sta zp_death_source
+#if HAL_PLATFORM_MONSTER_TURN_TRAMPOLINE
+    jmp tramp_player_death_check
+#else
     jmp player_death_check
+#endif
 
 // turn_apply_one_damage — Subtract 1 HP from the player, clamped at 0.
 // Syncs HP back to player_data. Disturbs repeat commands (zp_disturb).
@@ -564,7 +572,11 @@ turn_post_action:
 #endif
 !no_wanderer:
 #endif
+#if HAL_PLATFORM_MONSTER_TURN_TRAMPOLINE
+    jsr tramp_monster_ai_tick
+#else
     jsr monster_ai_tick
+#endif
     ora zp_dirty_count              // pending non-local redraw request
     sta turn_scene_dirty
     lda #0

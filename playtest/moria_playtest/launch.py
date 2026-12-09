@@ -274,7 +274,12 @@ class ViceProcess:
                 shutil.copyfile(self.cartridge, cart_copy)
             if (self.target.platform == "c64" or self.emulator == "x64sc") and "+easyflashcrtwrite" not in self.args:
                 self.args += ["+easyflashcrtwrite"]
-            self.args += ["-cartcrt", str(cart_copy), "-8", str(self.disk)]
+            if self.target.platform == "vic20":
+                if "-umwriteback" not in self.args:
+                    self.args += ["-umwriteback"]
+                self.args += ["-cartcrt", str(cart_copy)]
+            else:
+                self.args += ["-cartcrt", str(cart_copy), "-8", str(self.disk)]
         elif autostart:
             self.args += ["-autostart", str(self.disk)]
         else:

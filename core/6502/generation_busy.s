@@ -14,7 +14,11 @@
 .const GEN_BUSY_MSG_LEN = 13
 .const GEN_BUSY_TOTAL_LEN = 13
 .const GEN_BUSY_ROW = 12
+#if HAL_PLATFORM_GENERATION_BUSY_NATIVE
+.const GEN_BUSY_COL = (24 - GEN_BUSY_TOTAL_LEN) / 2
+#else
 .const GEN_BUSY_COL = (SCREEN_COLS - GEN_BUSY_TOTAL_LEN) / 2
+#endif
 .const GEN_BUSY_BEGIN_HOLD = 16
 
 generation_busy_begin:
@@ -27,8 +31,12 @@ generation_busy_begin:
     jsr hal_screen_blank
     lda #COL_WHITE
     sta zp_text_color
+#if HAL_PLATFORM_GENERATION_BUSY_NATIVE
+    jsr hal_screen_clear_native
+#else
     jsr hal_screen_clear
     jsr ui_clear_full_screen_safe
+#endif
     jsr generation_busy_draw_frame
     jsr hal_screen_unblank
     ldx #GEN_BUSY_BEGIN_HOLD

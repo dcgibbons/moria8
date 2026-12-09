@@ -84,8 +84,8 @@ def validate_schema_dict(schema: dict) -> list[str]:
             )
 
     ports = schema.get("ports", {})
-    if len(ports) != 9:
-        errors.append(f"expected 9 ports, found {len(ports)}")
+    if len(ports) != 10:
+        errors.append(f"expected 10 ports, found {len(ports)}")
     v2_compat = schema.get("legacy_v2_read_compat")
     if not isinstance(v2_compat, dict):
         errors.append("missing legacy_v2_read_compat block")
@@ -101,7 +101,7 @@ def validate_schema_dict(schema: dict) -> list[str]:
     seen_pids: set[int] = set()
     for port_name, port in ports.items():
         pid = port.get("platform_id")
-        if not isinstance(pid, int) or pid < 1 or pid > 9:
+        if not isinstance(pid, int) or pid < 1 or pid > 10:
             errors.append(f"port {port_name}: invalid platform_id {pid!r}")
         elif pid in seen_pids:
             errors.append(f"port {port_name}: duplicate platform_id {pid}")

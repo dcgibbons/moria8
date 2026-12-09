@@ -4,7 +4,7 @@ tools/gen_trampolines.py
 Module ownership: platform-tooling trampoline generator & validator (Phase 3).
 Generates per-port Kick Assembler trampoline include files from
 ``tools/trampoline_manifest.py``, validates source/manifest bijection across all
-7 Moria8 ports, and provides built-in self-tests (``--selftest``).
+8 Moria8 ports, and provides built-in self-tests (``--selftest``).
 """
 
 from __future__ import annotations
@@ -744,7 +744,7 @@ def classify_platform_file(rel_path: str) -> Optional[str]:
         return "c128"
     if len(parts) >= 2 and parts[1] in ("apple2", "bbcmaster", "cx16", "atari8"):
         return parts[1]
-    if len(parts) >= 3 and parts[1] == "commodore" and parts[2] in ("c64", "plus4", "c128"):
+    if len(parts) >= 3 and parts[1] == "commodore" and parts[2] in ("c64", "plus4", "c128", "vic20"):
         return parts[2]
     return "unassigned"
 
@@ -1040,13 +1040,13 @@ def run_selftest() -> int:
     errs, _ = validate_manifest_and_sources(sample_entries, {}, strict_migrated=True)
     assert any("missing from declared owner_file" in e for e in errs), errs
 
-    print(f"gen_trampolines selftest passed (all 7 ports, {len(STANDARD_KINDS)} template kinds, 6 fixture assertions)")
+    print(f"gen_trampolines selftest passed (all {len(PORTS)} ports, {len(STANDARD_KINDS)} template kinds, 6 fixture assertions)")
     return 0
 
 
 def main(argv: Optional[Sequence[str]] = None) -> int:
     parser = argparse.ArgumentParser(
-        description="Generate and validate Moria8 trampoline includes across all 7 ports."
+        description="Generate and validate Moria8 trampoline includes across all 8 ports."
     )
     parser.add_argument(
         "--out-dir",

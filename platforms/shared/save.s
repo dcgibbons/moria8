@@ -124,9 +124,15 @@
 .const SAVE_SLOT_TITLE_ROW = 9
 .const SAVE_SLOT_FIRST_ROW = 11
 .const SAVE_SLOT_SELECT_ROW = 16
+#if HAL_PLATFORM_SAVE_SLOT_NATIVE_COLS
+.const SAVE_SLOT_TITLE_COL = (24 - 11) / 2
+.const SAVE_SLOT_LINE_COL = (24 - 20) / 2
+.const SAVE_SLOT_PROMPT_COL = (24 - 15) / 2
+#else
 .const SAVE_SLOT_TITLE_COL = (SCREEN_COLS - 11) / 2
 .const SAVE_SLOT_LINE_COL = (SCREEN_COLS - 20) / 2
 .const SAVE_SLOT_PROMPT_COL = (SCREEN_COLS - 15) / 2
+#endif
 .const SAVE_SLOT_NAME_LEN = 16
 
 // ============================================================

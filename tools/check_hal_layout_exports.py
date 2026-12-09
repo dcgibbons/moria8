@@ -40,6 +40,12 @@ PLATFORMS = {
         "map_cols": "MAP40_COLS",
         "map_rows": "MAP40_ROWS",
     },
+    "vic20": {
+        "layout": ROOT / "platforms/commodore/vic20/hal/layout.s",
+        "screen": ROOT / "platforms/commodore/vic20/screen.s",
+        "map_cols": "MAP40_COLS",
+        "map_rows": "MAP40_ROWS",
+    },
     "apple2": {
         "layout": ROOT / "platforms/apple2/hal/layout.s",
         "screen": ROOT / "platforms/apple2/screen_a2.s",

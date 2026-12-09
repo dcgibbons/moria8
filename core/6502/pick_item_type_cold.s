@@ -3,7 +3,7 @@
 //
 // Module ownership:
 //   owner: ChestOverlay (PICKER_IN_CHEST_OVERLAY) or DungeonGenOverlay
-//     (PLATFORM_PRODUCT_OVERLAY_RUNTIME) in all 7 product builds; TestUnused
+//     (PLATFORM_PRODUCT_OVERLAY_RUNTIME) in all 8 product builds; TestUnused
 //     in C64 unit tests defining PICK_ITEM_TYPE_EXTERNAL; Default in unit tests
 //     that exercise pick_item_type directly.
 //   lifetime: one item-type roll during floor/chest/monster-drop spawning.
@@ -18,7 +18,7 @@ pit_tmp:     .byte 0
 
 #if PICKER_IN_CHEST_OVERLAY
 .segment ChestOverlay
-#elif PLATFORM_PRODUCT_OVERLAY_RUNTIME
+#elif PLATFORM_PRODUCT_OVERLAY_RUNTIME && !PICK_ITEM_TYPE_DIRECT_ONLY
 .segment DungeonGenOverlay
 #endif
 
@@ -365,7 +365,7 @@ pick_item_type:
     cli
     pla
     rts
-#elif PLATFORM_PRODUCT_OVERLAY_RUNTIME
+#elif PLATFORM_PRODUCT_OVERLAY_RUNTIME && !PICK_ITEM_TYPE_DIRECT_ONLY
 pick_item_type:
 #if PICKER_IN_CHEST_OVERLAY
     lda #OVL_CHEST
@@ -394,10 +394,12 @@ pick_item_type:
 .assert "pit_sorted_hi_bits size", pit_sorted_hi_bits_end - pit_sorted_hi_bits, (PIT_SPAWNABLE_COUNT + 7) >> 3
 .assert "pit_level_bounds_lo size", pit_level_bounds_lo_end - pit_level_bounds_lo, PIT_MAX_LEVEL + 1
 .assert "pit_level_bounds_hi size", pit_level_bounds_hi_end - pit_level_bounds_hi, PIT_MAX_LEVEL + 1
+#if !PICK_ITEM_TYPE_DIRECT_ONLY
 #if !PICK_ITEM_TYPE_EXTERNAL
 .assert "pick_item_type entry stays resident", pick_item_type < $e000, true
 #else
 .assert "pick_item_type parked in TestUnused window", pick_item_type >= $e100 && pick_item_type <= $fff9, true
+#endif
 #endif
 #if PLATFORM_PRODUCT_OVERLAY_RUNTIME
 .assert "pick_item_type overlay impl lives in the $E000 overlay window", pick_item_type_overlay >= BANKED_DATA_BASE && pick_item_type_overlay <= BANKED_DATA_END, true

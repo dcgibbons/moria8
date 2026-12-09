@@ -1,0 +1,45 @@
+{
+  "platform": "vic20",
+  "machine": {
+    "cpu": "6502",
+    "ram_kb": 32
+  },
+  "display": {
+    "hardware": "vic_i_bitmap_4x8",
+    "columns": 40,
+    "rows": 24,
+    "viewport": {
+      "x": 1,
+      "y": 2,
+      "width": 38,
+      "height": 18
+    },
+    "screen_ram": "$0600",
+    "color_ram": null
+  },
+  "storage": {
+    "bus": "ultimem_flash_and_commodore_serial",
+    "program_media": "ultimem_crt",
+    "save_media": "ultimem_flash_or_d64",
+    "default_program_device": 0,
+    "default_save_device": 8,
+    "compatible_drives": ["ultimem_flash", "1541", "sd2iec", "pi1541"]
+  },
+  "memory": {
+    "banking": "$9ff0-$9fff",
+    "map_base": "$a000",
+    "map_end": "$aeff",
+    "banked_data_base": "$a000",
+    "banked_data_end": "$bfff",
+    "io_hole_base": "$9000",
+    "io_hole_end": "$9fff"
+  },
+  "capabilities": {
+    "reu_overlay_cache": false,
+    "vdc_80_column": false,
+    "ted_display": false,
+    "sid_sound": false,
+    "ted_sound": false,
+    "two_drive_save": true
+  }
+}
