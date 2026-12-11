@@ -2,7 +2,7 @@
 // monster_catalog_vic20.s — VIC-20 UltiMem engine-format monster catalog adapter
 //
 // Flash Bank 22 (MONSTER.CAT) holds catalog_fields.s + catalog_index.s at $A000+.
-// Flash Bank 19 ($B000+, MONSTER.EXT) holds 279 x 8 B Phase 5 extension records.
+// Flash Bank 19 ($B000+, MONSTER.EXT) holds 8 x 279 B Phase 5 SoA extension columns.
 // Huffman-encoded catalog names reside in SRAM Bank 21 (VicHuffData) after huffman_data.s.
 
 .segment VicCatalog
@@ -27,6 +27,15 @@ catalog_ext_end:
 .assert "Catalog fields+index fit 8 KB Flash Bank 22", catalog_bank_end - BANKED_DATA_BASE <= $2000, true
 .assert "Extended catalog starts at $B000 in Bank 19", catalog_ext_fields, VIC_MONSTER_EXT_BASE
 .assert "Extended catalog fits $B000-$BFFF in Bank 19", catalog_ext_end - VIC_MONSTER_EXT_BASE <= $1000, true
+.assert "VicCatalogExt holds 8 contiguous CATALOG_COUNT-byte SoA columns from VIC_MONSTER_EXT_BASE",
+    cat_atk2_type == VIC_MONSTER_EXT_BASE &&
+    cat_atk2_dice - cat_atk2_type == CATALOG_COUNT &&
+    cat_atk2_sides - cat_atk2_dice == CATALOG_COUNT &&
+    cat_atk3_type - cat_atk2_sides == CATALOG_COUNT &&
+    cat_atk3_dice - cat_atk3_type == CATALOG_COUNT &&
+    cat_atk3_sides - cat_atk3_dice == CATALOG_COUNT &&
+    cat_spell_flags2 - cat_atk3_sides == CATALOG_COUNT &&
+    cat_cdefense - cat_spell_flags2 == CATALOG_COUNT, true
 
 .const CATALOG_NAME_POOL_BASE = PLATFORM_TIER_NAME_POOL_BASE
 .const CATALOG_NAME_POOL_END  = PLATFORM_TIER_NAME_POOL_END
@@ -144,7 +153,7 @@ vic_cat_save_a: .byte 0
 .const CATALOG_EXT_RECORD_SIZE = 8
 .label cat_ext_record = VIC_CAT_EXT_RECORD_BASE
 
-// catalog_fetch_ext — Copy cat_id_lo/hi's 8 extended bytes -> cat_ext_record[0..7]
+// catalog_fetch_ext — Copy cat_id_lo/hi's 8 SoA extended bytes -> cat_ext_record[0..7]
 // Preserves: BLK5, P, Y, and all ZP
 .segment VicBlk3Aux
 catalog_fetch_ext:
@@ -152,78 +161,59 @@ catalog_fetch_ext:
     sei
     tya
     pha
-#if VIC20_P3DCR
     lda zp_vol_0
     pha
     lda zp_vol_1
     pha
-    lda cat_id_hi
-    sta zp_vol_1
-    lda cat_id_lo
-    asl
-    rol zp_vol_1
-    asl
-    rol zp_vol_1
-    asl
-    rol zp_vol_1
-    sta zp_vol_0
-    lda zp_vol_1
-    ora #>VIC_MONSTER_EXT_BASE
-    sta zp_vol_1
-    ldx #0
-!cfe_p3_loop:
-    stx vic_aux_tmp
-    lda #P3_BANK_LEGAL
-    jsr p3_read_byte
-    ldx vic_aux_tmp
-    sta cat_ext_record,x
-    inc zp_vol_0
-    inx
-    cpx #CATALOG_EXT_RECORD_SIZE
-    bcc !cfe_p3_loop-
-    pla
-    sta zp_vol_1
-    pla
-    sta zp_vol_0
-    pla
-    tay
-    plp
-    rts
-#else
+#if !VIC20_P3DCR
     lda vic_blk5_cfg
     pha
     lda vic_blk5_bank
     pha
     lda #VIC_BANK_LEGAL_EXT
     jsr vic_set_flash_bank
-    lda cat_id_hi
-    sta !cfe_lda+ + 2
+#endif
     lda cat_id_lo
-    asl
-    rol !cfe_lda+ + 2
-    asl
-    rol !cfe_lda+ + 2
-    asl
-    rol !cfe_lda+ + 2
-    sta !cfe_lda+ + 1
-    lda !cfe_lda+ + 2
-    ora #>VIC_MONSTER_EXT_BASE
-    sta !cfe_lda+ + 2
-    ldx #CATALOG_EXT_RECORD_SIZE - 1
-!cfe_copy:
-!cfe_lda:
-    lda VIC_MONSTER_EXT_BASE,x
+    sta zp_vol_0
+    lda cat_id_hi
+    clc
+    adc #>VIC_MONSTER_EXT_BASE
+    sta zp_vol_1
+    ldx #0
+!cfe_loop:
+#if VIC20_P3DCR
+    stx vic_aux_tmp
+    lda #P3_BANK_LEGAL
+    jsr p3_read_byte
+    ldx vic_aux_tmp
+#else
+    ldy #0
+    lda (zp_vol_0),y
+#endif
     sta cat_ext_record,x
-    dex
-    bpl !cfe_copy-
+    lda zp_vol_0
+    clc
+    adc #<CATALOG_COUNT
+    sta zp_vol_0
+    lda zp_vol_1
+    adc #>CATALOG_COUNT
+    sta zp_vol_1
+    inx
+    cpx #CATALOG_EXT_RECORD_SIZE
+    bcc !cfe_loop-
+#if !VIC20_P3DCR
     pla
     tay
     pla
     tax
     jsr vic_restore_blk5_xy
+#endif
+    pla
+    sta zp_vol_1
+    pla
+    sta zp_vol_0
     pla
     tay
     plp
     rts
-#endif
 .segment Default

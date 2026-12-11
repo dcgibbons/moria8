@@ -123,8 +123,10 @@ ovl_storage_save_game:
     CALL ovl_storage_show_status_huff
     CALL screen_flush
 
+    CALL busy_corner_begin
     LD   A, (ovl_storage_cur_slot)
     CALL ovl_storage_write_slot
+    CALL busy_corner_end
     JR   C, .save_err_wait
 
     LD   A, (ovl_storage_cur_slot)
@@ -209,14 +211,18 @@ ovl_storage_load_menu:
     CALL ovl_storage_show_status_huff
     CALL screen_flush
 
+    CALL busy_corner_begin
+    CALL busy_corner_tick
     ; Pass 1: Verify magic, version, length, and checksum BEFORE modifying RAM
     LD   A, (ovl_storage_cur_slot)
     CALL ovl_storage_verify_slot
-    JP   C, .load_failed
+    JR   C, .load_end_spin
 
     ; Pass 2: Stream verified Save V3 blocks into RAM
     LD   A, (ovl_storage_cur_slot)
     CALL ovl_storage_apply_slot
+.load_end_spin:
+    CALL busy_corner_end
     JP   C, .load_failed
 
     LD   A, (ovl_storage_cur_slot)
@@ -699,10 +705,12 @@ ovl_storage_draw_slot_menu:
     LD   HL, ovl_storage_str_slots_hdr
     CALL screen_put_str
 
+    CALL busy_corner_begin
     XOR  A
     LD   (ovl_storage_slot_exist_mask), A
     LD   B, 0                   ; B = slot index 0..3
 .peek_loop:
+    CALL busy_corner_tick
     PUSH BC
     CALL ovl_storage_peek_one_slot
     POP  BC
@@ -710,6 +718,7 @@ ovl_storage_draw_slot_menu:
     LD   A, B
     CP   SAVE_SLOT_COUNT
     JR   C, .peek_loop
+    CALL busy_corner_end
 
     LD   B, 16
     LD   C, 32
@@ -1513,9 +1522,11 @@ ovl_storage_write_mem_ck:
     POP  BC
     POP  HL
     OR   A
-    JR   Z, .wmk_next
+    JR   Z, .wmk_spin
     SCF
     RET
+.wmk_spin:
+    CALL ovl_storage_spin_step
 .wmk_next:
     LD   A, B
     OR   C
@@ -1543,6 +1554,7 @@ ovl_storage_read_mem_raw:
 .rmr_refilled:
     XOR  A
     LD   (ovl_storage_dma_pos), A
+    CALL ovl_storage_spin_step
 .rmr_have_rec:
     CALL ovl_storage_chunk_len  ; A = chunk (1..128)
     PUSH BC
@@ -1599,6 +1611,7 @@ ovl_storage_verify_body_ck:
 .vbc_refilled:
     XOR  A
     LD   (ovl_storage_dma_pos), A
+    CALL ovl_storage_spin_step
 .vbc_have_rec:
     CALL ovl_storage_chunk_len  ; A = chunk (1..128)
     PUSH BC
@@ -2127,6 +2140,17 @@ ovl_storage_last_huff:       DB 0
 ovl_storage_load_v2:         DB 0
 ovl_storage_hs_tmp_cnt:      DB 0
 ovl_storage_cksum:           DW 0
+ovl_storage_spin_cnt:        DB 0
+
+ovl_storage_spin_step:
+    PUSH HL
+    LD   HL, ovl_storage_spin_cnt
+    INC  (HL)
+    LD   A, (HL)
+    POP  HL
+    AND  0x07
+    RET  NZ
+    JP   busy_corner_tick
 
 ovl_end:
     ASSERT_OVL_FIT ovl_start, ovl_end

@@ -102,6 +102,8 @@ ui_char_draw_current_page:
     lda #COL_WHITE
     sta zp_text_color
     jsr ui_help_clear_all
+    inc generation_busy_active_api
+    jsr generation_busy_tick_api
 
     // Title (row 0) + optional WIZARD badge
     lda #0
@@ -128,6 +130,7 @@ ui_char_draw_current_page:
     lda #<char_fields_80
     ldy #>char_fields_80
     jsr uchar_run_fields
+    jsr generation_busy_tick_api
     jsr ui_char_draw_stats
     jsr ui_char_draw_background
     jsr ui_char_draw_skills
@@ -136,7 +139,8 @@ ui_char_draw_current_page:
     jsr uchar_set_lgrey_pos
     lda #<press_key_str
     ldy #>press_key_str
-    jmp screen_put_string_ay
+    jsr screen_put_string_ay
+    jmp generation_busy_end_api
 } else {
     lda uchar_page
     beq !ucd_p1+
@@ -145,6 +149,7 @@ ui_char_draw_current_page:
     lda #<char_fields_40
     ldy #>char_fields_40
     jsr uchar_run_fields
+    jsr generation_busy_tick_api
     jsr ui_char_draw_stats
     lda #<char_p1_hint_str
     ldy #>char_p1_hint_str
@@ -159,6 +164,7 @@ ui_char_draw_page2:
     ldy #>char_abilities_hdr
     jsr screen_put_string_ay
     jsr ui_char_draw_skills
+    jsr generation_busy_tick_api
     jsr ui_char_draw_background
     lda #<char_p2_hint_str
     ldy #>char_p2_hint_str
@@ -178,7 +184,8 @@ uchar_put_40_footer:
     pla
     tay
     pla
-    jmp screen_put_string_ay
+    jsr screen_put_string_ay
+    jmp generation_busy_end_api
 }
 
 // ============================================================

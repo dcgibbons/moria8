@@ -1,4 +1,5 @@
 #importonce
+#import "generation_busy_api.s"
 // monster.s — Creature data & active monster table
 //
 // Resident active creature buffers.
@@ -1179,6 +1180,7 @@ monster_spawn_dungeon_body:
     jsr spawn_group_extras
 
 !msl_skip:
+    jsr generation_busy_tick_api
     inc msl_idx
     bne !msl_loop-
 
@@ -1223,6 +1225,7 @@ monster_spawn_town:
     jsr monster_spawn_one
 
 !mst_skip:
+    jsr generation_busy_tick_api
     inc msl_idx
     bne !mst_loop-
 

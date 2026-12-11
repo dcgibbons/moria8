@@ -12,6 +12,12 @@
     EXPORT screen_put_str
     EXPORT screen_flush
     EXPORT screen_set_cursor
+    EXPORT busy_corner_begin
+    EXPORT busy_corner_tick
+    EXPORT busy_corner_end
+
+BUSY_CORNER_ROW     EQU 23
+BUSY_CORNER_COL     EQU 78
 
 SCREEN_DEFAULT_ATTR EQU COL_LGREY   ; 0x0F logical light grey (ANSI SGR 0 fg 37)
 
@@ -23,6 +29,8 @@ screen_init:
     CALL _screen_fill_shadows_clean
     XOR  A
     LD   (screen_cursor_valid), A
+    INC  A
+    LD   (busy_screen_ready), A
     LD   A, 0xFF
     LD   (screen_emit_sgr), A
     RET
@@ -45,6 +53,7 @@ screen_hard_clear:
 .hc_shadows:
     CALL _screen_fill_shadows_clean
     XOR  A
+    LD   (busy_drawn), A
     LD   (screen_emit_row), A
     LD   (screen_emit_col), A
     LD   B, A
@@ -540,4 +549,109 @@ _screen_emit_dec_u8:
     ADD  A, '0'
     CALL bdos_rawio_putc
     POP  BC
+    RET
+
+; ---------------------------------------------------------------------------
+; Bottom-right corner busy spinner (23, 78). Never touches shadow buffers or
+; terminal col 79 (avoids VT100 xenl wrap / ADM-3A auto-scroll).
+; Pure Intel 8080 instructions. Preserves: AF, BC, DE, HL.
+; ---------------------------------------------------------------------------
+busy_corner_begin:
+    PUSH AF
+    PUSH HL
+    LD   HL, busy_depth
+    INC  (HL)
+    POP  HL
+    POP  AF
+    RET
+
+busy_corner_tick:
+    PUSH AF
+    LD   A, (busy_screen_ready)
+    OR   A
+    JP   Z, .bct_ret
+    LD   A, (busy_depth)
+    OR   A
+    JP   Z, .bct_ret
+    PUSH HL
+    PUSH DE
+    PUSH BC
+    LD   HL, busy_frame
+    LD   A, (HL)
+    INC  A
+    AND  0x03
+    LD   (HL), A
+    LD   E, A
+    LD   D, 0
+    LD   HL, .spin_chars
+    ADD  HL, DE
+    LD   A, (HL)
+    LD   (busy_drawn), A
+    CALL _busy_emit_corner
+    POP  BC
+    POP  DE
+    POP  HL
+.bct_ret:
+    POP  AF
+    RET
+.spin_chars:
+    DB   "-\\|/"
+
+busy_corner_end:
+    PUSH AF
+    LD   A, (busy_depth)
+    OR   A
+    JP   Z, .bce_ret
+    DEC  A
+    LD   (busy_depth), A
+    JP   NZ, .bce_ret
+    LD   A, (busy_drawn)
+    OR   A
+    JP   Z, .bce_ret
+    XOR  A
+    LD   (busy_drawn), A
+    LD   A, (busy_screen_ready)
+    OR   A
+    JP   Z, .bce_ret
+    PUSH HL
+    PUSH DE
+    PUSH BC
+    LD   A, ' '
+    CALL _busy_emit_corner
+    POP  BC
+    POP  DE
+    POP  HL
+.bce_ret:
+    POP  AF
+    RET
+
+_busy_emit_corner:
+    PUSH AF
+    LD   A, (abi_term_mode)
+    OR   A
+    JP   Z, .bec_cup
+    LD   A, (abi_monochrome)
+    OR   A
+    LD   B, 0x00
+    JP   NZ, .bec_chk_sgr
+    LD   B, SCREEN_DEFAULT_ATTR
+.bec_chk_sgr:
+    LD   A, (screen_emit_sgr)
+    CP   B
+    JP   Z, .bec_cup
+    LD   A, B
+    LD   (screen_emit_sgr), A
+    CALL _screen_emit_csi
+    LD   A, '0'
+    CALL bdos_rawio_putc
+    LD   A, 'm'
+    CALL bdos_rawio_putc
+.bec_cup:
+    LD   B, BUSY_CORNER_ROW
+    LD   C, BUSY_CORNER_COL
+    CALL _screen_emit_cup
+    POP  AF
+    CALL bdos_rawio_putc
+    XOR  A
+    LD   (screen_cursor_valid), A
     RET

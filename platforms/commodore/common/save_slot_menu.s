@@ -1,4 +1,5 @@
 // save_slot_menu.s — transient save-slot selector UI
+#import "../../../core/6502/generation_busy_api.s"
 //
 // Module ownership:
 //   owner: ModalMiscOverlay on C64/Plus4/C128 (or StorageOverlay when moved),
@@ -12,6 +13,9 @@
 //     SAVE_IN_STORAGE_OVERLAY is enabled, or save.s immediate operands when not).
 //   .assert: protected by importing overlay's segment end .assert.
 
+#if SAVE_SLOT_BSS_SEGMENT_CUSTOM
+    :SaveSlotBssSegment()
+#endif
 save_slot_scan_idx: .byte 0
 save_slot_default_idx: .byte 0
 save_slot_name_idx: .byte 0
@@ -20,11 +24,12 @@ save_slot_probe_tries: .byte 0
 save_slot_probe_lost:  .byte 0
 #endif
 save_slot_name_buf: .fill SAVE_SLOT_NAME_LEN, 0
+#if SAVE_SLOT_BSS_SEGMENT_CUSTOM
+    :SaveSlotBssRestoreSegment()
+#endif
 
 .const SAVE_SLOT_READ_DIGIT_OFF = hal_storage_save_read_name_len - 4
 .const SAVE_SLOT_WRITE_DIGIT_OFF = hal_storage_save_write_name_len - 4
-.const SAVE_SLOT_READ_SUFFIX_OFF = SAVE_SLOT_READ_DIGIT_OFF + 1
-.const SAVE_SLOT_WRITE_SUFFIX_OFF = SAVE_SLOT_WRITE_DIGIT_OFF + 1
 
 .assert "Save read slot digit replaces suffix comma", SAVE_SLOT_READ_DIGIT_OFF, 10
 .assert "Save write slot digit replaces suffix comma", SAVE_SLOT_WRITE_DIGIT_OFF, 11
@@ -48,10 +53,11 @@ save_select_slot_prompt_impl:
     sta zp_cursor_col
     lda #<save_slots_title_str
     ldy #>save_slots_title_str
-    jsr save_slot_put_str
+    jsr screen_put_string_ay
 
     lda save_slot_index
     sta save_slot_default_idx
+    inc generation_busy_active_api
     lda #0
     sta save_slot_scan_idx
 !slot_loop:
@@ -81,6 +87,7 @@ save_select_slot_prompt_impl:
     lda save_slot_scan_idx
     sta save_slot_index
     jsr save_slot_apply_name
+    jsr generation_busy_tick_api
     jsr save_slot_read_name
     bcc !empty+
     lda save_slot_name_buf
@@ -90,12 +97,13 @@ save_select_slot_prompt_impl:
 !empty:
     lda #<save_slot_empty_str
     ldy #>save_slot_empty_str
-    jsr save_slot_put_str
+    jsr screen_put_string_ay
 !next:
     inc save_slot_scan_idx
     lda save_slot_scan_idx
     cmp #SAVE_SLOT_COUNT
     bcc !slot_loop-
+    jsr generation_busy_end_api
 
     lda #SAVE_SLOT_SELECT_ROW
     sta zp_cursor_row
@@ -103,7 +111,7 @@ save_select_slot_prompt_impl:
     sta zp_cursor_col
     lda #<save_slot_prompt_str
     ldy #>save_slot_prompt_str
-    jsr save_slot_put_str
+    jsr screen_put_string_ay
 !key_loop:
     jsr hal_input_get_key
     cmp #$31
@@ -123,25 +131,30 @@ save_select_slot_prompt_impl:
     rts
 
 save_slot_apply_name:
+    ldx #0
     lda save_slot_index
-    beq !slot_one+
+    beq !apply+
     clc
     adc #$31                // index 1 => "2"
     sta hal_storage_save_read_name + SAVE_SLOT_READ_DIGIT_OFF
     sta hal_storage_save_write_name + SAVE_SLOT_WRITE_DIGIT_OFF
+    inx                     // suffix & length offset = 1
+!apply:
     lda #$2c                // ","
-    sta hal_storage_save_read_name + SAVE_SLOT_READ_SUFFIX_OFF
-    sta hal_storage_save_read_name + SAVE_SLOT_READ_SUFFIX_OFF + 2
-    sta hal_storage_save_write_name + SAVE_SLOT_WRITE_SUFFIX_OFF
-    sta hal_storage_save_write_name + SAVE_SLOT_WRITE_SUFFIX_OFF + 2
+    sta hal_storage_save_read_name + SAVE_SLOT_READ_DIGIT_OFF,x
+    sta hal_storage_save_read_name + SAVE_SLOT_READ_DIGIT_OFF + 2,x
+    sta hal_storage_save_write_name + SAVE_SLOT_WRITE_DIGIT_OFF,x
+    sta hal_storage_save_write_name + SAVE_SLOT_WRITE_DIGIT_OFF + 2,x
     lda #$53                // "S"
-    sta hal_storage_save_read_name + SAVE_SLOT_READ_SUFFIX_OFF + 1
-    sta hal_storage_save_write_name + SAVE_SLOT_WRITE_SUFFIX_OFF + 1
+    sta hal_storage_save_read_name + SAVE_SLOT_READ_DIGIT_OFF + 1,x
+    sta hal_storage_save_write_name + SAVE_SLOT_WRITE_DIGIT_OFF + 1,x
     lda #$52                // "R"
-    sta hal_storage_save_read_name + SAVE_SLOT_READ_SUFFIX_OFF + 3
+    sta hal_storage_save_read_name + SAVE_SLOT_READ_DIGIT_OFF + 3,x
     lda #$57                // "W"
-    sta hal_storage_save_write_name + SAVE_SLOT_WRITE_SUFFIX_OFF + 3
-    lda #hal_storage_save_read_name_len + 1
+    sta hal_storage_save_write_name + SAVE_SLOT_WRITE_DIGIT_OFF + 3,x
+    txa
+    clc
+    adc #hal_storage_save_read_name_len
 #if SAVE_IN_STORAGE_OVERLAY
     sta save_active_read_name_len
 #else
@@ -149,7 +162,9 @@ save_slot_apply_name:
     sta save_file_exists_read_len + 1
 #endif
     sta save_slot_read_name_len + 1
-    lda #hal_storage_save_write_name_len + 1
+    txa
+    clc
+    adc #hal_storage_save_write_name_len
 #if SAVE_IN_STORAGE_OVERLAY
     sta save_active_write_name_len
 #elif HAL_STORAGE_SAVE_CONFIRM_OVERWRITE_PROBE
@@ -157,43 +172,9 @@ save_slot_apply_name:
 #else
     sta save_open_write_len + 1
 #endif
-    lda #hal_storage_save_probe_name_len + 1
-#if SAVE_IN_STORAGE_OVERLAY
-    sta save_active_probe_name_len
-#elif HAL_STORAGE_SAVE_CONFIRM_OVERWRITE_PROBE
-    sta save_confirm_probe_len + 1
-#endif
-    rts
-!slot_one:
-    lda #$2c                // ","
-    sta hal_storage_save_read_name + SAVE_SLOT_READ_DIGIT_OFF
-    sta hal_storage_save_read_name + SAVE_SLOT_READ_DIGIT_OFF + 2
-    sta hal_storage_save_write_name + SAVE_SLOT_WRITE_DIGIT_OFF
-    sta hal_storage_save_write_name + SAVE_SLOT_WRITE_DIGIT_OFF + 2
-    lda #$53                // "S"
-    sta hal_storage_save_read_name + SAVE_SLOT_READ_DIGIT_OFF + 1
-    sta hal_storage_save_write_name + SAVE_SLOT_WRITE_DIGIT_OFF + 1
-    lda #$52                // "R"
-    sta hal_storage_save_read_name + SAVE_SLOT_READ_DIGIT_OFF + 3
-    lda #$57                // "W"
-    sta hal_storage_save_write_name + SAVE_SLOT_WRITE_DIGIT_OFF + 3
-    lda #hal_storage_save_read_name_len
-#if SAVE_IN_STORAGE_OVERLAY
-    sta save_active_read_name_len
-#else
-    sta load_open_read_len + 1
-    sta save_file_exists_read_len + 1
-#endif
-    sta save_slot_read_name_len + 1
-    lda #hal_storage_save_write_name_len
-#if SAVE_IN_STORAGE_OVERLAY
-    sta save_active_write_name_len
-#elif HAL_STORAGE_SAVE_CONFIRM_OVERWRITE_PROBE
-    sta save_confirm_write_len + 1
-#else
-    sta save_open_write_len + 1
-#endif
-    lda #hal_storage_save_probe_name_len
+    txa
+    clc
+    adc #hal_storage_save_probe_name_len
 #if SAVE_IN_STORAGE_OVERLAY
     sta save_active_probe_name_len
 #elif HAL_STORAGE_SAVE_CONFIRM_OVERWRITE_PROBE
@@ -299,15 +280,14 @@ save_slot_read_name_len:            // save_slot_apply_name patches the length
     and #$fe
 #endif
     bne !empty-
-    lda #0
-    sta save_slot_name_idx
+    ldx #0
 !name_loop:
+    stx save_slot_name_idx
     jsr SAVE_CHRIN
     ldx save_slot_name_idx
     sta save_slot_name_buf,x
-    inc save_slot_name_idx
-    lda save_slot_name_idx
-    cmp #SAVE_SLOT_NAME_LEN
+    inx
+    cpx #SAVE_SLOT_NAME_LEN
     bcc !name_loop-
     jsr SAVE_READST
 #if HAL_STORAGE_MASK_CHRIN_WRITE_TIMEOUT_STATUS
@@ -342,21 +322,6 @@ save_slot_put_name:
     inx
     cpx #SAVE_SLOT_NAME_LEN
     bcc !name_loop-
-!done:
-    rts
-
-save_slot_put_str:
-    sta zp_ptr0
-    sty zp_ptr0_hi
-    lda #0
-    sta save_slot_name_idx
-!str_loop:
-    ldy save_slot_name_idx
-    lda (zp_ptr0),y
-    beq !done+
-    jsr hal_screen_put_char
-    inc save_slot_name_idx
-    bne !str_loop-
 !done:
     rts
 

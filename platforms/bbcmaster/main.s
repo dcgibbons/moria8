@@ -204,7 +204,9 @@ low_helpers_end:
 #import "../../core/6502/runtime_ui_strings.s"
 #define GENERATION_BUSY_INSTALL_EXTERNAL
 #import "../../core/6502/generation_busy.s"
+.segment BeebPlaySlot
 #import "../../core/6502/stat_display.s"
+.segment Default
 #import "../../core/6502/huffman.s"
 .segment BeebHuffData
 ovl_huffdata_end:
@@ -249,6 +251,7 @@ ovl_huffdata_end:
 #undef DISARM_COMMAND_EXTERNAL
 #import "../../core/6502/monster.s"
 
+.segment BeebPlaySlot
 combat_msg_monster_in_way:
     jsr monster_get_ptr
     ldy #MX_TYPE
@@ -259,6 +262,7 @@ combat_msg_monster_in_way:
     jmp combat_msg_monster_suffix
 cmb_in_way_str:
     .text " is in your way!" ; .byte 0
+.segment Default
 
 #import "../../core/6502/recall_defs.s"
 #import "monster_catalog_beeb.s"
@@ -1308,6 +1312,7 @@ generation_busy_install:
 
     lda #0
     sta generation_busy_active_api
+    sta gen_busy_spin_char
     rts
 
 platform_services_install_beeb:

@@ -23,21 +23,8 @@ generation_busy_active_api:
 
 generation_busy_begin_if_dungeon_api:
     lda zp_player_dlvl
-    beq !gbbd_done+
+    beq !gbbd_town+
     jmp generation_busy_begin_api
-!gbbd_done:
-    rts
-
-generation_busy_tick_if_dungeon_api:
-    lda zp_player_dlvl
-    beq !gbtd_done+
+!gbbd_town:
+    inc generation_busy_active_api
     jmp generation_busy_tick_api
-!gbtd_done:
-    rts
-
-generation_busy_end_if_dungeon_api:
-    lda zp_player_dlvl
-    beq !gbed_done+
-    jmp generation_busy_end_api
-!gbed_done:
-    rts

@@ -382,13 +382,7 @@ uds_show_init_detail:
 !generic:
 #endif
 #if HAL_STORAGE_DISK_SETUP_DETAIL_DOS_DRIVE
-    lda hal_storage_diag_dos0
-    eor #$30
-    cmp #10
-    bcs !check_phase+
-    lda hal_storage_diag_dos1
-    eor #$30
-    cmp #10
+    jsr uds_dos_digits_valid
     bcs !check_phase+
     jmp uds_show_plus4_disk_error
 !check_phase:
@@ -443,6 +437,17 @@ uds_show_plus4_disk_error:
     jsr screen_put_decimal_rj2
     lda #$2e
     jmp hal_screen_put_char              // tail call
+
+uds_dos_digits_valid:
+    lda hal_storage_diag_dos0
+    eor #$30
+    cmp #10
+    bcs !invalid+
+    lda hal_storage_diag_dos1
+    eor #$30
+    cmp #10
+!invalid:
+    rts
 
 #endif
 

@@ -346,6 +346,8 @@ overlay_load:
     CP   OVL_MAX_RECORDS + 1
     JP   NC, .ovl_range_fail
 
+    CALL busy_corner_begin
+    CALL busy_corner_tick
     LD   DE, OVL_WINDOW_BASE
 .ovl_loop:
     PUSH BC
@@ -368,10 +370,16 @@ overlay_load:
     ADD  HL, DE
     EX   DE, HL
     POP  HL
+    LD   A, B
+    AND  0x07
+    JP   NZ, .ovl_no_tick
+    CALL busy_corner_tick
+.ovl_no_tick:
     DEC  B
     JP   NZ, .ovl_loop
 
     CALL bdos_reset_dma_default
+    CALL busy_corner_end
     POP  AF
     LD   (abi_current_overlay), A
     OR   A
@@ -382,6 +390,7 @@ overlay_load:
     LD   (abi_current_overlay), A
     POP  AF
     CALL bdos_reset_dma_default
+    CALL busy_corner_end
     SCF
     RET
 

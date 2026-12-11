@@ -367,6 +367,8 @@ overlay_load:
     JR   NC, .ovl_range_fail
 
     ; Stream B records starting at HL into DE = OVL_WINDOW_BASE
+    CALL busy_corner_begin
+    CALL busy_corner_tick
     LD   DE, OVL_WINDOW_BASE
 .ovl_loop:
     PUSH BC                     ; [ovl_id, rec_rem]
@@ -389,9 +391,13 @@ overlay_load:
     ADD  HL, DE
     EX   DE, HL                 ; cur_dma += 128
     POP  HL
+    LD   A, B
+    AND  0x07
+    CALL Z, busy_corner_tick
     DJNZ .ovl_loop
 
     CALL bdos_reset_dma_default ; invariant: always restore 0xD080
+    CALL busy_corner_end
     POP  AF                     ; A = ovl_id
     LD   (abi_current_overlay), A
     OR   A                      ; CF = 0
@@ -402,6 +408,7 @@ overlay_load:
     LD   (abi_current_overlay), A   ; OVL_NONE: 0x5600+ may be partially overwritten
     POP  AF
     CALL bdos_reset_dma_default     ; invariant: always restore 0xD080 on error
+    CALL busy_corner_end
     SCF
     RET
 

@@ -336,6 +336,10 @@ entry_bootstrap:
 .macro StatusTextSegment() { .segment VicBlk3Main }
 .macro StatusTextRestoreSegment() { .segment VicRuntime }
 #import "../../../core/6502/ui_status.s"
+#if VIC20_P3DCR
+.segment VicLowTramp
+#import "../../../core/6502/generation_busy_api.s"
+#endif
 .segment Default
 #import "../../../core/6502/generation_busy.s"
 #if VIC20_P3DCR
@@ -2032,3 +2036,10 @@ legal_code_end:
 .assert "Legal code stays below modal workspace", legal_code_end <= legal_zp_save, true
 .assert "Legal ZP snapshot stays below input cache", legal_zp_save + $8e <= legal_input_cache, true
 .segment Default
+
+#if VIC20_P3DCR
+.segment VicLowTramp
+vic_low_tramp_final_end:
+.assert "P3DCR VicLowTramp final end fits $09C0-$0FBF", vic_low_tramp_final_end <= VIC_LOW_TRAMP_LIMIT, true
+.segment Default
+#endif

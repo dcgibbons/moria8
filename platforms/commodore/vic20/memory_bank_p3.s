@@ -1257,6 +1257,8 @@ overlay_load_disk:
     sta current_overlay
     tax
     lda vic_ovl_bank_table,x
+    cmp vic_blk5_bank
+    beq !ol_done+
     cpx #0
     bne !ol_save+
     jsr vic_ensure_and_map_sram_bank_nosave

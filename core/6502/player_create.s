@@ -49,6 +49,8 @@ player_create:
     .if (hal_platform_chargen_cutpoint == 4) { rts }
     jsr create_select_gender
     .if (hal_platform_chargen_cutpoint == 5) { rts }
+    inc generation_busy_active_api
+    jsr generation_busy_tick_api
 #if HAL_PLATFORM_CHARGEN_RUNTIME_RESYNC
     jsr hal_platform_runtime_resync
 #endif
@@ -58,6 +60,7 @@ player_create:
     jsr hal_platform_runtime_resync
 #endif
     .if (hal_platform_chargen_cutpoint == 7) { rts }
+    jsr generation_busy_tick_api
     jsr create_init_character
 #if HAL_PLATFORM_CHARGEN_RUNTIME_RESYNC
     jsr hal_platform_runtime_resync
@@ -65,7 +68,7 @@ player_create:
     .if (hal_platform_chargen_cutpoint == 8) { jmp player_create_epilogue }
 
 player_create_epilogue:
-    rts
+    jmp generation_busy_end_api
 
 // ============================================================
 // Race selection

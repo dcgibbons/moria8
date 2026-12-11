@@ -531,6 +531,8 @@ game_new_start:
     jsr input_get_modal_dismiss_key
 #endif
     jsr hal_screen_clear
+    inc generation_busy_active_api
+    jsr generation_busy_tick_api
 
 #if C128_TEST_SCRIPTED_SPELL || C128_TEST_SCRIPTED_SPELL_CANCEL || C128_TEST_SCRIPTED_BOOK_OVERLAY || C128_TEST_SCRIPTED_SPELL_LIST_OVERLAY
     jsr c128_test_seed_scripted_spell_state
@@ -623,6 +625,8 @@ c64_test_seed_point:                // the runner writes the seed here (*_seed.m
     .byte $22
 #endif
     bcc !gns_ovl_ok+
+game_loop_busy_abort_to_title:
+    jsr generation_busy_end_api
     jmp entry_main
 !gns_ovl_ok:
 #if HAL_PLATFORM_GAME_LOOP_RUNTIME_RESYNC
@@ -662,6 +666,7 @@ c64_test_seed_point:                // the runner writes the seed here (*_seed.m
     jsr hal_sound_init
 
 	    // Clear screen and do initial render
+    jsr generation_busy_end_api
 #if HAL_PLATFORM_GENERATION_BUSY_NATIVE
 	    jsr hal_screen_clear_native
 #else
@@ -1703,9 +1708,9 @@ level_change_generate_current:
     sta eff_detect_timer
     lda #OVL_DUNGEON_GEN
     jsr overlay_load
-    jsr generation_busy_tick_if_dungeon_api
+    jsr generation_busy_tick_api
     bcc !lcgc_ovl_ok+
-    jmp entry_main
+    jmp game_loop_busy_abort_to_title
 !lcgc_ovl_ok:
 #if HAL_PLATFORM_GAME_LOOP_RUNTIME_RESYNC
     jsr hal_platform_runtime_resync
@@ -1714,15 +1719,14 @@ level_change_generate_current:
     jsr c64u_turbo_fast
 #endif
     jsr tramp_level_generate
-    jsr generation_busy_tick_if_dungeon_api
+    jsr generation_busy_tick_api
     jsr tier_check_transition
 #if HAL_PLATFORM_GAME_LOOP_RESTORE_GENERATION_OVERLAY
     jsr platform_restore_generation_overlay
 #endif
     jsr monster_spawn_level
-    jsr generation_busy_tick_if_dungeon_api
     jsr item_spawn_level
-    jsr generation_busy_tick_if_dungeon_api
+    jsr generation_busy_tick_api
 #if C64_TEST_SCRIPTED_CHEST_OPEN_PRODUCT || PLUS4_TEST_SCRIPTED_CHEST_OPEN_PRODUCT
     lda #OVL_UI                   // Fixture parks in the UI overlay
     jsr overlay_load_no_kernal
@@ -1765,7 +1769,7 @@ level_change_generate_current:
 !lcgc_keep_stack:
 #endif
     jsr update_visibility
-    jsr generation_busy_end_if_dungeon_api
+    jsr generation_busy_end_api
 #if HAL_PLATFORM_GENERATION_BUSY_NATIVE
     jsr hal_screen_clear_native
 #else
@@ -1814,7 +1818,7 @@ platform_restore_generation_overlay:
     lda #OVL_DUNGEON_GEN
     jsr overlay_load
     bcc !crgo_loaded+
-    jmp entry_main
+    jmp game_loop_busy_abort_to_title
 !crgo_loaded:
     jsr hal_platform_runtime_resync
 !crgo_done:

@@ -82,6 +82,8 @@ DG_RNG_MASK             EQU (GEN_SCAN_SCRATCH_BASE + 0x0600); 0x9400..0x94FF (25
 ; Output: CF = 0
 ; ===========================================================================
 ovl_gen_town:
+    CALL busy_corner_begin
+    CALL busy_corner_tick
     XOR  A
     LD   (trap_count), A
     LD   (door_state_count), A
@@ -211,6 +213,7 @@ ovl_gen_town:
     LD   (player_data + PL_DLEVEL), A
     LD   (abi_player_dlvl), A
     CALL player_sync_to_abi
+    CALL busy_corner_tick
     CALL tramp_modal_populate_town
 
     ; Step 7: Mandatory OVL_GEN exit contract (ESC[0m + ESC[2J + clean shadows)
@@ -353,6 +356,8 @@ ovl_gen_dungeon:
     LD   HL, ovl_gen_str_busy
     CALL screen_put_str
     CALL screen_flush
+    CALL busy_corner_begin
+    CALL busy_corner_tick
 
     ; Stage 1: Reset dungeon/level counters, clear monster/item/glyph state,
     ;          initialize GEN_SCAN_SCRATCH row pointers, and blank_cave (0x00)
@@ -406,20 +411,26 @@ ovl_gen_dungeon:
     CALL dg_shuffle_rooms       ; Stage 3
     CALL dg_connect_rooms       ; Stage 4
     CALL dg_fill_cave_granite   ; Stage 5
+    CALL busy_corner_tick
     CALL dg_place_streamers     ; Stage 6
     CALL dg_place_junction_doors; Stage 7
+    CALL busy_corner_tick
     CALL dg_assign_special_room ; Stage 8a
     CALL dg_vault_seal_entrance ; Stage 8b
     CALL dg_place_stairs_dungeon; Stage 9
     CALL dg_place_traps         ; Stage 10a
+    CALL busy_corner_tick
     CALL dg_place_secrets       ; Stage 10b
     CALL dg_darken_rooms        ; Stage 11
+    CALL busy_corner_tick
     CALL dg_position_player_dungeon ; Stage 12
     CALL tramp_modal_populate_dungeon
+    CALL busy_corner_tick
     CALL tramp_items_eff_spawn_level
 
 ovl_gen_finish_exit:
     CALL screen_hard_clear
+    CALL busy_corner_end
     LD   A, 1
     LD   (hal_layout_visibility_force_redraw), A
     LD   A, UI_DIRTY_FORCE | UI_DIRTY_STATUS | UI_DIRTY_MAP
@@ -1048,6 +1059,7 @@ dg_place_rooms:
     LD   (HL), A
 
     CALL dg_draw_room
+    CALL busy_corner_tick
 
     LD   HL, room_count
     INC  (HL)
@@ -1199,7 +1211,9 @@ dg_connect_rooms:
     DEC  A
     CALL dg_conn_center_target
     CALL dg_carve_staged_tunnel
+    CALL busy_corner_tick
     CALL dg_materialize_staged_tunnel
+    CALL busy_corner_tick
 
     LD   HL, dg_conn_i
     INC  (HL)
@@ -1214,6 +1228,7 @@ dg_connect_rooms:
     DEC  A
     CALL dg_conn_center_target
     CALL dg_carve_staged_tunnel
+    CALL busy_corner_tick
     JP   dg_materialize_staged_tunnel
 
 dg_conn_center_start:
@@ -1899,6 +1914,7 @@ dg_place_streamers:
     JP   dg_carve_streamer
 
 dg_carve_streamer:
+    CALL busy_corner_tick
     LD   A, 23
     CALL dg_rng_range
     LD   B, A
@@ -3100,6 +3116,7 @@ dg_door_scan_count:     DB 0
 dg_door_orig_count:     DB 0
 dg_dr_x0:               DB 0
 dg_dr_lit:              DB 0
+
 ovl_gen_str_busy:       DB "GENERATING...", 0
 
 ovl_end:
