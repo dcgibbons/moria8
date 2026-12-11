@@ -3457,6 +3457,8 @@ def scenario_los_stairs_and_exploration(
                     break
         assert occluded_ok or sum(1 for b in grid if (b & 0x04) != 0) < 2000
 
+        # Clear ambient DL1 monsters before synthetic LOS checks and blind step_dir/back_dir walk
+        _clear_all_monsters(cli, syms)
         # Synthetic wall occlusion + dynamic LOS reveal verification (unlit tile so room-light skips)
         sx_dir = 1 if px < 194 else -1
         step_dir = "l" if sx_dir == 1 else "h"
@@ -3472,8 +3474,10 @@ def scenario_los_stairs_and_exploration(
         saved_mon0 = cli.read_mem(syms["monster_table"], 12)
         saved_mc_zp = cli.read_mem(syms["zp_mon_count"], 1)[0]
         saved_mc_abi = cli.read_mem(syms["abi_mon_count"], 1)[0]
+        saved_cdef4 = cli.read_mem(syms["cr_cdefense"] + 4, 1)[0]
         _set_map_tile(cli, px + sx_dir, py, 0xB0 | 0x08 | 0x04)      # visited lit rubble
         _set_map_tile(cli, px + 2 * sx_dir, py, 0x00 | 0x08 | 0x04 | 0x01)
+        _write_mem(cli, syms["cr_cdefense"] + 4, [saved_cdef4 & 0x7F])  # clear CD_INVISIBLE so Human Warrior can see it
         cli.write_mem(
             syms["monster_table"],
             bytes([px + 2 * sx_dir, py, 4, 10, 0, 0, 0, 100, 0, 0, 0, 0]),
@@ -3486,6 +3490,7 @@ def scenario_los_stairs_and_exploration(
         mon0_flags = cli.read_mem(syms["monster_table"] + 5, 1)[0]
         assert (mon0_flags & 0x08) != 0, "LOS across rubble must set MF_VISIBLE on monster behind it"
         cli.write_mem(syms["monster_table"], saved_mon0)
+        _write_mem(cli, syms["cr_cdefense"] + 4, [saved_cdef4])
         _write_mem(cli, syms["zp_mon_count"], [saved_mc_zp])
         _write_mem(cli, syms["abi_mon_count"], [saved_mc_abi])
 
@@ -7839,8 +7844,8 @@ def scenario_items_potions_scrolls_wands_staves(
         _set_map_tile(cli, mx0, my0, _get_map_tile(cli, mx0, my0) & ~0x01)
         _set_map_tile(cli, px + 1, py, 0x0C)
         _set_map_tile(cli, px + 2, py, 0x0C | 0x01)
-        # Set CF_EVIL (0x04) on cr_mflags[cr_t] so Detect Evil triggers cleanly; HP=15 so wand damages cleanly
-        _write_mem(cli, syms["cr_mflags"] + cr_t, [cli.read_mem(syms["cr_mflags"] + cr_t, 1)[0] | 0x04])
+        # Set CF_EVIL (0x04) & clear CF_BREEDER (0x40) on cr_mflags[cr_t] so Detect Evil triggers and monster cannot multiply in front of bolt
+        _write_mem(cli, syms["cr_mflags"] + cr_t, [(cli.read_mem(syms["cr_mflags"] + cr_t, 1)[0] | 0x04) & ~0x40])
         _write_mem(cli, syms["monster_table"] + sidx * 12, [px + 2, py, cr_t, 15, 0, 0x08, 0, 0, 0, 0, 0, 0])
 
         # Stage clean pack slots:
@@ -8304,12 +8309,16 @@ def scenario_items_potions_scrolls_wands_staves(
         _clear_all_monsters(cli, syms)
         dx_w, dir_w = (-1, "h") if px_mm + 3 >= 197 else (1, "l")
         _set_map_tile(cli, px_mm + dx_w, py_mm, 0xE2)         # TILE_TRAP | FLAG_HAS_ITEM
-        _set_map_tile(cli, px_mm + 2 * dx_w, py_mm, 0x80)     # TILE_DOOR_CLOSED
+        _set_map_tile(cli, px_mm + 2 * dx_w, py_mm, 0x88)     # TILE_DOOR_CLOSED | FLAG_LIT
         _set_map_tile(cli, px_mm + 3 * dx_w, py_mm, 0x00)     # clear floor
         _write_mem(cli, syms["trap_count"], [2])
         _write_mem(cli, syms["trap_x"], [px_mm + dx_w, px_mm + dx_w])
         _write_mem(cli, syms["trap_y"], [py_mm, py_mm + (-2 if py_mm >= 64 else 2)])
         _write_mem(cli, syms["trap_type"], [0, 17])           # slot 0 removed, slot 1 (TRAP_AGGRAVATE=17) must survive
+        _write_mem(cli, syms["door_state_count"], [2])
+        _write_mem(cli, syms["door_state_x"], [0, px_mm + 2 * dx_w])
+        _write_mem(cli, syms["door_state_y"], [0, py_mm])
+        _write_mem(cli, syms["door_state_val"], [15, 15])
         _write_mem(cli, syms["fi_item_id"], [204] + [0xFF] * 41)
         _write_mem(cli, syms["fi_x"], [px_mm + dx_w])
         _write_mem(cli, syms["fi_y"], [py_mm])
@@ -8323,9 +8332,29 @@ def scenario_items_potions_scrolls_wands_staves(
         _dismiss_more(cli)
         assert cli.read_mem(syms["trap_count"], 1)[0] == 1, "Wand Trap/Door Destr failed to remove beam trap"
         assert cli.read_mem(syms["trap_type"], 1)[0] == 17, "Swap-delete corrupted remaining trap_type"
-        assert (_get_map_tile(cli, px_mm + 2 * dx_w, py_mm) & 0xF0) == 0x00, "Wand Trap/Door Destr failed to break closed door"
+        assert _get_map_tile(cli, px_mm + 2 * dx_w, py_mm) == 0x0C, "Wand Trap/Door Destr failed to preserve door flags without FLAG_OCCUPIED"
+        assert cli.read_mem(syms["door_state_count"], 1)[0] == 1, "Wand Trap/Door Destr failed to clear hit door_state slot"
         assert cli.read_mem(syms["fi_p1"], 1)[0] == 0x40, "Wand Trap/Door Destr failed to disarm chest"
         assert (cli.read_mem(syms["fi_meta_hi"], 1)[0] & 0x3F) == 48, "Wand Trap/Door Destr altered fi_meta_hi ego"
+
+        # Scroll of Trap/Door Destruction (119): DE preserved across _ie_clear_door_state_at when door_state_count is odd
+        _write_mem(cli, syms["fi_item_id"], [0xFF])
+        _write_mem(cli, syms["zp_item_count"], [0])
+        _write_mem(cli, syms["door_state_count"], [1])
+        _write_mem(cli, syms["door_state_x"], [0])
+        _write_mem(cli, syms["door_state_y"], [0])
+        _write_mem(cli, syms["door_state_val"], [15])
+        _set_map_tile(cli, px_mm + dx_w, py_mm, 0xF0)         # TILE_SECRET, dark, unoccupied
+        _set_map_tile(cli, px_mm + 2 * dx_w, py_mm, 0x88)     # TILE_DOOR_CLOSED | FLAG_LIT, unoccupied
+        cli.write_mem(syms["inv_item_id"], bytes([0xFF] * 22))
+        _set_inv_item(cli, syms, 0, 119, qty=1, flags=0x02)
+        cli.send_keys("ra")
+        cli.run_idle()
+        _dismiss_more(cli)
+        assert _get_map_tile(cli, px_mm + dx_w, py_mm) == 0x04, "Scroll Trap/Door Destr corrupted secret door flags"
+        assert _get_map_tile(cli, px_mm + 2 * dx_w, py_mm) == 0x0C, "Scroll Trap/Door Destr corrupted lit door flags"
+        assert cli.read_mem(syms["door_state_count"], 1)[0] == 1, "Scroll Trap/Door Destr altered unrelated door_state_count"
+        _write_mem(cli, syms["door_state_count"], [0])
 
         # Scroll of Trap Creation (118): uses rng_range(TRAP_TYPE_COUNT) instead of trap_count index
         _write_mem(cli, syms["trap_count"], [0])
