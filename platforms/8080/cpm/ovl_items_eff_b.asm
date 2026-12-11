@@ -1826,7 +1826,9 @@ _ieb_dest_tile_bc:
     CP   TILE_SECRET
     RET  NZ
 .dtb_door:
+    PUSH DE
     CALL _ieb_clear_door_state_at   ; preserves B, C
+    POP  DE
 .dtb_flr:
     LD   A, E
     AND  TILE_FLAG_MASK
