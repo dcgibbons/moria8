@@ -10,7 +10,7 @@ from moria_playtest import nav
 from moria_playtest.game import (Mode, Observation, classify, derive_rng, find_jsr,
                                  snapshot_cpu_clock)
 from moria_playtest.ports import (APPLE2, ATARI8, ATARI8_CART, BBCMASTER, C64, C64_CART, C64_NOREU, C128, C128_256K, C128_CART,
-                                   CX16, CX16_CART, PLUS4, PLUS4_CART, PORTS)
+                                   CX16, CX16_CART, PLUS4, PLUS4_CART, PORTS, VIC20_P3)
 from moria_playtest.screen import decode_rows, screen_code_to_char
 
 ABI = abimod.Abi(labels={"zp_player_x": 0x2B, "zp_player_y": 0x2C, "zp_player_hp_lo": 0x2D,
@@ -1058,6 +1058,91 @@ class X16BlockReadTest(unittest.TestCase):
         process.sent.clear()
         self.assertEqual(mon.mem_get(0x0410, 4), bytes(range(0x10, 0x14)))
         self.assertEqual(process.sent, ["RQM 0410", "RQM 0411", "RQM 0412", "RQM 0413"])
+
+
+class Vic20P3PortTest(unittest.TestCase):
+    def test_port_definition_and_env_overrides(self) -> None:
+        from unittest import mock
+        self.assertIn(VIC20_P3.name, PORTS)
+        self.assertEqual(VIC20_P3.platform, "vic20")
+        self.assertEqual(VIC20_P3.backend, "vic20_p3")
+        self.assertEqual(VIC20_P3.required_flags, ("-penultimate280k",))
+        self.assertEqual(VIC20_P3.cartridge, "")
+        self.assertFalse(VIC20_P3.snapshots)
+        with mock.patch.dict(os.environ, {}, clear=True):
+            self.assertEqual(launch.emulator_executable(VIC20_P3), "xvic")
+            self.assertEqual(launch.emulator_extra_args(VIC20_P3), ())
+        with mock.patch.dict(os.environ, {"VICEVIC20_P3": "patched-xvic",
+                                          "VICEVIC20_P3_FLAGS": "-directory /opt/vice/vic20 -ntsc"}, clear=True):
+            self.assertEqual(launch.emulator_executable(VIC20_P3), "patched-xvic")
+            self.assertEqual(launch.emulator_extra_args(VIC20_P3), ("-directory", "/opt/vice/vic20", "-ntsc"))
+
+    def test_launch_requires_flag_and_places_env_flags_after_default(self) -> None:
+        from unittest import mock
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            w0 = root / "w0"
+            w0.mkdir()
+            disk = root / "moria8-vic20-p3.d64"
+            disk.write_bytes(b"d")
+            with mock.patch.dict(os.environ, {"VICEVIC20_P3": "stock-xvic"}, clear=True), \
+                    mock.patch.object(launch, "find_vice", return_value="stock-xvic"), \
+                    mock.patch.object(launch, "vice_supports_flag", return_value=False):
+                with self.assertRaisesRegex(RuntimeError, "VICEVIC20_P3"):
+                    launch.ViceProcess(0, w0, disk, 6600, emulator="stock-xvic", target=VIC20_P3).start(autostart=True)
+
+            launched: list[list[str]] = []
+
+            def popen(args, **kw):
+                launched.append(list(args))
+                return mock.Mock(poll=lambda: None)
+
+            with mock.patch.dict(os.environ, {"VICEVIC20_P3": "patched-xvic",
+                                              "VICEVIC20_P3_FLAGS": "-directory custom"}, clear=True), \
+                    mock.patch.object(launch, "find_vice", return_value="patched-xvic"), \
+                    mock.patch.object(launch, "vice_version", return_value="3.10"), \
+                    mock.patch.object(launch, "vice_supports_flag", return_value=True), \
+                    mock.patch.object(launch, "write_vice_config", return_value=root / "vicerc"), \
+                    mock.patch.object(launch.subprocess, "Popen", side_effect=popen), \
+                    mock.patch.object(launch, "ViceMonitor"):
+                launch.ViceProcess(0, w0, disk, 6600, emulator="patched-xvic", target=VIC20_P3).start(autostart=True)
+            args = launched[0]
+            self.assertGreater(args.index("-directory"), args.index("-default"))
+            self.assertIn("-penultimate280k", args)
+            self.assertEqual(args[-2:], ["-autostart", str(disk)])
+            self.assertNotIn("-cartcrt", args)
+            self.assertNotIn("-umwriteback", args)
+
+    def test_p3_game_reads_and_restores_bank0(self) -> None:
+        from unittest import mock
+        from moria_playtest.vic20 import (P3_BANK_ACTIVE, P3_BANK_BLK3, P3_BANK_MAP_RUNTIME, P3_BANK_REG,
+                                          VIC_BANK_AUXDATA, VIC_BANK_BLK3_MAIN, VIC_BANK_RUNTIME, Vic20P3Game)
+
+        writes: list[tuple[int, bytes]] = []
+        reads: list[tuple[int, int, int]] = []
+        mon = mock.Mock()
+        mon.send.side_effect = lambda cmd, body: writes.append((cmd, body)) or 1
+        mon.mem_get.side_effect = lambda addr, length, bank: reads.append((addr, length, bank)) or (b"\xaa" * length)
+        game = Vic20P3Game(mon, ABI, Path("."), port=VIC20_P3)
+        game.ram = 7
+
+        self.assertEqual(game._read_blk5_sram(VIC_BANK_RUNTIME, 0xA027, 4), b"\xaa" * 4)
+        self.assertEqual(game._read_blk5_sram(VIC_BANK_AUXDATA, 0xA000, 3), b"\xaa" * 3)
+        self.assertEqual(game._read_blk3_sram(VIC_BANK_BLK3_MAIN, 0x71CA, 2), b"\xaa" * 2)
+        self.assertEqual(reads, [(0x2027, 4, 7), (0xA000, 3, 7), (0x31CA, 2, 7)])
+        bank_seq = [body[-1] for _cmd, body in writes]
+        self.assertEqual(bank_seq, [P3_BANK_MAP_RUNTIME, P3_BANK_ACTIVE,
+                                    P3_BANK_MAP_RUNTIME, P3_BANK_ACTIVE,
+                                    P3_BANK_BLK3, P3_BANK_ACTIVE])
+        for _cmd, body in writes:
+            addr = struct.unpack_from("<H", body, 1)[0]
+            self.assertEqual(addr, P3_BANK_REG)
+
+        writes.clear()
+        mon.mem_get.side_effect = RuntimeError("boom")
+        with self.assertRaisesRegex(RuntimeError, "boom"):
+            game._read_blk5_sram(VIC_BANK_RUNTIME, 0xA027, 4)
+        self.assertEqual([body[-1] for _cmd, body in writes], [P3_BANK_MAP_RUNTIME, P3_BANK_ACTIVE])
 
 
 if __name__ == "__main__":

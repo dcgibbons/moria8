@@ -12,11 +12,13 @@ import ctypes
 import hashlib
 import os
 import re
+import shlex
 import shutil
 import signal
 import socket
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 from dataclasses import dataclass, field
@@ -224,6 +226,80 @@ def find_vice(name: str = "x64sc") -> str:
     return path
 
 
+def emulator_executable(port: Port, env: dict[str, str] | None = None) -> str:
+    env = os.environ if env is None else env
+    if port.emulator_env:
+        value = env.get(port.emulator_env, "").strip()
+        if value:
+            return value
+    return port.emulator
+
+
+def emulator_extra_args(port: Port, env: dict[str, str] | None = None) -> tuple[str, ...]:
+    env = os.environ if env is None else env
+    if not port.emulator_flags_env:
+        return ()
+    raw = env.get(port.emulator_flags_env, "").strip()
+    return tuple(shlex.split(raw)) if raw else ()
+
+
+@lru_cache(maxsize=None)
+def vice_supports_flag(exe: str, flag: str, extra_flags: tuple[str, ...] = ()) -> bool:
+    """Return True if VICE executable ``exe`` documents ``flag`` in ``-help`` output."""
+    resolved = shutil.which(exe)
+    if resolved is None:
+        return False
+    pattern = re.compile(rf"(?m)^\s*{re.escape(flag)}(?:\s|$)")
+    with tempfile.TemporaryDirectory() as td:
+        env = dict(
+            os.environ,
+            HOME=td,
+            XDG_CONFIG_HOME=td,
+            XDG_STATE_HOME=td,
+            XDG_CACHE_HOME=td,
+            XDG_DATA_HOME=td,
+        )
+        attempts = (
+            [resolved, "-console", *extra_flags, "-help"],
+            [resolved, *extra_flags, "-help"],
+        )
+        for index, cmd in enumerate(attempts):
+            try:
+                res = subprocess.run(
+                    cmd,
+                    env=env,
+                    stdin=subprocess.DEVNULL,
+                    capture_output=True,
+                    text=True,
+                    timeout=15,
+                )
+            except (OSError, subprocess.SubprocessError):
+                return False
+            out = (res.stdout or "") + "\n" + (res.stderr or "")
+            if pattern.search(out):
+                return True
+            if index == 0 and res.returncode == 0:
+                return False
+    return False
+
+
+def missing_prereqs(port: Port, env: dict[str, str] | None = None) -> list[str]:
+    env = os.environ if env is None else env
+    missing = [f"{var} not set" for var in port.required_roms if not env.get(var, "")]
+    if port.required_flags:
+        exe = emulator_executable(port, env)
+        extra = emulator_extra_args(port, env)
+        if shutil.which(exe) is None:
+            hint = f" (set {port.emulator_env})" if port.emulator_env else ""
+            missing.append(f"{exe} not found{hint}")
+        else:
+            for flag in port.required_flags:
+                if not vice_supports_flag(exe, flag, extra):
+                    hint = f" (set {port.emulator_env})" if port.emulator_env else ""
+                    missing.append(f"{exe} lacks {flag}{hint}")
+    return missing
+
+
 def port_free(port: int) -> bool:
     with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
         sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
@@ -254,6 +330,12 @@ class ViceProcess:
     def start(self, *, autostart: bool = True, connect_timeout: float = 30.0,
               response_timeout: float = 60.0) -> ViceMonitor:
         exe = find_vice(self.emulator)
+        port_extra = emulator_extra_args(self.target)
+        for flag in self.target.required_flags:
+            if not vice_supports_flag(exe, flag, port_extra):
+                hint = (f"; set {self.target.emulator_env}=/path/to/patched/{self.target.emulator}"
+                        if self.target.emulator_env else "")
+                raise RuntimeError(f"{self.target.name}: '{exe}' lacks required flag {flag}{hint}")
         config = str(write_vice_config(exe, self.workdir))
         roms = rom_args(port=self.target)
         if self.target.backend == "cpm_c128":
@@ -264,6 +346,7 @@ class ViceProcess:
                     shutil.copyfile(src, boot_copy)
                     roms[i + 1] = str(boot_copy)
         self.args = [exe, *(normalize_vice_arg(exe, config if a == "VICE_CONFIG" else a) for a in self.target.resource_args),
+                     *(normalize_vice_arg(exe, a) for a in port_extra),
                      *roms, *(normalize_vice_arg(exe, a) for a in self.extra_args),
                      "-binarymonitor", "-binarymonitoraddress", f"127.0.0.1:{self.port}"]
         if self.target.backend == "cpm_c128":

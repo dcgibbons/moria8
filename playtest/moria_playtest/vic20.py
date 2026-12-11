@@ -20,6 +20,13 @@ VIC_BANK_AUXDATA = 20
 
 VIC_SCREEN_ROWS = 24
 
+P3_BANK_REG = 0x9806
+P3_BANK_ACTIVE = 0
+P3_BANK_BLK3 = 1
+P3_BANK_MAP_RUNTIME = 2
+P3_BLK3_OFFSET = 0x4000
+P3_RUNTIME_OFFSET = 0x8000
+
 
 class Vic20Game(Game):
     """``Game`` driver for VIC-20 + UltiMem 8 MB cartridge under ``xvic``."""
@@ -117,3 +124,29 @@ class Vic20Game(Game):
     def screenshot(self, path: Path) -> bool:
         self.mon.screenshot(path)
         return True
+
+
+class Vic20P3Game(Vic20Game):
+    """``Game`` driver for VIC-20 + Penultimate+3dcr 280 KB under patched ``xvic``."""
+
+    def _write_p3_bank(self, bank: int) -> None:
+        self._write_ultimem(P3_BANK_REG, bytes([bank]))
+
+    def _read_p3_bank(self, bank: int, addr: int, length: int) -> bytes:
+        try:
+            self._write_p3_bank(bank)
+            return self.mon.mem_get(addr, length, self.ram)
+        finally:
+            self._write_p3_bank(P3_BANK_ACTIVE)
+
+    def _read_blk5_sram(self, bank: int, addr: int, length: int) -> bytes:
+        if bank == VIC_BANK_RUNTIME:
+            return self._read_p3_bank(P3_BANK_MAP_RUNTIME, addr - P3_RUNTIME_OFFSET, length)
+        if bank == VIC_BANK_AUXDATA:
+            return self._read_p3_bank(P3_BANK_MAP_RUNTIME, addr, length)
+        raise ValueError(f"unsupported VIC-20 P3DCR BLK5 bank {bank}")
+
+    def _read_blk3_sram(self, bank: int, addr: int, length: int) -> bytes:
+        if bank == VIC_BANK_BLK3_MAIN:
+            return self._read_p3_bank(P3_BANK_BLK3, addr - P3_BLK3_OFFSET, length)
+        raise ValueError(f"unsupported VIC-20 P3DCR BLK3 bank {bank}")

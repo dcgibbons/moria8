@@ -20,9 +20,9 @@ from . import knowledge
 from .cpm import CpmC128Game, CpmGame, CpmProcess
 from .game import Game, Observation
 from .launch import (PLAYTEST_OUT, SHIPPING, Build, ViceProcess, allocate_port, check_disk,
-                     prepare_worker, rom_args, sha256)
+                     emulator_executable, emulator_extra_args, prepare_worker, rom_args, sha256)
 from .mame import MameGame, MameProcess
-from .vic20 import Vic20Game
+from .vic20 import Vic20Game, Vic20P3Game
 from .x16 import X16Game, X16Process
 
 CACHE = PLAYTEST_OUT / "cache"
@@ -33,7 +33,7 @@ def cache_key(emulator: str, build: Build = SHIPPING) -> str:
     roms = rom_args(port=build.target)
     cart = build.disk.parent / build.target.cartridge if build.target.cartridge else None
     material = "|".join([sha256(build.prg), sha256(build.disk), *([sha256(cart)] if cart else []),
-                         emulator, *build.target.resource_args,
+                         emulator, *build.target.resource_args, *emulator_extra_args(build.target),
                          *(sha256(Path(a)) if i % 2 else a for i, a in enumerate(roms))])
     return hashlib.sha256(material.encode()).hexdigest()[:16]
 
@@ -69,7 +69,7 @@ class Worker:
                  extra_args: tuple[str, ...] = (), extra_env: dict[str, str] | None = None) -> None:
         self.run_dir = run_dir
         self.worker_id = worker_id
-        self.emulator = emulator or build.target.emulator
+        self.emulator = emulator or emulator_executable(build.target)
         self.hang_emulated_seconds = hang_emulated_seconds
         self.build = build
         self.extra_args = extra_args   # more emulator options (VICE/MAME; disk.py)
@@ -120,13 +120,14 @@ class Worker:
                 boot = abimod.parse_vs(self.build.prg.parent / "cartridge_boot.sym")
                 self.game.boot_cold_start = boot["boot_cold_start"][0]
             return self.game
-        if port.backend == "vic20":
+        if port.backend in ("vic20", "vic20_p3"):
             self.vp = ViceProcess(self.worker_id, self.workdir, self.disk,
                                   allocate_port(self.worker_id), self.emulator, port,
                                   extra_args=self.extra_args, cartridge=self.cartridge)
             monitor = self.vp.start(autostart=autostart)
-            self.game = Vic20Game(monitor, self.abi, self.workdir,
-                                  hang_emulated_seconds=self.hang_emulated_seconds, port=port)
+            cls = Vic20P3Game if port.backend == "vic20_p3" else Vic20Game
+            self.game = cls(monitor, self.abi, self.workdir,
+                            hang_emulated_seconds=self.hang_emulated_seconds, port=port)
             return self.game
         self.vp = ViceProcess(self.worker_id, self.workdir, self.disk,
                               allocate_port(self.worker_id), self.emulator, self.build.target,

@@ -48,8 +48,9 @@ VICE64      ?= x64sc
 VICE128     ?= x128
 VICEPLUS4   ?= xplus4
 VICEVIC20   ?= xvic
-VICEVIC20_P3 ?= $(VICEVIC20)
+VICEVIC20_P3 := $(or $(strip $(VICEVIC20_P3)),$(VICEVIC20))
 VICEVIC20_P3_FLAGS ?=
+REQUIRE_ALL_ROMS ?= 0
 
 # ── Output layout ─────────────────────────────────────────
 BUILD       ?= ../../build
@@ -288,12 +289,12 @@ C128_MAIN_OUTPUTS += $(OUT128)/legalui $(C128_EXTRA_OVERLAYS)
 	test64-cartridge test64-cartridge-assets test64-cartridge-persistence \
 	test128 check128-payloads test128-guards test128-units test128-boot test128-town test128-cache test128-diag test128-fast test128-fast-smoke test128-soak-long test128-cartridge \
 	testplus4 testplus4-build testplus4-runtime testplus4-cartridge testplus4-cartridge-assets testplus4-cartridge-persistence \
-	testvic20 testvic20-memory-contract testvic20-memory-contract-selftest testvic20-p3-selftest clean \
+	testvic20 testvic20-memory-contract testvic20-memory-contract-selftest testvic20-p3 testvic20-p3-selftest clean \
 	check-zp check-6502-lint check-hal-boundaries cleanup-source-symbols cleanup-source-symbols-c64 cleanup-source-symbols-c128 cleanup-source-symbols-plus4 cleanup-source-symbols-vic20 ensure-kickass kickass create-symlinks
 
 all: build
 
-build: build64 build128 buildplus4 buildvic20
+build: build64 build128 buildplus4 buildvic20 buildvic20-p3
 
 build64: $(C64_BUILD_ARTIFACTS) cartridge64
 	@mkdir -p "$(OUT64)"
@@ -316,7 +317,7 @@ cartridgevic20: $(OUT)/moria8-vic20.crt $(OUT)/moria8-vic20.zip
 
 diskvic20: cartridgevic20
 
-disk: $(DISK64_IMAGE) $(OUT)/moria8-c64.crt $(DISK128_IMAGES) $(OUT)/moria8-c128.crt $(DISKPLUS4_IMAGE) $(OUT)/moria8-plus4.crt $(OUT)/moria8-vic20.crt $(OUT)/moria8-vic20.zip
+disk: $(DISK64_IMAGE) $(OUT)/moria8-c64.crt $(DISK128_IMAGES) $(OUT)/moria8-c128.crt $(DISKPLUS4_IMAGE) $(OUT)/moria8-plus4.crt $(OUT)/moria8-vic20.crt $(OUT)/moria8-vic20.zip buildvic20-p3
 
 disk64: $(DISK64_IMAGE)
 
@@ -357,7 +358,7 @@ runvic20-pal: cartridgevic20
 	$(VICEVIC20) -pal -cartcrt "$(OUT)/test/vic20/moria8-vic20.crt" -umwriteback -sound $(VICE_SOUND_ARGS)
 
 runvic20-p3: buildvic20-p3
-	@"$(VICEVIC20_P3)" -help 2>&1 | grep -q -- -penultimate280k || { \
+	@python3 -B ../../tools/vice_config.py --has-flag "$(VICEVIC20_P3)" -penultimate280k $(VICEVIC20_P3_FLAGS) || { \
 		echo "ERROR: '$(VICEVIC20_P3)' does not support -penultimate280k (280K banked RAM)." >&2; \
 		echo "Pass VICEVIC20_P3=/path/to/patched/xvic [VICEVIC20_P3_FLAGS=\"-directory ...\"]" >&2; \
 		exit 1; \
@@ -367,7 +368,7 @@ runvic20-p3: buildvic20-p3
 	"$(VICEVIC20_P3)" $(VICEVIC20_P3_FLAGS) -model ntsc $$(python3 -B ../../tools/vice_config.py --busdevice "$(VICEVIC20_P3)" 8 off) $(RUN_FLAGS_VIC20_P3) -autostart "$(OUT)/test/vic20-p3/moria8-vic20-p3.d64"
 
 runvic20-p3-pal: buildvic20-p3
-	@"$(VICEVIC20_P3)" -help 2>&1 | grep -q -- -penultimate280k || { \
+	@python3 -B ../../tools/vice_config.py --has-flag "$(VICEVIC20_P3)" -penultimate280k $(VICEVIC20_P3_FLAGS) || { \
 		echo "ERROR: '$(VICEVIC20_P3)' does not support -penultimate280k (280K banked RAM)." >&2; \
 		echo "Pass VICEVIC20_P3=/path/to/patched/xvic [VICEVIC20_P3_FLAGS=\"-directory ...\"]" >&2; \
 		exit 1; \
@@ -1075,6 +1076,18 @@ $(OUTVIC20_P3)/.p3bundle.stamp: $(OUTVIC20_P3)/.main.stamp $(OUTVIC20_P3)/loader
 	touch "$@"
 
 buildvic20-p3: $(OUTVIC20_P3)/.p3bundle.stamp
+
+testvic20-p3: buildvic20-p3 testvic20-p3-selftest
+	@if python3 -B ../../tools/vice_config.py --has-flag "$(VICEVIC20_P3)" -penultimate280k $(VICEVIC20_P3_FLAGS); then \
+		rm -rf "$(OUT)/test/vic20-p3/tour"; \
+		VICEVIC20_P3="$(VICEVIC20_P3)" VICEVIC20_P3_FLAGS="$(VICEVIC20_P3_FLAGS)" \
+		PYTHONPATH="../../playtest" python3 -B -m moria_playtest.tour vic20-p3 "$(OUT)/test/vic20-p3/tour"; \
+	elif [ "$(strip $(REQUIRE_ALL_ROMS))" = "1" ]; then \
+		echo "ERROR: '$(VICEVIC20_P3)' does not support -penultimate280k and REQUIRE_ALL_ROMS=1. Set VICEVIC20_P3=/path/to/patched/xvic." >&2; \
+		exit 1; \
+	else \
+		echo "SKIP: testvic20-p3 runtime ('$(VICEVIC20_P3)' lacks -penultimate280k; set VICEVIC20_P3=/path/to/patched/xvic)"; \
+	fi
 
 testvic20-p3-selftest:
 	python3 -B ../../tools/make_vic20_p3.py --selftest

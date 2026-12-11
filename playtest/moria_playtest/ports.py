@@ -94,6 +94,9 @@ class Port:
     base_labels: dict[str, str] | None = None
     base_consts: dict[str, tuple[str, int] | tuple[str, int, str]] | None = None
     zp_aliases: tuple[tuple[str, int, str], ...] = ()
+    emulator_env: str = ""
+    emulator_flags_env: str = ""
+    required_flags: tuple[str, ...] = ()
 
     @property
     def platform(self) -> str:
@@ -327,6 +330,35 @@ VIC20 = Port(
     key_entries=("input_get_key", "input_get_key_raw"),
     snapshots=False,
     backend="vic20",
+)
+
+VIC20_P3 = replace(
+    VIC20,
+    name="vic20-p3",
+    out="vic20-p3",
+    program="moria8.res.prg",
+    disk="moria8-vic20-p3.d64",
+    cartridge="",
+    disk_target="buildvic20-p3",
+    disk_files={},
+    resource_args=(
+        "-console", "-default", "-config", "VICE_CONFIG", "+saveres",
+        "+sound", "-sounddev", "dummy",
+        "-warp", "-model", "ntsc", "-seed", "1",
+        "-penultimate280k", "+busdevice8", "+drive8truedrive", "+autostart-handle-tde",
+        "-drive8type", "1541", "-trapdevice8", "-autostartprgmode", "1", "-drive9type", "0",
+    ),
+    labels={
+        **VIC20.labels,
+        "vic_blk3_bank": "platforms/commodore/vic20/memory_bank_p3.s",
+        "vic_blk5_cfg": "platforms/commodore/vic20/memory_bank_p3.s",
+        "vic_blk5_bank": "platforms/commodore/vic20/memory_bank_p3.s",
+    },
+    source="vic20",
+    backend="vic20_p3",
+    emulator_env="VICEVIC20_P3",
+    emulator_flags_env="VICEVIC20_P3_FLAGS",
+    required_flags=("-penultimate280k",),
 )
 
 APPLE2 = Port(
@@ -843,5 +875,5 @@ CPM_C128 = replace(
 )
 
 PORTS: dict[str, Port] = {port.name: port for port in
-                          (C64, C64_NOREU, C64_CART, PLUS4, PLUS4_CART, C128, C128_VDC64K, C128_256K, C128_CART, VIC20, APPLE2, ATARI8,
+                          (C64, C64_NOREU, C64_CART, PLUS4, PLUS4_CART, C128, C128_VDC64K, C128_256K, C128_CART, VIC20, VIC20_P3, APPLE2, ATARI8,
                            ATARI8_CART, BBCMASTER, CX16, CX16_CART, CPM, CPM8080, CPM_C128)}
