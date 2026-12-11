@@ -1,9 +1,11 @@
 # Moria8
 
 Moria8 is a port of the classic roguelike game, Moria, for 8-bit platforms
-written in platform-specific assembly. It targets the Commodore 64, Plus/4, and
-128 systems, the Apple II, the Commander X16, Atari 8-bit systems, the
-Acorn BBC Master 128, CP/M 2.2 Z80 systems (in progress), and CP/M 2.2 Intel 8080 systems (Altair 8800 / IMSAI 8080 / `z80pack`, in progress).
+written in platform-specific assembly. It targets the Commodore 64, Plus/4,
+128, and VIC-20 (UltiMem 8 MB / Penultimate+3dcr 280K, in progress) systems,
+the Apple II, the Commander X16, Atari 8-bit systems, the Acorn BBC Master 128,
+CP/M 2.2 Z80 systems (in progress), and CP/M 2.2 Intel 8080 systems
+(Altair 8800 / IMSAI 8080 / `z80pack`, in progress).
 
 Visit **[moria8.org](https://moria8.org)** for downloads, guides, the monster
 compendium, and platform gameplay previews.
@@ -60,8 +62,11 @@ environment up front.
   `tools/prodos/` during `make diskapple2` and `make testapple2-runtime`
   (override with `AC_BIN`, `PRODOS`, and `BOOTBLOCKS`)
 - **Commodore disk packaging & testing:** VICE 3.8+ (3.10+ recommended; `c1541` for
-  `make disk*`; `cartconv`, `x64sc`, `x128`, and `xplus4` for `run*` and `test*`
-  / `test*-cartridge` targets; see [docs/BUILDING.md](docs/BUILDING.md) for Debian
+  `make disk*`; `cartconv`, `x64sc`, `x128`, `xplus4`, and `xvic` for `run*` and
+  `test*` / `test*-cartridge` targets; `runvic20-p3` and `testvic20-p3` runtime
+  additionally accept a patched `xvic` supporting `-penultimate280k` via
+  `VICEVIC20_P3` and `VICEVIC20_P3_FLAGS`, and skip runtime gracefully when absent
+  unless `REQUIRE_ALL_ROMS=1`; see [docs/BUILDING.md](docs/BUILDING.md) for Debian
   `contrib` and Debian/Ubuntu VICE ROM setup)
 - **Apple IIe / Atari 8-bit / BBC Master 128 emulation:** MAME (`apple2ee`,
   `a800xl` / `a130xe`, `bbcm`) with non-redistributable system ROM paths
@@ -84,11 +89,11 @@ environment up front.
 ```sh
 make check-deps         # Check required host build/test tools (`python3 -B tools/check_deps.py` / `gmake` on macOS)
 make build              # Build binaries and cartridges for all platforms under build/
-make disk               # Build all 20 shipping disks, archives, and cartridges under build/
+make disk               # Build all 24 shipping disks, archives, and cartridges under build/
 make run                # Launch the Commodore 64 disk in VICE
-make test               # Run the regression suite (`make -j8 -O test` runs all 9 stages)
-make artifact-checksums # Build all 20 versioned release artifacts and build/release/SHA256SUMS
-make artifacts          # Build, checksum, and GPG-sign all 20 release artifacts
+make test               # Run the regression suite (`make -j8 -O test` runs all 10 stages)
+make artifact-checksums # Build all 22 versioned release artifacts and build/release/SHA256SUMS
+make artifacts          # Build, checksum, and GPG-sign all 22 release artifacts
 make clean              # Remove build/ artifacts
 ```
 
@@ -103,6 +108,8 @@ make clean              # Remove build/ artifacts
 | Commander X16 | `make diskcx16` | `make cartridgecx16` | `make runcx16` (`runcx16-cart`) | `make testcx16` (`testcx16-runtime`, `testcx16-cartridge`) | `moria8-cx16.zip`, `moria8-cx16.crt` |
 | Atari 8-bit | `make diskatari8` | `make cartridgeatari8` | `make runatari8` (`runatari8-130xe`, `runatari8-cart`, `runatari8-cart-130xe`) | `make testatari8` (`testatari8-fast-smoke`, `testatari8-cartridge`) | `moria8-atari8.atr`, `moria8-atari8.car` |
 | BBC Master 128 | `make diskbbcmaster` | — | `make runbbcmaster` | `make testbbcmaster` (`testbbcmaster-fast-smoke`, `testbbcmaster-runtime`) | `moria8-bbcmaster.ssd` |
+| Commodore VIC-20 (UltiMem 8 MB) *(in progress)* | `make diskvic20` | `make cartridgevic20` | `make runvic20` (`runvic20-pal`) | `make testvic20` (`testvic20-memory-contract`) | `moria8-vic20.crt`, `moria8-vic20.zip` |
+| Commodore VIC-20 (Penultimate+3dcr 280K) *(in progress)* | `make buildvic20-p3` | — | `make runvic20-p3` (`runvic20-p3-pal`) | `make testvic20-p3` (`testvic20-p3-selftest`) | `moria8-vic20-p3.d64`, `moria8-vic20-p3.zip` |
 | CP/M 2.2 (Z80) *(in progress)* | `make diskcpm` | — | `make runcpm` | `make testcpm` (`testcpm-memory-contract`) | `moria8-cpm.zip`, `moria8-cpm-kaypro2.dsk`, `moria8-cpm-kaypro4.dsk`, `moria8-cpm-c128.d71` |
 | CP/M 2.2 (Intel 8080) *(in progress)* | `make diskcpm8080` | — | `make runcpm8080` | `make testcpm8080` (`testcpm8080-memory-contract`) | `moria8-cpm8080.zip`, `moria8-cpm8080-8inch.dsk` |
 
