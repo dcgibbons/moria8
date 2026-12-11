@@ -22,7 +22,7 @@ compendium, and platform gameplay previews.
 | Atari 8-bit | Released ([notes](docs/release_notes/release_notes-v2.0.0.md)) | [moria8-atari8-v2.0.0.atr](https://github.com/dcgibbons/moria8/releases/download/v2.0.0/moria8-atari8-v2.0.0.atr) · [moria8-atari8-v2.0.0.car](https://github.com/dcgibbons/moria8/releases/download/v2.0.0/moria8-atari8-v2.0.0.car) |
 | Acorn BBC Master 128 | Released ([notes](docs/release_notes/release_notes-v2.0.0.md)) | [moria8-bbcmaster-v2.0.0.ssd](https://github.com/dcgibbons/moria8/releases/download/v2.0.0/moria8-bbcmaster-v2.0.0.ssd) |
 | Commodore PET | Unlikely | |
-| Commodore VIC-20 | Unlikely | |
+| Commodore VIC-20 | In Progress | |
 | CP/M (Z80) | In Progress | |
 | CP/M (Intel 8080) | In Progress | |
 | MSX | Planned | |

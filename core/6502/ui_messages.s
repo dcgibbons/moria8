@@ -131,6 +131,10 @@ msg_print:
 // msg_print_cached — Display message using msg_src_lo/msg_src_hi as source.
 // Used by C128 Huffman path to avoid a decode->print ZP pointer race.
 msg_print_cached:
+#if HAL_PLATFORM_MSG_PRINT_BANKED
+    jmp hal_msg_print_cached_tramp
+msg_print_cached_body:
+#endif
 #if HAL_PLATFORM_REASSERT_BEFORE_MESSAGE_RENDER
     // Message rendering is hit constantly during live gameplay; reassert
     // platform-selected runtime state here so leaked OS state can't persist
@@ -140,7 +144,9 @@ msg_print_cached:
 
     lda zp_msg_flags
     cmp #MSG_PENDING | MSG_FULL
-    beq !show_more+
+    bne !mpc_not_full+
+    jmp !show_more+
+!mpc_not_full:
 
     and #MSG_PENDING
     bne !use_row1+
@@ -150,13 +156,42 @@ msg_print_cached:
     jsr hal_screen_clear_row
     lda #MSG_ROW + 1
     jsr hal_screen_clear_row
+#if HAL_PLATFORM_MSG_NATIVE_WRAP
+    lda #0
+    sta msg_row1_col
+#endif
 
     lda #MSG_ROW
     jsr mpc_put_row
+#if HAL_PLATFORM_MSG_NATIVE_WRAP
+    lda msg_row1_col
+    beq !mpc_r0_only+
+    lda #MSG_PENDING | MSG_FULL
+    bne !mpc_flags_save+        // Always (wrapped onto row 1)
+!mpc_r0_only:
+#endif
     lda #MSG_PENDING
     bne !mpc_flags_save+        // Always
 
 !use_row1:
+#if HAL_PLATFORM_MSG_NATIVE_WRAP
+    // Row 1 cannot wrap in 24-col native mode; force -more- if incoming msg > 24 chars
+    bit hal_screen_native_flag
+    bpl !ur1_fits+
+    lda msg_src_lo
+    sta zp_ptr0
+    lda msg_src_hi
+    sta zp_ptr0_hi
+    ldy #0
+!ur1_len:
+    lda (zp_ptr0),y
+    beq !ur1_fits+
+    iny
+    cpy #25
+    bcc !ur1_len-
+    jmp !show_more+
+!ur1_fits:
+#endif
     // --- State 1: row 0 used → print on row 1 ---
     lda #MSG_ROW + 1
     jsr hal_screen_clear_row
@@ -208,7 +243,11 @@ mpc_put_row:
     lda #0
     sta zp_msg_flags
     sta msg_row1_col
+#if HAL_PLATFORM_MSG_PRINT_BANKED
+    jmp msg_print_cached_body
+#else
     jmp msg_print_cached
+#endif
 
 // msg_print_current_ptr — Print the string currently addressed by zp_ptr0.
 // Platforms whose message rendering can be interrupted by pointer-clobbering

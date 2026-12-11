@@ -83,7 +83,11 @@ trap_apply_rolled_damage:
     rts
 
 !trap_death:
+#if HAL_PLATFORM_MONSTER_TURN_TRAMPOLINE
+    jsr tramp_player_death_check
+#else
     jsr player_death_check
+#endif
     lda #0
     rts
 

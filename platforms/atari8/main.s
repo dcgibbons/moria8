@@ -401,11 +401,12 @@ high_resident_end:
 .assert "HighResident fits before $E000", high_resident_end <= $e000, true
 .assert "HighResident ends before config.s's fixed high-RAM buffers", high_resident_end <= PLATFORM_COMBAT_MSG_BUF_BASE, true
 .segment Default
-// The status words and status_state in RuntimeBanked: the Poisoned indicator
-// (2026-11-10) left Default 36 bytes over MAP_BASE.
+// Status text and ui_help_clear.s stay in Default (asset_load_ask_for_disk
+// needs ui_clear_full_screen_safe before ATARI.BNK loads) while
+// RuntimeBanked hosts generation_busy.s.
 #define STATUS_TEXT_SEGMENT_CUSTOM
 .macro StatusTextSegment() {
-    .segment RuntimeBanked
+    .segment Default
 }
 .macro StatusTextRestoreSegment() {
     .segment Default
@@ -678,6 +679,7 @@ title_menu_loop:
     jsr disk_prompt_game_required
     jmp title_enter_menu
 
+.segment RuntimeBanked
 title_draw_menu:
     lda #COL_WHITE
     sta zp_text_color
@@ -691,7 +693,6 @@ title_draw_menu:
     sta zp_ptr0_hi
     jmp screen_put_string
 
-.segment RuntimeBanked
 title_load_game:
     jsr rng_seed
     lda #SFX_PICKUP
@@ -1211,22 +1212,6 @@ tramp_player_create:
 !done:
     jmp tramp_sr_epilogue
 
-tramp_game_over_disk_setup:
-    jsr tramp_disk_setup
-    bcs !done+
-    jsr disk_prompt_game
-    jsr disk_prompt_game_required
-    lda #1
-    sta disk_setup_done
-    jsr tramp_game_over_prepare
-    clc
-!done:
-    rts
-
-tramp_game_over_disk_setup_failed:
-    jsr disk_prompt_game
-    jmp disk_prompt_game_required
-
 tramp_game_over_prepare:
     lda death_source_saved
     sta zp_death_source
@@ -1263,10 +1248,6 @@ tramp_winner_royal:
     jmp royal_screen
 !done:
     rts
-
-game_over_prompt:
-    jsr disk_prompt_game_required
-    jmp restart_entry
 
 program_end:
 .print "Atari 8-bit Resident Default: " + (program_end - $0c00) + " bytes at $0C00-$" + toHexString(program_end)
@@ -1366,6 +1347,26 @@ dsm_show_swap_prompt:
     rts
 #endif
 
+tramp_game_over_disk_setup:
+    jsr tramp_disk_setup
+    bcs !done+
+    jsr disk_prompt_game
+    jsr disk_prompt_game_required
+    lda #1
+    sta disk_setup_done
+    jsr tramp_game_over_prepare
+    clc
+!done:
+    rts
+
+tramp_game_over_disk_setup_failed:
+    jsr disk_prompt_game
+    jmp disk_prompt_game_required
+
+game_over_prompt:
+    jsr disk_prompt_game_required
+    jmp restart_entry
+
 banked_code_end:
 .print "Atari 8-bit Banked runtime: " + (banked_code_end - $f000) + " bytes at $F000-$" + toHexString(banked_code_end)
 .assert "Banked code fits before CPU vectors ($FFFA)", banked_code_end <= $fffa, true
@@ -1430,6 +1431,7 @@ ovl_death_end:
 .assert "Death overlay fits in $E000-$EFFF", ovl_death_end <= $f000, true
 
 .segment ModalMiscOverlay
+.assert "PL_GOLD and PL_XP are contiguous 24-bit fields", PL_GOLD_1 == PL_GOLD_0 + 1 && PL_GOLD_2 == PL_GOLD_0 + 2 && PL_XP_1 == PL_XP_0 + 1 && PL_XP_2 == PL_XP_0 + 2, true
 winner_apply_retirement_bonus_overlay:
     lda player_data + PL_LEVEL
     cmp #41
@@ -1439,43 +1441,41 @@ winner_apply_retirement_bonus_overlay:
     sta player_data + PL_LEVEL
     sta zp_player_lvl
 !gold:
-    lda player_data + PL_GOLD_0
-    clc
-    adc #$90
-    sta player_data + PL_GOLD_0
-    lda player_data + PL_GOLD_1
-    adc #$d0
-    sta player_data + PL_GOLD_1
-    lda player_data + PL_GOLD_2
-    adc #$03
-    sta player_data + PL_GOLD_2
+    ldx #PL_GOLD_0
+    ldy #0
+    jsr !retire_add24+
     :GoldCapOnCarry()               // 250,000 more stops at 16,777,215
-    lda player_data + PL_XP_0
+    ldx #PL_XP_0
+    ldy #3
+!retire_add24:
+    lda #3
+    sta zp_temp0
     clc
-    adc #$40
-    sta player_data + PL_XP_0
-    lda player_data + PL_XP_1
-    adc #$4b
-    sta player_data + PL_XP_1
-    lda player_data + PL_XP_2
-    adc #$4c
-    sta player_data + PL_XP_2
+!retire_add24_loop:
+    lda player_data,x
+    adc !retire_add24_tbl+,y
+    sta player_data,x
+    inx
+    iny
+    dec zp_temp0
+    bne !retire_add24_loop-
     rts
+!retire_add24_tbl:
+    .byte $90, $d0, $03             // +250,000 gold
+    .byte $40, $4b, $4c             // +5,000,000 XP
     #import "../../core/6502/royal.s"
     #import "../../core/6502/ui_wizard.s"
 wizard_prompt_clear_digits:
     lda #0
     sta wizard_num_digits
-    lda #5
-    sta zp_cursor_row
-    lda wizard_prompt_input_col
-    sta zp_cursor_col
     ldx #3
+    jsr !wpcd_pos+
 !wpcd_clr:
     lda #$20
     jsr hal_screen_put_char
     dex
     bne !wpcd_clr-
+!wpcd_pos:
     lda #5
     sta zp_cursor_row
     lda wizard_prompt_input_col

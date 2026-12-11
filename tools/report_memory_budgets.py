@@ -29,6 +29,7 @@ TIGHT_THRESHOLD_BYTES = 64
 CANONICAL_PORTS = (
     "c64",
     "plus4",
+    "vic20",
     "c128",
     "apple2",
     "cx16",
@@ -400,6 +401,39 @@ def build_port_specs() -> dict[tuple[str, str], list[SegmentSpec]]:
             s.append(SegmentSpec(fname, "overlay", 0xE000, 0xF000, end_sym=sym_name, prg_file=fname))
         specs[("plus4", variant)] = s
 
+    # VIC-20 UltiMem 8 MB cart
+    vic20_overlays_8k = [
+        ("ovl.start", "ovl_start_end"),
+        ("ovl.town", "ovl_town_end"),
+        ("ovl.death", "ovl_death_end"),
+        ("ovl.gen", "ovl_gen_end"),
+        ("ovl.help", "ovl_help_end"),
+        ("ovl.ui", "ovl_ui_end"),
+        ("ovl.items", "ovl_items_end"),
+        ("ovl.spell", "ovl_spell_end"),
+        ("ovl.modal", "ovl_modal_misc_end"),
+        ("ovl.chest", "ovl_chest_end"),
+        ("ovl.storage", "ovl_storage_end"),
+    ]
+    vic20_specs = [
+        SegmentSpec("VicLowTramp", "resident_low", 0x0B00, 0x0F00, end_sym="vic_low_tramp_end", prg_file="vic.lowtramp", note="RAM123 $0B00-$0EFF < $0F00 bounce buf"),
+        SegmentSpec("Default (moria8.res)", "resident", 0x2400, 0x6000, end_sym="program_end", prg_file="moria8.res.prg", note="BLK1..2 SRAM $2400-$5FFF"),
+        SegmentSpec("VicBlk3Main (Bank 3)", "banked", 0x6000, 0x8000, end_sym="vic_blk3main_end", prg_file="vic.blk3main", note="8 KB BLK3 SRAM Bank 3"),
+        SegmentSpec("VicBlk3Monster (Bank 4)", "banked", 0x6000, 0x8000, end_sym="vic_blk3mon_end", prg_file="vic.blk3mon", note="8 KB BLK3 SRAM Bank 4"),
+        SegmentSpec("VicBlk3Aux (Bank 18)", "banked", 0x6000, 0x8000, end_sym="vic_blk3aux_end", prg_file="vic.blk3aux", note="8 KB BLK3 SRAM Bank 18"),
+        SegmentSpec("VicRuntime (Bank 5)", "banked", 0xA000, 0xC000, end_sym="vic_runtime_end", prg_file="vic.bank", note="8 KB BLK5 SRAM Bank 5"),
+        SegmentSpec("VicAuxData (Bank 20 hi)", "aux", 0xAF00, 0xC000, end_sym="vic_auxdata_end", prg_file="vic.auxdata", note="Bank 20 $AF00-$BFFF after MAP_BASE ($A000-$AEFF)"),
+        SegmentSpec("VicHuffData (Bank 21)", "aux", 0xA000, 0xC000, end_sym="vic_huffdata_end", prg_file="vic.huffdata", note="8 KB Bank 21 Huffman + names"),
+        SegmentSpec("monster.cat (Bank 22)", "aux", 0xA000, 0xC000, end_sym="catalog_bank_end", prg_file="monster.cat", note="8 KB Flash Bank 22"),
+        SegmentSpec("monster.ext (Bank 19 hi)", "aux", 0xB000, 0xC000, end_sym="catalog_ext_end", measure="sym", optional=True, note="4 KB Flash Bank 19 $B000-$BFFF"),
+        SegmentSpec("legalui (Bank 19 lo)", "overlay", 0xA000, 0xAE00, end_sym="legal_code_end", prg_file="legalui", dynamic_ceil_sym="legal_zp_save", note="Bank 19 lo <= legal_zp_save"),
+        SegmentSpec("ovl.home (Bank 16 lo)", "overlay", 0xA000, 0xB000, end_sym="ovl_home_end", prg_file="ovl.home", note="4 KB split Bank 16 lo ($A000-$AFFF)"),
+        SegmentSpec("ovl.title (Bank 16 hi)", "overlay", 0xB000, 0xC000, end_sym="ovl_title_end", prg_file="ovl.title", note="4 KB split Bank 16 hi ($B000-$BFFF)"),
+    ]
+    for fname, sym_name in vic20_overlays_8k:
+        vic20_specs.append(SegmentSpec(fname, "overlay", 0xA000, 0xC000, end_sym=sym_name, prg_file=fname, note="8 KB BLK5 overlay ($A000-$BFFF)"))
+    specs[("vic20", "cart")] = vic20_specs
+
     # C128 disk & cart
     c128_overlays = [
         ("ovl.start", "ovl_start_end"),
@@ -729,7 +763,7 @@ def build_port_specs() -> dict[tuple[str, str], list[SegmentSpec]]:
 
 
 def _parse_vice_crt_chips(raw: bytes, filename: str) -> tuple[int, list[tuple[int, int, int, bytes]]]:
-    if len(raw) < 64 or not raw[:16].endswith(b"CARTRIDGE   ") and not raw[:16].startswith((b"C64 CARTRIDGE", b"PLUS4 CARTRIDGE", b"C128 CARTRIDGE")):
+    if len(raw) < 64 or not raw[:16].endswith(b"CARTRIDGE   ") and not raw[:16].startswith((b"C64 CARTRIDGE", b"PLUS4 CARTRIDGE", b"C128 CARTRIDGE", b"VIC20 CARTRIDGE")):
         raise ValueError(f"Unrecognized cartridge signature in {filename}")
     hdr_len = struct.unpack_from(">I", raw, 16)[0]
     hw_type = struct.unpack_from(">H", raw, 22)[0]
@@ -1563,6 +1597,8 @@ def collect_shipping_media(build_dir: Path, port_filter: str | None) -> list[Med
         ("c64", "moria8-c64.crt", "cart"),
         ("plus4", "moria8-plus4.d64", "cbm"),
         ("plus4", "moria8-plus4.crt", "cart"),
+        ("vic20", "moria8-vic20.crt", "cart"),
+        ("vic20", "moria8-vic20.zip", "zip"),
         ("c128", "moria8-c128.d64", "cbm"),
         ("c128", "moria8-c128.d71", "cbm"),
         ("c128", "moria8-c128.d81", "cbm"),
@@ -2035,6 +2071,7 @@ def collect_report(
         ("c64", "cart"),
         ("plus4", "disk"),
         ("plus4", "cart"),
+        ("vic20", "cart"),
         ("c128", "disk"),
         ("c128", "cart"),
         ("apple2", "disk"),
@@ -2062,7 +2099,7 @@ def collect_report(
     overflow_items: list[dict] = []
 
     for port, variant in targets:
-        subdir = f"{port}-cart" if variant == "cart" else port
+        subdir = "vic20" if port == "vic20" else (f"{port}-cart" if variant == "cart" else port)
         pdir = build_dir / subdir
         if not pdir.is_dir():
             missing_targets.append(subdir)

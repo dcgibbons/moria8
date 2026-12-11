@@ -125,8 +125,14 @@ maea_piece_msg:
     jsr huff_append_combat
     jmp cmb_term_and_print
 
+#if HAL_PLATFORM_MONSTER_STATE_RESIDENT
+:MonsterStateResidentSegment()
+#endif
 mat_acid_slot: .byte 0
 mat_acid_msg:  .byte 0
+#if HAL_PLATFORM_MONSTER_STATE_RESIDENT
+:MonsterAttackRestoreSegment()
+#endif
 maea_slots:    .byte EQUIP_BODY, EQUIP_SHIELD, EQUIP_HEAD, EQUIP_HANDS, EQUIP_FEET, EQUIP_CLOAK
 
 #if HAL_PLATFORM_RUNTIME_BANKED_ALWAYS_VISIBLE

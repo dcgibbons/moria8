@@ -375,7 +375,11 @@ ee_op_drink:
     lda #0
     sta zp_player_food_hi
     sta player_data + PL_FOOD_HI
+#if HAL_PLATFORM_MONSTER_TURN_TRAMPOLINE
+    jsr tramp_player_update_hunger_state
+#else
     jsr player_update_hunger_state
+#endif
 !eedk_food_ok:
     jsr eff_cure_poison
     lda zp_eff_paralyze
@@ -415,7 +419,11 @@ ee_op_drink:
     sta player_data + PL_FOOD_LO
     lda zp_player_food_hi
     sta player_data + PL_FOOD_HI
+#if HAL_PLATFORM_MONSTER_TURN_TRAMPOLINE
+    jsr tramp_player_update_hunger_state
+#else
     jsr player_update_hunger_state
+#endif
     lda eff_ext_arg
     cmp #200                        // Slime Mold Juice
     bne !eedk_water+
@@ -538,7 +546,11 @@ ee_op_xp:
     sbc zp_temp2
     sta player_data + PL_XP_2
     jsr combat_check_leveldown
+#if HAL_PLATFORM_MONSTER_TURN_TRAMPOLINE
+    jsr tramp_status_mark_dirty
+#else
     jsr status_mark_dirty
+#endif
     lda #<ee_msg_memories
     ldy #>ee_msg_memories
     jmp msg_print_ay
@@ -566,7 +578,11 @@ ee_op_xp:
     jsr combat_check_levelup
     jmp !eex_rll_loop-
 !eex_rll_done:
+#if HAL_PLATFORM_MONSTER_TURN_TRAMPOLINE
+    jmp tramp_status_mark_dirty
+#else
     jmp status_mark_dirty
+#endif
 .assert "PL_XP and PL_MAX_XP are 3-byte contiguous", PL_XP_2 - PL_XP_0 == 2 && PL_MAX_XP_2 - PL_MAX_XP_0 == 2, true
 !eex_not1:
     cpx #2

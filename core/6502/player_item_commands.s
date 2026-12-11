@@ -389,7 +389,11 @@ item_eat:
 
     // Reuse the shared hunger-state classifier; starvation damage remains
     // turn-owned because eating can only increase the food counter.
+#if HAL_PLATFORM_MONSTER_TURN_TRAMPOLINE
+    jsr tramp_player_update_hunger_state
+#else
     jsr player_update_hunger_state
+#endif
 
 !ie_remove:
     // Use one food from the stack

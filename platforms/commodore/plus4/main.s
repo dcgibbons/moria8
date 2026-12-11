@@ -501,6 +501,7 @@ plus4_storage_marker_present:
 #undef PLAYER_GAIN_STAT_HELPERS_EXTERNAL
 #import "../../../core/6502/ui_messages.s"
 #import "../../../core/6502/ui_status.s"
+#import "../../../core/6502/generation_busy_api.s"
 #define GENERATION_BUSY_INSTALL_EXTERNAL
 #import "../../../core/6502/generation_busy.s"
 #undef GENERATION_BUSY_INSTALL_EXTERNAL
@@ -662,37 +663,6 @@ plus4_high_bss_end:
 .assert "Plus4HighBss item.idx table size matches catalog_disk.py", item_cat_idx_end - item_cat_idx_data, ITMCAT_IDX_BODY_SIZE
 .print "Plus4HighBss: " + (plus4_high_bss_end - plus4_high_bss_start) + " bytes used, " + PLUS4_HIGH_BSS_TAIL_FREE + " bytes free at $" + toHexString(plus4_high_bss_end) + "-$" + toHexString(PLUS4_HIGH_BSS_END)
 #endif
-save_append_disk_detail_plus4:
-    lda #$20
-    jsr screen_put_char
-    lda disk_error_dos0         // only two ASCII digits ($30..$39) are a DOS code
-    eor #$30
-    cmp #10
-    bcs !no_dos+
-    lda disk_error_dos1
-    eor #$30
-    cmp #10
-    bcs !no_dos+
-    lda disk_error_dos0
-    jsr screen_put_char
-    lda disk_error_dos1
-    jmp screen_put_char
-!no_dos:
-    lda disk_error_phase
-    ora disk_error_readst
-    bne !status+
-    rts
-!status:
-    lda #$24                    // $
-    jsr screen_put_char
-    lda disk_error_readst
-    jsr screen_put_hex
-    lda #$2f                    // /
-    jsr screen_put_char
-    lda #$24                    // $
-    jsr screen_put_char
-    lda disk_error_phase
-    jmp screen_put_hex
 #import "../../../core/6502/chest_summons.s"
 // Step-13 chest loot: latch + resident handoff stay in Default; the generator
 // parks in the CHEST overlay with the picker it uses.
@@ -772,7 +742,47 @@ save_append_disk_detail_plus4:
 .macro SaveProbeRestoreSegment() { .segment StorageOverlay }
 .segment StorageOverlay
 #import "../../shared/save.s"
+#define SAVE_SLOT_BSS_SEGMENT_CUSTOM
+#if PLUS4_CARTRIDGE
+.macro SaveSlotBssSegment() {
+    .segment Plus4HighBss
+    .pc = PLUS4_HIGH_SCRATCH_END
+}
+#else
+.macro SaveSlotBssSegment() { .segment Plus4HighBss }
+#endif
+.macro SaveSlotBssRestoreSegment() { .segment StorageOverlay }
 #import "../common/save_slot_menu.s"
+.segment Plus4HighBss
+plus4_high_bss_final_end:
+.segment StorageOverlay
+.assert "Plus4HighBss with save slot scratch fits in $DF00-$DFFF", plus4_high_bss_final_end <= PLUS4_HIGH_BSS_END + 1, true
+// Storage-only detail formatter: its only callers live in save.s (StorageOverlay).
+save_append_disk_detail_plus4:
+    lda #$20
+    jsr screen_put_char
+    jsr uds_dos_digits_valid
+    bcs !no_dos+
+    lda disk_error_dos0
+    jsr screen_put_char
+    lda disk_error_dos1
+    jmp screen_put_char
+!no_dos:
+    lda disk_error_phase
+    ora disk_error_readst
+    bne !status+
+    rts
+!status:
+    lda #$24                    // $
+    jsr screen_put_char
+    lda disk_error_readst
+    jsr screen_put_hex
+    lda #$2f                    // /
+    jsr screen_put_char
+    lda #$24                    // $
+    jsr screen_put_char
+    lda disk_error_phase
+    jmp screen_put_hex
 .segment Default
 #import "hal/storage_policy.s"
 #define DISK_RESET_SESSION_EXTERNAL
@@ -807,17 +817,15 @@ plus4_storage_marker_write_resident:
     ldy #hal_storage_marker_sec_write
     jsr plus4_kernal_setlfs
     jsr plus4_kernal_open
-    bcc !cdmw_open_ok+
-    sta disk_error_readst
-    jmp !cdmw_close+
-!cdmw_open_ok:
+    bcs !cdmw_err+
     lda #DISK_ERR_MARKER_CHKOUT
     jsr disk_error_set_phase
     ldx #hal_storage_marker_file_num
     jsr plus4_kernal_chkout
     bcc !cdmw_chkout_ok+
+!cdmw_err:
     sta disk_error_readst
-    jmp !cdmw_close+
+    bcs !cdmw_close+
 !cdmw_chkout_ok:
     lda #DISK_ERR_MARKER_WRITE
     jsr disk_error_set_phase
@@ -1320,6 +1328,11 @@ plus4_caller_ovl_restore:
 // must restore the invoking overlay before returning.
 // Input: A/Y = target routine, X = caller overlay ID (OVL_*)
 // Output: Carry preserved from routine (Carry clear if overlay load fails)
+plus4_caller_items:
+    ldx #OVL_ITEMS
+    .byte $2c
+plus4_caller_help:
+    ldx #OVL_HELP
 plus4_ovl_caller_dispatch:
     sta plus4_ovl_caller_jmp+1
     sty plus4_ovl_caller_jmp+2
@@ -1353,26 +1366,22 @@ plus4_ovl_caller_epilogue:
 tramp_item_wear:
     lda #<item_wear
     ldy #>item_wear
-    ldx #OVL_ITEMS
-    jmp plus4_ovl_caller_dispatch
+    jmp plus4_caller_items
 
 tramp_item_takeoff:
     lda #<item_takeoff
     ldy #>item_takeoff
-    ldx #OVL_ITEMS
-    jmp plus4_ovl_caller_dispatch
+    jmp plus4_caller_items
 
 tramp_item_eat:
     lda #<item_eat
     ldy #>item_eat
-    ldx #OVL_ITEMS
-    jmp plus4_ovl_caller_dispatch
+    jmp plus4_caller_items
 
 tramp_item_quaff:
     lda #<item_quaff
     ldy #>item_quaff
-    ldx #OVL_ITEMS
-    jmp plus4_ovl_caller_dispatch
+    jmp plus4_caller_items
 
 plus4_disp_ui:
     ldx #OVL_UI
@@ -1453,14 +1462,12 @@ tramp_mbb_vuln_inv:
 tramp_item_drop:
     lda #<item_drop
     ldy #>item_drop
-    ldx #OVL_HELP
-    jmp plus4_ovl_caller_dispatch
+    jmp plus4_caller_help
 
 tramp_help_cmd_body:
     lda #<plus4_help_cmd_body
     ldy #>plus4_help_cmd_body
-    ldx #OVL_HELP
-    jmp plus4_ovl_caller_dispatch
+    jmp plus4_caller_help
 
 // tramp_trap_trigger — Runs resident $F000 trap_trigger under all-RAM ($FF3F)
 // with zero disk/overlay access.
@@ -1536,14 +1543,9 @@ tramp_spawn_nest_gold:
 hal_player_recalc_pflags:
     lda current_overlay
     pha
-    cmp #OVL_MODAL_MISC
-    beq !hprp_loaded+
     lda #OVL_MODAL_MISC
     jsr overlay_load_no_kernal
     bcs !hprp_fail+
-!hprp_loaded:
-    sei
-    jsr plus4_bank_ram
     jsr player_recalc_pflags_equipment
     pla
     beq !hprp_done+
@@ -1555,7 +1557,7 @@ hal_player_recalc_pflags:
     jmp plus4_platform_runtime_resync
 !hprp_fail:
     pla
-    jmp plus4_platform_runtime_resync
+    bcs !hprp_done-
 !hprp_fatal:
     jmp entry_main
 
@@ -1574,12 +1576,9 @@ tramp_ui_inv_select_display:
     lda plus4_caller_ovl_restore
     sta piw_return_overlay
 !tuisd_have_ret:
-    lda #OVL_UI
-    jsr overlay_load_no_kernal
-    bcs !tuisd_done+
-    jsr ui_inv_select_display
-!tuisd_done:
-    jmp tramp_sr_epilogue
+    lda #<ui_inv_select_display
+    ldy #>ui_inv_select_display
+    jmp plus4_disp_ui
 
 tramp_ui_equip_select_display:
     lda #OVL_HELP
@@ -1671,35 +1670,24 @@ plus4_tret_arg: .byte 0
 plus4_tret_res: .byte 0
 
 tramp_roll_ego_type:
-    sta plus4_tret_arg
-    lda current_overlay
-    pha
-    cmp #OVL_CHEST
-    beq !tret_loaded+
-    lda #OVL_CHEST
-    jsr overlay_load_no_kernal
-    bcs !tret_fail+
-!tret_loaded:
-    sei
-    jsr plus4_bank_ram
-    lda plus4_tret_arg
-    jsr roll_ego_type
-    jmp plus4_chest_ovl_restore_ret_a
-
+    ldx #0
+    .byte $2c
 roll_enchantment:
+    ldx #1
     sta plus4_tret_arg
+    stx plus4_tret_res
     lda current_overlay
     pha
-    cmp #OVL_CHEST
-    beq !tre_loaded+
     lda #OVL_CHEST
     jsr overlay_load_no_kernal
     bcs !tret_fail+
-!tre_loaded:
-    sei
-    jsr plus4_bank_ram
     lda plus4_tret_arg
+    ldx plus4_tret_res
+    beq !tret_ego+
     jsr roll_enchantment_body
+    jmp plus4_chest_ovl_restore_ret_a
+!tret_ego:
+    jsr roll_ego_type
 plus4_chest_ovl_restore_ret_a:
     sta plus4_tret_res
     pla
@@ -1786,8 +1774,7 @@ load_game:
 tramp_ui_recall:
     lda #<ui_recall_display
     ldy #>ui_recall_display
-    ldx #OVL_DEATH
-    jmp plus4_ovl_sr_dispatch
+    jmp plus4_disp_death
 
 tramp_catalog_recall_match_and_fill:
     lda #OVL_DUNGEON_GEN
@@ -2042,8 +2029,7 @@ c64_test_spell_pass_sym:
 tramp_player_create:
     lda #<player_create
     ldy #>player_create
-    ldx #OVL_STARTUP
-    jmp plus4_ovl_sr_dispatch
+    jmp plus4_disp_start
 
 // Generated resident trampolines (tools/gen_trampolines.py -> build/trampolines/)
 #import "../../../build/trampolines/plus4_trampolines.inc"
@@ -2249,6 +2235,7 @@ generation_busy_install:
     sta generation_busy_end_api + 2
     lda #0
     sta generation_busy_active_api
+    sta gen_busy_spin_char
     rts
 
 plus4_platform_services_install:

@@ -2899,6 +2899,7 @@ generation_busy_install:
 
     lda #0
     sta generation_busy_active_api
+    sta gen_busy_spin_char
     rts
 
 // One-shot REU tier and overlay stashes (run once at boot when an REU is

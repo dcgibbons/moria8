@@ -28,7 +28,8 @@ CATALOG_PORTS = {"cx16": ROOT / "platforms/cx16/hal/lifecycle_policy.s",
                  "plus4": ROOT / "platforms/commodore/plus4/main.s",
                  "apple2": ROOT / "platforms/apple2/main.s",
                  "bbcmaster": ROOT / "platforms/bbcmaster/main.s",
-                 "atari8": ROOT / "platforms/atari8/main.s"}
+                 "atari8": ROOT / "platforms/atari8/main.s",
+                 "vic20": ROOT / "platforms/commodore/vic20/main.s"}
 CATALOG_DIR = ROOT / "platforms/shared/catalog"
 CATALOG_FLAG = "#define HAL_PLATFORM_MONSTER_CATALOG"
 _catalog_dir: Path | None = None

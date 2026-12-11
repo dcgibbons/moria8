@@ -1578,14 +1578,17 @@ ovl_town_restock_all:
     CALL memset_hl_bc_a
 
 .restock_stores:
+    CALL busy_corner_begin
     XOR  A
 .st_loop:
     LD   (ovl_town_store_idx), A
+    CALL busy_corner_tick
     CALL ovl_town_restock_one
     LD   A, (ovl_town_store_idx)
     INC  A
     CP   STORE_HOME             ; 0..6 only
     JP   C, .st_loop
+    CALL busy_corner_end
     RET
 
 ovl_town_restock_one:

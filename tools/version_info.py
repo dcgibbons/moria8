@@ -36,6 +36,7 @@ ALL_PORTS: tuple[str, ...] = (
     "c64",
     "c128",
     "plus4",
+    "vic20",
     "apple2",
     "cx16",
     "atari8",

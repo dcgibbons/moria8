@@ -8,7 +8,7 @@ import unittest
 from pathlib import Path
 
 from moria_playtest import gate
-from moria_playtest.ports import APPLE2, C64, PLUS4, PLUS4_CART
+from moria_playtest.ports import APPLE2, C64, PLUS4, PLUS4_CART, VIC20_P3
 
 
 def run(root: Path, outcome: str, findings: list[dict] | None = None, lines: list[str] | None = None) -> Path:
@@ -80,6 +80,25 @@ class GateVerdictTest(unittest.TestCase):
             self.assertEqual(gate.missing_roms(C64), [])
             self.assertEqual(gate.missing_roms(PLUS4), [])
             self.assertEqual(gate.missing_roms(PLUS4_CART), [])
+
+    def test_a_port_without_required_emulator_flag_is_skipped(self) -> None:
+        from unittest import mock
+        from moria_playtest import launch
+        with mock.patch.dict(gate.os.environ, {}, clear=True), \
+                mock.patch.object(launch.shutil, "which", return_value="/usr/bin/xvic"), \
+                mock.patch.object(launch, "vice_supports_flag", return_value=False):
+            why = gate.skip_reason(VIC20_P3)
+            self.assertIn("VICEVIC20_P3", why)
+            self.assertIn("-penultimate280k", why)
+        with mock.patch.dict(gate.os.environ, {}, clear=True), \
+                mock.patch.object(launch.shutil, "which", return_value=None):
+            why = gate.skip_reason(VIC20_P3)
+            self.assertIn("VICEVIC20_P3", why)
+            self.assertIn("not found", why)
+        with mock.patch.dict(gate.os.environ, {"VICEVIC20_P3": "patched-xvic"}, clear=True), \
+                mock.patch.object(launch.shutil, "which", return_value="/usr/local/bin/patched-xvic"), \
+                mock.patch.object(launch, "vice_supports_flag", return_value=True):
+            self.assertEqual(gate.skip_reason(VIC20_P3), "")
 
     def test_its_jobs_play_the_tree_for_the_gate_s_steps(self) -> None:
         job = gate.job_for("bbcmaster", "elf-mage", 1002, "abc", False)

@@ -263,13 +263,21 @@ trap_do_trap_door:
 trap_do_corrode:
     jsr trap_do_plain_apply
     beq !td_done+
+#if HAL_PLATFORM_MONSTER_TURN_TRAMPOLINE
+    jmp tramp_mon_atk_acid_armour
+#else
     jmp mon_atk_acid_armour
+#endif
 
 trap_do_acid:
     jsr trap_do_plain_setup
     lda zp_math_a           // 4d6 <= 24; preserve rolled damage across overlay recalc
     pha
+#if HAL_PLATFORM_MONSTER_TURN_TRAMPOLINE
+    jsr tramp_mon_atk_acid_armour
+#else
     jsr mon_atk_acid_armour
+#endif
     lda #1
     adc #0                  // Divisor 2 when worn piece took acid (C=1), else 1
     tax

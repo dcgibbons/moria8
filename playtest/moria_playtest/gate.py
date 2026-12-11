@@ -23,7 +23,7 @@ import time
 from pathlib import Path
 from typing import Any
 
-from .launch import PLAYTEST_OUT, ROOT
+from .launch import PLAYTEST_OUT, ROOT, missing_prereqs
 from .ports import PORTS, Port
 
 # Casters for the books; a Ranger for the launcher and its ammunition (2026-11-15:
@@ -36,6 +36,16 @@ RUN_WALL_SECONDS = 1800.0   # a run's own emulator timeouts end a stuck one long
 
 def missing_roms(port: Port) -> list[str]:
     return [name for name in port.required_roms if not os.environ.get(name)]
+
+
+def skip_reason(port: Port) -> str:
+    roms = missing_roms(port)
+    if roms:
+        return f"skipped: {', '.join(roms)} not set"
+    prereqs = missing_prereqs(port)
+    if prereqs:
+        return f"skipped: {'; '.join(prereqs)}"
+    return ""
 
 
 def job_for(target: str, character: str, seed: int, commit: str, dirty: bool) -> dict[str, Any]:
@@ -82,7 +92,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--workers", type=int, default=12)
     parser.add_argument("--targets", default="", help="comma-separated (default: every port and cartridge)")
     parser.add_argument("--allow-skip", action="store_true",
-                        help="pass although targets whose ROMs are not set were skipped")
+                        help="pass although targets whose ROMs or emulator flags are not available were skipped")
     args = parser.parse_args(argv)
     targets = [t for t in args.targets.split(",") if t] or list(PORTS)
     out = PLAYTEST_OUT / "gate" / time.strftime("%Y%m%d-%H%M%S")
@@ -94,9 +104,9 @@ def main(argv: list[str] | None = None) -> int:
     play = [sys.executable, "-m", "moria_playtest.queue", "run"]
     skipped: dict[str, str] = {}
     for target in targets:
-        roms = missing_roms(PORTS[target])
-        if roms:
-            skipped[target] = f"skipped: {', '.join(roms)} not set"
+        why = skip_reason(PORTS[target])
+        if why:
+            skipped[target] = why
             continue
         tour_dir = out / f"{target}-tour"
         tour_dir.mkdir(parents=True)
@@ -140,7 +150,7 @@ def main(argv: list[str] | None = None) -> int:
     if failed:
         print("replay a failure: make playtest-repro FINDING=<the finding's path>")
     if skipped and not args.allow_skip:
-        print("playtest gate: FAILED, targets skipped: set their ROM variables, narrow TARGETS, "
+        print("playtest gate: FAILED, targets skipped: set their ROM/emulator variables, narrow TARGETS, "
               "or GATE_ALLOW_SKIP=1 to pass without them")
     return exit_code(failed, skipped, args.allow_skip)
 

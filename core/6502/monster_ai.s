@@ -20,9 +20,11 @@ mat_target_y: .byte 0
 mat_sign_dx:  .byte 0       // Direction sign toward player (-1, 0, +1)
 mat_sign_dy:  .byte 0
 mat_any_moved: .byte 0       // 1 if any monster moved/spawned this tick
+#if !MAT_SCENE_DIRTY_EXTERNAL
 mat_scene_dirty: .byte 0     // count of immediate non-local visible tile renders this turn (nonzero = cheap redraw path)
-mat_action_dirty: .byte 0    // bit 0: state changed, bit 1: hostile action, bit 7: moved
 mat_force_new_dirty: .byte 0 // Nonzero when new tile lost visible occupant/item (unseen mover)
+#endif
+mat_action_dirty: .byte 0    // bit 0: state changed, bit 1: hostile action, bit 7: moved
 mts_eat_slot: .byte EMPTY_SLOT // Eaten target slot in monster_try_step ($ff = none)
 mat_player_stealth: .byte 0  // Race/class threshold cached once per AI tick
 mat_fast:     .byte 0       // player speed steps this tick (MON-026): Rings of Speed + Boots + haste - slow, -2..4
@@ -216,6 +218,9 @@ monster_ai_tick:
     bne !mat_move_loop-
 
 !mat_next:
+#if HAL_PLATFORM_INPUT_POLL_TICK
+    jsr hal_input_poll_tick
+#endif
     inc zp_mon_idx
     jmp !mat_loop-
 
@@ -285,9 +290,15 @@ monster_process_one:
 !mpo_not_confused:
 
     // Check if monster wants to cast a spell
+#if HAL_PLATFORM_MONSTER_AI_SPLIT
+    jsr mon_ai_can_cast_bridge
+    bcc !mpo_no_cast+
+    jsr mon_ai_pick_spell_bridge
+#else
     jsr monster_can_cast
     bcc !mpo_no_cast+
     jsr monster_pick_spell
+#endif
     lda #$03
     sta mat_action_dirty
     jmp !mpo_writeback+         // Casting used the monster's turn
@@ -351,7 +362,20 @@ monster_process_one:
     jsr monster_write_back
     lda mat_action_dirty
     bpl !mpo_no_move_dirty+
+#if HAL_PLATFORM_RENDER_MOVE_BEFORE_AI
+    ldx zp_mon_idx
+    jsr monster_update_visibility_one
+    lda muv_new_flags
+    sta zp_mon_flags
+    pha
+    ora muv_old_flags
+    sta zp_mon_flags
     jsr mat_mark_move_dirty
+    pla
+    sta zp_mon_flags
+#else
+    jsr mat_mark_move_dirty
+#endif
 !mpo_no_move_dirty:
     // Breeder check (VMS creature.inc mon_move, Umoria monsterMultiplyCritter):
     // with n creatures in the 3x3 square, the breeder included, a breeder
@@ -392,6 +416,9 @@ monster_process_one:
     jsr monster_spawn_awake     // VMS multiply_monster(.., false): awake
     lda #$03
     sta mat_action_dirty
+#if HAL_PLATFORM_RENDER_MOVE_BEFORE_AI
+    inc zp_dirty_count
+#endif
     lda ms_spawn_x
     ldy ms_spawn_y
     jsr mat_mark_tile_dirty_if_nonlocal
@@ -534,7 +561,18 @@ mat_mark_tile_dirty_if_nonlocal:
     clc
     adc #1
     cmp zp_mon_scratch1
+#if HAL_PLATFORM_RENDER_MOVE_BEFORE_AI
+    bcc !mtd_nonlocal+
+    lda zp_mon_flags
+    and #(MF_VISIBLE | MF_DETECTED)
+    ora mat_force_new_dirty
+    beq !mtd_done+
+    jsr render_single_tile
+    jmp !mtd_done+
+!mtd_nonlocal:
+#else
     bcs !mtd_done+              // covered by local redraw — done
+#endif
 
     lda zp_mon_flags
     and #(MF_VISIBLE | MF_DETECTED)
@@ -892,7 +930,11 @@ monster_try_step:
     // action (VMS Moria make_move sets flag := true after make_attack), so
     // report it as spent: callers must not try another direction, which
     // could reach the player again or step away after attacking.
+#if HAL_PLATFORM_MONSTER_AI_SPLIT
+    jsr mon_ai_attack_player_bridge
+#else
     jsr monster_attack_player
+#endif
     lda zp_mon_x                // Stayed in place: old == current, so the
     sta mat_old_x               // caller's move-dirty marking touches only
     lda zp_mon_y                // this monster's own (player-adjacent) tile
@@ -934,7 +976,11 @@ monster_try_step:
     lsr
     lsr
     lsr                         // Tile type index 0-15
+#if HAL_PLATFORM_MONSTER_TURN_TRAMPOLINE
+    jsr tramp_tile_is_walkable
+#else
     jsr tile_is_walkable
+#endif
     bcs !mts_walk_ok+
     lda zp_player_dlvl
     beq !mts_to_door_block+

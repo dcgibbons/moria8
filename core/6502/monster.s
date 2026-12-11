@@ -1,4 +1,5 @@
 #importonce
+#import "generation_busy_api.s"
 // monster.s — Creature data & active monster table
 //
 // Resident active creature buffers.
@@ -1097,6 +1098,13 @@ monster_spawn_level:
     jmp monster_spawn_town
 
 !msl_dungeon:
+#if HAL_PLATFORM_MONSTER_SPAWN_IN_AUX
+    jsr monster_spawn_dungeon_aux
+    jmp tramp_spawn_special_room_monsters
+monster_spawn_dungeon_aux:
+    :BankedBlk3Call(monster_spawn_dungeon_body)
+monster_spawn_dungeon_body:
+#endif
 #if HAL_PLATFORM_MONSTER_CATALOG
     jsr catalog_reset_slots
     jsr catalog_population
@@ -1172,11 +1180,16 @@ monster_spawn_level:
     jsr spawn_group_extras
 
 !msl_skip:
+    jsr generation_busy_tick_api
     inc msl_idx
     bne !msl_loop-
 
 !msl_done:
+#if HAL_PLATFORM_MONSTER_SPAWN_IN_AUX
+    rts
+#else
     jmp tramp_spawn_special_room_monsters
+#endif
 
 msl_target: .byte 0
 msl_idx:    .byte 0
@@ -1212,6 +1225,7 @@ monster_spawn_town:
     jsr monster_spawn_one
 
 !mst_skip:
+    jsr generation_busy_tick_api
     inc msl_idx
     bne !mst_loop-
 

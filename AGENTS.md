@@ -47,7 +47,7 @@ If the quote does not name the action, stop and ask.
    for Title `A` (`About`) and Help `L` (per-port filenames and EOL rules in
    `docs/INTERNAL_MANDATES.md`).
 8. **Emulator sandboxing & timeouts:** Runtime verification uses warp mode and
-   timeouts `<= 30 s`. Commands launching VICE (`x64sc`, `x128`, `xplus4`),
+   timeouts `<= 30 s`. Commands launching VICE (`x64sc`, `x128`, `xplus4`, `xvic`),
    MAME, or `x16emu` require unsandboxed localhost access (`PermissionError` in
    sandbox)—request escalation on the first attempt and output one line before
    running:
@@ -81,6 +81,7 @@ changes, load `docs/BEHAVIOR_CHANGE_PROTOCOL.md` plus every matching contract:
 | Generation stages, topology, placement, generation RNG or performance | `docs/DUNGEON_GENERATION_CONTRACT.md` |
 | Turn consumption, visibility lifecycle, dirty flags, redraw, repeat commands | `docs/TURN_RENDER_CONTRACT.md` |
 | C128 addresses, banks, overlays, copied/runtime code, physical VDC access | `docs/C128_MEMORY_CONTRACT.md` |
+| VIC-20 addresses, UltiMem Flash/SRAM banks, overlays, VIC-I `$1000-$1FFF` bitmap, Flash/IEC storage | `docs/VIC20_MEMORY_CONTRACT.md` |
 | Apple IIe addresses, banks, aux/main ownership, overlays, copied/runtime code | `docs/APPLE2_MEMORY_POLICY.md` |
 | Commander X16 addresses, RAM banks, overlays, VERA access | `docs/CX16_MEMORY_CONTRACT.md` |
 | Atari 8-bit addresses, `PORTB` / 130XE banking, overlays, `SIOV` bounce, ANTIC/POKEY/GTIA access | `docs/ATARI8_MEMORY_CONTRACT.md` |
@@ -153,13 +154,13 @@ reporting `file:line`, severity, and a concrete failure scenario:
 ## Repository Map
 
 - **6502/65C02 (`Kick Assembler`):** `core/6502/` (shared gameplay/UI/data);
-  `platforms/commodore/{hal,common,c64,c128,plus4}/`, `platforms/{apple2,cx16,atari8,bbcmaster}/`.
+  `platforms/commodore/{hal,common,c64,c128,plus4,vic20}/`, `platforms/{apple2,cx16,atari8,bbcmaster}/`.
 - **Z80 (`sjasmplus`):** `core/z80/` and `platforms/z80/cpm/` (`MORIA8.COM` + 19 overlays in `'M8CP'` `MORIA8.DAT`).
 - **Intel 8080 (`sjasmplus`):** `core/8080/` and `platforms/8080/cpm/` (`MORIA8.COM` + 26 strict-8080 overlays in `'M8CP'` `MORIA8.DAT`).
 - **Build & test targets:** see `Makefile` (`make build`, `make disk`,
   `make test`, `make test64`, `make test128{,-fast,-fast-smoke}`, `make testplus4`,
-  `make test{apple2,cx16,atari8,bbcmaster,cpm,cpm8080}`, `make playtest-{check,smoke,tour,gate,disk}`).
-- **Architecture:** C64, Plus/4, and Atari 8-bit are 40-col; C128, Apple IIe,
+  `make testvic20`, `make test{apple2,cx16,atari8,bbcmaster,cpm,cpm8080}`, `make playtest-{check,smoke,tour,gate,disk}`).
+- **Architecture:** C64, Plus/4, VIC-20, and Atari 8-bit are 40-col; C128, Apple IIe,
   CX16, BBC Master, and CP/M (`cpm`, `cpm8080`) are 80-col. BASIC is loader stub only. Keep all
   hardware/banking/rendering/storage behind platform HALs (`docs/CROSS_PLATFORM_STRATEGY.md`).
 - **Key docs:** `docs/INTERNAL_MANDATES.md`, `docs/FEATURE_MAP.md`,

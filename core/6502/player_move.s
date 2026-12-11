@@ -7,6 +7,9 @@
 
 #import "look_flash_target.s"
 
+#if WALKABLE_TABLE_SEGMENT_CUSTOM
+:PlayerMoveWalkableSegment()
+#endif
 // ============================================================
 // Walkable tile table
 // Indexed by tile type (0-15).
@@ -43,6 +46,9 @@ tile_is_walkable:
     lda walkable_table,x
     lsr                     // Bit 0 into carry
     rts
+#if WALKABLE_TABLE_SEGMENT_CUSTOM
+:PlayerMoveRestoreResidentSegment()
+#endif
 
 // player_try_move — Attempt to move the player in a direction
 // Input: A = command ID (CMD_MOVE_N through CMD_MOVE_SE)
@@ -257,7 +263,7 @@ check_stairs_at_player:
 !is_stairs:
     rts
 
-#if PLAYER_LOOK_EXTERNAL
+#if PLAYER_LOOK_EXTERNAL || PLAYER_LOOK_SEGMENT_CUSTOM
     :PlayerMoveLookSegment()
 #endif
 
@@ -412,6 +418,19 @@ dl_print_you_see:
     php
     sei
 #endif
+#if HAL_PLATFORM_MSG_NATIVE_WRAP
+    lda #0
+    sta cmb_buf_idx
+    ldx #HSTR_DL_YOU_SEE
+    jsr huff_append_combat
+    lda dl_name_lo
+    ldy dl_name_hi
+    jsr combat_append_str
+    lda #<cmb_period
+    ldy #>cmb_period
+    jsr combat_append_str
+    jsr cmb_term_and_print
+#else
     ldx #HSTR_DL_YOU_SEE
     jsr huff_print_msg
     // Append name inline on message row
@@ -429,6 +448,7 @@ dl_print_you_see:
     jsr hal_screen_put_char
     pla
     sta zp_text_color
+#endif
 #if HAL_PLATFORM_DESCRIBE_LOOK_MASKS_IRQ
     plp
 #endif
@@ -569,7 +589,7 @@ chest_look_suffix_id:
 
 // Strings migrated to Huffman compression (HSTR_DL_*, HSTR_PTM_* in huffman_data.s)
 
-#if PLAYER_LOOK_EXTERNAL && PLAYER_LOOK_SCRATCH_RESIDENT
+#if (PLAYER_LOOK_EXTERNAL || PLAYER_LOOK_SEGMENT_CUSTOM) && PLAYER_LOOK_SCRATCH_RESIDENT
     :PlayerMoveRestoreResidentSegment()
 #endif
 
@@ -582,7 +602,7 @@ dl_name_hi:  .byte 0
 dl_dx:       .byte 0
 dl_dy:       .byte 0
 
-#if PLAYER_LOOK_EXTERNAL && !PLAYER_LOOK_SCRATCH_RESIDENT
+#if (PLAYER_LOOK_EXTERNAL || PLAYER_LOOK_SEGMENT_CUSTOM) && !PLAYER_LOOK_SCRATCH_RESIDENT
     :PlayerMoveRestoreResidentSegment()
 #endif
 

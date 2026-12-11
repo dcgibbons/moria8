@@ -129,6 +129,15 @@
       "max_monsters": 48,
       "stream_bytes": 17356,
       "arch": "8080"
+    },
+    "vic20": {
+      "platform_id": 10,
+      "layout_id": 1,
+      "max_monsters": 32,
+      "stream_bytes": 7858,
+      "arch": "6502",
+      "layout_hal": "platforms/commodore/vic20/hal/layout.s",
+      "storage_hal": "platforms/commodore/vic20/hal/storage_policy.s"
     }
   }
 }

@@ -85,12 +85,6 @@ hal_asset_load_prg_header:
     jsr plus4_kernal_close
     jsr plus4_kernal_clrchn
     plp
-    php
-    pla
-    sta asset_load_save_p
-    lda asset_load_save_p
-    pha
-    plp
     rts
 
 hal_asset_load_title:
@@ -111,12 +105,6 @@ hal_asset_load_title:
     jsr plus4_kernal_close
     jsr plus4_kernal_clrchn
     plp
-    php
-    pla
-    sta asset_load_save_p
-    lda asset_load_save_p
-    pha
-    plp
     rts
 
 hal_asset_close_channel:
@@ -126,8 +114,6 @@ hal_asset_close_channel:
     jsr $ffcc               // CLRCHN
     :ExitKernal()
     rts
-
-asset_load_save_p: .byte 0
 #endif
 
 .const DEATH_ALIVE   = $00
@@ -142,39 +128,25 @@ asset_load_save_p: .byte 0
 .const DEATH_STARVE  = $FF
 
 mmu_safe_map_read_ptr0:
-    lda (zp_ptr0),y
-    rts
-
-mmu_safe_map_write_ptr0:
-    sta (zp_ptr0),y
-    rts
-
-mmu_safe_map_read_ptr1:
-    lda (zp_ptr1),y
-    rts
-
-mmu_safe_map_write_ptr1:
-    sta (zp_ptr1),y
-    rts
-
 mmu_safe_db_read_ptr0:
     lda (zp_ptr0),y
     rts
 
+mmu_safe_map_write_ptr0:
 mmu_safe_db_write_ptr0:
     sta (zp_ptr0),y
     rts
 
+mmu_safe_map_read_ptr1:
 mmu_safe_db_read_ptr1:
     lda (zp_ptr1),y
     rts
 
+mmu_safe_map_write_ptr1:
 mmu_safe_db_write_ptr1:
     sta (zp_ptr1),y
     rts
 
 db_bulk_enter:
-    rts
-
 db_bulk_exit:
     rts

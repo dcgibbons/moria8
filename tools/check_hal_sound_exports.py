@@ -24,6 +24,7 @@ SID_PLATFORM_FILES = {
 SOUND_IMPL_FILES = {
     "sid": ROOT / "core/6502/sound.s",
     "plus4": ROOT / "platforms/commodore/plus4/sound.s",
+    "vic20": ROOT / "platforms/commodore/vic20/sound.s",
     "apple2": ROOT / "platforms/apple2/services.s",
     "cx16": ROOT / "platforms/cx16/services.s",
     "atari8": ROOT / "platforms/atari8/sound.s",

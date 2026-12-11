@@ -19,10 +19,18 @@ ui_view_restore_modal_overlay:
 #endif
     lda #COL_BLACK
     sta zp_text_color
+#if HAL_PLATFORM_GENERATION_BUSY_NATIVE
+	    jsr hal_screen_clear_native
+#else
 	    jsr ui_help_clear_all
+#endif
 	    jsr viewport_update
 	    jsr render_viewport
+#if HAL_PLATFORM_MONSTER_TURN_TRAMPOLINE
+	    jsr tramp_status_draw
+#else
 	    jsr status_draw
+#endif
     rts
 
 // ui_view_redraw_gameplay_view — rebuild the gameplay view after a full-screen modal
@@ -35,8 +43,16 @@ ui_view_redraw_gameplay_view:
     // restore must re-establish the current dungeon tier before redraw.
     jsr tier_restore_after_overlay
 #endif
+#if HAL_PLATFORM_GENERATION_BUSY_NATIVE
+	    jsr hal_screen_clear_native
+#else
 	    jsr ui_clear_full_screen_safe
+#endif
 	    jsr viewport_update
 	    jsr render_viewport
+#if HAL_PLATFORM_MONSTER_TURN_TRAMPOLINE
+    jmp tramp_status_draw
+#else
     jmp status_draw
+#endif
     rts

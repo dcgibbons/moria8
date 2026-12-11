@@ -1,4 +1,5 @@
 #importonce
+#import "../../core/6502/generation_busy_api.s"
 // save.s — Save/Load game system
 //
 // Module ownership:
@@ -124,9 +125,15 @@
 .const SAVE_SLOT_TITLE_ROW = 9
 .const SAVE_SLOT_FIRST_ROW = 11
 .const SAVE_SLOT_SELECT_ROW = 16
+#if HAL_PLATFORM_SAVE_SLOT_NATIVE_COLS
+.const SAVE_SLOT_TITLE_COL = (24 - 11) / 2
+.const SAVE_SLOT_LINE_COL = (24 - 20) / 2
+.const SAVE_SLOT_PROMPT_COL = (24 - 15) / 2
+#else
 .const SAVE_SLOT_TITLE_COL = (SCREEN_COLS - 11) / 2
 .const SAVE_SLOT_LINE_COL = (SCREEN_COLS - 20) / 2
 .const SAVE_SLOT_PROMPT_COL = (SCREEN_COLS - 15) / 2
+#endif
 .const SAVE_SLOT_NAME_LEN = 16
 
 // ============================================================
@@ -702,6 +709,8 @@ save_open_write_len:
 #endif
     jmp !save_error+
 !save_open_ok:
+    inc generation_busy_active_api
+    jsr generation_busy_tick_api
 
     // Direct output to file
     ldx #hal_storage_save_file_num
@@ -773,9 +782,7 @@ save_open_write_len:
     jsr save_write_byte_raw
 
     // Close and clean up
-    jsr save_restore_channels
-    lda #hal_storage_save_file_num
-    jsr SAVE_CLOSE
+    jsr save_close_and_end
 #if HAL_STORAGE_VIC_BANK_RESTORE_AFTER_SERIAL || !HAL_STORAGE_SAVE_CHECKS_DOS_STATUS
 #if !HAL_STORAGE_SAVE_CHECKS_DOS_STATUS
     lda save_io_error
@@ -814,12 +821,11 @@ save_open_write_len:
     rts
 
 !save_error_close:
-    jsr save_restore_channels
-    lda #hal_storage_save_file_num
-    jsr SAVE_CLOSE
+    jsr save_close_and_end
 #if HAL_STORAGE_VIC_BANK_RESTORE_AFTER_SERIAL
     jsr c64_restore_vic_bank0_after_serial
 #endif
+
 !save_error:
 #if HAL_STORAGE_FRIENDLY_STATUS_MESSAGES
 #if HAL_STORAGE_SAVE_CHECKS_DOS_STATUS
@@ -833,18 +839,9 @@ save_open_write_len:
     jsr save_print_storage_status
 #else
     ldx #HSTR_SAVE_IOERR
-#if HAL_STORAGE_APPEND_DISK_DETAIL
-    txa
-    pha
-#endif
     jsr huff_print_msg
 #if HAL_STORAGE_APPEND_DISK_DETAIL
-    pla
-    tax
-    cpx #HSTR_SAVE_IOERR
-    bne !save_error_no_detail+
     jsr save_append_disk_detail_plus4
-!save_error_no_detail:
 #endif
 #endif
 !save_error_after_print:
@@ -970,6 +967,8 @@ load_open_read_len:
 #endif
     jmp !load_notfound+
 !load_open_ok:
+    inc generation_busy_active_api
+    jsr generation_busy_tick_api
 #if HAL_STORAGE_READST_AFTER_LOAD_OPEN
     jsr SAVE_READST
 #if HAL_STORAGE_MASK_CHRIN_WRITE_TIMEOUT_STATUS
@@ -1378,6 +1377,12 @@ load_read_block_table:
 // Input: save_block_lo/hi = source addr, save_count_lo/hi = byte count
 // Clobbers: A, X, Y, zp_ptr0/hi
 // ============================================================
+save_close_and_end:
+    jsr save_restore_channels
+    lda #hal_storage_save_file_num
+    jsr SAVE_CLOSE
+    jmp generation_busy_end_api
+
 load_close_file_restore:
     jsr save_restore_channels
     lda #hal_storage_save_file_num
@@ -1388,7 +1393,7 @@ load_close_file_restore:
 #if HAL_STORAGE_VIC_BANK_RESTORE_AFTER_SERIAL
     jsr c64_restore_vic_bank0_after_serial
 #endif
-    rts
+    jmp generation_busy_end_api
 
 #if HAL_STORAGE_VIC_BANK_RESTORE_AFTER_SERIAL
 #if SAVE_IN_STORAGE_OVERLAY
@@ -1417,6 +1422,7 @@ save_write_block:
     jsr save_prepare_chunk_len_c128
     jsr save_stage_from_ptr0_c128
     jsr c128_save_stream_chunk
+    jsr generation_busy_tick_api
     jmp !swb_c128_loop-
 !swb_c128_done:
     rts
@@ -1463,6 +1469,8 @@ save_write_block:
     iny
     bne !swb_no_page+
     inc zp_ptr0_hi
+    jsr generation_busy_tick_api
+    ldy #0
 !swb_no_page:
     // Decrement count
     lda save_count_lo
@@ -1738,6 +1746,7 @@ load_read_block:
     lda save_io_error
     bne !lrb_c128_done+
     jsr load_unstage_to_ptr0_c128
+    jsr generation_busy_tick_api
     jmp !lrb_c128_loop-
 !lrb_c128_done:
     rts
@@ -1761,6 +1770,7 @@ load_read_block:
     inc zp_ptr0
     bne !lrb_no_hi+
     inc zp_ptr0_hi
+    jsr generation_busy_tick_api
 !lrb_no_hi:
     // Decrement count
     lda save_count_lo

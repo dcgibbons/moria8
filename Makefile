@@ -1,7 +1,7 @@
-.PHONY: all build build64 build128 buildplus4 cartridge64 cartridge128 cartridgeplus4 disk disk64 disk128 diskplus4 run run64 run128 run128-cart runplus4 runplus4-cart \
-	test test64-legal test128-legal testplus4-legal test-disk test-disk-static test-disk-debt test64 test64-cartridge test64-cartridge-persistence test128 test128-guards test128-units test128-boot test128-town test128-cache test128-diag test128-fast test128-fast-smoke test128-soak-long test128-cartridge testplus4 testplus4-build testplus4-runtime testplus4-cartridge testplus4-cartridge-assets testplus4-cartridge-persistence clean \
+.PHONY: all build build64 build128 buildplus4 buildvic20 buildvic20-p3 cartridge64 cartridge128 cartridgeplus4 cartridgevic20 disk disk64 disk128 diskplus4 diskvic20 run run64 run128 run128-cart runplus4 runplus4-cart runvic20 runvic20-pal runvic20-p3 runvic20-p3-pal \
+	test test64-legal test128-legal testplus4-legal test-disk test-disk-static test-disk-debt test64 test64-cartridge test64-cartridge-persistence test128 test128-guards test128-units test128-boot test128-town test128-cache test128-diag test128-fast test128-fast-smoke test128-soak-long test128-cartridge testplus4 testplus4-build testplus4-runtime testplus4-cartridge testplus4-cartridge-assets testplus4-cartridge-persistence testvic20 testvic20-memory-contract testvic20-memory-contract-selftest testvic20-p3 testvic20-p3-selftest clean \
 	check-zp check-6502-lint check-hal-boundaries check-item-docs check-deps report-budgets version-info check-release-clean ensure-kickass kickass tools-ready tools-ready-apple2 tools-ready-cpm-shared tools-ready-cpm tools-ready-cpm8080 \
-	test-prebuild test-stage-c64 test-stage-c128 test-stage-plus4 test-stage-apple2 test-stage-cx16 test-stage-atari8 test-stage-bbcmaster test-stage-cpm test-stage-cpm8080 FORCE \
+	test-prebuild test-stage-c64 test-stage-c128 test-stage-plus4 test-stage-vic20 test-stage-apple2 test-stage-cx16 test-stage-atari8 test-stage-bbcmaster test-stage-cpm test-stage-cpm8080 FORCE \
 	buildapple2 diskapple2 runapple2 testapple2 testapple2-smoke testapple2-runtime testapple2-memory-contract testapple2-memory-contract-selftest \
 	buildcx16 diskcx16 cartridgecx16 runcx16 runcx16-cart testcx16 testcx16-smoke testcx16-runtime testcx16-cartridge testcx16-memory-contract testcx16-memory-contract-selftest \
 	buildatari8 diskatari8 cartridgeatari8 runatari8 runatari8-130xe runatari8-cart runatari8-cart-130xe testatari8 testatari8-smoke testatari8-fast-smoke testatari8-runtime testatari8-cartridge testatari8-memory-contract testatari8-memory-contract-selftest \
@@ -62,11 +62,11 @@ disk:
 	$(MAKE) -C platforms/z80/cpm disk
 	$(MAKE) -C platforms/8080/cpm disk
 
-build64 build128 buildplus4 cartridge64 cartridge128 cartridgeplus4 disk64 disk128 diskplus4 run run64 run128 run128-cart runplus4 runplus4-cart \
-check-zp check-6502-lint check-hal-boundaries ensure-kickass kickass:
+build64 build128 buildplus4 buildvic20 buildvic20-p3 cartridge64 cartridge128 cartridgeplus4 cartridgevic20 disk64 disk128 diskplus4 diskvic20 run run64 run128 run128-cart runplus4 runplus4-cart runvic20 runvic20-pal runvic20-p3 runvic20-p3-pal \
+check-zp check-6502-lint check-hal-boundaries ensure-kickass kickass testvic20-memory-contract testvic20-memory-contract-selftest testvic20-p3-selftest:
 	$(MAKE) -C platforms/commodore $@
 
-test64-legal test128-legal testplus4-legal test-disk test-disk-static test-disk-debt test64 test128 test128-guards test128-units test128-boot test128-town test128-cache test128-diag test128-fast test128-fast-smoke test128-soak-long testplus4 testplus4-build testplus4-runtime testplus4-cartridge testplus4-cartridge-assets testplus4-cartridge-persistence: tools-ready
+test64-legal test128-legal testplus4-legal test-disk test-disk-static test-disk-debt test64 test128 test128-guards test128-units test128-boot test128-town test128-cache test128-diag test128-fast test128-fast-smoke test128-soak-long testplus4 testplus4-build testplus4-runtime testplus4-cartridge testplus4-cartridge-assets testplus4-cartridge-persistence testvic20 testvic20-p3: tools-ready
 	$(ISOLATED) $(MAKE) -C platforms/commodore $@
 
 # Tool downloads (KickAssembler; AppleCommander and ProDOS for Apple images)
@@ -101,7 +101,7 @@ clean:
 # `make -j8 -O test` runs them in parallel; plain `make test` runs them in
 # order. The C64 and Plus/4 stages run test64 and testplus4; the C128 stage
 # runs the full test128 suite, not the test128-fast subsets.
-TEST_STAGES = test-stage-c64 test-stage-c128 test-stage-plus4 test-stage-apple2 test-stage-cx16 \
+TEST_STAGES = test-stage-c64 test-stage-c128 test-stage-plus4 test-stage-vic20 test-stage-apple2 test-stage-cx16 \
 	test-stage-atari8 test-stage-bbcmaster test-stage-cpm test-stage-cpm8080
 
 test: $(TEST_STAGES)
@@ -124,6 +124,7 @@ version-info:
 
 test-prebuild: tools-ready-apple2 tools-ready-cpm tools-ready-cpm8080
 	python3 -B tools/version_info.py --selftest
+	python3 -B tools/vice_config.py --selftest
 	python3 -B tools/check_deps.py --selftest
 	$(MAKE) check-item-docs
 	$(MAKE) check-hal-boundaries
@@ -133,6 +134,7 @@ test-prebuild: tools-ready-apple2 tools-ready-cpm tools-ready-cpm8080
 	python3 -B tools/check_overlay_calls.py --check-sym
 	$(MAKE) -C platforms/commodore disk
 	$(MAKE) -C platforms/commodore test-disk-static
+	$(MAKE) -C platforms/commodore testvic20-memory-contract
 	$(MAKE) -C platforms/apple2 disk
 	$(MAKE) -C platforms/apple2 test-memory-contract
 	$(MAKE) -C platforms/cx16 disk
@@ -162,6 +164,10 @@ test-stage-c128: test-prebuild
 test-stage-plus4: test-prebuild
 	$(ISOLATED) $(MAKE) -C platforms/commodore testplus4
 	$(ISOLATED) $(MAKE) -C platforms/commodore testplus4-cartridge
+
+test-stage-vic20: test-prebuild
+	$(ISOLATED) $(MAKE) -C platforms/commodore testvic20
+	$(ISOLATED) $(MAKE) -C platforms/commodore testvic20-p3
 
 test-stage-apple2: test-prebuild
 	$(ISOLATED) $(MAKE) -C platforms/apple2 test-runtime
@@ -195,10 +201,11 @@ WORKERS ?= 4
 PLAYTEST_SEEDS = $(if $(SEEDS),--seeds $(SEEDS))
 # CHARACTER=human-warrior etc. (playtest/moria_playtest/goals.py CHARACTERS)
 PLAYTEST_CHARACTER = $(if $(CHARACTER),--character $(CHARACTER))
-# PORT=plus4, c128, apple2, atari8, bbcmaster or cx16 plays another port
-# (playtest/moria_playtest/ports.py, §21); the Plus/4 takes
+# PORT=plus4, c128, apple2, atari8, bbcmaster, cx16, vic20, or vic20-p3 plays
+# another port (playtest/moria_playtest/ports.py, §21); the Plus/4 takes
 # PLAYTEST_PLUS4_KERNAL with PLAYTEST_DOS1541 (an optional JiffyDOS pair), the C128 takes
-# PLAYTEST_C128_KERNAL with PLAYTEST_DOS1571 (an optional pair), the MAME ports
+# PLAYTEST_C128_KERNAL with PLAYTEST_DOS1571 (an optional pair), vic20-p3 takes
+# VICEVIC20_P3=/path/to/patched/xvic and optional VICEVIC20_P3_FLAGS, the MAME ports
 # A2ROMS, ATARI8ROMS or BBCMROMS, the X16 X16EMU and X16ROM; PLAYTEST_X16_BLOCK=1
 # reads the X16 a block at a time, with an x16emu patched for it (docs/BACKLOG.md).
 PORT ?= c64
@@ -211,6 +218,8 @@ PLAYTEST_DISK_plus4-cart = diskplus4 cartridgeplus4
 PLAYTEST_DISK_c128 = disk128
 PLAYTEST_DISK_c128-256k = disk128
 PLAYTEST_DISK_c128-cart = disk128 cartridge128
+PLAYTEST_DISK_vic20 = cartridgevic20
+PLAYTEST_DISK_vic20-p3 = buildvic20-p3
 PLAYTEST_DISK_apple2 = diskapple2
 PLAYTEST_DISK_atari8 = diskatari8
 PLAYTEST_DISK_atari8-cart = diskatari8 cartridgeatari8
@@ -222,7 +231,7 @@ PLAYTEST_DISK_cpm8080 = diskcpm8080 cpm8080-runner
 PLAYTEST_DISK_cpm-c128 = diskcpm
 PLAYTEST_PORT = --port $(PORT)
 
-playtest-check: build64 cartridge64 buildplus4 cartridgeplus4 build128 cartridge128 buildapple2 buildatari8 cartridgeatari8 buildbbcmaster buildcx16 cartridgecx16 buildcpm buildcpm8080
+playtest-check: build64 cartridge64 buildplus4 cartridgeplus4 build128 cartridge128 buildvic20 buildvic20-p3 cartridgevic20 buildapple2 buildatari8 cartridgeatari8 buildbbcmaster buildcx16 cartridgecx16 buildcpm buildcpm8080
 	$(PLAYTEST_PY) -m moria_playtest.check
 
 playtest-check-only:
@@ -239,7 +248,7 @@ playtest-tour: $(PLAYTEST_DISK)
 # merge: a game finding or a run error fails it (moria_playtest/gate.py).
 # When TARGETS=... is given, only build those ports' media instead of all 15.
 PLAYTEST_GATE_COMMA := ,
-PLAYTEST_GATE_ALL_DEPS = disk64 cartridge64 diskplus4 cartridgeplus4 disk128 cartridge128 diskapple2 diskatari8 \
+PLAYTEST_GATE_ALL_DEPS = disk64 cartridge64 diskplus4 cartridgeplus4 disk128 cartridge128 cartridgevic20 buildvic20-p3 diskapple2 diskatari8 \
 		cartridgeatari8 diskbbcmaster buildcx16 cartridgecx16 diskcpm cpm-runner diskcpm8080 cpm8080-runner
 PLAYTEST_GATE_DEPS = $(if $(TARGETS),$(sort $(foreach t,$(subst $(PLAYTEST_GATE_COMMA), ,$(TARGETS)),$(or $(PLAYTEST_DISK_$(t)),disk64))),$(PLAYTEST_GATE_ALL_DEPS))
 playtest-gate: $(PLAYTEST_GATE_DEPS)
@@ -550,9 +559,11 @@ DISKCPM_KAYPRO4_IMAGE = $(BUILD)/moria8-cpm-kaypro4.dsk
 DISKCPM_C128_IMAGE  = $(BUILD)/moria8-cpm-c128.d71
 DISKCPM8080_ZIP_IMAGE = $(BUILD)/moria8-cpm8080.zip
 DISKCPM8080_8INCH_IMAGE = $(BUILD)/moria8-cpm8080-8inch.dsk
+CARTVIC20_IMAGE    = $(BUILD)/moria8-vic20.crt
+ZIPVIC20_IMAGE     = $(BUILD)/moria8-vic20.zip
 RELEASE_DIR        = $(BUILD)/release
 _RELEASE_VERSION  := $(or $(RELEASE_VERSION),$(shell python3 -B tools/version_info.py --print-release))
-BUILD_ARTIFACTS    = $(DISK64_IMAGE) $(CART64_IMAGE) $(DISK128_D64_IMAGE) $(DISK128_D71_IMAGE) $(DISK128_D81_IMAGE) $(CART128_IMAGE) $(DISKPLUS4_IMAGE) $(CARTPLUS4_IMAGE) $(DISKAPPLE2_IMAGE) $(DISKCX16_IMAGE) $(CARTCX16_IMAGE) $(DISKATARI8_IMAGE) $(CARTATARI8_IMAGE) $(DISKBBCMASTER_IMAGE) $(DISKCPM_ZIP_IMAGE) $(DISKCPM_KAYPRO2_IMAGE) $(DISKCPM_KAYPRO4_IMAGE) $(DISKCPM_C128_IMAGE) $(DISKCPM8080_ZIP_IMAGE) $(DISKCPM8080_8INCH_IMAGE)
+BUILD_ARTIFACTS    = $(DISK64_IMAGE) $(CART64_IMAGE) $(DISK128_D64_IMAGE) $(DISK128_D71_IMAGE) $(DISK128_D81_IMAGE) $(CART128_IMAGE) $(DISKPLUS4_IMAGE) $(CARTPLUS4_IMAGE) $(CARTVIC20_IMAGE) $(ZIPVIC20_IMAGE) $(DISKAPPLE2_IMAGE) $(DISKCX16_IMAGE) $(CARTCX16_IMAGE) $(DISKATARI8_IMAGE) $(CARTATARI8_IMAGE) $(DISKBBCMASTER_IMAGE) $(DISKCPM_ZIP_IMAGE) $(DISKCPM_KAYPRO2_IMAGE) $(DISKCPM_KAYPRO4_IMAGE) $(DISKCPM_C128_IMAGE) $(DISKCPM8080_ZIP_IMAGE) $(DISKCPM8080_8INCH_IMAGE)
 RELEASE_ARTIFACTS  = $(foreach f,$(notdir $(BUILD_ARTIFACTS)),$(RELEASE_DIR)/$(basename $(f))-$(_RELEASE_VERSION)$(suffix $(f)))
 ARTIFACT_MANIFEST  = $(RELEASE_DIR)/SHA256SUMS
 ARTIFACT_SIGNATURES = $(addsuffix .asc,$(RELEASE_ARTIFACTS) $(ARTIFACT_MANIFEST))
@@ -581,6 +592,9 @@ $(DISKPLUS4_IMAGE): FORCE
 
 $(CARTPLUS4_IMAGE): FORCE
 	$(MAKE) -C platforms/commodore cartridgeplus4
+
+$(CARTVIC20_IMAGE) $(ZIPVIC20_IMAGE) &: FORCE
+	$(MAKE) -C platforms/commodore cartridgevic20
 
 $(DISKAPPLE2_IMAGE): FORCE
 	$(MAKE) -C platforms/apple2 disk

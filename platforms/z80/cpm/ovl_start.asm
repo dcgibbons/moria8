@@ -55,9 +55,13 @@ ovl_start_player_create:
     CALL ovl_start_enter_name
     CALL ovl_start_select_gender
 
+    CALL busy_corner_begin
+    CALL busy_corner_tick
     CALL ovl_start_gen_background
+    CALL busy_corner_tick
     CALL ovl_start_bake_and_vitals
     CALL ovl_start_init_gold_only
+    CALL busy_corner_end
     CALL tramp_ui_character
     CALL ovl_start_init_new_world
 

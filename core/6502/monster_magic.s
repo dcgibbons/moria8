@@ -36,12 +36,18 @@
 // ============================================================
 // Scratch variables
 // ============================================================
+#if HAL_PLATFORM_MONSTER_STATE_RESIDENT
+:MonsterStateResidentSegment()
+#endif
 mm_flags:      .byte 0         // Available MSF spell flags for current monster
 mm_flags2:     .byte 0         // Available MSF2 spell flags (& $1f)
 mm_bit_count:  .byte 0         // Number of set bits (available spells)
 mm_chosen:     .byte 0         // Randomly chosen spell index / handler scratch
 mm_msf_count:  .byte 0         // How many of the choices are MSF + MSF2 bits
 mm_kind:       .byte 0         // Breath element (MS_BREATH_*) / temp scratch
+#if HAL_PLATFORM_MONSTER_STATE_RESIDENT
+:MonsterMagicStateRestore()
+#endif
 
 // ============================================================
 // monster_can_cast — Check if monster wants to cast a spell
@@ -189,7 +195,11 @@ monster_pick_spell:
 !mps_recall_ok:
 #if HAL_PLATFORM_MONSTER_CATALOG
     ldy zp_mon_type
+#if HAL_PLATFORM_MONSTER_TURN_TRAMPOLINE
+    jsr tramp_recall_or_spell_slot
+#else
     jsr recall_or_spell_slot
+#endif
 #else
 #if HAL_PLATFORM_AUX_PERSISTENT_DATA
     ldy zp_mon_type
@@ -570,19 +580,31 @@ mm_apply_spell_damage:
 mm_apply_spell_damage_16:
     sta zp_combat_dmg
     stx mad_dmg_hi
+#if HAL_PLATFORM_MONSTER_MAGIC_IN_AUX
+    jsr tramp_mon_atk_apply_damage_16
+#else
     jsr mon_atk_apply_damage_16
+#endif
     bcs !masd_dead+
     lda #SFX_HIT
     jmp hal_sound_play
 !masd_dead:
     ldx zp_mon_type
 #if HAL_PLATFORM_MONSTER_CATALOG
+#if HAL_PLATFORM_MONSTER_TURN_TRAMPOLINE
+    jsr tramp_recall_inc_deaths_slot
+#else
     jsr recall_inc_deaths_slot
+#endif
 #else
     :AuxIncX(recall_deaths)
 #endif
     stx zp_death_source
+#if HAL_PLATFORM_MONSTER_MAGIC_IN_AUX
+    jmp tramp_player_death_check
+#else
     jmp player_death_check
+#endif
 
 // ============================================================
 // Spell handlers 3 & 11: monster_cast_summon / monster_cast_summon_undead
@@ -629,8 +651,15 @@ monster_cast_summon_undead:
 .macro UndeadPickSegment() {}
 .macro UndeadPickRestoreSegment() {}
 #endif
+#if HAL_PLATFORM_UNDEAD_PICK_BANKED
+:UndeadPickWrapperSegment()
+pick_undead_creature_type: :BankedBlk3Call(pick_undead_creature_type_body)
+:UndeadPickSegment()
+pick_undead_creature_type_body:
+#else
 :UndeadPickSegment()
 pick_undead_creature_type:
+#endif
 #if HAL_PLATFORM_MONSTER_CATALOG
     lda #35
     jsr rng_range
@@ -659,8 +688,8 @@ pick_undead_creature_type:
     asl
     asl
     rol cat_id_hi
-    sty mm_kind
-    ora mm_kind
+    sty zp_temp0
+    ora zp_temp0
     sta cat_id_lo
     :CatalogUnmap()
     jsr catalog_slot_for_id
@@ -715,7 +744,11 @@ monster_cast_teleport:
     bcc !mct_done+
     lda ms_spawn_x
     ldy ms_spawn_y
+#if HAL_PLATFORM_MONSTER_TURN_TRAMPOLINE
+    jmp tramp_eff_teleport_apply_target
+#else
     jmp eff_teleport_apply_target
+#endif
 !mct_done:
     rts
 

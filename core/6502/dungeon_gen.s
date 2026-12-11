@@ -1,4 +1,5 @@
 #importonce
+#import "generation_busy_api.s"
 #import "df_target_row.s"
 #import "mmu_macros.s"
 #if HAL_LAYOUT_DUNGEON_GEN_ROW_BATCHED_MAP && !HAL_MMU_SAW_ROW_BATCHED
@@ -612,7 +613,7 @@ fill_cave_granite:
     inx
     cpx #MAP_ROWS
     bne !fcg_row-
-    rts
+    jmp generation_busy_tick_api
 
 // ============================================================
 // place_rooms — Place upstream-style rooms in platform-sized panels
@@ -948,7 +949,7 @@ draw_dungeon_room:
     cpx zp_temp4
     bne !dr_sides-
 
-    rts
+    jmp generation_busy_tick_api
 
 // ============================================================
 // shuffle_rooms — Fisher-Yates shuffle of room arrays
@@ -1099,7 +1100,7 @@ carve_staged_tunnel:
 	    // Staged room-wall candidates extend one row beyond the tunnel path.
 	    dec dg_scan_row_start
 	    inc dg_scan_row_end
-    rts
+    jmp generation_busy_tick_api
 
 // tunnel_step_toward — Advance dg_cx1/dg_cy1 one upstream-style cardinal step.
 // Output: dg_tun_dir = 1 horizontal, 2 vertical.
@@ -1411,7 +1412,7 @@ materialize_staged_tunnel:
     jmp !mst_row-
 !mst_done:
     dec jdg_open_mode
-    rts
+    jmp generation_busy_tick_api
 
 // ============================================================
 // carve_h_corridor — Carve horizontal corridor from cx1 to cx2 at row cy1
@@ -1668,6 +1669,7 @@ place_junction_doors:
     cmp #4
     bne !pjd_neighbor-
 
+    jsr generation_busy_tick_api
     ldx dg_cy1
     jsr dg_set_row_ptr
     ldy dg_cx1
@@ -2239,7 +2241,7 @@ carve_streamer:
     jmp !cs_step-
 
 !cs_end:
-    rts
+    jmp generation_busy_tick_api
 
 // Carry set when (dg_cx1, dg_cy1) is outside 1..MAP_COLS-2 x 1..MAP_ROWS-2.
 cs_out_of_bounds:

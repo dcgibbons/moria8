@@ -20,6 +20,7 @@ PLATFORM_FILES: dict[str, tuple[Path, ...]] = {
     "c64": (ROOT / "platforms/commodore/c64/config.s",),
     "c128": (ROOT / "platforms/commodore/c128/config128.s",),
     "plus4": (ROOT / "platforms/commodore/plus4/config.s",),
+    "vic20": (ROOT / "platforms/commodore/vic20/config.s",),
     "apple2": (
         ROOT / "platforms/apple2/config.s",
         ROOT / "platforms/apple2/storage_mli.s",
@@ -92,6 +93,11 @@ TITLE_TRANSACTION_BODIES = {
         "hal_asset_load_title",
         ("hal_storage_title_name", "plus4_kernal_setnam", "plus4_kernal_setlfs", "plus4_kernal_load", "plus4_kernal_close", "plus4_kernal_clrchn"),
     ),
+    "vic20": (
+        ROOT / "platforms/commodore/vic20/config.s",
+        "hal_asset_load_title",
+        ("VIC_TITLE_ART_BASE", "VIC_BANK_BOOT", "VIC_BANK_AUXDATA", "MAP_BASE"),
+    ),
     "apple2": (
         ROOT / "platforms/apple2/storage_mli.s",
         "hal_asset_load_title",
@@ -131,6 +137,11 @@ CLOSE_TRANSACTION_BODIES = {
         ROOT / "platforms/commodore/plus4/config.s",
         "hal_asset_close_channel",
         ("$ffc3", "$ffcc", ":EnterKernal()", ":ExitKernal()"),
+    ),
+    "vic20": (
+        ROOT / "platforms/commodore/vic20/config.s",
+        "hal_asset_close_channel",
+        ("clc", "rts"),
     ),
     "apple2": (
         ROOT / "platforms/apple2/storage_mli.s",
@@ -205,6 +216,7 @@ ASSEMBLY_ROOTS = (
     ROOT / "platforms/commodore/c64",
     ROOT / "platforms/commodore/c128",
     ROOT / "platforms/commodore/plus4",
+    ROOT / "platforms/commodore/vic20",
     ROOT / "platforms/commodore/hal",
     ROOT / "platforms/apple2",
     ROOT / "platforms/cx16",
@@ -382,28 +394,29 @@ def main() -> int:
             for label in missing:
                 print(f"  {label}")
             failed = True
-        if not any(macro_uses_asset_hal(p) for p in paths):
+        if platform != "vic20" and not any(macro_uses_asset_hal(p) for p in paths):
             print(f"{platform}: AssetLoad() does not route through hal_asset_load")
             failed = True
 
-        body_path, label, required_tokens = TRANSACTION_BODIES[platform]
-        body = label_body(body_path, label)
-        if body is None:
-            print(
-                f"{platform}: missing transaction body {label} in "
-                f"{body_path.relative_to(ROOT)}"
-            )
-            failed = True
-            continue
-        missing_tokens = [token for token in required_tokens if token not in body]
-        if missing_tokens:
-            print(
-                f"{platform}: {label} is missing transaction operations in "
-                f"{body_path.relative_to(ROOT)}"
-            )
-            for token in missing_tokens:
-                print(f"  {token}")
-            failed = True
+        if platform in TRANSACTION_BODIES:
+            body_path, label, required_tokens = TRANSACTION_BODIES[platform]
+            body = label_body(body_path, label)
+            if body is None:
+                print(
+                    f"{platform}: missing transaction body {label} in "
+                    f"{body_path.relative_to(ROOT)}"
+                )
+                failed = True
+                continue
+            missing_tokens = [token for token in required_tokens if token not in body]
+            if missing_tokens:
+                print(
+                    f"{platform}: {label} is missing transaction operations in "
+                    f"{body_path.relative_to(ROOT)}"
+                )
+                for token in missing_tokens:
+                    print(f"  {token}")
+                failed = True
 
         title_body_path, title_label, title_required_tokens = TITLE_TRANSACTION_BODIES[platform]
         title_body = label_body(title_body_path, title_label)

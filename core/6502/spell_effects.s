@@ -296,7 +296,9 @@ pmx_cure_poison_msg:
 // ============================================================
 .const DETECT_TIMER_TURNS = 20
 
+#if !EFF_DETECT_TIMER_EXTERNAL
 eff_detect_timer: .byte 0
+#endif
 eff_detect_evil_mode: .byte 0
 
 eff_detect_monsters:
@@ -491,6 +493,9 @@ eff_bolt_wake_hit_msg:
     jmp projectile_msg_suffix
 
 #if (!C64_UNIT_TEST || MONSTER_MAGIC_PRODUCTION_EXTENDED) && (PLACE_SECRETS_EXTERNAL || PLACE_SECRETS_EMITTED) && !C64_TEST_FULL_ITEMDESC_STUB
+#if EFF_SCALE_ELEM_SEGMENT_CUSTOM
+:EffScaleElemSegment()
+#endif
 // eff_scale_elem_damage — VMS spells.inc get_flags/fire_bolt/fire_ball:
 // *2 when (cr_cdefense[X] & harm_type) != 0, else /4 if creature X breathes
 // element A (or MS_BREATH_ALL).
@@ -530,6 +535,9 @@ eff_bolt_typ_tbl:
     .byte 1, 4, 3, 5            // 3d8 Light, 4d8 Frost, 5d8 Acid, 6d8 Fire
 eff_elem_harm_tbl:
     .byte CD_LIGHT, CD_POISON, CD_ACID, CD_FROST, CD_FIRE
+#if EFF_SCALE_ELEM_SEGMENT_CUSTOM
+:EffScaleElemRestoreSegment()
+#endif
 #endif
 
 // ============================================================

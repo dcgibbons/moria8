@@ -27,6 +27,23 @@ vis_max_x: .byte 0
 vis_min_y: .byte 0
 vis_max_y: .byte 0
 
+#if HAL_PLATFORM_DUNGEON_LOS_BANKED
+#if HAL_PLATFORM_DUNGEON_LOS_IN_RUNTIME
+update_visibility:      :BankedRuntimeCall(update_visibility_body)
+light_room_x:           :BankedRuntimeCall(light_room_x_body)
+vis_room_bounds_x:      :BankedRuntimeCall(vis_room_bounds_x_body)
+los_is_visible:         :BankedRuntimeCall(los_is_visible_body)
+player_get_infra_range: :BankedRuntimeCall(player_get_infra_range_body)
+#else
+update_visibility:      :BankedBlk3Call(update_visibility_body)
+light_room_x:           :BankedBlk3Call(light_room_x_body)
+vis_room_bounds_x:      :BankedBlk3Call(vis_room_bounds_x_body)
+los_is_visible:         :BankedBlk3Call(los_is_visible_body)
+player_get_infra_range: :BankedBlk3Call(player_get_infra_range_body)
+#endif
+:DungeonLosCodeSegment()
+#endif
+
 // ============================================================
 // Subroutines
 // ============================================================
@@ -42,7 +59,11 @@ town_light_all:
 // Town level: no-op (town is fully visible).
 // Dungeon: Phase A (torch radius) + Phase B (room reveal).
 // Preserves: nothing
+#if HAL_PLATFORM_DUNGEON_LOS_BANKED
+update_visibility_body:
+#else
 update_visibility:
+#endif
 #if C128_REAL_BOOT_DIAG
     jsr c128_stack_guard_begin
     .byte $61
@@ -260,13 +281,21 @@ uv_player_in_room_x:
 // Output: room_lit[x] = 1, all room tiles gain FLAG_LIT | FLAG_VISITED,
 //         vis_room_revealed = 1, vis_cached_room_idx = X
 // Preserves: nothing
+#if HAL_PLATFORM_DUNGEON_LOS_BANKED
+light_room_x_body:
+#else
 light_room_x:
+#endif
     lda #1
     sta room_lit,x
     sta vis_room_revealed
     stx vis_cached_room_idx
 
+#if HAL_PLATFORM_DUNGEON_LOS_BANKED
+    jsr vis_room_bounds_x_body
+#else
     jsr vis_room_bounds_x
+#endif
 
 #if HAL_MEMORY_MAP_ROW_HELPER_ENABLED
     lda #(FLAG_LIT | FLAG_VISITED)
@@ -305,7 +334,11 @@ light_room_x:
 
 // vis_room_bounds_x — vis_min/max_x/y = room X with its walls:
 // room_x-1..room_x+room_w, room_y-1..room_y+room_h. X kept. Clobbers: A
+#if HAL_PLATFORM_DUNGEON_LOS_BANKED
+vis_room_bounds_x_body:
+#else
 vis_room_bounds_x:
+#endif
     lda room_y,x
     sec
     sbc #1
@@ -334,7 +367,11 @@ reveal_room:
     .byte $63
     jsr c128_stack_guard_snapshot_banking
 #endif
+#if HAL_PLATFORM_DUNGEON_LOS_BANKED
+    jsr vis_room_bounds_x_body  // Its walls included
+#else
     jsr vis_room_bounds_x       // Its walls included
+#endif
 
 #if HAL_MEMORY_MAP_ROW_HELPER_ENABLED
     lda #FLAG_VISITED
@@ -394,7 +431,11 @@ reveal_room:
 // Checks: revealed FLAG_LIT tile OR within light_radius Chebyshev distance.
 // Raw lit-room metadata is not current terrain visibility until visited.
 // Preserves: X, Y
+#if HAL_PLATFORM_DUNGEON_LOS_BANKED
+los_is_visible_body:
+#else
 los_is_visible:
+#endif
     // Read tile
     tya
     pha                         // Save map y
@@ -465,7 +506,11 @@ los_is_visible:
 // player_get_infra_range — Effective Umoria-style infravision range
 // Output: A = race infravision + (zp_eff_infra ? 1 : 0) + (PFLAG2_INFRA ? 2 : 0)
 // Clobbers: A, X, Y, zp_math_a/b
+#if HAL_PLATFORM_DUNGEON_LOS_BANKED
+player_get_infra_range_body:
+#else
 player_get_infra_range:
+#endif
     ldx zp_player_race
     lda #RACE_PROP_SIZE
     jsr math_multiply
@@ -486,4 +531,8 @@ player_get_infra_range:
     tya
     rts
 
+#endif
+
+#if HAL_PLATFORM_DUNGEON_LOS_BANKED
+:DungeonLosCodeRestoreSegment()
 #endif

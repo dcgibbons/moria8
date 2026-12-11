@@ -1,4 +1,5 @@
 #importonce
+#import "../../../core/6502/generation_busy_api.s"
 // overlay.s — Phase overlay loading for $E000 region
 //
 // Module ownership:
@@ -166,9 +167,12 @@ ol_check_disk:
     jmp c128_test_overlay_cache_fail_sym
 !ol_partial_state_done:
 #endif
+    inc generation_busy_active_api
+    jsr generation_busy_tick_api
     ldx ol_target
     dex                     // 0-based index (OVL_STARTUP=1 → index 0)
     jsr overlay_load_disk
+    jsr generation_busy_end_api
 #if C64_UNIT_TEST
     bcs !ol_disk_fail+          // only unit tests see a load fail (asset_load_retry.s)
 #endif

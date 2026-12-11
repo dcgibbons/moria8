@@ -125,6 +125,7 @@ hd_tree_right_ptr: .word huff_tree_right
 //         zp_ptr0/zp_ptr0_hi → hd_decode_buf
 // Clobbers: A, X, Y, zp_ptr0/zp_ptr0_hi
 // ============================================================
+#if !HAL_PLATFORM_HUFFMAN_NATIVE
 huff_decode_string:
 #if HAL_PLATFORM_HUFFMAN_INDEX_HIDDEN
     // The index lives where the decoder cannot read it directly (C64: RAM
@@ -311,6 +312,7 @@ hd_cur_node_smc:
     plp
 #endif
     rts
+#endif
 
 // ============================================================
 // huff_decode_to_ptr2 — Decode and set zp_ptr2 (for mon_atk_build_effect_msg)

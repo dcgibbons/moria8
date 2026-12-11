@@ -9,7 +9,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 
-REQUIRED_LABELS = (
+REQUIRED_CORE_LABELS = (
     "hal_storage_enter_os",
     "hal_storage_exit_os",
     "hal_storage_probe_media",
@@ -80,6 +80,8 @@ REQUIRED_LABELS = (
     "hal_storage_marker_scratch_name_len",
     "hal_storage_title_name",
     "hal_storage_title_name_len",
+)
+REQUIRED_DISK_ASSET_LABELS = (
     "hal_storage_tier_name_lo",
     "hal_storage_tier_name_hi",
     "hal_storage_tier_name_len",
@@ -109,11 +111,13 @@ REQUIRED_LABELS = (
     "hal_storage_overlay_items_name",
     "hal_storage_overlay_items_name_len",
 )
+REQUIRED_LABELS = REQUIRED_CORE_LABELS + REQUIRED_DISK_ASSET_LABELS
 
 PLATFORM_FILES: dict[str, tuple[Path, ...]] = {
     "c64": (ROOT / "platforms/commodore/c64/hal/storage.s",),
     "c128": (ROOT / "platforms/commodore/c128/hal/storage.s",),
     "plus4": (ROOT / "platforms/commodore/plus4/hal/storage.s",),
+    "vic20": (ROOT / "platforms/commodore/vic20/hal/storage.s",),
     "apple2": (
         ROOT / "platforms/apple2/storage_mli.s",
         ROOT / "platforms/apple2/save_stream.s",
@@ -138,6 +142,7 @@ OVERLAY_NAMES = {
     "c64": ("start", "town", "death", "gen", "help", "ui", "items", "spell"),
     "c128": ("start", "town", "death", "gen", "help", "ui", "items"),
     "plus4": ("start", "town", "death", "gen", "help", "ui", "items", "spell"),
+    "vic20": (),
     "apple2": ("start", "town", "death", "gen", "help", "ui", "items", "spell"),
     "cx16": ("start", "town", "death", "gen", "help", "ui", "items", "spell"),
     "atari8": (
@@ -232,34 +237,36 @@ def main() -> int:
         for p in paths:
             labels.update(exported_labels(p))
         path = paths[0]
-        missing = [label for label in REQUIRED_LABELS if label not in labels]
+        expected_labels = REQUIRED_LABELS if OVERLAY_NAMES[platform] else REQUIRED_CORE_LABELS
+        missing = [label for label in expected_labels if label not in labels]
         if missing:
             print(f"{platform}: missing storage HAL exports in {path.relative_to(ROOT)}")
             for label in missing:
                 print(f"  {label}")
             failed = True
-        terminator_missing = missing_length_terminators(
-            path,
-            "hal_storage_tier",
-            TIER_NAMES,
-            "hal_storage_tier_name_lo",
-        )
-        if terminator_missing:
-            print(f"{platform}: tier filename display terminator errors in {path.relative_to(ROOT)}")
-            for item in terminator_missing:
-                print(f"  {item}")
-            failed = True
-        terminator_missing = missing_length_terminators(
-            path,
-            "hal_storage_overlay",
-            OVERLAY_NAMES[platform],
-            "hal_storage_overlay_name_lo",
-        )
-        if terminator_missing:
-            print(f"{platform}: overlay filename display terminator errors in {path.relative_to(ROOT)}")
-            for item in terminator_missing:
-                print(f"  {item}")
-            failed = True
+        if OVERLAY_NAMES[platform]:
+            terminator_missing = missing_length_terminators(
+                path,
+                "hal_storage_tier",
+                TIER_NAMES,
+                "hal_storage_tier_name_lo",
+            )
+            if terminator_missing:
+                print(f"{platform}: tier filename display terminator errors in {path.relative_to(ROOT)}")
+                for item in terminator_missing:
+                    print(f"  {item}")
+                failed = True
+            terminator_missing = missing_length_terminators(
+                path,
+                "hal_storage_overlay",
+                OVERLAY_NAMES[platform],
+                "hal_storage_overlay_name_lo",
+            )
+            if terminator_missing:
+                print(f"{platform}: overlay filename display terminator errors in {path.relative_to(ROOT)}")
+                for item in terminator_missing:
+                    print(f"  {item}")
+                failed = True
 
     ui_text = COMMON_DISK_SETUP_UI_FILE.read_text(encoding="utf-8", errors="replace")
     target_if = re.compile(r"(?m)^\s*#(?:if|elif|ifdef)\b.*\b(?:C64|C128|PLUS4)\b")

@@ -293,7 +293,11 @@ ui_wizard_cmd_gain_level:
 #else
     jsr combat_apply_levelup
 #endif
+#if HAL_PLATFORM_MONSTER_TURN_TRAMPOLINE
+    jmp tramp_status_draw              // tail call
+#else
     jmp status_draw              // tail call
+#endif
 
 ui_wizard_cmd_teleport:
     jsr eff_teleport_self

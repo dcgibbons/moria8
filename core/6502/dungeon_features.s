@@ -209,7 +209,7 @@ find_random_floor_near:
 .assert "Door scan scratch stays inside platform scratch window", door_scan_count < hal_layout_dungeon_door_scan_limit, true
 #if HAL_LAYOUT_DUNGEON_GEN_ROW_BATCHED_MAP
 .assert "C128 HAL door scan base matches memory ownership", door_scan_x == DUNGEON_GEN_DOOR_SCAN_BASE, true
-.assert "Door scan scratch does not overlap C128 copied map row", door_scan_x >= SCREEN_RAM + MAP_COLS, true
+.assert "Door scan scratch does not overlap C128 copied map row", (door_scan_x >= SCREEN_RAM + MAP_COLS) || (door_scan_count < SCREEN_RAM), true
 #endif
 
 #if !PLACE_SECRETS_EXTERNAL
@@ -442,6 +442,14 @@ get_direction_target:
 
     // Wait for a keypress
     jsr hal_input_get_key
+#if HAL_PLATFORM_MSG_NATIVE_WRAP
+    // "Direction?" is a transient prompt already answered; clear Row 0/1 and
+    // pending flags so cancelling leaves no stale prompt and >24-char
+    // results wrap cleanly from Row 0 without a spurious -more-.
+    pha
+    jsr msg_clear
+    pla
+#endif
 
     // Convert PETSCII to command ID
     jsr petscii_to_command

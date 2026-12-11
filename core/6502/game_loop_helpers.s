@@ -19,7 +19,11 @@ cmd_show_character_view:
     // full-screen redraw path, so it must also re-establish the active tier.
     jsr tier_restore_after_overlay
 #endif
+#if HAL_PLATFORM_GENERATION_BUSY_NATIVE
+	    jsr hal_screen_clear_native
+#else
 	    jsr hal_screen_clear
+#endif
 	    jmp vp_render_status_loop
 
 #import "ui_help_command.s"
@@ -68,12 +72,13 @@ recall_key_to_screen_code:
 cmd_recall_view:
 #if RECALL_VIEW_OVERLAYED
     // Body lives in an overlay on this platform; load and tail-call it.
+    // cmd_recall_view is dispatched via jmp (zp_ptr0) from main_loop.
     lda #RECALL_VIEW_OVL
     jsr overlay_load
-    bcs !rv_done+
-    jsr recall_view_body
-!rv_done:
-    rts
+    bcs !rv_fail+
+    jmp recall_view_body
+!rv_fail:
+    jmp main_loop
 #endif
 #if RECALL_VIEW_OVERLAYED
 :RecallViewBodySegment()
@@ -97,7 +102,11 @@ recall_view_body:
     bcc !recall_done+
     jsr recall_show_matching_entry
 !recall_done:
+#if HAL_PLATFORM_GENERATION_BUSY_NATIVE
+	    jsr hal_screen_clear_native
+#else
 	    jsr hal_screen_clear
+#endif
 	    jmp vp_render_status_loop
 
 recall_show_matching_entry:
@@ -307,6 +316,9 @@ ui_view_return_to_gameplay_view:
 // Shared tail — viewport update + render + status + main loop
 // ============================================================
 vp_render_status_loop:
+#if HAL_PLATFORM_VP_LOOP_INVALIDATE_OVERLAY
+	    jsr overlay_invalidate
+#endif
 	    lda #INPUT_ROW
 	    jsr hal_screen_clear_row
 	    jsr viewport_update

@@ -1,4 +1,5 @@
 #importonce
+#import "generation_busy_api.s"
 // store_restock_overlay.s — Store initialization/restocking.
 //
 // Owner: ChestOverlay (OVL_CHEST) on all seven ports (C64, C128, Plus/4,
@@ -127,6 +128,7 @@ store_init_all:
 // Skips home (STORE_HOME) — player items persist, no restock.
 // Clobbers: everything
 store_restock_all:
+    inc generation_busy_active_api
     ldx #7
     lda #0
 !sra_clr_kick:
@@ -147,7 +149,7 @@ store_restock_all:
     inc srr_store_idx
     jmp !sra_loop-
 !sra_done:
-    rts
+    jmp generation_busy_end_api
 
 // store_restock_one — VMS store_maint (store1.inc) for store zp_store_idx:
 //   more than STORE_MAX_KEEP items: sell off (count - STORE_MAX_KEEP + 2)
@@ -199,6 +201,7 @@ sro_stock:
 !sst_loop:
     dec srr_retry
     bmi !sst_done+
+    jsr generation_busy_tick_api
     jsr sro_count
     ldy srr_save_x                  // first empty slot
     bmi !sst_done+                  // none: the store is full

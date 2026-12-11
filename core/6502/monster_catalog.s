@@ -73,9 +73,27 @@ cat_rcl_rem_hi: .byte 0
 cat_rcl_field:  .byte 0
 cat_rcl_out:    .byte 0
 
+#if HAL_PLATFORM_MONSTER_CATALOG_BANKED
+catalog_reset_slots:        :BankedBlk3Call(catalog_reset_slots_body)
+catalog_refetch_slots:      :BankedBlk3Call(catalog_refetch_slots_body)
+catalog_population:         :BankedBlk3Call(catalog_population_body)
+catalog_place_win_creature: :BankedBlk3Call(catalog_place_win_creature_body)
+catalog_place_wanderer:     :BankedBlk3Call(catalog_place_wanderer_body)
+catalog_slot_for_id:        :BankedBlk3Call(catalog_slot_for_id_body)
+catalog_slot_is_balrog:     :BankedBlk3Call(catalog_slot_is_balrog_body)
+pick_creature_type:         :BankedBlk3Call(pick_creature_type_body)
+pick_any_creature_type:     :BankedBlk3Call(pick_any_creature_type_body)
+pick_summon_creature_type:  :BankedBlk3Call(pick_summon_creature_type_body)
+:MonsterCatalogCodeSegment()
+#endif
+
 // catalog_reset_slots — Empty every species slot (a new level).
 // Clobbers: A, X
+#if HAL_PLATFORM_MONSTER_CATALOG_BANKED
+catalog_reset_slots_body:
+#else
 catalog_reset_slots:
+#endif
     ldx #CAT_SLOTS - 1
     lda #$ff
 !crs_loop:
@@ -97,14 +115,26 @@ catalog_reset_slots:
 // m_level[0]): cat_level_adj = $ff saturates cat_pick_id to max_mons_level.
 // Output: A = creature slot
 // Clobbers: X, Y, zp_temp3, zp_temp4
+#if HAL_PLATFORM_MONSTER_CATALOG_BANKED
+pick_any_creature_type_body:
+#else
 pick_any_creature_type:
+#endif
     lda #$ff
     sta cat_level_adj
     bne !pct_dungeon+
+#if HAL_PLATFORM_MONSTER_CATALOG_BANKED
+pick_summon_creature_type_body:
+#else
 pick_summon_creature_type:
+#endif
     lda #CAT_SUMMON_ADJ
     .byte $2c                   // BIT abs: skip lda #0
+#if HAL_PLATFORM_MONSTER_CATALOG_BANKED
+pick_creature_type_body:
+#else
 pick_creature_type:
+#endif
     lda #0
     sta cat_level_adj
     lda zp_player_dlvl
@@ -124,7 +154,11 @@ pick_creature_type:
 // on first use (the win creatures, wizard summons).
 // Output: A = creature slot
 // Clobbers: X, Y, zp_temp3, zp_temp4
+#if HAL_PLATFORM_MONSTER_CATALOG_BANKED
+catalog_slot_for_id_body:
+#else
 catalog_slot_for_id:
+#endif
     jsr cat_save_zp
     :CatalogMap()
 cat_slot_mapped:
@@ -200,7 +234,11 @@ cat_save_zp:
 // catalog_refetch_slots — Reload every occupied slot's species (after a
 // saved game restores the species table). Recall is kept: it was saved.
 // Clobbers: A, X, Y, zp_ptr0, zp_ptr1
+#if HAL_PLATFORM_MONSTER_CATALOG_BANKED
+catalog_refetch_slots_body:
+#else
 catalog_refetch_slots:
+#endif
     lda #0
     sta active_dungeon_count
     :CatalogMap()
@@ -566,7 +604,11 @@ cat_sum_levels:
 // scaled by map area on ports smaller than VMS's 198x66.
 // Output: A = count
 // Clobbers: X, Y, zp_temp3, zp_temp4, zp_math_a/b
+#if HAL_PLATFORM_MONSTER_CATALOG_BANKED
+catalog_population_body:
+#else
 catalog_population:
+#endif
     lda zp_player_dlvl
     sta zp_math_a
     lda #0
@@ -839,10 +881,18 @@ catalog_recall_match_and_fill:
 // Clobbers: everything
     :CatalogWinBegin()
 #if !HAL_PLATFORM_CATALOG_WIN_TRAMPOLINE
+#if HAL_PLATFORM_MONSTER_CATALOG_BANKED
+catalog_place_win_creature_body:
+#else
 catalog_place_win_creature:
+#endif
     sec
     .byte $24                   // BIT zp: skip the clc
+#if HAL_PLATFORM_MONSTER_CATALOG_BANKED
+catalog_place_wanderer_body:
+#else
 catalog_place_wanderer:
+#endif
     clc
 #endif
 catalog_place_far:
@@ -893,7 +943,11 @@ catalog_place_far:
     plp
     bcs !cpw_win+
     inc zp_dirty_count          // A turn's spawn redraws (TURN_RENDER_CONTRACT); never fails below the reserve
+#if HAL_PLATFORM_MONSTER_CATALOG_BANKED
+    jsr pick_creature_type_body // A townsperson in town
+#else
     jsr pick_creature_type      // A townsperson in town
+#endif
     jmp !cpw_spawn+
 !cpw_win:
     lda #2
@@ -903,7 +957,11 @@ catalog_place_far:
     sta cat_id_lo
     lda #>CATALOG_IGGY_ID
     sta cat_id_hi
+#if HAL_PLATFORM_MONSTER_CATALOG_BANKED
+    jsr catalog_slot_for_id_body
+#else
     jsr catalog_slot_for_id
+#endif
 !cpw_spawn:
     jmp monster_spawn_awake
     :CatalogWinEnd()
@@ -913,7 +971,11 @@ catalog_place_far:
 
 // catalog_slot_is_balrog — Z = 1 when slot X holds the Balrog.
 // Clobbers: A
+#if HAL_PLATFORM_MONSTER_CATALOG_BANKED
+catalog_slot_is_balrog_body:
+#else
 catalog_slot_is_balrog:
+#endif
     cpx #CAT_SLOTS
     bcs !csib_no+
     lda cat_slot_id_lo,x
@@ -925,4 +987,7 @@ catalog_slot_is_balrog:
 !csib_no:
     lda #1                      // Z = 0
     rts
+#if HAL_PLATFORM_MONSTER_CATALOG_BANKED
+:MonsterCatalogCodeRestoreSegment()
+#endif
 #endif

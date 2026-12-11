@@ -15,6 +15,7 @@ DEFAULT_SCAN_DIRS = (
     ROOT / "platforms" / "commodore" / "c64",
     ROOT / "platforms" / "commodore" / "c128",
     ROOT / "platforms" / "commodore" / "plus4",
+    ROOT / "platforms" / "commodore" / "vic20",
     ROOT / "platforms" / "apple2",
     ROOT / "platforms" / "cx16",
     ROOT / "platforms" / "atari8",

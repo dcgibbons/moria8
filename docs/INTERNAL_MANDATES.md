@@ -25,6 +25,7 @@ product reason, and verify the rendered path on the affected target.
 ## Memory Boundaries
 
 - C64 main segment must end below `$C000`.
+- VIC-20 `RAM123` (`$0400-$0FFF`) holds `FLOOR_ITEM_BASE`, `CREATURE_BASE`/scratch, `vic_char_shadow` (`$0600-$09BF`), `VicLowTramp` (`$0B00-$0EFF`), and `vic_bounce_buf` (`$0F00-$0FFF`); internal `$1000-$1FFF` holds VIC-I `20×12` Screen Matrix (`$1000-$10EF`) + monochrome `160×192` bitmap (`$1100-$1FFF`), with `$9400-$94EF` fixed to White (`$01`); `BLK1..2` (`$2000-$5FFF`) holds `PLATFORM_TIER_NAME_POOL_BASE` and `VicResident`; banked `BLK3` (`$6000-$7FFF`) switches `VicBlk3Main` (`3`), `VicBlk3Monster` (`4`), and `VicBlk3Aux` (`18`); and `BLK5` (`$A000-$BFFF`) switches `UltiMem` Flash/SRAM banks (`docs/VIC20_MEMORY_CONTRACT.md`).
 - C128 main/default segment must end below its asserted runtime ceiling.
 - Apple IIe resident ends below `$7C00`, play slot spans `$7C00-$9FFF`, and
   overlays fit in `$A400-$B9FF` (`docs/APPLE2_MEMORY_POLICY.md`).
@@ -119,10 +120,10 @@ Re-check the full contract before patching local logic near the newest crash.
 - Use the existing math library for 16-bit arithmetic.
 - Use the project RNG rather than ad hoc hardware reads.
 - Shared `platforms/commodore/common/` changes that affect
-  platform-conditional code must be verified on C64, C128, and Plus/4 where the
+  platform-conditional code must be verified on C64, C128, Plus/4, and VIC-20 where the
   code is included.
 - Shared `core/6502/` and `platforms/shared/` changes must be verified on all
-  seven 6502/65C02 platforms (C64, C128, Plus/4, Apple IIe, Commander X16,
+  eight 6502/65C02 platforms (C64, C128, Plus/4, VIC-20, Apple IIe, Commander X16,
   Atari 8-bit, and BBC Master 128), and gameplay/catalog/formula changes must
   maintain `core/6502/` ↔ `core/z80/` ↔ `core/8080/` cross-ISA parity on CP/M 2.2 (`cpm` Z80 & `cpm8080` Intel 8080).
 
@@ -178,7 +179,7 @@ Help `L`):
 | CP/M `.zip` (`build/moria8-cpm.zip`, `build/moria8-cpm8080.zip`) | `LICENSE`, `SOURCE-OFFER`, `README.TXT` | `LF -> CRLF` |
 | CP/M `.dsk`/`.d71` (`kaypro2`, `kaypro4`, `c128`, `moria8-cpm8080-8inch.dsk`) | `LICENSE.TXT`, `SRCOFFR.TXT` | `LF -> CRLF` + `0x1A` EOF, 128 B padded |
 | CP/M `MORIA8.DAT` (`'M8CP'`) | `DAT_ID_LICENSE`, `DAT_ID_SRCOFFR` | Embedded in container |
-| Cartridges (`c64`, `c128`, `plus4`, `cx16`, `atari8`) | Embedded ROM assets | Raw / NUL-padded ROM |
+| Cartridges (`c64`, `c128`, `plus4`, `vic20`, `cx16`, `atari8`) | Embedded ROM assets (`vic20` `.zip` also includes `LICENSE`, `SOURCE-OFFER`) | Raw / NUL-padded ROM |
 
 ## Platform Harnesses & External Toolchains
 

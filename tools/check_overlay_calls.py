@@ -2,9 +2,9 @@
 """
 tools/check_overlay_calls.py
 Module ownership: platform-tooling static cross-overlay & resident->overlay
-validator across all 7 Moria8 disk ports and 5 cartridge builds.
+validator across all 8 Moria8 disk/cartridge ports and 5 cartridge builds.
 
-Validates all 12 Moria8 configurations pre-build (without requiring ``build/``)
+Validates all 13 Moria8 configurations pre-build (without requiring ``build/``)
 by following Kick Assembler ``#import`` graphs, conditional directives
 (``#if``/``#ifdef``/``#ifndef``/``#elif``/``#else``/``#endif`` — both top-level
 and inside ``.macro`` bodies), ``.segment`` switches, and ``.macro`` expansions
@@ -53,6 +53,7 @@ CART_PORTS: Tuple[str, ...] = (
     "c128-cart",
     "cx16-cart",
     "atari8-cart",
+    "vic20-p3",
 )
 ALL_TARGETS: Tuple[str, ...] = PORTS + CART_PORTS
 
@@ -63,6 +64,7 @@ BASE_PORT_OF: Dict[str, str] = {
     "c128-cart": "c128",
     "cx16-cart": "cx16",
     "atari8-cart": "atari8",
+    "vic20-p3": "vic20",
 }
 
 OVERLAY_WINDOW: Dict[str, Tuple[int, int]] = {
@@ -73,6 +75,7 @@ OVERLAY_WINDOW: Dict[str, Tuple[int, int]] = {
     "c64": (0xE000, 0xEFFF),
     "plus4": (0xE000, 0xEFFF),
     "c128": (0xE000, 0xEFFF),
+    "vic20": (0xA000, 0xBFFF),
 }
 
 # Exact valid inclusive (lo, hi) executable RAM spans for non-alias trampolines
@@ -109,6 +112,11 @@ RESIDENT_CODE_RANGES: Dict[str, Tuple[Tuple[int, int], ...]] = {
         (0x1C01, 0xAEFF),  # Default moria128.prg
         (0xAF00, 0xCFFF),  # C128ResidentPersist / C128ResidentPlay (< $D000 I/O)
         (0xF000, 0xFEFF),  # RuntimeBankedCode (< $FF00 MMU)
+    ),
+    "vic20": (
+        (0x09C0, 0x0FBF),  # VicLowTramp
+        (0x2400, 0x5FFF),  # Default (resident PRG < BLK3)
+        (0x6000, 0x7FFF),  # VicBlk3Main / VicBlk3Monster / VicBlk3Aux
     ),
 }
 
@@ -193,6 +201,18 @@ _SWAP_DIRECT_DISPATCHERS: Mapping[str, str] = {
     "a8_disp_hlp_piw": "HelpOverlay",
     "a8_disp_sto": "StorageOverlay",
     "tramp_items_dispatch": "ItemActionsOverlay",
+    "vic_disp_gen": "DungeonGenOverlay",
+    "vic_disp_ui": "UiOverlay",
+    "vic_disp_spell": "SpellOverlay",
+    "vic_disp_start": "StartupOverlay",
+    "vic_disp_death": "DeathOverlay",
+    "vic_disp_town": "TownOverlay",
+    "vic_disp_items": "ItemActionsOverlay",
+    "vic_disp_help": "HelpOverlay",
+    "vic_disp_title": "TitleOverlay",
+    "vic_disp_modal": "ModalMiscOverlay",
+    "vic_disp_storage": "StorageOverlay",
+    "vic_disp_chest": "ChestOverlay",
 }
 _SWAP_PATCH_TARGETS: Mapping[str, Tuple[str, str]] = {
     "tsci_target": ("tramp_spell_call_items", "SpellOverlay"),
@@ -205,6 +225,9 @@ _GENERIC_OVL_DISPATCHERS: Set[str] = {
     "ovl_dispatch_ay",
     "ovl_swap_dispatch_x",
     "c128_call_ovl_preserve_common",
+    "vic_ovl_sr_dispatch",
+    "vic_ovl_caller_dispatch",
+    "vic_ovl_swap_dispatch_x",
 }
 
 # Overlay load / bank-switch primitives that map an overlay in-place.
@@ -310,6 +333,29 @@ PORT_CONFIGS: Dict[str, PortConfig] = {
         entry="platforms/commodore/c128/main.s",
         defines={"C128": 1},
         libdirs=("core/6502", "platforms/commodore/common", "platforms/commodore/c64"),
+    ),
+    "vic20": PortConfig(
+        port="vic20",
+        entry="platforms/commodore/vic20/main.s",
+        defines={"VIC20": 1},
+        libdirs=(
+            "core/6502",
+            "platforms/commodore/vic20",
+            "platforms/commodore/common",
+            "platforms/commodore/c64",
+        ),
+    ),
+    "vic20-p3": PortConfig(
+        port="vic20-p3",
+        base_port="vic20",
+        entry="platforms/commodore/vic20/main.s",
+        defines={"VIC20": 1, "VIC20_P3DCR": 1},
+        libdirs=(
+            "core/6502",
+            "platforms/commodore/vic20",
+            "platforms/commodore/common",
+            "platforms/commodore/c64",
+        ),
     ),
     # 5 shipping cartridge configurations
     "c64-cart": PortConfig(
@@ -1560,6 +1606,12 @@ def find_cross_overlay_violations(analysis: PortAnalysis) -> List[CrossOverlayVi
     for ref in analysis.refs:
         if ref.symbol in analysis.const_names:
             continue
+        if (
+            ref.kind == ".byte_hl"
+            and ref.file == "platforms/commodore/vic20/memory_bank_p3.s"
+            and ref.symbol.endswith("_end")
+        ):
+            continue
         def_segs = analysis.sym_segments.get(ref.symbol)
         if not def_segs:
             continue
@@ -1592,6 +1644,219 @@ def find_cross_overlay_violations(analysis: PortAnalysis) -> List[CrossOverlayVi
                 line=ref.line,
             )
         )
+    if BASE_PORT_OF.get(analysis.port, analysis.port) == "vic20":
+        use_repo = any(r.file.startswith("platforms/commodore/vic20/") for r in analysis.refs)
+        seen_vic = {(v.caller_segment, v.symbol, v.file, v.line) for v in violations}
+        for v in find_vic20_bank_violations(analysis, repo_root=REPO_ROOT if use_repo else None):
+            v_key = (v.caller_segment, v.symbol, v.file, v.line)
+            if v_key not in seen_vic:
+                seen_vic.add(v_key)
+                violations.append(v)
+    return violations
+
+
+def find_vic20_bank_violations(
+    analysis: PortAnalysis,
+    repo_root: Optional[Path] = None,
+) -> List[CrossOverlayViolation]:
+    """Audit VIC-20 BLK3/BLK5 banked segments, banked data isolation, and vic_call_* bridges."""
+    violations: List[CrossOverlayViolation] = []
+    seen: Set[Tuple[str, str, str, str, int]] = set()
+    blk3_segs = {"VicBlk3Main", "VicBlk3Monster", "VicBlk3Aux"}
+    allowed_segs = {"Default", "VicLowTramp"}
+
+    def _add(caller: str, targets: Tuple[str, ...], sym: str, kind: str, fpath: str, lineno: int) -> None:
+        key = (caller, sym, kind, fpath, lineno)
+        if key in seen:
+            return
+        seen.add(key)
+        violations.append(
+            CrossOverlayViolation(
+                port=analysis.port,
+                caller_segment=caller,
+                target_segments=targets,
+                symbol=sym,
+                ref_kind=kind,
+                file=fpath,
+                line=lineno,
+            )
+        )
+
+    sr_tokens = (
+        "vic_disp_",
+        "vic_ovl_sr_dispatch",
+        "tramp_sr_epilogue",
+        "vic_sr_epilogue",
+        "overlay_invalidate",
+    )
+    sr_tramps: Set[str] = set()
+    if repo_root is not None:
+        for tramp_path in (
+            repo_root / "build" / "trampolines" / "vic20_trampolines.inc",
+            repo_root / "platforms" / "commodore" / "vic20" / "main.s",
+            repo_root / "platforms" / "commodore" / "vic20" / "look_trampoline.s",
+        ):
+            if not tramp_path.exists():
+                continue
+            cur_label: Optional[str] = None
+            for line in tramp_path.read_text(encoding="utf-8").splitlines():
+                m_lbl = re.match(r"^([A-Za-z0-9_]+):", line)
+                if m_lbl:
+                    cur_label = m_lbl.group(1)
+                if cur_label and any(tok in line for tok in sr_tokens):
+                    sr_tramps.add(cur_label)
+
+    allowed_mon_overlay_files = {
+        "core/6502/monster_attack_effects.s",
+        "core/6502/monster_breath_ball.s",
+    }
+    allowed_blk3_main_to_rt = {
+        "core/6502/game_loop.s",
+        "core/6502/game_loop_helpers.s",
+    }
+    allowed_rt_to_blk3_main = {
+        "core/6502/player_run.s",
+        "core/6502/turn.s",
+        "core/6502/ui_status.s",
+    }
+    if analysis.port == "vic20-p3":
+        allowed_rt_to_blk3_main.update({
+            "platforms/commodore/vic20/dungeon_render.s",
+            "core/6502/player_move.s",
+        })
+        mon_overlay_expected_blk3 = {
+            "core/6502/monster_attack_effects.s": "VicBlk3Monster",
+            "core/6502/monster_breath_ball.s": "VicBlk3Aux",
+        }
+    else:
+        mon_overlay_expected_blk3 = {f: "VicBlk3Monster" for f in allowed_mon_overlay_files}
+    allowed_banked_data_readers = {
+        "VicAuxData": {
+            "core/6502/ui_messages.s",
+            "core/6502/ui_help.s",
+            "core/6502/player_magic.s",
+            "platforms/commodore/vic20/memory_bank.s",
+            "platforms/commodore/vic20/memory_bank_p3.s",
+        },
+        "VicHuffData": {
+            "core/6502/huffman.s",
+            "core/6502/monster_catalog.s",
+            "platforms/commodore/vic20/memory_bank.s",
+            "platforms/commodore/vic20/memory_bank_p3.s",
+        },
+        "VicCatalog": {
+            "core/6502/monster_catalog.s",
+            "core/6502/monster_magic.s",
+            "platforms/commodore/vic20/monster_catalog_vic20.s",
+        },
+        "VicCatalogExt": {
+            "core/6502/monster_catalog.s",
+            "core/6502/monster_magic.s",
+            "platforms/commodore/vic20/monster_catalog_vic20.s",
+        },
+        "LegalOverlay": {
+            "platforms/commodore/vic20/legal.s",
+            "platforms/commodore/vic20/memory_bank_p3.s",
+        },
+    }
+    allowed_blk3_to_ovl = {
+        "platforms/commodore/vic20/main.s",
+        "platforms/commodore/vic20/look_trampoline.s",
+        "build/trampolines/vic20_trampolines.inc",
+        "core/6502/game_loop.s",
+        "core/6502/game_loop_helpers.s",
+        "core/6502/monster_attack_effects.s",
+        "core/6502/player_magic_state_ops.s",
+        "core/6502/wizard.s",
+        "core/6502/item_stack_macros.s",
+    }
+
+    for ref in analysis.refs:
+        src = ref.segment
+        dsts = analysis.sym_segments.get(ref.symbol, set())
+        is_ovl = src.endswith("Overlay")
+        if ref.kind == "jsr" and is_ovl and ref.symbol in sr_tramps:
+            _add(src, ("OverlaySR",), ref.symbol, f"ovl->sr_tramp:{ref.kind}", ref.file, ref.line)
+        if not dsts or src in dsts or ref.kind == ".word":
+            continue
+        if (
+            ref.kind == ".byte_hl"
+            and ref.file == "platforms/commodore/vic20/memory_bank_p3.s"
+            and ref.symbol.endswith("_end")
+        ):
+            continue
+        for dst in sorted(dsts):
+            if dst in allowed_banked_data_readers:
+                if ref.file not in allowed_banked_data_readers[dst]:
+                    _add(src, (dst,), ref.symbol, f"data->banked:{ref.kind}", ref.file, ref.line)
+                continue
+            if src in blk3_segs and dst in blk3_segs and src != dst:
+                _add(src, (dst,), ref.symbol, f"blk3xblk3:{ref.kind}", ref.file, ref.line)
+            elif src in blk3_segs and dst.endswith("Overlay"):
+                if ref.file not in allowed_blk3_to_ovl:
+                    _add(src, (dst,), ref.symbol, f"blk3->ovl:{ref.kind}", ref.file, ref.line)
+            elif is_ovl and dst == "VicRuntime":
+                _add(src, (dst,), ref.symbol, f"ovl->rt:{ref.kind}", ref.file, ref.line)
+            elif src == "VicRuntime" and dst.endswith("Overlay"):
+                _add(src, (dst,), ref.symbol, f"rt->ovl:{ref.kind}", ref.file, ref.line)
+            elif src == "VicRuntime" and dst in blk3_segs:
+                if not (dst == "VicBlk3Main" and ref.file in allowed_rt_to_blk3_main):
+                    _add(src, (dst,), ref.symbol, f"rt->blk3:{ref.kind}", ref.file, ref.line)
+            elif src == "VicBlk3Main" and dst == "VicRuntime":
+                if ref.file not in allowed_blk3_main_to_rt:
+                    _add(src, (dst,), ref.symbol, f"blk3main->rt:{ref.kind}", ref.file, ref.line)
+            elif src in ("VicBlk3Monster", "VicBlk3Aux") and dst == "VicRuntime":
+                _add(src, (dst,), ref.symbol, f"blk3->rt:{ref.kind}", ref.file, ref.line)
+            elif src in allowed_segs and dst in ("VicBlk3Monster", "VicBlk3Aux"):
+                _add(src, (dst,), ref.symbol, f"res->bank:{ref.kind}", ref.file, ref.line)
+            elif src in allowed_segs and dst == "VicRuntime" and ref.symbol != "cmb_winner_str":
+                _add(src, (dst,), ref.symbol, f"res->rt:{ref.kind}", ref.file, ref.line)
+            elif (
+                is_ovl
+                and ref.file in mon_overlay_expected_blk3
+                and dst in ("VicBlk3Main", "VicBlk3Aux", "VicBlk3Monster")
+                and dst != mon_overlay_expected_blk3[ref.file]
+            ):
+                _add(src, (dst,), ref.symbol, f"mon_ovl->blk3:{ref.kind}", ref.file, ref.line)
+            elif is_ovl and dst in ("VicBlk3Monster", "VicBlk3Aux") and (
+                dst != mon_overlay_expected_blk3.get(ref.file)
+            ):
+                _add(src, (dst,), ref.symbol, f"ovl->mon/aux:{ref.kind}", ref.file, ref.line)
+
+    expected_bridge_seg = {
+        "vic_call_runtime": {"VicRuntime"},
+        "vic_call_blk3_main": {"VicBlk3Main", "Default"},
+        "vic_call_blk3_mon": {"VicBlk3Monster"},
+        "vic_call_blk3_aux": {"VicBlk3Aux"},
+    }
+    for idx, ref in enumerate(analysis.refs):
+        if ref.kind == "jsr" and ref.symbol in expected_bridge_seg:
+            nxt = analysis.refs[idx + 1] if idx + 1 < len(analysis.refs) else None
+            if nxt is None or nxt.kind != ".word":
+                _add(
+                    ref.segment,
+                    tuple(sorted(expected_bridge_seg[ref.symbol])),
+                    ref.symbol,
+                    "vic_bridge_missing_word",
+                    ref.file,
+                    ref.line,
+                )
+            else:
+                dsts = analysis.sym_segments.get(nxt.symbol, set())
+                if not (dsts & expected_bridge_seg[ref.symbol]) and not (
+                    analysis.port == "vic20-p3"
+                    and ref.symbol == "vic_call_blk3_aux"
+                    and nxt.symbol == "monster_spawn_dungeon_body"
+                    and "Default" in dsts
+                ):
+                    _add(
+                        ref.segment,
+                        tuple(sorted(dsts)),
+                        nxt.symbol,
+                        f"vic_bridge:{ref.symbol}",
+                        nxt.file,
+                        nxt.line,
+                    )
     return violations
 
 
@@ -2058,21 +2323,63 @@ def run_selftest() -> int:
     v_const_if = {(v.symbol, v.caller_segment) for v in find_cross_overlay_violations(res_const_if)}
     assert v_const_if == {("help_only_fn", "UiOverlay")}, v_const_if
 
+    # 7. VIC-20 BLK3/BLK5 cross-bank isolation + vic_call_* bridge validation
+    vic_cfg = PORT_CONFIGS["vic20"]
+    vic_files = {
+        "platforms/commodore/vic20/main.s": "\n".join([
+            ".segmentdef VicBlk3Main [start=$6000]",
+            ".segmentdef VicBlk3Monster [start=$6000]",
+            ".segmentdef VicBlk3Aux [start=$6000]",
+            ".segmentdef VicRuntime [start=$a000]",
+            ".segmentdef VicAuxData [start=$af00]",
+            ".segmentdef HelpOverlay [start=$a000]",
+            ".segment Default",
+            "vic_call_blk3_main: rts",
+            "vic_call_blk3_aux: rts",
+            "valid_bridge: jsr vic_call_blk3_main",
+            ".word main_fn",
+            "rts",
+            "bad_bridge: jsr vic_call_blk3_aux",
+            ".word main_fn",
+            "rts",
+            ".segment VicBlk3Main",
+            "main_fn: rts",
+            ".segment VicBlk3Monster",
+            "mon_fn: jsr main_fn",
+            ".segment VicRuntime",
+            "rt_fn: rts",
+            ".segment VicAuxData",
+            "aux_tbl: .byte 1",
+            ".segment HelpOverlay",
+            "hlp_fn: jsr rt_fn",
+            "lda aux_tbl",
+            "rts",
+        ])
+    }
+    res_vic = analyze_port(vic_cfg, _make_reader(vic_files))
+    v_vic = {(v.symbol, v.caller_segment, v.ref_kind) for v in find_cross_overlay_violations(res_vic)}
+    assert v_vic == {
+        ("main_fn", "VicBlk3Monster", "blk3xblk3:jsr"),
+        ("rt_fn", "HelpOverlay", "ovl->rt:jsr"),
+        ("aux_tbl", "HelpOverlay", "data->banked:lda"),
+        ("main_fn", "Default", "vic_bridge:vic_call_blk3_aux"),
+    }, v_vic
+
     print(
         "check_overlay_calls selftest passed "
-        "(C5a non-ovl->ovl, C5b mem ops, C5c macro #if, C5d sym ranges, C5e cart configs, swap dispatchers, .const .if)"
+        "(C5a non-ovl->ovl, C5b mem ops, C5c macro #if, C5d sym ranges, C5e cart configs, swap dispatchers, .const .if, vic20 banks)"
     )
     return 0
 
 
 def main(argv: Optional[Sequence[str]] = None) -> int:
     parser = argparse.ArgumentParser(
-        description="Static pre-build and post-build cross-overlay & resident->overlay checker for all 7 Moria8 ports and 5 cartridges."
+        description="Static pre-build and post-build cross-overlay & resident->overlay checker for all 8 Moria8 ports and 5 cartridges."
     )
     parser.add_argument(
         "--port",
         choices=ALL_TARGETS,
-        help="Check only one port or cartridge target (default: all 7 ports + 5 cartridges)",
+        help="Check only one port or cartridge target (default: all 8 ports + 5 cartridges)",
     )
     parser.add_argument(
         "--check-sym",

@@ -7,11 +7,35 @@
 #import "store_meta_macros.s"
 #import "itemdesc_store_slot_macro.s"
 
+#if HAL_PLATFORM_ITEM_DESC_BANKED
+#if HAL_PLATFORM_ITEM_DESC_IN_MAIN
+put_inv_name_with_ego:
+itemdesc_put_inv_slot:   :BankedBlk3MainCall(itemdesc_put_inv_slot_body)
+itemdesc_put_staged:     :BankedBlk3MainCall(itemdesc_put_staged_body)
+#if !ITEMDESC_STORE_SLOT_DUPLICATED
+itemdesc_put_store_slot: :BankedBlk3MainCall(itemdesc_put_store_slot_body)
+#endif
+#else
+put_inv_name_with_ego:
+itemdesc_put_inv_slot:   :BankedBlk3Call(itemdesc_put_inv_slot_body)
+itemdesc_put_staged:     :BankedBlk3Call(itemdesc_put_staged_body)
+#if !ITEMDESC_STORE_SLOT_DUPLICATED
+itemdesc_put_store_slot: :BankedBlk3Call(itemdesc_put_store_slot_body)
+#endif
+#endif
+:ItemDescCodeSegment()
+#endif
+
 // itemdesc_put_inv_slot — Print inventory/equipment item description.
 // Input: X = inventory/equipment slot index.
 // Clobbers: A, X, Y, zp_ptr0
+#if HAL_PLATFORM_ITEM_DESC_BANKED
+put_inv_name_with_ego_body:
+itemdesc_put_inv_slot_body:
+#else
 put_inv_name_with_ego:
 itemdesc_put_inv_slot:
+#endif
     lda inv_item_id,x
     sta itemdesc_item_id
     lda inv_qty,x
@@ -28,20 +52,32 @@ itemdesc_put_inv_slot:
     sta itemdesc_flags
     lda inv_ego,x
     sta itemdesc_ego
+#if HAL_PLATFORM_ITEM_DESC_BANKED
+    jmp itemdesc_put_staged_body
+#else
     jmp itemdesc_put_staged
+#endif
 
 #if !ITEMDESC_STORE_SLOT_DUPLICATED
 // itemdesc_put_store_slot — Print store/home item description.
 // Input: X = absolute store/home slot index.
 // Clobbers: A, X, Y, zp_ptr0
+#if HAL_PLATFORM_ITEM_DESC_BANKED
+itemdesc_put_store_slot_body:
+#else
 itemdesc_put_store_slot:
+#endif
     :ItemdescPutStoreSlotBody()
 #endif
 
 
 // itemdesc_put_staged — Print staged item name, ego, sensed marker, and stats.
 // Uses itemdesc_* fields. Callable from $F000 banked code and $E000 overlays.
+#if HAL_PLATFORM_ITEM_DESC_BANKED
+itemdesc_put_staged_body:
+#else
 itemdesc_put_staged:
+#endif
     jsr itemdesc_put_qty_prefix
     lda itemdesc_ego
     and #ITEM_PAGE_BIT
@@ -65,7 +101,11 @@ itemdesc_put_staged:
     cmp #EGO_TYPE_COUNT
     bcs !idps_not_tool+
     ldx itemdesc_item_id
+#if HAL_PLATFORM_ITEM_DESC_BANKED
+    jsr tramp_put_tool_ego_prefix
+#else
     jsr put_tool_ego_prefix
+#endif
     lda itemdesc_item_id
     jsr item_get_name_ptr
     jsr hal_screen_put_string
@@ -81,7 +121,11 @@ itemdesc_put_staged:
     bcc !idps_valid_ego+
     lda #0
 !idps_valid_ego:
+#if HAL_PLATFORM_ITEM_DESC_BANKED
+    jsr tramp_banked_ego_put_suffix
+#else
     jsr banked_ego_put_suffix
+#endif
     jsr itemdesc_put_stats
     jmp itemdesc_put_sensed_suffix
 
@@ -263,6 +307,9 @@ itemdesc_put_signed:
 itemdesc_sensed_suffix: .text " (magik)" ; .byte 0
 itemdesc_charges_str: .text "charges" ; .byte 0
 itemdesc_turns_str: .text "turns" ; .byte 0
+#if HAL_PLATFORM_ITEM_DESC_BANKED
+:ItemDescDataSegment()
+#endif
 itemdesc_item_id: .byte 0
 itemdesc_qty:     .byte 0
 itemdesc_p1:      .byte 0
@@ -272,3 +319,6 @@ itemdesc_to_ac:   .byte 0
 itemdesc_flags:   .byte 0
 itemdesc_ego:     .byte 0
 itemdesc_signed:  .byte 0
+#if HAL_PLATFORM_ITEM_DESC_BANKED
+:ItemDescCodeRestoreSegment()
+#endif

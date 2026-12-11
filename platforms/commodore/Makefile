@@ -1,7 +1,7 @@
 # Commodore Makefile
 #
 # Primary targets:
-#   make build              Build platform payloads into ../../build/{c64,c128,plus4}
+#   make build              Build platform payloads into ../../build/{c64,c128,plus4,vic20}
 #   make disk               Build both shipping disk images
 #   make disk64             Build the C64 shipping disk at ../../build/moria8-c64.d64
 #   make disk128            Build the C128 shipping disks at ../../build/moria8-c128.d64/.d71/.d81
@@ -47,6 +47,10 @@ C1541       ?= c1541
 VICE64      ?= x64sc
 VICE128     ?= x128
 VICEPLUS4   ?= xplus4
+VICEVIC20   ?= xvic
+VICEVIC20_P3 := $(or $(strip $(VICEVIC20_P3)),$(VICEVIC20))
+VICEVIC20_P3_FLAGS ?=
+REQUIRE_ALL_ROMS ?= 0
 
 # ── Output layout ─────────────────────────────────────────
 BUILD       ?= ../../build
@@ -54,9 +58,13 @@ OUT         ?= $(BUILD)
 OUT64        = $(OUT)/c64
 OUT128       = $(OUT)/c128
 OUTPLUS4     = $(OUT)/plus4
+OUTVIC20     = $(OUT)/vic20
+OUTVIC20_P3  = $(OUT)/vic20-p3
 OVL_OUT64    = $(abspath $(OUT64))
 OVL_OUT128   = $(abspath $(OUT128))
 OVL_OUTPLUS4 = $(abspath $(OUTPLUS4))
+OVL_OUTVIC20 = $(abspath $(OUTVIC20))
+OVL_OUTVIC20_P3 = $(abspath $(OUTVIC20_P3))
 
 # ── Shared tooling ────────────────────────────────────────
 DISKART      = ../../tools/diskart.py
@@ -79,6 +87,7 @@ VICE_SOUND_ARGS ?=
 RUN_FLAGS64  = -autostartprgmode 1 -sound $(VICE_SOUND_ARGS)
 RUN_FLAGS128 = -80col -VDC16KB -sound $(VICE_SOUND_ARGS)
 RUN_FLAGSPLUS4 = -autostartprgmode 1 -sound $(VICE_SOUND_ARGS)
+RUN_FLAGS_VIC20_P3 = -penultimate280k +drive8truedrive +autostart-handle-tde -drive8type 1541 -trapdevice8 -autostartprgmode 1 -sound $(VICE_SOUND_ARGS)
 KA_FLAGS     = -showmem -vicesymbols -libdir ../../core/6502 -libdir common -afo
 KA_FLAGS64   = $(KA_FLAGS) -libdir c64
 KA_FLAGSPLUS4 = $(KA_FLAGS) -libdir c64 -define PLUS4
@@ -92,9 +101,16 @@ else
 KA_FLAGS64   += -define DEBUG_FEAT_DISK_TRACE=0
 endif
 KA_FLAGS128  = $(KA_FLAGS) -libdir c64 -define C128
+KA_FLAGSVIC20 = -showmem -vicesymbols -libdir vic20 -libdir ../../core/6502 -libdir common -libdir c64 -afo -define VIC20
+KA_FLAGSVIC20_P3 = $(KA_FLAGSVIC20) -define VIC20_P3DCR
 
 # ── Source roots ──────────────────────────────────────────
 C64_MAIN_SRC       = c64/main.s
+VIC20_MAIN_SRC     = vic20/main.s
+VIC20_BOOT_SRC     = vic20/boot.s
+VIC20_P3_LOADER_SRC = vic20/loader_p3.s
+VIC20_TITLE_SRC    = vic20/title_data.s
+VIC20_SOURCES      := $(shell find vic20 common c64/creature_data hal ../shared ../../core/6502 -type f \( -name '*.s' -o -name '*.json' \) -print)
 C64_BOOT_SRC       = c64/boot.s
 C64_BOOTART_PNG    = ../../artwork/moria8_loading_art_c64.png
 C64_BOOTART_PPM    = $(OUT64)/bootart64.ppm
@@ -116,6 +132,7 @@ TRAMPOLINE_MANIFEST = ../../tools/trampoline_manifest.py
 C64_TRAMPOLINES_INC = $(OUT)/trampolines/c64_trampolines.inc
 PLUS4_TRAMPOLINES_INC = $(OUT)/trampolines/plus4_trampolines.inc
 C128_TRAMPOLINES_INC = $(OUT)/trampolines/c128_trampolines.inc
+VIC20_TRAMPOLINES_INC = $(OUT)/trampolines/vic20_trampolines.inc
 C128_BOOTART_PNG   = ../../artwork/moria8_C128loadingart_tile_native.png
 C128_BOOTART_PPM   = $(OUT128)/bootart128.ppm
 C128_BOOTART_TOOL  = ../../tools/ppm_to_c128_bootart.py
@@ -266,17 +283,18 @@ PLUS4_BUILD_ARTIFACTS += $(OUTPLUS4)/legalui $(PLUS4_EXTRA_OVERLAYS)
 C128_BUILD_ARTIFACTS += $(OUT128)/legalui $(C128_EXTRA_OVERLAYS)
 C128_MAIN_OUTPUTS += $(OUT128)/legalui $(C128_EXTRA_OVERLAYS)
 
-.PHONY: all build build64 build128 buildplus4 cartridge64 cartridge128 cartridgeplus4 disk disk64 disk128 diskplus4 run run64 run64-cart run128 run128-cart runplus4 runplus4-cart \
+.PHONY: all build build64 build128 buildplus4 buildvic20 buildvic20-p3 cartridge64 cartridge128 cartridgeplus4 cartridgevic20 disk disk64 disk128 diskplus4 diskvic20 run run64 run64-cart run128 run128-cart runplus4 runplus4-cart runvic20 runvic20-pal runvic20-p3 runvic20-p3-pal \
 	bootart128-charset-demo \
 	test test-disk test-disk-static test-disk-debt test64 test64-legal test128-legal testplus4-legal test64-gain-stat test128-gain-stat testplus4-gain-stat test-legal-harness test-scripted-smoke-harness \
 	test64-cartridge test64-cartridge-assets test64-cartridge-persistence \
 	test128 check128-payloads test128-guards test128-units test128-boot test128-town test128-cache test128-diag test128-fast test128-fast-smoke test128-soak-long test128-cartridge \
-	testplus4 testplus4-build testplus4-runtime testplus4-cartridge testplus4-cartridge-assets testplus4-cartridge-persistence clean \
-	check-zp check-6502-lint check-hal-boundaries cleanup-source-symbols cleanup-source-symbols-c64 cleanup-source-symbols-c128 cleanup-source-symbols-plus4 ensure-kickass kickass create-symlinks
+	testplus4 testplus4-build testplus4-runtime testplus4-cartridge testplus4-cartridge-assets testplus4-cartridge-persistence \
+	testvic20 testvic20-memory-contract testvic20-memory-contract-selftest testvic20-p3 testvic20-p3-selftest clean \
+	check-zp check-6502-lint check-hal-boundaries cleanup-source-symbols cleanup-source-symbols-c64 cleanup-source-symbols-c128 cleanup-source-symbols-plus4 cleanup-source-symbols-vic20 ensure-kickass kickass create-symlinks
 
 all: build
 
-build: build64 build128 buildplus4
+build: build64 build128 buildplus4 buildvic20 buildvic20-p3
 
 build64: $(C64_BUILD_ARTIFACTS) cartridge64
 	@mkdir -p "$(OUT64)"
@@ -291,7 +309,15 @@ buildplus4: $(PLUS4_BUILD_ARTIFACTS) cartridgeplus4
 	@mkdir -p "$(OUTPLUS4)"
 	@$(MAKE) --no-print-directory cleanup-source-symbols-plus4
 
-disk: $(DISK64_IMAGE) $(OUT)/moria8-c64.crt $(DISK128_IMAGES) $(OUT)/moria8-c128.crt $(DISKPLUS4_IMAGE) $(OUT)/moria8-plus4.crt
+buildvic20: $(OUTVIC20)/.main.stamp $(OUTVIC20)/.boot.stamp $(OUTVIC20)/title.prg $(OUTVIC20)/.assets.stamp $(OUTVIC20)/item.cat cartridgevic20
+	@mkdir -p "$(OUTVIC20)"
+	@$(MAKE) --no-print-directory cleanup-source-symbols-vic20
+
+cartridgevic20: $(OUT)/moria8-vic20.crt $(OUT)/moria8-vic20.zip
+
+diskvic20: cartridgevic20
+
+disk: $(DISK64_IMAGE) $(OUT)/moria8-c64.crt $(DISK128_IMAGES) $(OUT)/moria8-c128.crt $(DISKPLUS4_IMAGE) $(OUT)/moria8-plus4.crt $(OUT)/moria8-vic20.crt $(OUT)/moria8-vic20.zip buildvic20-p3
 
 disk64: $(DISK64_IMAGE)
 
@@ -321,9 +347,39 @@ runplus4: $(DISKPLUS4_IMAGE)
 runplus4-cart: cartridgeplus4
 	$(VICEPLUS4) -cartcrt $(OUT)/moria8-plus4.crt -sound $(VICE_SOUND_ARGS)
 
+runvic20: cartridgevic20
+	mkdir -p "$(OUT)/test/vic20"
+	cp -f "$(OUT)/moria8-vic20.crt" "$(OUT)/test/vic20/moria8-vic20.crt"
+	$(VICEVIC20) -ntsc -cartcrt "$(OUT)/test/vic20/moria8-vic20.crt" -umwriteback -sound $(VICE_SOUND_ARGS)
+
+runvic20-pal: cartridgevic20
+	mkdir -p "$(OUT)/test/vic20"
+	cp -f "$(OUT)/moria8-vic20.crt" "$(OUT)/test/vic20/moria8-vic20.crt"
+	$(VICEVIC20) -pal -cartcrt "$(OUT)/test/vic20/moria8-vic20.crt" -umwriteback -sound $(VICE_SOUND_ARGS)
+
+runvic20-p3: buildvic20-p3
+	@python3 -B ../../tools/vice_config.py --has-flag "$(VICEVIC20_P3)" -penultimate280k $(VICEVIC20_P3_FLAGS) || { \
+		echo "ERROR: '$(VICEVIC20_P3)' does not support -penultimate280k (280K banked RAM)." >&2; \
+		echo "Pass VICEVIC20_P3=/path/to/patched/xvic [VICEVIC20_P3_FLAGS=\"-directory ...\"]" >&2; \
+		exit 1; \
+	}
+	mkdir -p "$(OUT)/test/vic20-p3"
+	cp -f "$(OUT)/moria8-vic20-p3.d64" "$(OUT)/test/vic20-p3/moria8-vic20-p3.d64"
+	"$(VICEVIC20_P3)" $(VICEVIC20_P3_FLAGS) -model ntsc $$(python3 -B ../../tools/vice_config.py --busdevice "$(VICEVIC20_P3)" 8 off) $(RUN_FLAGS_VIC20_P3) -autostart "$(OUT)/test/vic20-p3/moria8-vic20-p3.d64"
+
+runvic20-p3-pal: buildvic20-p3
+	@python3 -B ../../tools/vice_config.py --has-flag "$(VICEVIC20_P3)" -penultimate280k $(VICEVIC20_P3_FLAGS) || { \
+		echo "ERROR: '$(VICEVIC20_P3)' does not support -penultimate280k (280K banked RAM)." >&2; \
+		echo "Pass VICEVIC20_P3=/path/to/patched/xvic [VICEVIC20_P3_FLAGS=\"-directory ...\"]" >&2; \
+		exit 1; \
+	}
+	mkdir -p "$(OUT)/test/vic20-p3"
+	cp -f "$(OUT)/moria8-vic20-p3.d64" "$(OUT)/test/vic20-p3/moria8-vic20-p3.d64"
+	"$(VICEVIC20_P3)" $(VICEVIC20_P3_FLAGS) -model pal $$(python3 -B ../../tools/vice_config.py --busdevice "$(VICEVIC20_P3)" 8 off) $(RUN_FLAGS_VIC20_P3) -autostart "$(OUT)/test/vic20-p3/moria8-vic20-p3.d64"
+
 bootart128-charset-demo: $(C128_CHARSET_DEMO_PRG)
 
-test: test64 test64-cartridge test128-fast test128-fast-smoke test128-legal test128-gain-stat test128-cartridge testplus4 testplus4-cartridge
+test: test64 test64-cartridge test128-fast test128-fast-smoke test128-legal test128-gain-stat test128-cartridge testplus4 testplus4-cartridge testvic20
 
 test-disk: ensure-kickass
 	python3 -B -u disk_test_matrix.py \
@@ -430,6 +486,7 @@ check-hal-boundaries:
 	$(MAKE) -C ../cx16 test-memory-contract-selftest
 	$(MAKE) -C ../atari8 test-memory-contract-selftest
 	$(MAKE) -C ../bbcmaster test-memory-contract-selftest
+	$(MAKE) testvic20-memory-contract-selftest
 
 # ── C64 build rules ───────────────────────────────────────
 $(VERSION_STAMP): $(VERSION_FILE) $(VERSION_INFO_TOOL) | $(OUT)
@@ -446,6 +503,9 @@ $(PLUS4_TRAMPOLINES_INC): $(GEN_TRAMPOLINES_TOOL) $(TRAMPOLINE_MANIFEST) | $(OUT
 
 $(C128_TRAMPOLINES_INC): $(GEN_TRAMPOLINES_TOOL) $(TRAMPOLINE_MANIFEST) | $(OUT)
 	python3 -B "$(GEN_TRAMPOLINES_TOOL)" --port c128 --output "$@"
+
+$(VIC20_TRAMPOLINES_INC): $(GEN_TRAMPOLINES_TOOL) $(TRAMPOLINE_MANIFEST) | $(OUT)
+	python3 -B "$(GEN_TRAMPOLINES_TOOL)" --port vic20 --output "$@"
 
 $(C64_MAIN_PRG): $(C64_SOURCES) $(VERSION_INC) $(C64_TRAMPOLINES_INC) | ensure-kickass $(OUT64)
 	$(JAVA) -jar "$(KICKASS_RESOLVED)" ":OVL_OUT=$(OVL_OUT64)" "$(C64_MAIN_SRC)" $(KA_FLAGS64) -symbolfiledir "$(OVL_OUT64)" -o "$(C64_MAIN_PRG)"
@@ -774,6 +834,12 @@ $(OUT128):
 $(OUTPLUS4):
 	mkdir -p "$(OUTPLUS4)"
 
+$(OUTVIC20):
+	mkdir -p "$(OUTVIC20)"
+
+$(OUTVIC20_P3):
+	mkdir -p "$(OUTVIC20_P3)"
+
 cleanup-source-symbols-c64:
 	rm -f c64/*.sym c64/*.vs c64/creature_data/*.sym c64/creature_data/*.vs
 
@@ -783,7 +849,10 @@ cleanup-source-symbols-c128:
 cleanup-source-symbols-plus4:
 	rm -f plus4/*.sym plus4/*.vs
 
-cleanup-source-symbols: cleanup-source-symbols-c64 cleanup-source-symbols-c128 cleanup-source-symbols-plus4
+cleanup-source-symbols-vic20:
+	rm -f vic20/*.sym vic20/*.vs vic20/*.prg vic20/*.bin
+
+cleanup-source-symbols: cleanup-source-symbols-c64 cleanup-source-symbols-c128 cleanup-source-symbols-plus4 cleanup-source-symbols-vic20
 	rm -f ../../core/6502/*.sym ../../core/6502/*.vs
 
 clean:
@@ -791,6 +860,7 @@ clean:
 	rm -f c64/*.prg c64/*.sym c64/*.vs c64/creature_data/*.sym c64/creature_data/*.vs c64/tests/*.prg c64/tests/*.vs c64/tests/*.sym
 	rm -f c128/*.prg c128/*.sym c128/*.vs c128/tests/*.prg c128/tests/*.vs c128/tests/*.sym
 	rm -f plus4/*.prg plus4/*.sym plus4/*.vs plus4/tests/*.prg plus4/tests/*.vs plus4/tests/*.sym
+	rm -f vic20/*.prg vic20/*.sym vic20/*.vs vic20/*.bin vic20/tests/*.prg vic20/tests/*.vs vic20/tests/*.sym
 	rm -f ../../core/6502/*.sym ../../core/6502/*.vs
 
 # The C64 EasyFlash cartridge (a shipping package, built by `make disk`): its own
@@ -945,3 +1015,79 @@ test128-cartridge: cartridge128 $(DISK128_IMAGE)
 	python3 -B c128/test_cartridge.py --crt "$(OUT)/moria8-c128.crt" --bin "$(CART128_OUT)/moria8-c128.bin" --symbols "$(CART128_OUT)/main.sym" --disk-image "$(DISK128_IMAGE)" --disk-symbols "$(OUT128)/main.sym" --vice "$(VICE128)" --c1541 "$(C1541)" --output "$(OUT)/test/c128-cartridge"
 	python3 -B c128/test_cartridge.py --crt "$(OUT)/moria8-c128.crt" --bin "$(CART128_OUT)/moria8-c128.bin" --symbols "$(CART128_OUT)/main.sym" --disk-image "$(DISK128_IMAGE)" --disk-symbols "$(OUT128)/main.sym" --vice "$(VICE128)" --c1541 "$(C1541)" --output "$(OUT)/test/c128-cartridge-ntsc" --ntsc
 	python3 -B common/breath_product_smoke.py --port c128-cart --boot-disk "$(DISK128_IMAGE)" --vs "$(CART128_OUT)/main.vs" --vice "$(VICE128)"
+
+# ── VIC-20 UltiMem 8 MB Cartridge ─────────────────────────
+$(OUTVIC20)/.assets.stamp: ../../tools/make_vic20_assets.py | $(OUTVIC20)
+	python3 -B ../../tools/make_vic20_assets.py --out-dir "$(OUTVIC20)"
+	touch "$@"
+
+$(OUTVIC20)/item.cat: ../shared/item_catalog/item_catalog_spec.json ../../tools/build_item_catalog.py | $(OUTVIC20)
+	python3 -B ../../tools/build_item_catalog.py --out "$(OUTVIC20)"
+	mv -f "$(OUTVIC20)/ITEM.CAT" "$@"
+
+$(OUTVIC20)/.boot.stamp: $(VIC20_BOOT_SRC) vic20/memory.s $(wildcard vic20/hal/*.s) | ensure-kickass $(OUTVIC20)
+	$(JAVA) -jar "$(KICKASS_RESOLVED)" ":OVL_OUT=$(OVL_OUTVIC20)" "$(VIC20_BOOT_SRC)" -libdir vic20 -afo -showmem -symbolfiledir "$(OVL_OUTVIC20)" -o "$(OUTVIC20)/boot-unused.prg"
+	touch "$@"
+
+$(OUTVIC20)/title.prg: $(VIC20_TITLE_SRC) $(VERSION_INC) | ensure-kickass $(OUTVIC20)
+	$(JAVA) -jar "$(KICKASS_RESOLVED)" "$(VIC20_TITLE_SRC)" -define VIC20 -afo -symbolfiledir "$(OVL_OUTVIC20)" -o "$@"
+
+$(OUTVIC20)/.main.stamp: $(VIC20_SOURCES) $(VERSION_INC) $(VIC20_TRAMPOLINES_INC) | ensure-kickass $(OUTVIC20)
+	$(JAVA) -jar "$(KICKASS_RESOLVED)" ":OVL_OUT=$(OVL_OUTVIC20)" "$(VIC20_MAIN_SRC)" $(KA_FLAGSVIC20) -symbolfiledir "$(OVL_OUTVIC20)" -o "$(OUTVIC20)/moria8.res.prg"
+	touch "$@"
+
+$(OUT)/moria8-vic20.crt $(OUT)/moria8-vic20.zip $(OUTVIC20)/moria8-vic20.bin &: $(OUTVIC20)/.main.stamp $(OUTVIC20)/.boot.stamp $(OUTVIC20)/title.prg $(OUTVIC20)/.assets.stamp $(OUTVIC20)/item.cat ../../tools/make_vic20_ultimem.py ../../tools/version_info.py ../../version.json $(LICENSE_FILE) $(SOURCE_OFFER)
+	python3 -B ../../tools/make_vic20_ultimem.py --build-dir "$(OUTVIC20)" --data-dir ../../data --out-bin "$(OUTVIC20)/moria8-vic20.bin" --out-crt "$(OUT)/moria8-vic20.crt" --out-zip "$(OUT)/moria8-vic20.zip"
+	@$(MAKE) --no-print-directory cleanup-source-symbols-vic20
+
+testvic20-memory-contract-selftest:
+	python3 -B vic20/check_memory_contract.py --selftest
+	python3 -B ../../tools/make_vic20_assets.py --selftest
+	python3 -B ../../tools/make_vic20_ultimem.py --selftest
+
+testvic20-memory-contract: cartridgevic20 testvic20-memory-contract-selftest
+	python3 -B vic20/check_memory_contract.py --build-dir "$(OUTVIC20)" --crt "$(OUT)/moria8-vic20.crt"
+
+testvic20: testvic20-memory-contract
+	python3 -B vic20/harness_smoke.py --crt "$(OUT)/moria8-vic20.crt" --symbols "$(OUTVIC20)/main.sym" --vice "$(VICEVIC20)" --c1541 "$(C1541)" --output "$(OUT)/test/vic20"
+
+# ── VIC-20 Penultimate+3dcr (280 KB + SD2IEC) ─────────────
+$(OUTVIC20_P3)/.assets.stamp: ../../tools/make_vic20_assets.py | $(OUTVIC20_P3)
+	python3 -B ../../tools/make_vic20_assets.py --out-dir "$(OUTVIC20_P3)"
+	touch "$@"
+
+$(OUTVIC20_P3)/item.cat: ../shared/item_catalog/item_catalog_spec.json ../../tools/build_item_catalog.py | $(OUTVIC20_P3)
+	python3 -B ../../tools/build_item_catalog.py --out "$(OUTVIC20_P3)"
+	mv -f "$(OUTVIC20_P3)/ITEM.CAT" "$@"
+
+$(OUTVIC20_P3)/title.prg: $(VIC20_TITLE_SRC) $(VERSION_INC) | ensure-kickass $(OUTVIC20_P3)
+	$(JAVA) -jar "$(KICKASS_RESOLVED)" "$(VIC20_TITLE_SRC)" -define VIC20 -define VIC20_P3DCR -afo -symbolfiledir "$(OVL_OUTVIC20_P3)" -o "$@"
+
+$(OUTVIC20_P3)/loader.prg: $(VIC20_P3_LOADER_SRC) vic20/memory.s | ensure-kickass $(OUTVIC20_P3)
+	$(JAVA) -jar "$(KICKASS_RESOLVED)" "$(VIC20_P3_LOADER_SRC)" -libdir vic20 -afo -showmem -symbolfiledir "$(OVL_OUTVIC20_P3)" -o "$@"
+
+$(OUTVIC20_P3)/.main.stamp: $(VIC20_SOURCES) $(VERSION_INC) $(VIC20_TRAMPOLINES_INC) | ensure-kickass $(OUTVIC20_P3)
+	$(JAVA) -jar "$(KICKASS_RESOLVED)" ":OVL_OUT=$(OVL_OUTVIC20_P3)" "$(VIC20_MAIN_SRC)" $(KA_FLAGSVIC20_P3) -symbolfiledir "$(OVL_OUTVIC20_P3)" -o "$(OUTVIC20_P3)/moria8.res.prg"
+	touch "$@"
+
+$(OUTVIC20_P3)/.p3bundle.stamp: $(OUTVIC20_P3)/.main.stamp $(OUTVIC20_P3)/loader.prg $(OUTVIC20_P3)/title.prg $(OUTVIC20_P3)/.assets.stamp $(OUTVIC20_P3)/item.cat ../../tools/make_vic20_p3.py ../../tools/version_info.py ../../version.json $(LICENSE_FILE) $(SOURCE_OFFER)
+	python3 -B ../../tools/make_vic20_p3.py --build-dir "$(OUTVIC20_P3)" --data-dir ../../data --sd-dir "$(OUTVIC20_P3)/sd" --out-d64 "$(OUT)/moria8-vic20-p3.d64" --out-zip "$(OUT)/moria8-vic20-p3.zip" --c1541 "$(C1541)"
+	@$(MAKE) --no-print-directory cleanup-source-symbols-vic20
+	touch "$@"
+
+buildvic20-p3: $(OUTVIC20_P3)/.p3bundle.stamp
+
+testvic20-p3: buildvic20-p3 testvic20-p3-selftest
+	@if python3 -B ../../tools/vice_config.py --has-flag "$(VICEVIC20_P3)" -penultimate280k $(VICEVIC20_P3_FLAGS); then \
+		rm -rf "$(OUT)/test/vic20-p3/tour"; \
+		VICEVIC20_P3="$(VICEVIC20_P3)" VICEVIC20_P3_FLAGS="$(VICEVIC20_P3_FLAGS)" \
+		PYTHONPATH="../../playtest" python3 -B -m moria_playtest.tour vic20-p3 "$(OUT)/test/vic20-p3/tour"; \
+	elif [ "$(strip $(REQUIRE_ALL_ROMS))" = "1" ]; then \
+		echo "ERROR: '$(VICEVIC20_P3)' does not support -penultimate280k and REQUIRE_ALL_ROMS=1. Set VICEVIC20_P3=/path/to/patched/xvic." >&2; \
+		exit 1; \
+	else \
+		echo "SKIP: testvic20-p3 runtime ('$(VICEVIC20_P3)' lacks -penultimate280k; set VICEVIC20_P3=/path/to/patched/xvic)"; \
+	fi
+
+testvic20-p3-selftest:
+	python3 -B ../../tools/make_vic20_p3.py --selftest

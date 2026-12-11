@@ -115,6 +115,10 @@ screen_emit_row:        DS 1
 screen_emit_col:        DS 1
 screen_emit_sgr:        DS 1
 screen_cursor_valid:    DS 1
+busy_screen_ready:      DS 1
+busy_depth:             DS 1
+busy_frame:             DS 1
+busy_drawn:             DS 1
 
     EXPORT sound_enabled
 sound_enabled:          DS 1
