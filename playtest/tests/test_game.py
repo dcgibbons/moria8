@@ -109,6 +109,8 @@ class ClassifyTest(unittest.TestCase):
     def test_chargen_stages(self) -> None:
         self.assertEqual(self.mode(obs({18: " !     N)ew  L)oad  D)isk Setup       !"})),
                          (Mode.CHARGEN, "title"))
+        self.assertEqual(self.mode(obs({18: "    N)ew      L)oad                     "})),
+                         (Mode.CHARGEN, "title"))
         self.assertEqual(self.mode(obs({0: "   Choose your race"})), (Mode.CHARGEN, "race"))
         self.assertEqual(self.mode(obs({0: "   Character Info", 18: "Press any key"})),
                          (Mode.DISMISS, "info"))
@@ -1107,7 +1109,10 @@ class Vic20P3PortTest(unittest.TestCase):
                     mock.patch.object(launch, "ViceMonitor"):
                 launch.ViceProcess(0, w0, disk, 6600, emulator="patched-xvic", target=VIC20_P3).start(autostart=True)
             args = launched[0]
-            self.assertGreater(args.index("-directory"), args.index("-default"))
+            self.assertEqual(args[1:3], ["-config", str(root / "vicerc")])
+            self.assertIn("-console", args)
+            self.assertNotIn("-default", args)
+            self.assertGreater(args.index("-directory"), args.index("-config"))
             self.assertIn("-penultimate280k", args)
             self.assertEqual(args[-2:], ["-autostart", str(disk)])
             self.assertNotIn("-cartcrt", args)
