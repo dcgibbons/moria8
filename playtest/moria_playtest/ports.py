@@ -301,8 +301,8 @@ VIC20 = Port(
         "MAP_BASE": ("platforms/commodore/vic20/memory.s", 0xA000),
         **{name: ("platforms/commodore/vic20/hal/layout.s", value) for name, value in (
             ("hal_layout_map_cols", 80), ("hal_layout_map_rows", 48),
-            ("hal_layout_viewport_x", 1), ("hal_layout_viewport_y", 2),
-            ("hal_layout_viewport_w", 38), ("hal_layout_viewport_h", 18),
+            ("hal_layout_viewport_x", 0), ("hal_layout_viewport_y", 2),
+            ("hal_layout_viewport_w", 24), ("hal_layout_viewport_h", 18),
             ("hal_layout_status_row", 21), ("hal_layout_screen_rows", 24), ("hal_layout_input_row", 20))},
         "KBDBUF_COUNT": ("platforms/commodore/vic20/input.s", 0xC6, "hal_input_kbdbuf_count"),
     },

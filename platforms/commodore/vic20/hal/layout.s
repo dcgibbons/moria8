@@ -1,22 +1,18 @@
 #importonce
 // VIC-20 layout HAL constants. Keep in sync with ../screen.s.
-// Physical 160x192 VIC-I double-height bitmap provides 40x24 via 4x8 font:
-//   Rows 0-1:   Message bar (Cell Row 0)
-//   Rows 2-19:  38x18 Dungeon/Town Viewport (Cell Rows 1-9)
-//   Row  20:    Input / Status line (Cell Row 10)
-//   Rows 21-23: 3-line Bottom HUD (Cell Rows 10-11)
+// Hybrid VIC-I modes (same on UltiMem and Penultimate+3dcr):
+//   Native 24x24 color ($9005=$C2) for Boot, Title, Disk Setup, Gen/Save, and Gameplay:
+//     Rows 0-1:   2-line wrapped message bar
+//     Rows 2-19:  24x18 color dungeon/town viewport
+//     Row  20:    Input prompt line
+//     Rows 21-23: 3-line compact native bottom HUD
+//   Bitmap 40x24 monochrome ($9005=$CC) for Chargen, Stores, Home, Modals, Help, Legal.
 
 .const hal_layout_screen_cols = 40
 .const hal_layout_screen_rows = 24
-#if !VIC20_P3DCR
-.const hal_layout_viewport_x = 1
-.const hal_layout_viewport_y = 2
-.const hal_layout_viewport_w = 38
-#else
 .const hal_layout_viewport_x = 0
 .const hal_layout_viewport_y = 2
 .const hal_layout_viewport_w = 24
-#endif
 .const hal_layout_viewport_h = 18
 .const hal_layout_msg_row = 0
 .const hal_layout_status_row = 21

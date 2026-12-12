@@ -63,7 +63,7 @@ PORT_CHARACTERS = ("half-troll-warrior", "human-warrior", "human-priest", "human
 DEFAULT_CHARACTER = "half-troll-warrior"     # suites named by goal alone (session.suite_path)
 TIMELINE = 400                               # steps of HP and mana the focus view draws
 NOW = PLAYTEST_OUT / "now.json"              # {"text": ...}: what the current runs are for
-STATUS = re.compile(r"HP:\s*(-?\d+)/(\d+)\s+MP:\s*(\d+)/(\d+)")
+STATUS = re.compile(r"(?:HP|H):\s*(-?\d+)/(\d+)\s+(?:MP|M):\s*(\d+)/(\d+)")
 # Names may hold lowercase words ("White Worm mass"), never "the" (a name
 # clipped at the line end, "the Ko | the Kobold hits you").
 KILLER = re.compile(r"[Tt]he ([A-Z][\w'-]*(?:,? (?!the\b)[\w'-]+)*?) "
@@ -564,8 +564,7 @@ def death(trace: Path) -> dict[str, Any]:
         # The poison tick (at most 4 HP) stops at 0 HP; a killing blow usually
         # leaves HP below 0 and prints no "hits you" (M7 queue).
         cause = "poison"
-    elif not found and any(word in (last.get("states") or "") + (last.get("status") or "")
-                           for word in ("Weak", "Faint")):
+    elif not found and re.search(r"\b(?:Weak|Faint|Wk|Fnt)\b", (last.get("states") or "") + " " + (last.get("status") or "")):
         # Starving prints no message; the tombstone says "Starvation" (core/6502/
         # score.s). Recorded as "unknown" until 2026-11-10: Apple IIe, BBC
         # and CX16 build-queue characters lost on no-way-up levels.

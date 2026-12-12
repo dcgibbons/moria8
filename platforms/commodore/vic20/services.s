@@ -40,7 +40,6 @@ vic_platform_runtime_resync:
     ldx vic_blk5_cfg
     ldy vic_blk5_bank
     jsr vic_restore_blk5_xy
-#if VIC20_P3DCR
     bit vic_native_mode
     bpl !vprr_bmp+
     lda #VIC_NAT_CR5_VALUE
@@ -51,7 +50,6 @@ vic_platform_runtime_resync:
     sta VIC_CR3
     bne !vprr_crf+
 !vprr_bmp:
-#endif
     lda #$cc
     sta VIC_CR5
     lda #VIC_COLS_VALUE

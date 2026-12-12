@@ -1718,10 +1718,10 @@ def find_vic20_bank_violations(
         "core/6502/player_run.s",
         "core/6502/turn.s",
         "core/6502/ui_status.s",
+        "platforms/commodore/vic20/dungeon_render.s",
     }
     if analysis.port == "vic20-p3":
         allowed_rt_to_blk3_main.update({
-            "platforms/commodore/vic20/dungeon_render.s",
             "core/6502/player_move.s",
         })
         mon_overlay_expected_blk3 = {

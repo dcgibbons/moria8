@@ -73,7 +73,7 @@ EXPECTED = {
     "vic20": {
         "columns": 40,
         "rows": 24,
-        "viewport": {"x": 1, "y": 2, "width": 38, "height": 18},
+        "viewport": {"x": 0, "y": 2, "width": 24, "height": 18},
         "display": "vic_i_bitmap_4x8",
         "banking": "$9ff0-$9fff",
         "map_base": "$a000",

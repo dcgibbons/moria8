@@ -872,6 +872,11 @@ item_pickup:
     jsr show_inv_and_select
 
 !idr_direct_pick:
+#if HAL_PLATFORM_MSG_NATIVE_WRAP
+    pha
+    jsr msg_clear
+    pla
+#endif
     jsr input_normalize_inventory_letter_key
 
     // Convert PETSCII letter to slot index (A-V = $41-$56 -> 0-21)

@@ -25,7 +25,7 @@ product reason, and verify the rendered path on the affected target.
 ## Memory Boundaries
 
 - C64 main segment must end below `$C000`.
-- VIC-20 `RAM123` (`$0400-$0FFF`) holds `FLOOR_ITEM_BASE`, `CREATURE_BASE`/scratch, `vic_char_shadow` (`$0600-$09BF`), `VicLowTramp` (`$0B00-$0EFF`), and `vic_bounce_buf` (`$0F00-$0FFF`); internal `$1000-$1FFF` holds VIC-I `20×12` Screen Matrix (`$1000-$10EF`) + monochrome `160×192` bitmap (`$1100-$1FFF`), with `$9400-$94EF` fixed to White (`$01`); `BLK1..2` (`$2000-$5FFF`) holds `PLATFORM_TIER_NAME_POOL_BASE` and `VicResident`; banked `BLK3` (`$6000-$7FFF`) switches `VicBlk3Main` (`3`), `VicBlk3Monster` (`4`), and `VicBlk3Aux` (`18`); and `BLK5` (`$A000-$BFFF`) switches `UltiMem` Flash/SRAM banks (`docs/VIC20_MEMORY_CONTRACT.md`).
+- VIC-20 `RAM123` (`$0400-$0FFF`) holds `FLOOR_ITEM_BASE`, `CREATURE_BASE`/scratch, `vic_char_shadow` (`$0600-$09BF`), `VicLowTramp` (`$0B00-$0EFF`), and `vic_bounce_buf` (`$0F00-$0FFF`); internal `$1000-$1FFF` + `$9400-$963F` switch between `24×24` full-color native character mode (`$9005=$C2`: matrix `$1000-$123F`, Color RAM `$9400-$963F`, Char ROM `$8800`) and `40×24` monochrome `160×192` bitmap mode (`$9005=$CC`: matrix `$1000-$10EF`, bitmap `$1100-$1FFF`, `$9400-$94EF = $01`); `BLK1..2` (`$2000-$5FFF`) holds `PLATFORM_TIER_NAME_POOL_BASE` and `VicResident`; banked `BLK3` (`$6000-$7FFF`) switches `VicBlk3Main` (`3`), `VicBlk3Monster` (`4`), and `VicBlk3Aux` (`18`); and `BLK5` (`$A000-$BFFF`) switches `UltiMem` Flash/SRAM banks (`docs/VIC20_MEMORY_CONTRACT.md`).
 - C128 main/default segment must end below its asserted runtime ceiling.
 - Apple IIe resident ends below `$7C00`, play slot spans `$7C00-$9FFF`, and
   overlays fit in `$A400-$B9FF` (`docs/APPLE2_MEMORY_POLICY.md`).

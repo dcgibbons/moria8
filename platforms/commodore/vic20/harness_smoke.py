@@ -548,6 +548,23 @@ class VicExperiment:
             self.key_at_input(" ")
         raise AssertionError("Did not reach main_loop after load")
 
+    def die_to_hiscore_screen(self, death_source: int = 0xFE) -> None:
+        self.write(self.sym["zp_death_source"], bytes([death_source]))
+        hit = self.until(
+            self.sym["input_get_modal_dismiss_key"],
+            alternatives=(self.sym["hal_input_get_key"],),
+            start=self.sym["player_died"],
+        )
+        for _ in range(3):
+            if hit == self.sym["input_get_modal_dismiss_key"]:
+                return
+            self.key_at_input(" ", wait=False)
+            hit = self.until(
+                self.sym["input_get_modal_dismiss_key"],
+                alternatives=(self.sym["hal_input_get_key"],),
+            )
+        raise AssertionError("Too many -more- prompts before score_death_screen")
+
     def pass_check(self, msg: str) -> None:
         self.checks += 1
         self.event("check", message=msg)
@@ -593,15 +610,15 @@ def scenario_boot_title_ntsc(args: argparse.Namespace, run_dir: Path, sym: dict[
         assert exp.memory(sym["disk_setup_done"], 1) == b"\x02", "Expected diskless setup_done=2"
         assert exp.memory(sym["save_device"], 1) == b"\x08"
         regs = exp.vic_regs()
-        assert (regs[0], regs[1], regs[2], regs[3] & 0x7F, regs[5], regs[15]) == (7, 20, 0x14, 0x19, 0xCC, 0x08), (
-            f"Unexpected NTSC VIC-I regs: {[hex(x) for x in regs]}"
+        assert (regs[0], regs[1], regs[2], regs[3] & 0x7F, regs[5], regs[15]) == (3, 20, 0x18, 0x30, 0xC2, 0x08), (
+            f"Unexpected NTSC native VIC-I regs: {[hex(x) for x in regs]}"
         )
-        assert exp.memory(0x1000, 240) == bytes(range(0x10, 0x100)), "Matrix $1000-$10EF corrupt"
-        bmp = exp.memory(0x1100, 0x0F00)
-        assert any(bmp), "VIC-I bitmap $1100-$1FFF is empty"
+        assert exp.memory(sym["vic_native_mode"], 1) == b"\x80", "Expected vic_native_mode=$80 at title"
+        cram = exp.memory(0x9400, 24 * 24)
+        assert any((b & 0x07) != 0x01 for b in cram), "Expected multi-color native Color RAM at title"
         scr = exp.screen_shadow()
-        assert sc("N)ew  L)oad  D)isk Setup  A)bout") in scr, decode_screen(scr)
-        exp.pass_check("NTSC cold boot renders 40x24 UltiMem bitmap title and passes JEDEC probe")
+        assert sc("N)ew      L)oad") in scr and sc("D)isk Setup   A)bout") in scr, decode_screen(scr)
+        exp.pass_check("NTSC cold boot renders 24x24 UltiMem native title and passes JEDEC probe")
         return exp.checks
     finally:
         exp.close()
@@ -611,13 +628,13 @@ def scenario_boot_title_pal(args: argparse.Namespace, run_dir: Path, sym: dict[s
     exp = VicExperiment(name="boot_title_pal", run_dir=run_dir, vice=args.vice, crt=args.crt, sym=sym, ntsc=False)
     try:
         regs = exp.vic_regs()
-        assert (regs[0], regs[1], regs[2], regs[3] & 0x7F, regs[5]) == (14, 32, 0x14, 0x19, 0xCC), (
-            f"Unexpected PAL VIC-I regs: {[hex(x) for x in regs]}"
+        assert (regs[0], regs[1], regs[2], regs[3] & 0x7F, regs[5]) == (10, 32, 0x18, 0x30, 0xC2), (
+            f"Unexpected PAL native VIC-I regs: {[hex(x) for x in regs]}"
         )
         scr = exp.screen_shadow()
         assert sc("Commodore VIC-20 Edition") in scr, decode_screen(scr)
-        assert sc("N)ew  L)oad  D)isk Setup  A)bout") in scr
-        exp.pass_check("PAL cold boot detects PAL timing ($9000=14/$9001=32) and renders title")
+        assert sc("N)ew      L)oad") in scr and sc("D)isk Setup   A)bout") in scr
+        exp.pass_check("PAL cold boot detects PAL timing ($9000=10/$9001=32) and renders native title")
         return exp.checks
     finally:
         exp.close()
@@ -626,21 +643,22 @@ def scenario_boot_title_pal(args: argparse.Namespace, run_dir: Path, sym: dict[s
 def scenario_monochrome_display(args: argparse.Namespace, run_dir: Path, sym: dict[str, int]) -> int:
     exp = VicExperiment(name="monochrome_display", run_dir=run_dir, vice=args.vice, crt=args.crt, sym=sym, ntsc=True)
     try:
-        assert all((b & 0x07) == 0x01 for b in exp.hw_color_ram()), "Title Color RAM not monochrome white ($01)"
+        assert exp.memory(sym["vic_native_mode"], 1) == b"\x80"
+        assert (exp.vic_regs()[2], exp.vic_regs()[3] & 0x7F, exp.vic_regs()[5]) == (0x18, 0x30, 0xC2)
 
-        # '=' is no longer intercepted; it loops back cleanly at title_menu_loop without disturbing Color RAM
+        # '=' is no longer intercepted; it loops back cleanly at title_menu_loop without disturbing native mode
         exp.key_at_input("=")
         exp.until(sym["title_menu_loop"], blk3_bank=3)
-        assert all((b & 0x07) == 0x01 for b in exp.hw_color_ram()), "Color RAM changed after '=' key"
+        assert exp.memory(sym["vic_native_mode"], 1) == b"\x80"
 
-        # Enter DLvl 1 and verify pure monochrome Color RAM + monochrome LOS '.' vs ' ' vs '#'
+        # Enter DLvl 1 and verify hybrid transitions (native $C2 gameplay <-> $CC mono bitmap Inventory modal)
         exp.create_character(name="MONOTST")
-        assert all((b & 0x07) == 0x01 for b in exp.hw_color_ram()), "Town Color RAM not monochrome white ($01)"
+        assert exp.memory(sym["vic_native_mode"], 1) == b"\x80"
+        assert (exp.vic_regs()[2], exp.vic_regs()[3] & 0x7F, exp.vic_regs()[5]) == (0x18, 0x30, 0xC2)
         exp.write(sym["zp_player_x"], bytes([32, 18]))
         exp.key_at_input(">")
         exp.until(sym["main_loop"], blk3_bank=3)
         assert exp.memory(sym["zp_player_dlvl"], 1) == b"\x01", "Failed to descend to DLvl 1"
-        assert all((b & 0x07) == 0x01 for b in exp.hw_color_ram()), "Dungeon Color RAM not monochrome white ($01)"
 
         vx, vy = exp.memory(sym["zp_view_x"], 2)
         _, py = exp.memory(sym["zp_player_x"], 2)
@@ -650,17 +668,27 @@ def scenario_monochrome_display(args: argparse.Namespace, run_dir: Path, sym: di
         exp.write_blk5_sram(20, 0xA000 + map_y * 80 + vx + 2, b"\x0c\x04\x14")
         exp.key_at_input("I")
         exp.until(sym["hal_input_get_key"])
+        bmp_regs = exp.vic_regs()
+        assert exp.memory(sym["vic_native_mode"], 1) == b"\x00", "Inventory modal did not enter bitmap mode"
+        assert (bmp_regs[2], bmp_regs[3] & 0x7F, bmp_regs[5]) == (0x14, 0x19, 0xCC)
+        assert exp.memory(0x1000, 240) == bytes(range(0x10, 0x100)), "Matrix $1000-$10EF corrupt in bitmap modal"
+        assert all((b & 0x07) == 0x01 for b in exp.hw_color_ram()), "Bitmap modal Color RAM not monochrome white ($01)"
+
         exp.key_at_input(" ", wait=False)
         exp.until(sym["main_loop"], blk3_bank=3)
+        nat_regs = exp.vic_regs()
+        assert exp.memory(sym["vic_native_mode"], 1) == b"\x80", "Exiting modal did not restore native mode"
+        assert (nat_regs[2], nat_regs[3] & 0x7F, nat_regs[5]) == (0x18, 0x30, 0xC2)
 
         srow = 2 + vp_row
         scr = exp.screen_shadow()
-        got = scr[srow * 40 + 3 : srow * 40 + 6]
+        got = scr[srow * 40 + 2 : srow * 40 + 5]
         assert got == b"\x2e\x20\x23", (
-            f"Expected monochrome LOS [. ' ' #] ($2e $20 $23) at row {srow}, got {got.hex()}"
+            f"Expected native LOS [. ' ' #] ($2e $20 $23) at row {srow}, got {got.hex()}"
         )
-        assert all((b & 0x07) == 0x01 for b in exp.hw_color_ram()), "Viewport redraw altered Color RAM ($01)"
-        exp.pass_check("Monochrome White ($01) Color RAM and LOS dim-floor differentiation verified")
+        cram = [b & 0x07 for b in exp.memory(0x9400 + srow * 24 + 2, 3)]
+        assert cram == [0x03, 0x06, 0x06], f"Expected native LOS colors [Cyan, Blue, Blue], got {cram}"
+        exp.pass_check("Hybrid native 24x24 ($C2) <-> monochrome bitmap 40x24 ($CC) and LOS color/dimming verified")
         return exp.checks
     finally:
         exp.close()
@@ -708,10 +736,10 @@ def scenario_legal_about_and_help(args: argparse.Namespace, run_dir: Path, sym: 
         exp.key_at_input("D")
         exp.until(sym["tramp_disk_setup"], blk3_bank=3)
         exp.until(sym["hal_input_get_key"])
-        assert sc("ULTIMEM FLASH (READ-ONLY)") in exp.screen_shadow(), decode_screen(exp.screen_shadow())
+        assert sc("ULTIMEM FLASH") in exp.screen_shadow() and sc("(READ-ONLY)") in exp.screen_shadow(), decode_screen(exp.screen_shadow())
         exp.key_at_input("1", wait=False)
         exp.until(sym["input_get_modal_dismiss_key"])
-        assert sc("FLASH READ-ONLY / UNSUPPORTED") in exp.screen_shadow(), decode_screen(exp.screen_shadow())
+        assert sc("FLASH READ-ONLY /") in exp.screen_shadow() and sc("UNSUPPORTED") in exp.screen_shadow(), decode_screen(exp.screen_shadow())
         exp.key_at_input(" ", wait=False)
         exp.until(sym["hal_input_get_key"])
         exp.key_at_input("Q", wait=False)
@@ -754,7 +782,7 @@ def scenario_legal_about_and_help(args: argparse.Namespace, run_dir: Path, sym: 
             exp.key_at_input(bytes([0xD3]))  # SHIFT+S
             exp.until(sym["tramp_disk_setup"], blk3_bank=3)
             exp.until(sym["hal_input_get_key"])
-            assert sc("ULTIMEM FLASH (READ-ONLY)") in exp.screen_shadow(), decode_screen(exp.screen_shadow())
+            assert sc("ULTIMEM FLASH") in exp.screen_shadow() and sc("(READ-ONLY)") in exp.screen_shadow(), decode_screen(exp.screen_shadow())
             exp.key_at_input("Q", wait=False)
             exp.until(sym["main_loop"], blk3_bank=3)
             assert exp.memory(sym["disk_setup_done"], 1) == b"\x00"
@@ -774,21 +802,21 @@ def scenario_town_and_stores(args: argparse.Namespace, run_dir: Path, sym: dict[
         exp.create_character(name="TOWNTST")
         assert exp.memory(sym["zp_player_dlvl"], 1) == b"\x00"
         scr = exp.screen_shadow()
-        assert sc("towntst") in scr[20 * 40 :], decode_screen(scr)
-        assert sc("DL:0") in scr[20 * 40 :], decode_screen(scr)
+        assert sc("LV:1") in scr[21 * 40 :] and sc("DL:0") in scr[21 * 40 :], decode_screen(scr)
+        assert sc("H:") in scr[23 * 40 :], decode_screen(scr)
         assert b"\x00" in scr[2 * 40 : 20 * 40], "Player '@' not visible in viewport"
-        cram = exp.hw_color_ram()
-        assert all((b & 0x07) == 0x01 for b in cram), (
-            f"Expected monochrome White ($01) Color RAM in Town: {[hex(b & 0x07) for b in cram[:20]]}"
-        )
+        assert (exp.vic_regs()[5] == 0xC2), f"Expected native $9005=$C2 in Town, got {hex(exp.vic_regs()[5])}"
 
         # Step onto General Store door at (15, 6) from (15, 7) via 'K' (north)
         exp.write(sym["zp_player_x"], bytes([15, 7]))
         exp.key_at_input("K")
         exp.until(sym["store_enter"], blk5_bank=7)
-        exp.key_at_input("\x1b")  # Exit store cleanly
+        exp.until(sym["hal_input_get_key"])
+        assert (exp.vic_regs()[5] == 0xCC), f"Expected bitmap $9005=$CC inside Store, got {hex(exp.vic_regs()[5])}"
+        exp.key_at_input("\x1b", wait=False)  # Exit store cleanly
         exp.until(sym["main_loop"], blk3_bank=3)
         exp.until(sym["hal_input_get_key"])
+        assert (exp.vic_regs()[5] == 0xC2), f"Expected native $9005=$C2 after Store exit, got {hex(exp.vic_regs()[5])}"
 
         # Shift-Run East (SHIFT+L) along open Town street row 9 without BASIC crash
         exp.write(sym["zp_player_x"], bytes([15, 9]))
@@ -834,6 +862,11 @@ def scenario_modals_inventory_char_look(args: argparse.Namespace, run_dir: Path,
         exp.key_at_input("L")
         exp.until(sym["main_loop"], blk3_bank=3)
         assert sc("You see") in exp.screen_shadow()[:80], decode_screen(exp.screen_shadow())
+
+        exp.key_at_input("T")  # 26-col wrapped "Take off which item (a-b)?" cancel without spurious -more-
+        exp.key_at_input("\x1b")
+        exp.until(sym["main_loop"], blk3_bank=3)
+        assert sc("Never mind.") in exp.screen_shadow()[:80], decode_screen(exp.screen_shadow())
 
         assert exp.snapshot_state() == before, "Modals/Look unexpectedly changed game state"
         exp.pass_check("Inventory, Equipment, Character Info, and Look modals all round-trip cleanly")
@@ -947,7 +980,7 @@ def scenario_dungeon_combat_and_magic(args: argparse.Namespace, run_dir: Path, s
         assert exp.memory(sym["zp_player_mp"], 1)[0] < mp_before, "Spell cast did not consume MP"
 
         regs_after = exp.vic_regs()
-        assert (regs_after[2], regs_after[3] & 0x7F, regs_after[5]) == (0x14, 0x19, 0xCC)
+        assert (regs_after[2], regs_after[3] & 0x7F, regs_after[5]) == (0x18, 0x30, 0xC2)
         assert (regs_after[14] & 0xF0) == (regs_before[14] & 0xF0), "$900E aux nibble corrupted by SFX"
         exp.pass_check("Item pickup, Recall '/', DLvl 3 nest gen, chest_fulfill_loot, and SpellOverlay all pass")
         return exp.checks
@@ -1041,10 +1074,7 @@ def scenario_flash_death_hiscore(args: argparse.Namespace, run_dir: Path, sym: d
         exp1.until(sym["main_loop"], blk3_bank=3)
         exp1.key_at_input(">")
         exp1.until(sym["main_loop"], blk3_bank=3)
-        exp1.write(sym["zp_death_source"], bytes([0xFE]))  # DEATH_POISON
-        exp1.until(sym["hal_input_get_key"], start=sym["player_died"])
-        exp1.key_at_input(" ", wait=False)
-        exp1.until(sym["input_get_modal_dismiss_key"])
+        exp1.die_to_hiscore_screen()
         assert sc("High Scores") in exp1.screen_shadow(), decode_screen(exp1.screen_shadow())
         exp1.key_at_input(" ", wait=False)
         exp1.until(sym["title_menu_loop"], blk3_bank=3)
@@ -1070,10 +1100,7 @@ def scenario_flash_death_hiscore(args: argparse.Namespace, run_dir: Path, sym: d
     )
     try:
         exp2.create_character(name="HOFTW2")
-        exp2.write(sym["zp_death_source"], bytes([0xFE]))  # DEATH_POISON
-        exp2.until(sym["hal_input_get_key"], start=sym["player_died"])
-        exp2.key_at_input(" ", wait=False)
-        exp2.until(sym["input_get_modal_dismiss_key"])
+        exp2.die_to_hiscore_screen()
         scr = exp2.screen_shadow()
         assert sc("hoftst") in scr and sc("hoftw2") in scr, decode_screen(scr)
         exp2.key_at_input(" ", wait=False)
@@ -1344,15 +1371,12 @@ def scenario_iec_fault_recovery_and_hiscore(args: argparse.Namespace, run_dir: P
         exp_hof1.until(sym["save_write_block"], blk5_bank=17)
         hit = exp_hof1.until(sym["title_menu_loop"], alternatives=(sym["msg_show_more"],), blk3_bank=3)
         if hit == sym["msg_show_more"]:
-            exp_hof1.key_at_input(" ", wait=False)
+            exp_hof1.key_at_input(" ")
             exp_hof1.until(sym["title_menu_loop"], blk3_bank=3)
         exp_hof1.pass_check("JiffyDOS lost-byte status probe (vic_cdrs_lost) retried and saved Slot 1 cleanly")
 
         exp_hof1.load_slot1()
-        exp_hof1.write(sym["zp_death_source"], bytes([0xFE]))  # DEATH_POISON
-        exp_hof1.until(sym["hal_input_get_key"], start=sym["player_died"])
-        exp_hof1.key_at_input(" ", wait=False)
-        exp_hof1.until(sym["input_get_modal_dismiss_key"])
+        exp_hof1.die_to_hiscore_screen()
         assert sc("High Scores") in exp_hof1.screen_shadow(), decode_screen(exp_hof1.screen_shadow())
         exp_hof1.key_at_input(" ", wait=False)
         exp_hof1.until(sym["title_menu_loop"], blk3_bank=3)
@@ -1383,10 +1407,7 @@ def scenario_iec_fault_recovery_and_hiscore(args: argparse.Namespace, run_dir: P
     try:
         _select_iec_drive8(exp_hof2, sym)
         exp_hof2.create_character(name="IECHF2")
-        exp_hof2.write(sym["zp_death_source"], bytes([0xFE]))  # DEATH_POISON
-        exp_hof2.until(sym["hal_input_get_key"], start=sym["player_died"])
-        exp_hof2.key_at_input(" ", wait=False)
-        exp_hof2.until(sym["input_get_modal_dismiss_key"])
+        exp_hof2.die_to_hiscore_screen()
         scr = exp_hof2.screen_shadow()
         assert sc("iechof") in scr and sc("iechf2") in scr, decode_screen(scr)
         exp_hof2.key_at_input(" ", wait=False)

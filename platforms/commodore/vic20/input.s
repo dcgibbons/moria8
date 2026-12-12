@@ -50,9 +50,7 @@ input_run_cancel_check:
 .label hal_input_followup_prepare = input_noop
 .label hal_input_modal_prepare = input_modal_prepare
 .label hal_input_modal_finish = input_noop
-#if VIC20_P3DCR
 .label hal_input_poll_tick = vic_kbd_frame_scan
-#endif
 
 input_modal_prepare:
     lda #0
@@ -100,8 +98,23 @@ petscii_to_command:
     rts
 
 // ============================================================
+// vic_kbd_frame_scan (always in Default so VicBlk3Monster/VicBlk3Main can call it);
 // Keyboard polling in Default (P3DCR) / VicRuntime (UltiMem); command map in VicRuntime
 // ============================================================
+
+// vic_kbd_frame_scan — Run KERNAL SCNKEY at most once per video frame ($9004 wrap).
+// Clobbers: A, X, Y (when scan fires)
+vic_kbd_frame_scan:
+    lda VIC_INPUT_RASTER
+    cmp vic_kbd_last_raster
+    sta vic_kbd_last_raster
+    bcs !vkfs_done+
+    jmp KERNAL_SCNKEY
+!vkfs_done:
+    rts
+
+vic_kbd_last_raster: .byte 0
+
 #if !VIC20_P3DCR
 .segment VicRuntime
 #endif
@@ -121,11 +134,7 @@ vic_input_get_key_raw_rt:
     sei
 !poll:
     inc zp_entropy
-#if VIC20_P3DCR
-    jsr hal_sound_update
-#else
     jsr vic_sound_update_rt
-#endif
     lda zp_kbdbuf_count
     bne !igk_read+
     jsr vic_kbd_frame_scan
@@ -140,19 +149,6 @@ vic_input_get_key_raw_rt:
     txa
     rts
 
-// vic_kbd_frame_scan — Run KERNAL SCNKEY at most once per video frame ($9004 wrap).
-// Clobbers: A, X, Y (when scan fires)
-vic_kbd_frame_scan:
-    lda VIC_INPUT_RASTER
-    cmp vic_kbd_last_raster
-    sta vic_kbd_last_raster
-    bcs !vkfs_done+
-    jmp KERNAL_SCNKEY
-!vkfs_done:
-    rts
-
-vic_kbd_last_raster: .byte 0
-
 vic_input_wait_release_rt:
     php
     sei
@@ -165,11 +161,7 @@ vic_input_wait_release_rt:
     tax
     bne !drain-
 !wait_up:
-#if VIC20_P3DCR
-    jsr hal_sound_update
-#else
     jsr vic_sound_update_rt
-#endif
     jsr vic_any_key_held_rt
     bne !wait_up-
     jsr vic_input_settle_rt
@@ -196,11 +188,7 @@ vic_any_key_held_rt:
 
 // Returns A=1 if any non-modifier key is currently held in KERNAL matrix scan
 vic_any_nonmodifier_key_held_rt:
-#if VIC20_P3DCR
-    jsr hal_sound_update
-#else
     jsr vic_sound_update_rt
-#endif
     jsr KERNAL_SCNKEY
     lda VIC_KERNAL_LSTX
     cmp #$40
@@ -214,11 +202,7 @@ vic_any_nonmodifier_key_held_rt:
 vic_input_settle_rt:
     ldx #$08
 !outer:
-#if VIC20_P3DCR
-    jsr hal_sound_update
-#else
     jsr vic_sound_update_rt
-#endif
     ldy #0
 !inner:
     dey

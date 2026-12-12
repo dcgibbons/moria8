@@ -504,6 +504,33 @@ vic_call_blk3_common:
     plp
     rts
 
+// Read VIEWPORT_W (24) tiles from Bank 20 MAP_BASE (zp_ptr0/1) -> VIC_BOUNCE_BUF_BASE + 0..23.
+// Preserves: X, ZP. Clobbers: A, Y.
+vic_read_map_row:
+    php
+    sei
+    stx vic_save_x
+    lda vic_blk5_cfg
+    pha
+    lda vic_blk5_bank
+    pha
+    lda #VIC_BANK_AUXDATA
+    jsr vic_set_sram_bank
+    ldy #hal_layout_viewport_w - 1
+!vrmr_lp:
+    lda (zp_ptr0),y
+    sta VIC_BOUNCE_BUF_BASE,y
+    dey
+    bpl !vrmr_lp-
+    pla
+    tay
+    pla
+    tax
+    jsr vic_restore_blk5_xy
+    ldx vic_save_x
+    plp
+    rts
+
 // Unbanked NMI handler (RESTORE key safety while BLK5/KERNAL are banked)
 vic_nmi_rti:
     rti

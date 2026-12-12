@@ -91,17 +91,20 @@
 #define HAL_PLATFORM_DUNGEON_LOS_BANKED
 #define HAL_PLATFORM_RECALL_CODE_BANKED
 #define HAL_PLATFORM_ITEM_DESC_BANKED
+#define HAL_PLATFORM_STATUS_DRAW_NATIVE
+#define HAL_PLATFORM_MSG_NATIVE_WRAP
+#define HAL_PLATFORM_GENERATION_BUSY_NATIVE
+#define HAL_PLATFORM_SAVE_SLOT_NATIVE_COLS
+#define HAL_PLATFORM_RENDER_MOVE_BEFORE_AI
+#define HAL_PLATFORM_INPUT_POLL_TICK
 #if VIC20_P3DCR
 #define HAL_PLATFORM_PLAYER_HOT_SEARCH_IN_MAIN
 #define HAL_PLATFORM_PLAYER_HOT_COMBAT_IN_MAIN
 #define HAL_PLATFORM_RECALL_IN_MAIN
 #define HAL_PLATFORM_MONSTER_MAGIC_IN_AUX
 #define HAL_PLATFORM_ITEM_PICKUP_IN_MAIN
-#define HAL_PLATFORM_STATUS_DRAW_NATIVE
-#define HAL_PLATFORM_MSG_NATIVE_WRAP
 #define HAL_PLATFORM_MSG_PRINT_BANKED
 #define HAL_PLATFORM_MONSTER_STATE_RESIDENT
-#define HAL_SCREEN_FULL_CLEAR_USES_BULK
 #define HAL_PLATFORM_DUNGEON_LOS_IN_RUNTIME
 #define HAL_PLATFORM_ITEM_CAT_IN_MAIN
 #define HAL_PLATFORM_ITEM_CAT_NATIVE
@@ -113,10 +116,6 @@
 #define HAL_PLATFORM_MONSTER_SPAWN_IN_AUX
 #define HAL_MEMORY_MAP_ROW_HELPER_ENABLED
 #define HAL_LAYOUT_DUNGEON_GEN_ROW_BATCHED_MAP
-#define HAL_PLATFORM_GENERATION_BUSY_NATIVE
-#define HAL_PLATFORM_SAVE_SLOT_NATIVE_COLS
-#define HAL_PLATFORM_RENDER_MOVE_BEFORE_AI
-#define HAL_PLATFORM_INPUT_POLL_TICK
 #endif
 
 .if (!cmdLineVars.containsKey("OVL_OUT")) {
@@ -555,7 +554,6 @@ overlay_invalidate:
 #import "../../../core/6502/player_magic.s"
 .segment Default
 
-#if VIC20_P3DCR
 .segment VicRuntime
 #import "dungeon_render.s"
 .segment Default
@@ -579,31 +577,6 @@ render_local_area:
     jsr vic_call_runtime
     .word vic_render_local_area_rt
     rts
-#else
-.segment VicBlk3Monster
-#import "dungeon_render.s"
-.segment Default
-old_view_x:   .byte 0
-old_view_y:   .byte 0
-old_player_x: .byte 0
-old_player_y: .byte 0
-viewport_update:
-    jsr vic_call_runtime
-    .word vic_viewport_update_rt
-    rts
-render_viewport:
-    jsr vic_call_blk3_mon
-    .word vic_render_viewport_rt
-    rts
-render_single_tile:
-    jsr vic_call_blk3_mon
-    .word vic_render_single_tile_rt
-    rts
-render_local_area:
-    jsr vic_call_blk3_mon
-    .word vic_render_local_area_rt
-    rts
-#endif
 .segment Default
 #import "../../../core/6502/dungeon_los.s"
 .segment VicBlk3Main
@@ -1065,11 +1038,7 @@ title_load_game:
     jsr save_prepare_slot_prompt
     bcs !title_load_fail+
 #endif
-#if VIC20_P3DCR
     jsr vic_screen_clear_native
-#else
-    jsr ui_clear_full_screen_safe
-#endif
     jsr ui_reset_message_state
 #if !BYPASS_SLOT_PROMPT
     jsr save_select_slot_prompt
@@ -1976,14 +1945,11 @@ vic_auxdata_end:
     #import "../common/title_screen.s"
 title_str: .text "MORIA8 VIC-20" ; .byte 0
 vic_title_load_menu_ovl:
-#if VIC20_P3DCR
     jsr vic_screen_clear_native
-#endif
     jsr title_load_and_draw
     jsr msg_init
     lda #COL_WHITE
     sta zp_text_color
-#if VIC20_P3DCR
     lda #18
     sta zp_cursor_row
     lda #(24 - (title_menu_row1_end - title_menu_row1)) / 2
@@ -2007,17 +1973,6 @@ title_menu_row1: .text "N)ew      L)oad"
 title_menu_row1_end: .byte 0
 title_menu_row2: .text "D)isk Setup   A)bout"
 title_menu_row2_end: .byte 0
-#else
-    lda #18
-    sta zp_cursor_row
-    lda #(SCREEN_COLS - (title_menu_str_end - title_menu_str)) / 2
-    sta zp_cursor_col
-    lda #<title_menu_str
-    sta zp_ptr0
-    lda #>title_menu_str
-    sta zp_ptr0_hi
-    jmp screen_put_string
-#endif
     #import "../../../core/6502/ui_character.s"
     #import "../../../core/6502/player_bg_draw_cold.s"
     #import "../../../core/6502/bash.s"

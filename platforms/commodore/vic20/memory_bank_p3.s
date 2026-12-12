@@ -8,10 +8,10 @@
 //     across 8 banks x 35 KB = 280 KB. Bank 0 is active during all normal code execution.
 //   - Internal VIC-20 RAM ($0000-$03FF, $1000-$1FFF) stays fixed across $9806 switches.
 //   - Hardware requires ~6-11 CPU cycles after STA $9806 to settle; p3_set_bank_a in
-//     fixed internal RAM ($033C-$03CD) waits 27 cycles after STA $9806 before returning.
+//     P3FixedB ($0293-$0313) waits 14 cycles (18 via p3_settle_17) after STA $9806 before returning.
 //
 // 280 KB Backing Bank Map (Banks 1..6; Bank 7 used as boot unpack scratch):
-//   Bank 0 : Active execution bank (VicLowTramp $0B00, TierPool $2000, Default $2400,
+//   Bank 0 : Active execution bank (VicLowTramp $09C0, TierPool $2000, Default $2400,
 //            active BLK3 $6000-$7FFF, active BLK5 $A000-$BFFF)
 //   Bank 1 : VicBlk3Main ($2000), VicBlk3Monster ($4000), VicBlk3Aux ($6000),
 //            font_4x8_left ($A800), font_4x8_right ($AC00)
@@ -321,7 +321,7 @@ p3_bank1_end:
 .assert "P3Bank1Code fits $A000-$A7FF", p3_bank1_end <= VIC_FONT_LEFT_BASE, true
 
 // ============================================================
-// VicLowTramp ($0B00-$0EFF) — Resident Bank 0 Swap & Access Layer
+// VicLowTramp ($09C0-$0FBF) — Resident Bank 0 Swap & Access Layer
 // ============================================================
 .segment VicLowTramp
 
@@ -1405,6 +1405,7 @@ vic_legal_fill_page_body:
 .segment VicRuntime
 // Read VIEWPORT_W (24) tiles from Bank 2 MAP_BASE (zp_ptr0/1) -> VIC_BOUNCE_BUF_BASE + 0..23.
 // Runs in Bank 0 under SEI. Preserves: zp_ptr0/1, zp_vol_0..3, caller C/V. Clobbers: A, Y.
+.label vic_read_map_row = p3_read_map_row
 p3_read_map_row:
     lda zp_vol_0
     pha
