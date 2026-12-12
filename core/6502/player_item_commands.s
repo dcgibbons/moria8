@@ -200,6 +200,11 @@ item_takeoff:
     jsr show_equip_and_select
     and #$7f
 !ito_not_inv:
+#if HAL_PLATFORM_MSG_NATIVE_WRAP
+    pha
+    jsr msg_clear
+    pla
+#endif
 
     // Check for ESC or space -> cancel
     cmp #$03

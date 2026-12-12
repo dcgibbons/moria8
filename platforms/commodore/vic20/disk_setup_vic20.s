@@ -16,12 +16,9 @@ dsv_title_str:        .text "STORAGE SETUP" ; .byte 0
 dsv_current_str:      .text "CURRENT: " ; .byte 0
 #if !VIC20_P3DCR
 dsv_flash_cur_str:    .text "ULTIMEM FLASH" ; .byte 0
-dsv_flash_cur_ro_str: .text "ULTIMEM FLASH (READ-ONLY)" ; .byte 0
+dsv_flash_ro_tag_str: .text "(READ-ONLY)" ; .byte 0
 #endif
 dsv_iec_cur_str:      .text "IEC DRIVE #" ; .byte 0
-#if VIC20_P3DCR
-dsv_opt1_str:         .text "1) IEC / SD2IEC DRIVE" ; .byte 0
-dsv_opt1_sub_str:     .text "(DEVICES 8-11)" ; .byte 0
 .const DSV_TITLE_COL       = 5
 .const DSV_LEFT_COL        = 1
 .const DSV_NO_DRIVE_COL    = 1
@@ -30,39 +27,30 @@ dsv_opt1_sub_str:     .text "(DEVICES 8-11)" ; .byte 0
 .const DSV_PRESS_KEY_COL   = 5
 .const DSV_STATUS_COL      = 7
 .const DSV_READST_COL      = 9
+#if VIC20_P3DCR
+dsv_opt1_str:         .text "1) IEC / SD2IEC DRIVE" ; .byte 0
+dsv_opt1_sub_str:     .text "(DEVICES 8-11)" ; .byte 0
 #else
-dsv_opt1_str:         .text "1) ULTIMEM FLASH (CARTRIDGE)" ; .byte 0
-dsv_opt2_str:         .text "2) IEC FLOPPY DRIVE (8-11)" ; .byte 0
-.const DSV_TITLE_COL       = 13
-.const DSV_LEFT_COL        = 4
-.const DSV_NO_DRIVE_COL    = 6
-.const DSV_NOT_READY_COL   = 12
-.const DSV_PROMPT_COL      = 4
-.const DSV_PRESS_KEY_COL   = 13
-.const DSV_STATUS_COL      = 14
-.const DSV_READST_COL      = 16
+dsv_opt1_str:         .text "1) ULTIMEM FLASH" ; .byte 0
+dsv_opt1_sub_str:     .text "(CARTRIDGE)" ; .byte 0
+dsv_opt2_str:         .text "2) IEC FLOPPY DRIVE" ; .byte 0
+dsv_opt2_sub_str:     .text "(8-11)" ; .byte 0
 #endif
 dsv_optq_str:         .text "Q) BACK" ; .byte 0
 dsv_prompt_dev_str:   .text "IEC DRIVE (8-11): " ; .byte 0
 dsv_no_drive_str:     .text "NO DRIVE ON DEVICE #" ; .byte 0
 dsv_not_ready_str:    .text "DRIVE NOT READY" ; .byte 0
 #if !VIC20_P3DCR
-dsv_uninit_str:       .text "SAVE DISK NOT INITIALIZED" ; .byte 0
+dsv_uninit_line1_str: .text "SAVE DISK NOT" ; .byte 0
+dsv_uninit_line2_str: .text "INITIALIZED" ; .byte 0
 dsv_init_prompt_str:  .text "INIT SAVE DISK? (Y/N)" ; .byte 0
 dsv_init_fail_str:    .text "DISK INIT FAILED" ; .byte 0
 dsv_disk_err_str:     .text "SAVE DISK ERROR" ; .byte 0
-dsv_flash_ro_str:     .text "FLASH READ-ONLY / UNSUPPORTED" ; .byte 0
+dsv_flash_ro_line1:   .text "FLASH READ-ONLY /" ; .byte 0
+dsv_flash_ro_line2:   .text "UNSUPPORTED" ; .byte 0
 #endif
 dsv_status_hdr_str:   .text "STATUS: " ; .byte 0
 dsv_readst_hdr_str:   .text "ST $" ; .byte 0
-
-.macro DsvClearScreen() {
-#if VIC20_P3DCR
-    jsr vic_screen_clear_native
-#else
-    jsr ui_clear_full_screen_safe
-#endif
-}
 
 .macro DsvPrint(row, col, label) {
     lda #row
@@ -82,7 +70,7 @@ dsv_readst_hdr_str:   .text "ST $" ; .byte 0
 // ============================================================
 disk_setup_run:
 !dsv_menu:
-    :DsvClearScreen()
+    jsr vic_screen_clear_native
     lda #COL_WHITE
     sta zp_text_color
     :DsvPrint(1, DSV_TITLE_COL, dsv_title_str)
@@ -91,16 +79,13 @@ disk_setup_run:
 #if !VIC20_P3DCR
     lda vic_save_backend
     bne !dsv_cur_iec+
-    lda vic_flash_ready
-    beq !dsv_cur_ro+
     lda #<dsv_flash_cur_str
     ldy #>dsv_flash_cur_str
-    jmp !dsv_cur_put+
-!dsv_cur_ro:
-    lda #<dsv_flash_cur_ro_str
-    ldy #>dsv_flash_cur_ro_str
-!dsv_cur_put:
     jsr dsv_put_str_ay
+    lda vic_flash_ready
+    bne !dsv_cur_ok+
+    :DsvPrint(4, 10, dsv_flash_ro_tag_str)
+!dsv_cur_ok:
     jmp !dsv_menu_opts+
 #endif
 !dsv_cur_iec:
@@ -116,9 +101,11 @@ disk_setup_run:
     :DsvPrint(7, DSV_LEFT_COL + 3, dsv_opt1_sub_str)
     :DsvPrint(9, DSV_LEFT_COL, dsv_optq_str)
 #else
-    :DsvPrint(6, 4, dsv_opt1_str)
-    :DsvPrint(7, 4, dsv_opt2_str)
-    :DsvPrint(9, 4, dsv_optq_str)
+    :DsvPrint(6, DSV_LEFT_COL, dsv_opt1_str)
+    :DsvPrint(7, DSV_LEFT_COL + 3, dsv_opt1_sub_str)
+    :DsvPrint(8, DSV_LEFT_COL, dsv_opt2_str)
+    :DsvPrint(9, DSV_LEFT_COL + 3, dsv_opt2_sub_str)
+    :DsvPrint(11, DSV_LEFT_COL, dsv_optq_str)
 #endif
 
 !dsv_wait_key:
@@ -134,13 +121,14 @@ disk_setup_run:
     bne !dsv_not1+
     lda vic_flash_ready
     bne !dsv_flash_ok+
-    jsr ui_clear_full_screen_safe
+    jsr vic_screen_clear_native
     lda #COL_LRED
     sta zp_text_color
-    :DsvPrint(6, 5, dsv_flash_ro_str)
+    :DsvPrint(6, 3, dsv_flash_ro_line1)
+    :DsvPrint(7, 6, dsv_flash_ro_line2)
     lda #COL_WHITE
     sta zp_text_color
-    :DsvPrint(9, 13, press_key_str)
+    :DsvPrint(10, DSV_PRESS_KEY_COL, press_key_str)
     jsr input_get_modal_dismiss_key
     jmp !dsv_menu-
 !dsv_flash_ok:
@@ -165,7 +153,7 @@ disk_setup_run:
     ldx dsv_dev_val
     jsr vic_iec_probe_media
     bcc !dsv_dev_ok+
-    :DsvClearScreen()
+    jsr vic_screen_clear_native
     lda #COL_LRED
     sta zp_text_color
     :DsvPrint(6, DSV_NO_DRIVE_COL, dsv_no_drive_str)
@@ -221,9 +209,9 @@ dsv_put_str_ay:
 dsv_prompt_iec_device:
     lda #0
     sta dsv_digit_cnt
-    lda #11
+    lda #13
     jsr screen_clear_row
-    :DsvPrint(11, DSV_PROMPT_COL, dsv_prompt_dev_str)
+    :DsvPrint(13, DSV_PROMPT_COL, dsv_prompt_dev_str)
 !dpid_key:
     jsr hal_input_get_key
     cmp #$51                        // 'Q'
@@ -320,7 +308,7 @@ disk_setup_prepare_selected:
 !dsps_iec:
     jsr vic_iec_init_selected_drive
     bcc !dsps_chk_marker+
-    :DsvClearScreen()
+    jsr vic_screen_clear_native
     lda #COL_LRED
     sta zp_text_color
     :DsvPrint(6, DSV_NOT_READY_COL, dsv_not_ready_str)
@@ -350,24 +338,25 @@ disk_setup_prepare_selected:
     lda disk_status
     cmp #1                          // DOS 62 FILE NOT FOUND -> offer init
     beq !dsps_ask_init+
-    jsr ui_clear_full_screen_safe
+    jsr vic_screen_clear_native
     lda #COL_LRED
     sta zp_text_color
-    :DsvPrint(6, 12, dsv_disk_err_str)
+    :DsvPrint(6, DSV_NOT_READY_COL, dsv_disk_err_str)
     jsr dsv_show_safe_dos_detail
     lda #COL_WHITE
     sta zp_text_color
-    :DsvPrint(11, 13, press_key_str)
+    :DsvPrint(11, DSV_PRESS_KEY_COL, press_key_str)
     jsr input_get_modal_dismiss_key
     sec
     rts
 
 !dsps_ask_init:
-    jsr ui_clear_full_screen_safe
+    jsr vic_screen_clear_native
     lda #COL_WHITE
     sta zp_text_color
-    :DsvPrint(5, 7, dsv_uninit_str)
-    :DsvPrint(7, 9, dsv_init_prompt_str)
+    :DsvPrint(5, 5, dsv_uninit_line1_str)
+    :DsvPrint(6, 6, dsv_uninit_line2_str)
+    :DsvPrint(8, 1, dsv_init_prompt_str)
 !dsps_yn:
     jsr input_get_modal_dismiss_key
     cmp #$4e                        // 'N'
@@ -385,14 +374,14 @@ disk_setup_prepare_selected:
     rts
 
 !dsps_init_fail:
-    jsr ui_clear_full_screen_safe
+    jsr vic_screen_clear_native
     lda #COL_LRED
     sta zp_text_color
-    :DsvPrint(6, 12, dsv_init_fail_str)
+    :DsvPrint(6, 4, dsv_init_fail_str)
     jsr dsv_show_safe_dos_detail
     lda #COL_WHITE
     sta zp_text_color
-    :DsvPrint(11, 13, press_key_str)
+    :DsvPrint(11, DSV_PRESS_KEY_COL, press_key_str)
     jsr input_get_modal_dismiss_key
     sec
     rts

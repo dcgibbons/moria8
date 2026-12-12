@@ -1,20 +1,26 @@
 #importonce
-// screen.s — VIC-20 VIC-I 160x192 bitmap screen driver (40x24 via 4x8 glyphs)
+// screen.s — VIC-20 VIC-I Hybrid Screen Driver (24x24 Native + 40x24 Bitmap)
 //
-// Hardware setup:
-//   $9005 = $CC : Screen Matrix at $1000-$10EF (20x12), Bitmap at $1100-$1FFF
+// Native 24x24 full-color mode (Boot, Title, Disk Setup, Busy, Save Slots, Town/Dungeon):
+//   $9005 = $C2 : Screen Matrix at $1000-$123F (24x24), Char ROM at $8800 (lower/upper)
+//   $9002 = $18 : 24 columns, bit 7 = 0 (VA9 = 0 for $1000 matrix)
+//   $9003 = $30 : 24 rows, 8x8 cells (bit 0 = 0)
+//   $9400-$963F : 24x24 Hardware Color RAM (per-cell 3-bit foreground colors)
+//
+// Bitmap 40x24 monochrome mode (Chargen, Stores, Home, Inv/Equip, Character Sheet, Help, Legal):
+//   $9005 = $CC : Screen Matrix at $1000-$10EF (20x12), Bitmap at $1100-$1FFF (4x8 glyphs)
 //   $9002 = $14 : 20 columns, bit 7 = 0 (VA9 = 0 for $1000 matrix)
 //   $9003 = $19 : 12 rows, 8x16 double-height cells (bit 0 = 1)
-//   $9400-$94EF : 20x12 Hardware Color RAM (initialized once to White $01)
+//   $9400-$94EF : 20x12 Hardware Color RAM (White $01)
 //
-// Shadow buffer (always 1:1 with bitmap):
+// Shadow buffer:
 //   SCREEN_RAM ($0600-$09BF) : 40x24 screen-code shadow (vic_char_shadow)
 //
-// Screen layout (40x24):
-//   Rows  0-1  : Message area
-//   Rows  2-19 : 38x18 Dungeon/Town viewport (cols 1..38)
+// Native gameplay layout (24x24):
+//   Rows  0-1  : Message area (word-wrapped at col 24)
+//   Rows  2-19 : 24x18 Dungeon/Town viewport (cols 0..23)
 //   Row  20    : Input prompt line
-//   Rows 21-23 : 3-line bottom status HUD
+//   Rows 21-23 : 3-line bottom status HUD (native 24-col)
 
 #import "vic_palette_consts.s"
 #import "hal/layout.s"
@@ -29,7 +35,8 @@
 .const STATUS_ROW  = hal_layout_status_row
 .const INPUT_ROW   = hal_layout_input_row
 
-.const hal_screen_full_clear_uses_bulk = false
+.const hal_screen_full_clear_uses_bulk = true
+#define HAL_SCREEN_FULL_CLEAR_USES_BULK
 .const hal_screen_full_clear_uses_blanked_bulk = false
 .const hal_screen_box_vertical_char = $7c
 .const hal_screen_help_line_uses_api = true
@@ -50,19 +57,16 @@
 
 .const VIC_COLS_VALUE     = $14   // 20 cols, VA9=0 ($1000 matrix)
 .const VIC_ROWS_VALUE     = $19   // 12 rows, 8x16 cells
-.const VIC_ROWS_BLANK     = $01   // 0 rows (blank display), bit 0 preserved
 .const VIC_NTSC_HORIZ     = 7
 .const VIC_NTSC_VERT      = 20
 .const VIC_PAL_HORIZ      = 14
 .const VIC_PAL_VERT       = 32
-#if VIC20_P3DCR
 .const VIC_NAT_COLS       = 24
 .const VIC_NAT_COLS_VALUE = $18   // 24 cols, VA9=0 ($1000 matrix)
 .const VIC_NAT_ROWS_VALUE = $30   // 24 rows, 8x8 cells (bit 0 = 0)
 .const VIC_NAT_CR5_VALUE  = $c2   // Matrix $1000, Char ROM $8800 (lower/upper)
 .const VIC_NAT_NTSC_HORIZ = 3
 .const VIC_NAT_PAL_HORIZ  = 10
-#endif
 
 // ============================================================
 // Screen Vector Table & HAL Exports
@@ -73,9 +77,7 @@ screen_vectors:
 
 .label hal_screen_init = screen_init
 .label hal_screen_clear = screen_clear
-#if VIC20_P3DCR
 .label hal_screen_clear_native = vic_screen_clear_native
-#endif
 .label hal_screen_clear_row = screen_clear_row
 #if HAL_LAYOUT_EQUIPMENT_WRAP
 .label hal_screen_put_char = screen_vectors
@@ -130,37 +132,32 @@ screen_init:
 screen_clear:
 #if VIC20_P3DCR
     jsr vic_call_blk3_aux
+#else
+    jsr vic_call_runtime
+#endif
     .word vic_screen_clear_rt
     rts
 
 vic_screen_clear_native:
+#if VIC20_P3DCR
     jsr vic_call_blk3_aux
-    .word vic_enter_native_clear_rt
-    rts
 #else
     jsr vic_call_runtime
-    .word vic_screen_clear_rt
-    rts
 #endif
+    .word vic_enter_native_clear_rt
+    rts
 
 // ============================================================
 // screen_blank / screen_unblank
 // ============================================================
 screen_blank:
-#if VIC20_P3DCR
     lda #$80
     sta vic_screen_blanked
     lda #0
     sta VIC_CR2
     rts
-#else
-    lda #VIC_ROWS_BLANK
-    sta VIC_CR3
-    rts
-#endif
 
 screen_unblank:
-#if VIC20_P3DCR
     lda #0
     sta vic_screen_blanked
     lda #VIC_COLS_VALUE
@@ -170,22 +167,15 @@ screen_unblank:
 !su_bmp:
     sta VIC_CR2
     rts
-#else
-    lda #VIC_ROWS_VALUE
-    sta VIC_CR3
-    rts
-#endif
 
 vic_blit_x:        .byte 0
 vic_blit_y:        .byte 0
 vic_str_start_col: .byte 0
 vic_str_end_col:   .byte 0
 vic_str_new_cursor: .byte 0
-#if VIC20_P3DCR
 vic_native_mode:   .byte 0        // $00 = 40x24 bitmap, $80 = 24x24 native color chars
 .label hal_screen_native_flag = vic_native_mode
 vic_screen_blanked: .byte 0       // $80 while explicit hal_screen_blank is active
-#endif
 
 // ============================================================
 // screen_set_cursor — Update zp_screen_lo/hi for (row, col)
@@ -226,32 +216,30 @@ vic_blit_pair:
 // Preserves: X
 // ============================================================
 screen_put_char:
-#if VIC20_P3DCR
     bit vic_native_mode
     bmi !spc_nat+
+#if VIC20_P3DCR
     jmp screen_put_char_body
-!spc_nat:
-    jsr vic_call_blk3_main
-    .word vic_native_put_char
-    rts
 #else
     jsr vic_call_blk3_main
     .word screen_put_char_body
     rts
 #endif
+!spc_nat:
+    jsr vic_call_blk3_main
+    .word vic_native_put_char
+    rts
 
 // ============================================================
 // screen_put_string — Write 0-terminated string at (zp_cursor_row, zp_cursor_col)
 // ============================================================
 screen_put_string:
-#if VIC20_P3DCR
     bit vic_native_mode
     bpl !sps_bmp+
     jsr vic_call_blk3_main
     .word vic_native_put_string
     rts
 !sps_bmp:
-#endif
     lda zp_cursor_row
     cmp #SCREEN_ROWS
     bcc !sps_row_ok+
@@ -301,7 +289,6 @@ screen_set_color:
     rts
 
 screen_clear_row:
-#if VIC20_P3DCR
     bit vic_native_mode
     bmi !scr_nat+
     jsr vic_call_blk3_main
@@ -311,29 +298,24 @@ screen_clear_row:
     jsr vic_call_blk3_main
     .word vic_native_clear_row
     rts
-#else
-    jsr vic_call_runtime
-    .word vic_screen_clear_row_rt
-    rts
-#endif
 
 // ============================================================
 // screen_put_char_at — Write A at (X=col, Y=row) without moving cursor
 // ============================================================
 screen_put_char_at:
-#if VIC20_P3DCR
     bit vic_native_mode
     bmi !spca_nat+
+#if VIC20_P3DCR
     jmp screen_put_char_at_body
-!spca_nat:
-    jsr vic_call_blk3_main
-    .word vic_native_put_char_at
-    rts
 #else
     jsr vic_call_blk3_main
     .word screen_put_char_at_body
     rts
 #endif
+!spca_nat:
+    jsr vic_call_blk3_main
+    .word vic_native_put_char_at
+    rts
 
 // ============================================================
 // Heavy Blit Helpers in VicBlk3Main (UltiMem) / VicLowTramp (P3DCR)
@@ -561,7 +543,9 @@ vic_put_string_finish_body:
     rts
 #endif
 
-#if VIC20_P3DCR
+#if !VIC20_P3DCR
+.segment Default
+#endif
 // C64 palette index (0..15) -> VIC-20 3-bit hardware Color RAM index (0..7).
 // Preserves dark contrast: DGREY ($0B) -> BLUE (6), BROWN ($09) -> RED (2), GREY/LGREY -> CYAN/WHITE.
 vic_c64_to_vic20_col:
@@ -601,18 +585,13 @@ vic_native_write_cell:
     sta (zp_screen_lo),y
     sta (zp_vol_0),y
     rts
-#endif
 
 .segment Default
 
 #import "../../../core/6502/numeric_format.s"
 
 screen_flash_at:
-#if VIC20_P3DCR
     jsr vic_call_blk3_main
-#else
-    jsr vic_call_runtime
-#endif
     .word vic_screen_flash_at_rt
     rts
 
@@ -620,7 +599,7 @@ screen_flash_at:
 .assert "Bitmap row table size", bmp_row_hi - bmp_row_lo, SCREEN_ROWS
 
 // ============================================================
-// Cold Screen Routines in VicRuntime (Bank 5 SRAM) / P3DCR places init & clear in VicBlk3Aux
+// Cold Screen Routines in VicRuntime (UltiMem) / VicBlk3Aux (P3DCR)
 // ============================================================
 #if VIC20_P3DCR
 .segment VicBlk3Aux
@@ -630,61 +609,13 @@ screen_flash_at:
 
 vic_screen_init_rt:
     jsr vic_detect_ntsc_pal_rt
-#if VIC20_P3DCR
     lda #COL_WHITE
     sta zp_text_color
     jmp vic_enter_native_clear_rt
-#else
-    lda #$08                        // Black screen + black border
-    sta VIC_CRF
-    lda #$cc                        // Matrix=$1000, Bitmap=$1000
-    sta VIC_CR5
-    lda #VIC_COLS_VALUE             // 20 cols, VA9=0 ($1000)
-    sta VIC_CR2
-    lda #VIC_ROWS_VALUE             // 12 rows, 8x16 cells
-    sta VIC_CR3
-    lda vic_is_pal
-    bne !init_pal+
-    lda #VIC_NTSC_HORIZ
-    sta VIC_CR0
-    lda #VIC_NTSC_VERT
-    jmp !set_vert+
-!init_pal:
-    lda #VIC_PAL_HORIZ
-    sta VIC_CR0
-    lda #VIC_PAL_VERT
-!set_vert:
-    sta VIC_CR1
 
-    // Fill VIC screen matrix $1000-$10EF sequentially with char codes $10..$FF
-    ldx #0
-    lda #$10
-!mat_loop:
-    sta VIC_SCREEN_MATRIX,x
-    clc
-    adc #1
-    inx
-    cpx #240
-    bne !mat_loop-
-
-    // Initialize all 240 hardware Color RAM cells ($9400-$94EF) once to White ($01)
-    lda #$01
-    ldx #0
-!col_init:
-    sta VIC_HW_COLOR_RAM,x
-    inx
-    cpx #240
-    bne !col_init-
-
-    lda #COL_WHITE
-    sta zp_text_color
-    jmp vic_screen_clear_rt
-#endif
-
-#if VIC20_P3DCR
 // Blank via VIC_CR2 = 0 and wait >2 PAL scanlines (~150 cycles) so VIC-I
 // latches text_cols = 0 and finishes any active scanline fetch.
-vic_p3_blank_scanline:
+vic_blank_scanline:
     lda #0
     sta VIC_CR2
     ldx #30                         // 30 * 5 = 150 cycles > 2 * 71 (PAL)
@@ -697,7 +628,7 @@ vic_p3_blank_scanline:
 // ($9004 != 0, still in top vblank) so VIC_CR3 rows are latched at line 0
 // cycle 2 and memptr/row_counter are reset before restoring VIC_CR2.
 // Bounded timeouts prevent hanging if $9004 is static in mock harnesses.
-vic_p3_wait_vblank_top:
+vic_wait_vblank_top:
     ldx #0
 !vpwt_leave0:
     lda VIC_CR4
@@ -730,7 +661,7 @@ vic_p3_wait_vblank_top:
 vic_enter_native_clear_rt:
     bit vic_native_mode
     bmi !venc_clear+
-    jsr vic_p3_blank_scanline
+    jsr vic_blank_scanline
 !venc_clear:
     jsr vic_clear_shadow_ram
 
@@ -783,7 +714,7 @@ vic_enter_native_clear_rt:
     sta VIC_CR3
     lda #$80
     sta vic_native_mode
-    jsr vic_p3_wait_vblank_top
+    jsr vic_wait_vblank_top
     bit vic_screen_blanked
     bmi !venc_dirty+
     lda #VIC_NAT_COLS_VALUE
@@ -796,7 +727,7 @@ vic_enter_native_clear_rt:
 
 // Restore VIC-I 40x24 bitmap mode ($9005=$CC, $9003=$19) while keeping VIC_CR2=0 until clear completes.
 vic_restore_bitmap_vic_regs:
-    jsr vic_p3_blank_scanline
+    jsr vic_blank_scanline
     lda #0
     sta vic_native_mode
     lda #$08
@@ -835,7 +766,6 @@ vic_restore_bitmap_vic_regs:
     cpx #240
     bne !vrb_col-
     rts
-#endif
 
 // Detect PAL (max $9004 >= 140) vs NTSC (max $9004 <= ~130)
 // Timed with a bounded 16-bit fallback so mock environments cannot hang.
@@ -909,12 +839,10 @@ vic_clear_shadow_ram:
     rts
 
 vic_screen_clear_rt:
-#if VIC20_P3DCR
     bit vic_native_mode
     bpl !vscr_bmp_ready+
     jsr vic_restore_bitmap_vic_regs
 !vscr_bmp_ready:
-#endif
     jsr vic_clear_shadow_ram
 
     // Clear 3,840 bytes ($1100-$1FFF = 15 pages) of VIC bitmap to $00
@@ -932,26 +860,22 @@ vic_screen_clear_rt:
     cpx #$20
     bne !clr_bmp_page-
 
-#if VIC20_P3DCR
     lda #VIC_ROWS_VALUE
     sta VIC_CR3
     lda VIC_CR2
     bne !vscr_cols_ok+
-    jsr vic_p3_wait_vblank_top
+    jsr vic_wait_vblank_top
     bit vic_screen_blanked
     bmi !vscr_cols_ok+
     lda #VIC_COLS_VALUE
     sta VIC_CR2
 !vscr_cols_ok:
-#endif
     lda zp_ui_dirty
     ora #%10000001                  // Force next status_draw to repaint
     sta zp_ui_dirty
     rts
 
-#if VIC20_P3DCR
 .segment VicBlk3Main
-#endif
 
 vic_screen_clear_row_rt:
     cmp #SCREEN_ROWS
@@ -997,7 +921,6 @@ vic_screen_clear_row_rt:
 !scr_done:
     rts
 
-#if VIC20_P3DCR
 // Flash '*' at (X=row, Y=col) directly in native $1000/$9400 (0 BLK5 swaps).
 vic_screen_flash_at_rt:
     cpx #SCREEN_ROWS
@@ -1270,59 +1193,5 @@ vic_native_put_string:
 !vnps_done:
     sty zp_cursor_col
     rts
-#else
-vic_screen_flash_at_rt:
-    cpx #SCREEN_ROWS
-    bcc !sfa_row_ok+
-    rts
-!sfa_row_ok:
-    cpy #SCREEN_COLS
-    bcc !sfa_col_ok+
-    rts
-!sfa_col_ok:
-    stx sfa_save_row
-    sty sfa_save_col
-
-    // Save shadow char
-    lda screen_row_lo,x
-    sta zp_ptr0
-    lda screen_row_hi,x
-    sta zp_ptr0_hi
-    lda (zp_ptr0),y
-    sta sfa_save_char
-
-    // Draw '*' flash marker
-    lda #$2a                        // '*'
-    ldx sfa_save_col
-    ldy sfa_save_row
-    jsr screen_put_char_at
-
-    // Brief visible delay (~20 ms)
-    ldx #$10
-!sfa_outer:
-    ldy #0
-!sfa_inner:
-    dey
-    bne !sfa_inner-
-    dex
-    bne !sfa_outer-
-
-    // Restore shadow char and re-blit glyph pair
-    ldx sfa_save_row
-    lda screen_row_lo,x
-    sta zp_ptr0
-    lda screen_row_hi,x
-    sta zp_ptr0_hi
-    ldy sfa_save_col
-    lda sfa_save_char
-    sta (zp_ptr0),y
-    ldx sfa_save_col
-    ldy sfa_save_row
-    jmp vic_blit_pair
-
-sfa_save_row:   .byte 0
-sfa_save_col:   .byte 0
-sfa_save_char:  .byte 0
-#endif
 
 .segment Default

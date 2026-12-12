@@ -39,6 +39,11 @@ piw_select_filtered_inv_key:
     lda piw_filter
     jsr show_inv_and_select
 !piw_select_not_inv:
+#if HAL_PLATFORM_MSG_NATIVE_WRAP
+    pha
+    jsr msg_clear
+    pla
+#endif
 
     jsr input_is_modal_escape_key
     beq !piw_select_cancel+

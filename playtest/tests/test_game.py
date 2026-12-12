@@ -1145,5 +1145,76 @@ class Vic20P3PortTest(unittest.TestCase):
         self.assertEqual([body[-1] for _cmd, body in writes], [P3_BANK_MAP_RUNTIME, P3_BANK_ACTIVE])
 
 
+class Vic20NativeHudAndPromptTest(unittest.TestCase):
+    @staticmethod
+    def _obs(rows: dict[int, str], *, ret: int = 0x1000) -> Observation:
+        screen = [" " * 40 for _ in range(25)]
+        for r, text in rows.items():
+            screen[r] = text.ljust(40)[:40]
+        return Observation(
+            step=1, pc=0x2928, sp=0xFF, port01=0, ret=ret, overlay=0,
+            zp=bytes(256), player=bytes(120), monsters=b"", screen=bytes(1000),
+            rows=screen, abi=ABI,
+        )
+
+    def test_vic20_native_status_and_compact_tags(self) -> None:
+        from moria_playtest import auditor, brain, dashboard
+        obs = self._obs({
+            21: "LV:1  DL:0  AU:123K Hng",
+            22: "S15 I12 W10 D14 C13 H9 ",
+            23: "H:18/18 M:5/5 A:-3     ",
+        }, ret=0x1000)
+        self.assertEqual(auditor.status_numbers(obs), {"clvl": 1, "dlvl": 0, "hp": 18, "mhp": 18})
+        self.assertEqual(brain.Brain.gold(obs), 123000)
+        self.assertEqual(brain.Brain.gold(self._obs({21: "LV:1  DL:0  AU:45   Wk "})), 45)
+        self.assertEqual(int(brain.STATUS_AC.search(obs.rows[23]).group(1)), -3)
+        self.assertIn("Hungry", brain.status_states(obs))
+        for tag, word in (("Wk ", "Weak"), ("Fnt", "Faint"), ("Psn", "Poisoned"), ("Srh", "Search*"), ("Rst", "Rest*")):
+            self.assertIn(word, brain.status_states(self._obs({21: f"LV:1  DL:0  AU:0    {tag}"})))
+        self.assertTrue(brain.Brain.searching(self._obs({21: "LV:1  DL:0  AU:0    Srh"})))
+        m = dashboard.STATUS.search("H:18/18 M:5/5 A:12")
+        self.assertIsNotNone(m)
+        self.assertEqual((m.group(1), m.group(2), m.group(3), m.group(4)), ("18", "18", "5", "5"))
+
+    def test_vic20_24col_wrapped_prompts_classify(self) -> None:
+        self.assertEqual(
+            classify(self._obs({0: "Quaff which potion", 1: "(a-c)?"}), ABI, 0xFFFF),
+            (Mode.ITEM, "which"),
+        )
+        self.assertEqual(
+            classify(self._obs({0: "Take off which item", 1: "(a-b)?"}), ABI, 0xFFFF),
+            (Mode.ITEM, "which"),
+        )
+        self.assertEqual(
+            classify(self._obs({0: "Cast which spell", 1: "(a-d, ?=list)?"}), ABI, 0xFFFF),
+            (Mode.SPELL, "which"),
+        )
+        self.assertEqual(
+            classify(self._obs({0: "Use which spell book?", 1: "(a-b, ?=list)?"}), ABI, 0xFFFF),
+            (Mode.SPELL, "book"),
+        )
+
+    def test_vic20_24col_wrapped_messages_and_40col_hardwrap(self) -> None:
+        from moria_playtest import brain
+        from moria_playtest.game import message_text
+        self.assertIn(
+            brain.TOO_HEAVY,
+            message_text(self._obs({0: "You can't carry that", 1: "much weight."})),
+        )
+        self.assertEqual(
+            message_text(self._obs({0: "You don't know that", 1: "spell."})),
+            "You don't know that spell.",
+        )
+        picked = message_text(self._obs({0: "You picked up a Flask", 1: "of Oil."}))
+        self.assertEqual(brain.PICKED_ITEM.search(picked).group(1), "Flask of Oil")
+        slain = message_text(self._obs({0: "You have slain the", 1: "Kobold."}))
+        self.assertEqual(brain.SLAIN.search(slain).group(1), "Kobold")
+        hardwrap = "You picked up a Small Shield (Resist Acid) [5,+1]."
+        self.assertEqual(
+            message_text(self._obs({0: hardwrap[:40], 1: hardwrap[40:]})),
+            hardwrap,
+        )
+
+
 if __name__ == "__main__":
     unittest.main()

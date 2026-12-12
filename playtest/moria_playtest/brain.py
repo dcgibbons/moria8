@@ -21,7 +21,7 @@ from .magic import DETECT_EVIL, DETECT_MONSTERS, RESIST_HEAT_COLD, MAGIC_MISSILE
 from .magic import FIRE_BOLT, FIRE_BALL, FROST_BOLT, FROST_BALL, LIGHTNING_BOLT
 from .magic import BLESS, PRIEST_FIND_TRAPS, SLOW_POISON, NEUTRALIZE_POISON, LIGHT_SPELLS, DISPEL_EVIL, HOLY_WORD
 from .magic import AIMED, AT_CREATURES, ON_ITEM, CASTER_BOOK_LEVELS, MAGE_BOOK_PREFIX
-from .game import ITEM_PROMPT, KEY_RUNSTOP, KEY_SPACE, Game, Mode, Observation
+from .game import ITEM_PROMPT, KEY_RUNSTOP, KEY_SPACE, Game, Mode, Observation, message_text
 from .goals import CLASSES, RACE_KEYS, Goal
 from .view import (DIRS, WALL, TYPE_DOOR_CLOSED, TYPE_DOOR_OPEN, TYPE_RUBBLE, TYPE_STAIRS_DN, TYPE_STAIRS_UP, TYPE_TRAP, UNKNOWN, WALKABLE_TYPES,
                    Creature, Pos, View, sealed_search_spots)
@@ -487,11 +487,24 @@ EGO_ELEMENTS = {"Resist": FOUR_ELEMENTS, "Defender": FOUR_ELEMENTS, "Resist Acid
                 "Resist Lightning": frozenset({"lightning"}), "the Magi": frozenset({"fire", "frost", "acid"})}
 
 
+VIC20_STATUS_TAGS = (
+    (re.compile(r"\bHng\b"), "Hungry"),
+    (re.compile(r"\bWk\b"), "Weak"),
+    (re.compile(r"\bFnt\b"), "Faint"),
+    (re.compile(r"\bPsn\b"), "Poisoned"),
+    (re.compile(r"\bSrh\b"), "Search*"),
+    (re.compile(r"\bRst\b"), "Rest*"),
+)
+
+
 def status_states(obs: Observation) -> str:
     """The status lines' words for hunger, poison and search mode: row 21 since
     2026-11-12 (hunger left row 23, where it cut 40-column MP short), row 23
     before."""
-    return obs.rows[21] + " " + obs.rows[23]
+    text = obs.rows[21] + " " + obs.rows[23]
+    for pattern, word in VIC20_STATUS_TAGS:
+        text = pattern.sub(word, text)
+    return text
 
 
 def resist_egos(text: str) -> list[str]:
@@ -520,7 +533,7 @@ CLW_GOLD = 20            # gold worth a Temple trip for Cure Light Wounds (base 
 RECALL_GOLD = 190        # ... for Word of Recall (base 150 gp, VMS; 200 until M5b round 46; M4 round 45: round 44's
                          # trips without the gold cost ~6,700 steps for 2 scrolls)
 STATUS_GOLD = re.compile(r"AU:\s*(\d+)(K?)")   # 40 columns show 100,000 and up as thousands: "AU:739K"
-STATUS_AC = re.compile(r"AC:\s*(-?\d+)")
+STATUS_AC = re.compile(r"(?:AC|A):\s*(-?\d+)")
 CLW = "Potion of Cure Light"   # Cure Light Wounds (the store line may cut the name short)
 CLW_SAVING = 2           # ... while saving for a prayer book (M5b)
 CLW_RESERVE = 5          # potions to carry for a fight gone wrong (M4; 3 until round 56, when
@@ -1314,7 +1327,7 @@ class Brain:
                 "scum": self.level.scum, "since_progress": self.level.since_progress}
 
     def decide(self, obs: Observation, view: View | None) -> Decision:
-        messages = obs.rows[0] + obs.rows[1]
+        messages = message_text(obs)
         self.finish_wear(messages, obs.mode == Mode.COMMAND)
         self.messages = messages
         fear_news = self.track_fear(messages)   # on every screen: -more- too (round 14)
@@ -1344,9 +1357,9 @@ class Brain:
             # Recharge with no wand or staff: Mages cast Recharge Item I
             # 114,410 times for an effect it cannot show (C128, 2026-11-04).
             self.on_item_after[self.magic.last] = obs.step + ON_ITEM_RETRY
-        if "You have nothing there." in messages and self.picking is not None and not ITEM_PROMPT.search(obs.rows[0]):
+        if "You have nothing there." in messages and self.picking is not None and not ITEM_PROMPT.search(message_text(obs)):
             self.nothing_carried()
-        if "You have nothing there." in messages and self.dropping and not ITEM_PROMPT.search(obs.rows[0]):
+        if "You have nothing there." in messages and self.dropping and not ITEM_PROMPT.search(message_text(obs)):
             self.nothing_to_shed = self.nothing_to_shed or self.too_heavy
             self.dropping = self.pack_full = self.more_junk = self.too_heavy = self.headroom_shed = False
             self.food_refused = None if self.room_for_food else self.food_refused
@@ -1357,7 +1370,7 @@ class Brain:
         if obs.mode == Mode.COMMAND and len(obs.rows) > 23:
             # The status line's "Poisoned" (VMS prt_poisoned): once a build has
             # shown it, its absence on a command screen is the poison's end.
-            shown = any("Poisoned" in row for row in obs.rows[21:24])
+            shown = "Poisoned" in status_states(obs)
             self.poison_shown = self.poison_shown or shown
             if self.poison_shown:
                 self.poisoned = shown
@@ -1496,7 +1509,7 @@ class Brain:
         # torches never made up for it: a level-7 Half-Troll Warrior went up
         # from DL1 on arrival 861 times in 100,000 steps (C64 build queue,
         # 2026-11-09).
-        self.light_left = max(0, self.light_left - (2 if "Search" in obs.rows[21] else 1))
+        self.light_left = max(0, self.light_left - (2 if "Search" in status_states(obs) else 1))
         if self.afraid and not fear_news:
             self.afraid -= 1
         attacker, self.recent_attacker = self.recent_attacker, None
@@ -2291,7 +2304,7 @@ class Brain:
         ac = STATUS_AC.search(obs.rows[23]) or STATUS_AC.search(obs.rows[21])
         if ac:
             self.ac_seen = int(ac.group(1))
-        if STATUS_GOLD.search(obs.rows[23]):
+        if STATUS_GOLD.search(obs.rows[23]) or STATUS_GOLD.search(obs.rows[21]):
             self.gold_seen = self.gold(obs)
         strength = next((m for row in obs.rows[19:24] for m in STAT.findall(row) if m[0] == "ST"), None)
         if strength is not None:
@@ -4505,7 +4518,7 @@ class Brain:
                 if self.picking is not None:
                     self.listed = False
                 return Decision(ord(match.group(1).upper()), "prompt", f"pick {match.group(2).strip()}")
-        if not self.listed and ITEM_PROMPT.search(obs.rows[0]):
+        if not self.listed and ITEM_PROMPT.search(message_text(obs)):
             self.listed = True
             return Decision(ord("?"), "prompt", "list the items")
         self.forget_picking()
@@ -4541,7 +4554,7 @@ class Brain:
                     return Decision(ord(match.group(1).upper()), "prompt", f"take off {name}, kept")
                 self.drop_name, self.pack_full, self.drop_after = name, True, 0
                 return Decision(ord(match.group(1).upper()), "prompt", f"take off {name}")
-        if not self.listed and ITEM_PROMPT.search(obs.rows[0]):
+        if not self.listed and ITEM_PROMPT.search(message_text(obs)):
             self.listed = True
             return Decision(ord("?"), "prompt", "list the equipment")
         self.taking_off = None
@@ -7455,7 +7468,7 @@ class Brain:
     def eat(self, obs: Observation, view: View) -> Decision | None:
         """Eat when hungry. Eating with no food takes no game time, so retrying
         it would loop forever: then ``resupply`` heads for town instead."""
-        messages = obs.rows[0] + obs.rows[1]
+        messages = message_text(obs)
         if "You have no food." in messages:
             self.no_food = True
         elif "You picked up" in messages:
@@ -7482,7 +7495,7 @@ class Brain:
             self.eat_listing = False
             self.sync_counts(obs.rows[1:], "food")
             return Decision(ord("A"), "prompt", "eat the first food")
-        if not self.listed and ITEM_PROMPT.search(obs.rows[0]):
+        if not self.listed and ITEM_PROMPT.search(message_text(obs)):
             self.listed = True
             return Decision(ord("?"), "prompt", "list the food")
         self.eat_listing = False
@@ -8091,7 +8104,7 @@ class Brain:
         """The status line's gold. "AU:739K" is 739,000: read as 739 from
         the K format's arrival (2026-11-05), rich C64 characters took no gear
         trips and bought nothing dear (2026-11-06)."""
-        match = STATUS_GOLD.search(obs.rows[23])
+        match = STATUS_GOLD.search(obs.rows[23]) or STATUS_GOLD.search(obs.rows[21])
         return int(match.group(1)) * (1000 if match.group(2) else 1) if match else 0
 
     @staticmethod
@@ -8567,7 +8580,7 @@ class Brain:
         if self.regroup:
             self.regroup = False
             return Decision(KEY_PICKUP, "drop", "pick the stack up again: it joins its twin")
-        if "No room on the floor." in obs.rows[0] + obs.rows[1]:
+        if "No room on the floor." in message_text(obs):
             # The level's floor-item table is full. Avoid repeated failed drops.
             self.more_junk = self.pack_full = False
             self.drop_after = obs.step + DROP_RETRY
@@ -9109,8 +9122,8 @@ class Brain:
 
     @staticmethod
     def searching(obs: Observation) -> bool:
-        """Search mode on: the status line shows "Search*" (row 21 or 23 by layout)."""
-        return any("Search*" in row for row in obs.rows[21:24])
+        """Search mode on: the status line shows "Search*" or VIC-20 compact "Srh"."""
+        return "Search*" in status_states(obs)
 
     def search_hazard(self, obs: Observation) -> str | None:
         """Why search mode's half speed could kill now, or None."""

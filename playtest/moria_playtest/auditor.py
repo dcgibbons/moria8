@@ -35,8 +35,8 @@ def monster_positions(obs: Observation) -> set[tuple[int, int]]:
     return positions
 
 
-# Three-digit HP fills the field: "HP:105/105MP:0/0" has no space before MP.
-STATUS_HP = re.compile(r"HP:\s*(\d+)/(\d+)")
+# Three-digit HP fills the field: "HP:105/105MP:0/0" or VIC-20 compact "H:105/105 M:0/0 A:12".
+STATUS_HP = re.compile(r"(?:HP|H):\s*(\d+)/(\d+)")
 
 
 def status_numbers(obs: Observation) -> dict[str, int] | None:

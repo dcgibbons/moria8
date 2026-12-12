@@ -501,11 +501,19 @@ def verify_static_sources(vic20_dir: Path, main_syms: dict[str, int] | None = No
     scr_consts = parse_constants(vic20_dir / "screen.s")
     if scr_consts.get("VIC_COLS_VALUE") != 0x14 or scr_consts.get("VIC_ROWS_VALUE") != 0x19:
         raise ContractViolation("screen.s must define VIC_COLS_VALUE=$14 and VIC_ROWS_VALUE=$19")
+    if (
+        scr_consts.get("VIC_NAT_COLS_VALUE") != 0x18
+        or scr_consts.get("VIC_NAT_ROWS_VALUE") != 0x30
+        or scr_consts.get("VIC_NAT_CR5_VALUE") != 0xC2
+    ):
+        raise ContractViolation(
+            "screen.s must define VIC_NAT_COLS_VALUE=$18, VIC_NAT_ROWS_VALUE=$30, VIC_NAT_CR5_VALUE=$C2"
+        )
     if not re.search(r"lda\s+#\$cc\b[^\n]*\n\s*sta\s+VIC_CR5\b", screen_text, re.IGNORECASE):
         raise ContractViolation("screen.s must write #$CC to VIC_CR5")
     if not re.search(r"lda\s+#\$01\b[\s\S]{0,80}?sta\s+VIC_HW_COLOR_RAM\b", screen_text, re.IGNORECASE):
         raise ContractViolation("screen.s must initialize VIC_HW_COLOR_RAM ($9400) to White ($01)")
-    print("ASSERT vici-bitmap-regs PASS $9002=$14 $9003=$19 $9005=$CC mono=$01")
+    print("ASSERT vici-hybrid-regs PASS bmp=$14/$19/$CC/$01 nat=$18/$30/$C2")
     checks += 1
 
     sound_lines = (vic20_dir / "sound.s").read_text(encoding="utf-8").splitlines()
@@ -635,6 +643,7 @@ class _ContractSelfTests(unittest.TestCase):
         )
         (vic_dir / "screen.s").write_text(
             ".const VIC_COLS_VALUE = $14\n.const VIC_ROWS_VALUE = $19\n"
+            ".const VIC_NAT_COLS_VALUE = $18\n.const VIC_NAT_ROWS_VALUE = $30\n.const VIC_NAT_CR5_VALUE = $c2\n"
             " lda #$cc\n sta VIC_CR5\n lda #$01\n sta VIC_HW_COLOR_RAM,x\n"
         )
         (vic_dir / "sound.s").write_text(" lda VIC_SND_VOL\n and #$f0\n ora #$0f\n sta VIC_SND_VOL\n")

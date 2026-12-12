@@ -9,9 +9,9 @@
     "columns": 40,
     "rows": 24,
     "viewport": {
-      "x": 1,
+      "x": 0,
       "y": 2,
-      "width": 38,
+      "width": 24,
       "height": 18
     },
     "screen_ram": "$0600",

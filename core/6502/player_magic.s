@@ -348,6 +348,9 @@ pm_prompt_visible_spell_choice:
     sec
     rts
 !pm_psc_cancel:
+#if HAL_PLATFORM_MSG_NATIVE_WRAP
+    jsr msg_clear
+#endif
     ldx #HSTR_PIW_NEVERMIND
     jsr huff_print_msg
     clc

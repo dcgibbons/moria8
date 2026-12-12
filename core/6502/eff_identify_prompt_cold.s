@@ -40,6 +40,11 @@ eff_identify_prompt:
     lda #$fd
     jsr show_inv_and_select
 !eip_not_inv:
+#if HAL_PLATFORM_MSG_NATIVE_WRAP
+    pha
+    jsr msg_clear
+    pla
+#endif
 
     // Cancel check
     cmp #$03

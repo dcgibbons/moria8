@@ -74,6 +74,7 @@ STORE_STAGES = (
 
 CHARGEN_STAGES = (
     ("title", "N)ew  L)oad"),
+    ("title", "N)ew      L)oad"),
     ("race", "Choose your race"),
     ("stats", "Roll Statistics"),
     ("class", "Choose your class"),
@@ -200,6 +201,15 @@ def genocide_prompt(obs: Observation, abi: Abi) -> bool:
     return any(0 <= obs.ret - start < 16 for start in starts)
 
 
+def message_text(obs: Observation) -> str:
+    """Join message rows 0-1: preserve 40-col mid-word hard-wrap when row 0 is full,
+    otherwise collapse trailing pad spaces so 24-col VIC-20 word-wraps read cleanly."""
+    r0, r1 = obs.rows[0], obs.rows[1]
+    if len(r0) >= 40 and len(r0.rstrip()) == len(r0):
+        return r0 + r1.rstrip()
+    return " ".join(part for part in (r0.strip(), r1.strip()) if part)
+
+
 def classify(obs: Observation, abi: Abi, command_ret: int,
              resident_prompts: dict[int, str] | None = None) -> tuple[Mode, str]:
     """Screen text and game state first; the call stack only as a resident-code hint.
@@ -237,11 +247,12 @@ def classify(obs: Observation, abi: Abi, command_ret: int,
             return Mode.CHARGEN, stage
     if "Press any key" in screen:
         return Mode.DISMISS, "anykey"
-    if SPELL_BOOK_PROMPT.search(obs.rows[0]):
+    prompt = message_text(obs)
+    if SPELL_BOOK_PROMPT.search(obs.rows[0]) or SPELL_BOOK_PROMPT.search(prompt):
         return Mode.SPELL, "book"
-    if SPELL_WHICH_PROMPT.search(obs.rows[0]):
+    if SPELL_WHICH_PROMPT.search(obs.rows[0]) or SPELL_WHICH_PROMPT.search(prompt):
         return Mode.SPELL, "which"
-    if SPELL_LEARN_PROMPT_RE.search(obs.rows[0]):
+    if SPELL_LEARN_PROMPT_RE.search(obs.rows[0]) or SPELL_LEARN_PROMPT_RE.search(prompt):
         return Mode.SPELL, "learn_prompt"
     bottom = obs.rows[abi.hal_layout_screen_rows - 1]   # the list's prompt (player_magic_select_overlay.s)
     if obs.rows[0].strip() in SPELL_LIST_TITLES and SPELL_WHICH_PROMPT.search(bottom.strip()):
@@ -256,7 +267,7 @@ def classify(obs: Observation, abi: Abi, command_ret: int,
         return Mode.GENOCIDE, "type"
     if obs.rows[0].strip().startswith(("Direction?", "Which direction?")):
         return Mode.DIRECTION, "direction"
-    if ITEM_PROMPT.search(obs.rows[0]):
+    if ITEM_PROMPT.search(prompt):
         return Mode.ITEM, "which"
     row0 = obs.rows[0].strip()
     if row0.startswith(("Inventory", "Equipment", "Select an item (a-")):
