@@ -36,6 +36,7 @@ STATUS_MP = re.compile(r"MP:\s*(\d+)/(\d+)")
 LIST_ROW = re.compile(r"^ ([a-z])\) (.+?)\s+(\d+)\s+(\d+)\s*$")   # " b) Cure Light Wounds   2    1"
 CPM_LIST_ROW = re.compile(r"^\s+([a-z])\) (.+?)\s+(\d+)\s+(\d+)\s+\d+%\s+\S.*$")
 BOOK_RANGE = re.compile(r"\(a-([a-v])(?:,\s*\?-list)?\)")
+WHICH_RANGE = re.compile(r"(?:Pray|Cast|Recite) which(?: (?:spell|prayer))?\??\s*\(a-([a-z])\b", re.I)
 PACK_ROW = re.compile(r"^\s*([a-v])\) (?:\d+ )?(\S.*?)\s*$")
 
 CURE_LIGHT, CURE_MEDIUM = "Cure Light Wounds", "Cure Medium Wounds"
@@ -200,6 +201,7 @@ class Magic:
         self.study_book: str | None = None    # the book the open F flow chose
         self.study_done: set[str] = set()     # books with nothing to learn until the next level
         self.last: str | None = None          # the prayer last prayed, for the game's answer
+        self.which_pending = False            # a spell letter was just sent at Cast/Pray which?
         # Every cast and what came of it (M7 criterion 2): name -> cast,
         # failed, effect (something seen), and the first evidence seen.
         self.ledger: dict[str, dict[str, object]] = {}
@@ -258,12 +260,14 @@ class Magic:
                 # ["Beginners-Magick"] with only Magick I carried, and every
                 # restore fainted again (C64 Balrog, 2026-11-18).
                 self.books = None
+        which_pending, self.which_pending = self.which_pending, False
         spell = self.last or self.wanted
-        if spell and "Never mind." in messages and "which?" in messages:
-            # The spell's book is not carried (burnt or lost): the book prompt
-            # offered another, whose list has no such letter, and no turn
-            # passed (2026-11-05: Stinking Cloud cast 48,050 times without
-            # Magick I). Not again until the next level, and the book is lost.
+        if spell and "Never mind." in messages and (which_pending or "which?" in messages):
+            # The spell's book is not carried (burnt or lost), or its letter is
+            # rejected by the book's list (2026-11-05: Stinking Cloud cast 48,050
+            # times without Magick I; 2026-12-12: VIC-20 HAL_PLATFORM_MSG_NATIVE_WRAP
+            # clears "which?" before printing "Never mind.", looping Frost Bolt
+            # 33,333 times). Not again until the next level, and the book is lost.
             self.refused.add(spell)
             self.lost_book = self.known[spell].book if spell in self.known else None
             self.last = self.wanted = None
@@ -324,11 +328,11 @@ class Magic:
         mind." and Orb was refused for good: no level-up would come to lift
         it: every Balrog character since inherited it, Orb never prayed again
         (C64 Balrog, 2026-11-10)."""
-        self.wanted, self.last = name, None
+        self.wanted, self.last, self.which_pending = name, None, False
         return self.key, "pray", why
 
     def study(self) -> tuple[int, str, str]:
-        self.studying, self.study_book, self.last = True, None, None
+        self.studying, self.study_book, self.last, self.which_pending = True, None, None, False
         return KEY_STUDY, "pray", "study the prayer books"
 
     def read_list(self) -> tuple[int, str, str]:
@@ -425,15 +429,21 @@ class Magic:
         if obs.stage == "learn":
             return self.learn(obs)
         if obs.stage == "list":
+            seen: set[str] = set()
             for row in obs.rows[2:23]:
                 match = LIST_ROW.match(row)
                 if match:
+                    seen.add(match.group(2))
                     self.known[match.group(2)] = Prayer(match.group(1), int(match.group(3)), int(match.group(4)), book)
                     self.refused.discard(match.group(2))   # in a book carried: castable again
                 elif (cpm := CPM_LIST_ROW.match(row)):
                     name = cpm.group(2).strip()
+                    seen.add(name)
                     self.known[name] = Prayer(cpm.group(1), int(cpm.group(4)), int(cpm.group(3)), book)
                     self.refused.discard(name)
+            if seen:
+                for stale in [n for n, p in self.known.items() if p.book == book and n not in seen]:
+                    del self.known[stale]
             self.listed_books.add(book)
             self.ever_books.add(book)
             self.listed = self.books is not None and all(b in self.listed_books for b in self.books)
@@ -443,7 +453,18 @@ class Magic:
         self.wanted = None
         if prayer is None or not wanted or prayer.book != book:
             return KEY_ESC, "prompt", "the prayer list is read" if book in self.listed_books else "prayer not known: cancel"
+        if obs.stage == "which":
+            match = WHICH_RANGE.search(" ".join(obs.rows[:2]))
+            if match and prayer.letter > match.group(1).lower():
+                # Prompt range is shorter than prayer.letter: self.books drifted
+                # without changing count, or this book's list changed. Re-list
+                # books (and this book) instead of sending an invalid letter.
+                self.books = None
+                self.listed = False
+                self.listed_books.discard(book)
+                return KEY_ESC, "prompt", f"book {book} lacks letter {prayer.letter}: cancel"
         self.last = wanted
+        self.which_pending = True
         entry = self.ledger.setdefault(wanted, {"cast": 0, "failed": 0, "effect": 0, "evidence": ""})
         entry["cast"] = int(entry["cast"]) + 1   # type: ignore[call-overload]
         self.casting = {"name": wanted, "hp": obs.hp, "pos": list(obs.pos), "messages": "",

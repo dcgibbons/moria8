@@ -8959,6 +8959,85 @@ class MageBookTest(unittest.TestCase):
         magic.note("Welcome to level 13.")
         self.assertTrue(magic.can(o, "Stinking Cloud"))
 
+    def test_vic20_cleared_never_mind_after_which_refuses_and_loses_book(self) -> None:
+        """2026-12-12: VIC-20 HAL_PLATFORM_MSG_NATIVE_WRAP clears 'Cast which?'
+        before printing 'Never mind.', leaving only 'Never mind.' on row 0."""
+        brain, o = self.caster("human-mage", {"Frost Bolt": ("h", 6, 7, "Magick I")})
+        brain.last_dlvl = 39
+        brain.books_owned.add("Magick I")
+        magic = brain.magic
+        magic.books = ["Beginners-Magick", "Magick I", "Magick II"]
+        magic.listed_books.add("Magick I")
+        magic.pray("Frost Bolt", "at y")
+        magic.current = "Magick I"
+        which = command_obs(pos=(5, 5), dlvl=39, clvl=39, rows={0: "Cast which? (a-h, ESC)"})
+        which.mode, which.stage = Mode.SPELL, "which"
+        self.assertEqual(magic.prompt(which)[0], ord("H"))
+        self.assertTrue(magic.which_pending)
+        brain.decide(command_obs(pos=(5, 5), dlvl=39, clvl=39, rows={0: "Never mind."}),
+                     town_view((5, 5), (30, 30), dlvl=39))
+        self.assertFalse(magic.which_pending)
+        self.assertIn("Frost Bolt", magic.refused)
+        self.assertFalse(magic.can(o, "Frost Bolt"))
+        self.assertNotIn("Magick I", brain.books_owned)
+        self.assertIsNone(magic.books)
+
+    def test_cancelling_direction_after_cast_does_not_lose_book(self) -> None:
+        brain, _ = self.caster("human-mage", {"Frost Bolt": ("h", 6, 7, "Magick I")})
+        brain.books_owned.add("Magick I")
+        magic = brain.magic
+        magic.books = ["Beginners-Magick", "Magick I", "Magick II"]
+        magic.listed_books.add("Magick I")
+        magic.pray("Frost Bolt", "at y")
+        magic.current = "Magick I"
+        which = command_obs(pos=(5, 5), dlvl=39, clvl=39, rows={0: "Cast which? (a-h, ESC)"})
+        which.mode, which.stage = Mode.SPELL, "which"
+        self.assertEqual(magic.prompt(which)[0], ord("H"))
+        magic.note("Direction?")
+        self.assertFalse(magic.which_pending)
+        magic.note("Never mind.")
+        self.assertNotIn("Frost Bolt", magic.refused)
+        self.assertIsNone(magic.lost_book)
+        self.assertEqual(magic.books, ["Beginners-Magick", "Magick I", "Magick II"])
+
+    def test_out_of_range_which_prompt_cancels_and_relists_without_loop(self) -> None:
+        brain, _ = self.caster("human-mage", {"Frost Bolt": ("h", 6, 7, "Magick I")})
+        magic = brain.magic
+        magic.books = ["Beginners-Magick", "Magick I", "Magick II"]
+        magic.listed_books.add("Magick I")
+        magic.pray("Frost Bolt", "at y")
+        magic.current = "Magick I"
+        which = command_obs(pos=(5, 5), dlvl=39, clvl=39, rows={0: "Cast which spell (a-G, ?=list, ESC)?"})
+        which.mode, which.stage = Mode.SPELL, "which"
+        self.assertEqual(magic.prompt(which)[0], 0x1B)
+        self.assertIsNone(magic.books)
+        self.assertFalse(magic.listed)
+        self.assertNotIn("Magick I", magic.listed_books)
+        self.assertIsNone(magic.lost_book)
+        self.assertNotIn("Frost Bolt", magic.refused)
+        # Also verify the standard 6502 "Cast which? (a-g, ESC)" prompt triggers the guard.
+        magic.books = ["Beginners-Magick", "Magick I", "Magick II"]
+        magic.listed = True
+        magic.listed_books.add("Magick I")
+        magic.pray("Frost Bolt", "at y")
+        which2 = command_obs(pos=(5, 5), dlvl=39, clvl=39, rows={0: "Cast which? (a-g, ESC)"})
+        which2.mode, which2.stage = Mode.SPELL, "which"
+        self.assertEqual(magic.prompt(which2)[0], 0x1B)
+        self.assertIsNone(magic.books)
+        self.assertFalse(magic.listed)
+        self.assertNotIn("Magick I", magic.listed_books)
+        listing = command_obs(pos=(5, 5), dlvl=39, clvl=39, rows={
+            0: "Mage Book",
+            1: "   Name              Mana Lvl",
+            2: " a) Lightning Bolt             5   5",
+            3: " b) Cure Poison                5   5",
+            24: "Cast which? (a-g, ESC)",
+        })
+        listing.mode, listing.stage = Mode.SPELL, "list"
+        magic.prompt(listing)
+        self.assertIn("Lightning Bolt", magic.known)
+        self.assertNotIn("Frost Bolt", magic.known)
+
     def test_the_bots_own_cancel_refuses_no_earlier_prayer(self) -> None:
         """C64 Balrog, 2026-11-10: a clvl 40 Priest's Orb of Draining killed
         a Sorcerer ("Welcome to level 40."); praying Find Traps it read

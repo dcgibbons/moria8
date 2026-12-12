@@ -342,7 +342,7 @@ VIC20_P3 = replace(
     disk_target="buildvic20-p3",
     disk_files={},
     resource_args=(
-        "-console", "-default", "-config", "VICE_CONFIG", "+saveres",
+        "-config", "VICE_CONFIG", "-console", "+saveres",
         "+sound", "-sounddev", "dummy",
         "-warp", "-model", "ntsc", "-seed", "1",
         "-penultimate280k", "+busdevice8", "+drive8truedrive", "+autostart-handle-tde",
