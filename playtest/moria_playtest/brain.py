@@ -532,7 +532,7 @@ RECALL_FROM = 3          # shallowest level worth recalling home from
 CLW_GOLD = 20            # gold worth a Temple trip for Cure Light Wounds (base 15 gp, VMS; 50 until M5b round 46)
 RECALL_GOLD = 190        # ... for Word of Recall (base 150 gp, VMS; 200 until M5b round 46; M4 round 45: round 44's
                          # trips without the gold cost ~6,700 steps for 2 scrolls)
-STATUS_GOLD = re.compile(r"AU:\s*(\d+)(K?)")   # 40 columns show 100,000 and up as thousands: "AU:739K"
+STATUS_GOLD = re.compile(r"AU:\s*(\d+)([KM]?)")   # 40 columns show 100K+ as "AU:739K", VIC-20 10M+ as "AU:10M"
 STATUS_AC = re.compile(r"(?:AC|A):\s*(-?\d+)")
 CLW = "Potion of Cure Light"   # Cure Light Wounds (the store line may cut the name short)
 CLW_SAVING = 2           # ... while saving for a prayer book (M5b)
@@ -1143,6 +1143,7 @@ class Brain:
         self._moves_steps: int | None = None   # the speed steps self._moves_cache was made for
         self._moves_version: int = -1
         self._moves_cache: dict[tuple[str, int], float] = {}
+        self._sealed_tick: dict[tuple[int, int, int], bool] | None = None
         self.motion = knowledge.MotionLore()
         self.regroup = False                   # a twin stack just dropped: pick it up again
         self.regrouped: set[str] = set()       # items dropped to join their twin, once each
@@ -1819,6 +1820,13 @@ class Brain:
         return Decision(DIRS[step], "fight", f"strike the unseen {foe[1]} where the blow found it")
 
     def choose(self, obs: Observation, view: View) -> Decision:
+        self._sealed_tick = {}
+        try:
+            return self._choose(obs, view)
+        finally:
+            self._sealed_tick = None
+
+    def _choose(self, obs: Observation, view: View) -> Decision:
         # Short of food, a staircase hop to a fresh level comes before searching
         # walls; stair_scum still searches when no staircase is in reach (M4
         # rounds 37-38: seeds 1004, 1016 searched sealed DL1-2 pockets and
@@ -1844,8 +1852,25 @@ class Brain:
         decision = self.grope(view, obs)   # feeling into the dark costs less than searching walls
         if decision is not None:
             return decision
-        if (obs.dlvl > 0 and not self.adjacent and self.sealed(view)
-                and self.level.sealed_teleports < 6 and obs.step >= self.blind_until):
+        if self.level.searches:
+            sealed = self.sealed(view)
+            if obs.dlvl >= self.goal.target_dlvl or sealed:
+                # Searching again finds secret doors a pass missed (§14.3 round 4):
+                # at goal depth, or when sealed in (round 7). Otherwise stair-scum
+                # already leaves the level. Wait: in a 1-4-spot pocket total searches
+                # cap at <= 100 < SEARCH_BUDGET, so try sealed escape before wiping searches.
+                if sealed:
+                    decision = self._sealed_escape(obs, sealed=True, reason="sealed in after searching", clear_explore=True)
+                    if decision is not None:
+                        return decision
+                self.level.searches.clear()
+                per_spot = SEALED_SEARCHES if sealed else SEARCHES_PER_SPOT
+                decision = self.search(obs, view, forced=True, per_spot=per_spot)
+                if decision is not None:
+                    return decision
+        if (obs.dlvl > 0 and not self.adjacent
+                and (self.level.sealed_teleports < 6 or not self.lightless())
+                and self.sealed(view)):
             for spell in (TELEPORT_SELF, PORTAL, PHASE_DOOR):
                 if self.magic.can(obs, spell):
                     self.level.sealed_teleports += 1
@@ -1853,15 +1878,6 @@ class Brain:
                     self.level.groped.clear()
                     self.level.dead_frontier.clear()
                     return Decision(*self.magic.pray(spell, f"sealed in with nothing to search: cast {spell}"))
-        if self.level.searches and (obs.dlvl >= self.goal.target_dlvl or self.sealed(view)):
-            # Searching again finds secret doors a pass missed (§14.3 round 4):
-            # at goal depth, or when sealed in (round 7). Otherwise stair-scum
-            # already leaves the level.
-            self.level.searches.clear()
-            per_spot = SEALED_SEARCHES if self.sealed(view) else SEARCHES_PER_SPOT
-            decision = self.search(obs, view, forced=True, per_spot=per_spot)
-            if decision is not None:
-                return decision
         if obs.dlvl > 0 and obs.step < self.level.unseen_until:
             # Something unseen attacked lately: keep moving, not still.
             for (dx, dy), key in sorted(DIRS.items()):
@@ -7300,7 +7316,7 @@ class Brain:
         keep_off = view.hazards | self.hazards(view)
         def worth(glyph: str, name: str) -> bool:
             if glyph == COIN_GLYPH:
-                return self.gold(obs) < GOLD_CAP_SHOWN and not (
+                return not self.gold_capped(obs) and not (
                     self.balrog_bound() and obs.dlvl >= BALROG_DLVL) and not (
                     self.walking_down(obs) and self.gold(obs) >= MARKET_GEAR_GOLD)
             if self.carried_enough(name):
@@ -8100,12 +8116,29 @@ class Brain:
         return self.level.since_progress >= STUCK_STEPS
 
     @staticmethod
+    def _gold_match(obs: Observation) -> re.Match[str] | None:
+        return STATUS_GOLD.search(obs.rows[23]) or STATUS_GOLD.search(obs.rows[21])
+
+    @staticmethod
     def gold(obs: Observation) -> int:
         """The status line's gold. "AU:739K" is 739,000: read as 739 from
         the K format's arrival (2026-11-05), rich C64 characters took no gear
         trips and bought nothing dear (2026-11-06)."""
-        match = STATUS_GOLD.search(obs.rows[23]) or STATUS_GOLD.search(obs.rows[21])
-        return int(match.group(1)) * (1000 if match.group(2) else 1) if match else 0
+        match = Brain._gold_match(obs)
+        if not match:
+            return 0
+        mult = 1_000_000 if match.group(2) == "M" else 1000 if match.group(2) == "K" else 1
+        return int(match.group(1)) * mult
+
+    @staticmethod
+    def gold_capped(obs: Observation) -> bool:
+        """True when the status line shows the 24-bit gold cap ("16777K" / "16M")."""
+        match = Brain._gold_match(obs)
+        if not match:
+            return False
+        if match.group(2) == "M":
+            return int(match.group(1)) >= 16
+        return int(match.group(1)) * (1000 if match.group(2) == "K" else 1) >= GOLD_CAP_SHOWN
 
     @staticmethod
     def store_or_status_gold(obs: Observation) -> int:
@@ -10034,8 +10067,15 @@ class Brain:
         can let the player out. Edges already stood on that revealed nothing
         are no way out (M4 round 52: seed 1005 counted a felt-out dead-end
         corridor as an exit, rested 2,700 turns and starved)."""
+        cache = self._sealed_tick
+        key = (id(view), len(self.level.dead_frontier), len(view.blocked))
+        if cache is not None and key in cache:
+            return cache[key]
         exits = (view.frontier() - self.level.dead_frontier) | view.stairs_up() | view.stairs_down()
-        return view.step_toward(exits, avoid_monsters=False) is None
+        result = view.step_toward(exits, avoid_monsters=False) is None
+        if cache is not None:
+            cache[key] = result
+        return result
 
     def search(self, obs: Observation, view: View, *, forced: bool = False,
                per_spot: int = SEARCHES_PER_SPOT) -> Decision | None:
@@ -10069,6 +10109,44 @@ class Brain:
             return Decision(KEY_SEARCH, "search", "dead end: search for a secret door")
         return self.move(view, view.step_toward(spots, avoid_monsters=True), "search",
                          "go to a wall with unexplored space behind it")
+
+    def _sealed_escape(self, obs: Observation, *, sealed: bool, reason: str,
+                       clear_explore: bool = False) -> Decision | None:
+        """Escape a sealed pocket/exhausted wing: finite jumps while under sealed_cap,
+        then Word of Recall when returning makes sense, and mana-only spells beyond sealed_cap."""
+        sealed_cap = 6 if not self.recall_returns(obs) else 2
+        jump = None
+        if self.level.sealed_teleports < sealed_cap:
+            for spell in (TELEPORT_SELF, PORTAL):
+                if self.magic.can(obs, spell):
+                    jump = Decision(*self.magic.pray(spell, f"{reason}: cast {spell}"))
+                    break
+            if jump is None and (self.teleports > 1 or self.wands.get(TELEPORT_STAFF, 0) > 1):
+                jump = self.far_escape(obs, f"{reason}: teleport out of sealed wing")
+            if jump is None and self.magic.can(obs, PHASE_DOOR):
+                jump = Decision(*self.magic.pray(PHASE_DOOR, f"{reason}: cast Phase Door out of sealed wing"))
+            if jump is None and self.phase > 1 and obs.step >= self.blind_until:
+                self.picking, self.listed = PHASE, False
+                jump = Decision(ord("R"), "phase", f"{reason}: read Phase Door out of sealed wing")
+        if jump is None:
+            if (obs.step >= self.blind_until
+                    and (self.hunting_deep(obs) or (sealed and self.recall_returns(obs) and obs.dlvl >= RECALL_FROM))
+                    and self.recall >= 2 and not self.recalling):
+                self.picking, self.listed = RECALL, False
+                return Decision(ord("R"), "recall", f"{reason}: read Word of Recall")
+            if sealed:
+                for spell in (TELEPORT_SELF, PORTAL, PHASE_DOOR):
+                    if self.magic.can(obs, spell):
+                        jump = Decision(*self.magic.pray(spell, f"{reason}: cast {spell}"))
+                        break
+        if jump is not None:
+            self.level.sealed_teleports += 1
+            self.level.searches.clear()
+            if clear_explore:
+                self.level.groped.clear()
+                self.level.dead_frontier.clear()
+            return jump
+        return None
 
     def stair_scum(self, obs: Observation, view: View) -> Decision | None:
         """Leave an exhausted level for a fresh one: up, or down only while the
@@ -10133,32 +10211,14 @@ class Brain:
         decision = self.way_on(obs, view)
         if decision is not None:
             return decision
+        sealed = self.sealed(view)
         search_cap = SEARCH_BUDGET // 3 if self.level.sealed_teleports else SEARCH_BUDGET
-        if (self.hunting_deep(obs) or self.walking_down(obs) or self.sealed(view)) \
+        if (self.hunting_deep(obs) or self.walking_down(obs) or sealed) \
                 and sum(self.level.searches.values()) >= search_cap:
-            sealed_cap = 6 if not self.recall_returns(obs) else 2
-            jump = None
-            if self.level.sealed_teleports < sealed_cap:
-                for spell in (TELEPORT_SELF, PORTAL):
-                    if self.magic.can(obs, spell):
-                        jump = Decision(*self.magic.pray(spell, f"no staircase after searching: cast {spell}"))
-                        break
-                if jump is None and (self.teleports > 1 or self.wands.get(TELEPORT_STAFF, 0) > 1):
-                    jump = self.far_escape(obs, "no staircase after searching: teleport out of sealed wing")
-                if jump is None and self.magic.can(obs, PHASE_DOOR):
-                    jump = Decision(*self.magic.pray(PHASE_DOOR, "no staircase after searching: cast Phase Door out of sealed wing"))
-                if jump is None and self.phase > 1 and obs.step >= self.blind_until:
-                    self.picking, self.listed = PHASE, False
-                    jump = Decision(ord("R"), "phase", "no staircase after searching: read Phase Door out of sealed wing")
-            if jump is not None:
-                self.level.sealed_teleports += 1
-                self.level.searches.clear()
-                return jump
-            if self.hunting_deep(obs) and self.recall >= 2 \
-                    and not self.recalling and obs.step >= self.blind_until:
-                self.picking, self.listed = RECALL, False
-                return Decision(ord("R"), "recall", "no staircase after searching: read Word of Recall")
-        per_spot = SEALED_SEARCHES if self.sealed(view) else SEARCHES_PER_SPOT
+            decision = self._sealed_escape(obs, sealed=sealed, reason="no staircase after searching")
+            if decision is not None:
+                return decision
+        per_spot = SEALED_SEARCHES if sealed else SEARCHES_PER_SPOT
         decision = self.search(obs, view, forced=True, per_spot=per_spot)
         if decision is not None or obs.dlvl >= self.goal.target_dlvl:
             return decision

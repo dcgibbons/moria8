@@ -1172,6 +1172,12 @@ class Vic20NativeHudAndPromptTest(unittest.TestCase):
         self.assertEqual(auditor.status_numbers(obs), {"clvl": 1, "dlvl": 0, "hp": 18, "mhp": 18})
         self.assertEqual(brain.Brain.gold(obs), 123000)
         self.assertEqual(brain.Brain.gold(self._obs({21: "LV:1  DL:0  AU:45   Wk "})), 45)
+        self.assertEqual(brain.Brain.gold(self._obs({21: "LV:39 DL:38 AU:10M   Hng"})), 10_000_000)
+        self.assertIn("Hungry", brain.status_states(self._obs({21: "LV:39 DL:38 AU:10M   Hng"})))
+        self.assertEqual(brain.Brain.gold(self._obs({21: "LV:39 DL:38 AU:16M   Fnt"})), 16_000_000)
+        self.assertTrue(brain.Brain.gold_capped(self._obs({21: "LV:39 DL:38 AU:16M   Fnt"})))
+        self.assertFalse(brain.Brain.gold_capped(self._obs({21: "LV:39 DL:38 AU:15M   Fnt"})))
+        self.assertIn("Faint", brain.status_states(self._obs({21: "LV:39 DL:38 AU:16M   Fnt"})))
         self.assertEqual(int(brain.STATUS_AC.search(obs.rows[23]).group(1)), -3)
         self.assertIn("Hungry", brain.status_states(obs))
         for tag, word in (("Wk ", "Weak"), ("Fnt", "Faint"), ("Psn", "Poisoned"), ("Srh", "Search*"), ("Rst", "Rest*")):

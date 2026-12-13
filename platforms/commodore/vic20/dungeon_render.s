@@ -783,10 +783,21 @@ vic_native_status_draw:
     lda zp_temp2
     cmp #6
     bcc !vnsd_gold_emit+
-    sbc #3
+    cmp #8
+    bcs !vnsd_gold_m+
+    sec                             // C=0 from cmp #8 < 8
+    sbc #3                          // 6..7 -> 3..4 digits ("100K".."9999K")
+    ldx #$4b                        // "K" (screencode_mixed)
+    bne !vnsd_gold_sfx+             // Always taken (X = $4B != 0)
+!vnsd_gold_m:
+    sbc #6                          // C=1 from cmp #8 >= 8: 8 -> 2 digits ("10M".."16M")
+    ldx #$4d                        // "M" (screencode_mixed)
+!vnsd_gold_sfx:
     sta zp_temp2
+    txa
+    pha
     jsr numeric_format_emit_screen
-    lda #$4b                        // "K" (screencode_mixed)
+    pla
     jsr hal_screen_put_char
     jmp !vnsd_gold_done+
 !vnsd_gold_emit:
