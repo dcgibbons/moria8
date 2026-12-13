@@ -18668,6 +18668,116 @@ class MotionObservationTest(unittest.TestCase):
         self.assertEqual(paladin.level.sealed_teleports, 1)
         self.assertEqual(paladin.level.searches, {})
 
+    def test_sealed_caster_keeps_phasing_past_sealed_cap_and_recalls_when_stocked(self) -> None:
+        """2026-12-13 (F0004): once sealed_teleports hit 6, a sealed clvl 16 Mage
+        below hunting_deep stopped casting Phase Door and looped search 100k steps."""
+        from moria_playtest.brain import PHASE, PHASE_DOOR, RECALL, RESTORE_LIFE, SEALED_SEARCHES, SEARCH_BUDGET
+        from moria_playtest.goals import for_character
+        from moria_playtest.magic import Prayer
+
+        walls = [(10 + dx, 10 + dy) for dx in (-1, 0, 1) for dy in (-1, 0, 1) if (dx, dy) != (0, 0)]
+        view = town_view((10, 10), (30, 30), dlvl=4, walls=walls)
+        view.types[30 * COLS + 30] = WALL
+
+        # 1-spot sealed pocket driven through Brain.choose(): searches cap at SEALED_SEARCHES (25 < 40),
+        # so choose() must still fire mana-only Phase Door past sealed_teleports == 6 instead of looping.
+        mage = Brain(for_character(GOALS["balrog"], "human-mage"))
+        mage.clvl, mage.max_dlvl, mage.food, mage.recall = 16, 5, 5, 0
+        mage.equip_checked = True
+        mage.last_dlvl = 4
+        mage.level.exercise_after = 999
+        mage.level.find_traps_after = 999
+        mage.magic.study_due = False
+        mage.magic.listed = True
+        mage.magic.known[PHASE_DOOR] = Prayer("c", 2, 1, "Beginners-Magick")
+        mage.level.sealed_teleports = 6
+        mage.level.searches[(10, 10)] = SEALED_SEARCHES
+        obs = command_obs(pos=(10, 10), dlvl=4, clvl=16, hp=85, mhp=85,
+                          rows={21: "bot Search* LV:16 DL:4", 23: "HP:85/85 MP:25/25 AC:20 AU:123"})
+        orig_step_toward = view.step_toward
+        sealed_routes = 0
+
+        def count_step_toward(goals: set[tuple[int, int]], *, avoid_monsters: bool, **kw: object) -> tuple[int, int] | None:
+            nonlocal sealed_routes
+            if not avoid_monsters:
+                sealed_routes += 1
+            return orig_step_toward(goals, avoid_monsters=avoid_monsters, **kw)  # type: ignore[arg-type]
+
+        view.step_toward = count_step_toward  # type: ignore[method-assign]
+        try:
+            d_phase = mage.choose(obs, view)
+        finally:
+            view.step_toward = orig_step_toward  # type: ignore[method-assign]
+        self.assertEqual(sealed_routes, 1)
+        self.assertIsNone(mage._sealed_tick)
+        self.assertEqual((d_phase.layer, mage.magic.wanted), ("pray", PHASE_DOOR))
+        self.assertEqual(mage.level.sealed_teleports, 7)
+        self.assertEqual(mage.level.searches, {})
+
+        # Blind caster past sealed_cap skips Recall while blind and still casts mana-only Phase Door.
+        mage.recall = 2
+        mage.blind_until = obs.step + 5
+        mage.magic.wanted = None
+        mage.level.searches[(10, 10)] = SEALED_SEARCHES
+        d_blind = mage.choose(obs, view)
+        self.assertEqual((d_blind.layer, mage.magic.wanted), ("pray", PHASE_DOOR))
+
+        # Lit caster landing in a 0-searchable-wall sealed pocket past sealed_teleports=6 still casts Phase Door.
+        double_walls = [(10 + dx, 10 + dy) for dx in range(-2, 3) for dy in range(-2, 3) if (dx, dy) != (0, 0)]
+        view_empty = town_view((10, 10), (30, 30), dlvl=4, walls=double_walls)
+        view_empty.types[30 * COLS + 30] = WALL
+        mage.blind_until = 0
+        mage.recall = 0
+        mage.magic.wanted = None
+        mage.level.sealed_teleports = 6
+        mage.level.searches.clear()
+        d_empty = mage.choose(obs, view_empty)
+        self.assertEqual((d_empty.layer, mage.magic.wanted), ("pray", PHASE_DOOR))
+        self.assertEqual(mage.level.sealed_teleports, 7)
+
+        # With >= 2 Recall scrolls and recall_returns True (e.g. deeper_ok on return pass), falls back to Recall.
+        mage.recall = 2
+        mage.magic.wanted = None
+        mage.level.searches[(10, 10)] = SEALED_SEARCHES
+        d_rec = mage.choose(obs, view)
+        self.assertEqual((d_rec.layer, d_rec.key, mage.picking), ("recall", ord("R"), RECALL))
+
+        # Non-caster walking_down (recall_returns=True, hunting_deep=False) hits sealed_cap=2 and recalls instead of burning Phase Door.
+        walker = Brain(for_character(GOALS["balrog"], "half-troll-warrior"))
+        walker.clvl, walker.max_dlvl, walker.phase, walker.recall = 39, 36, 10, 10
+        walker.restores[RESTORE_LIFE] = 2
+        walker.deeper_ok = lambda o: True  # type: ignore[method-assign]
+        walker.level.sealed_teleports = 2
+        walker.level.searches[(10, 10)] = SEARCH_BUDGET // 3
+        o19 = command_obs(pos=(10, 10), dlvl=19, clvl=39, hp=553, mhp=553)
+        v19 = town_view((10, 10), (30, 30), dlvl=19, walls=walls)
+        v19.types[30 * COLS + 30] = WALL
+        self.assertTrue(walker.walking_down(o19))
+        self.assertTrue(walker.recall_returns(o19))
+        self.assertFalse(walker.hunting_deep(o19))
+        d_walk_rec = walker.stair_scum(o19, v19)
+        self.assertIsNotNone(d_walk_rec)
+        self.assertEqual((d_walk_rec.layer, d_walk_rec.key, walker.picking), ("recall", ord("R"), RECALL))
+
+        # Non-caster in 1-spot sealed pocket uses finite Phase scroll under sealed_cap=6, then stops burning scrolls at cap.
+        warrior = Brain(for_character(GOALS["balrog"], "half-troll-warrior"))
+        warrior.clvl, warrior.max_dlvl, warrior.food, warrior.phase, warrior.recall = 16, 5, 5, 5, 5
+        warrior.equip_checked = True
+        warrior.last_dlvl = 4
+        warrior.level.exercise_after = 999
+        warrior.level.find_traps_after = 999
+        warrior.magic.study_due = False
+        warrior.magic.listed = True
+        warrior.level.searches[(10, 10)] = SEALED_SEARCHES
+        d_w0 = warrior.choose(obs, view)
+        self.assertEqual((d_w0.layer, d_w0.key, warrior.picking), ("phase", ord("R"), PHASE))
+        self.assertEqual(warrior.level.sealed_teleports, 1)
+        warrior.recall = 0
+        warrior.level.sealed_teleports = 6
+        warrior.level.searches[(10, 10)] = SEALED_SEARCHES
+        d_w6 = warrior.choose(obs, view)
+        self.assertFalse(d_w6.layer == "phase")
+
     def test_sealed_small_lit_pocket_casts_portal_before_clearing_searches(self) -> None:
         from moria_playtest.brain import SEALED_SEARCHES
         from moria_playtest.goals import for_character

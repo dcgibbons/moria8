@@ -828,7 +828,27 @@ def scenario_town_and_stores(args: argparse.Namespace, run_dir: Path, sym: dict[
         assert exp.memory(sym["zp_player_dlvl"], 1) == b"\x00"
         run_x = exp.memory(sym["zp_player_x"], 1)[0]
         assert run_x > 15, f"Expected Shift-Run East from x=15 to advance, got x={run_x}"
-        exp.pass_check(f"Town HUD/viewport uniform color, Store 0 exit, and Shift-Run (SHIFT+L -> x={run_x}) succeed")
+        # Verify Row 21 status tag remains visible past 10,000,000 AU (9999K vs 10M)
+        gold_addr = sym["player_data"] + 43
+        orig_gold = exp.memory(gold_addr, 3)
+        orig_hunger = exp.memory(sym["zp_hunger_state"], 1)
+        try:
+            exp.write(sym["zp_hunger_state"], b"\x01")  # HUNGER_HUNGRY -> Hng
+            exp.write(gold_addr, (9_999_999).to_bytes(3, "little"))
+            exp.key_at_input("#", wait=False)
+            exp.until(sym["hal_input_get_key"])
+            row21_k = exp.screen_shadow()[21 * 40 : 22 * 40]
+            assert sc("AU:9999K") in row21_k and sc("Hng") in row21_k, decode_screen(row21_k)
+            exp.write(gold_addr, (10_002_000).to_bytes(3, "little"))
+            exp.key_at_input("#", wait=False)  # Also toggles search mode back off
+            exp.until(sym["hal_input_get_key"])
+            row21_m = exp.screen_shadow()[21 * 40 : 22 * 40]
+            assert sc("AU:10M") in row21_m and sc("Hng") in row21_m, decode_screen(row21_m)
+        finally:
+            exp.write(gold_addr, orig_gold)
+            exp.write(sym["zp_hunger_state"], orig_hunger)
+
+        exp.pass_check(f"Town HUD/viewport uniform color, Store 0 exit, 10M+ gold HUD tag, and Shift-Run (SHIFT+L -> x={run_x}) succeed")
         return exp.checks
     finally:
         exp.close()
