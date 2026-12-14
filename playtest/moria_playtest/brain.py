@@ -19,7 +19,7 @@ from . import knowledge
 from .magic import BLIND, BOOK_LEVELS, book_of, store_name, CHANT, CREATE_FOOD, ORB, PORTAL, SANCTUARY, FIRST_BOOK, PRAYER_BOOKS, CURE_LIGHT, CURE_MEDIUM, CURE_SERIOUS, CURE_CRITICAL, HEAL, DETECT_DOORS, HEALS, REMOVE_FEAR, Magic
 from .magic import DETECT_EVIL, DETECT_MONSTERS, RESIST_HEAT_COLD, MAGIC_MISSILE, PHASE_DOOR, FIND_TRAPS, CURE_POISON, TELEPORT_SELF, MAGE_ATTACKS, MAGE_BOOKS, books_for
 from .magic import FIRE_BOLT, FIRE_BALL, FROST_BOLT, FROST_BALL, LIGHTNING_BOLT
-from .magic import BLESS, PRIEST_FIND_TRAPS, SLOW_POISON, NEUTRALIZE_POISON, LIGHT_SPELLS, DISPEL_EVIL, HOLY_WORD
+from .magic import BLESS, PRIEST_FIND_TRAPS, SLOW_POISON, NEUTRALIZE_POISON, EARTHQUAKE, LIGHT_SPELLS, DISPEL_EVIL, HOLY_WORD
 from .magic import AIMED, AT_CREATURES, ON_ITEM, CASTER_BOOK_LEVELS, MAGE_BOOK_PREFIX
 from .game import ITEM_PROMPT, KEY_RUNSTOP, KEY_SPACE, Game, Mode, Observation, message_text
 from .goals import CLASSES, RACE_KEYS, Goal
@@ -310,6 +310,8 @@ SEARCHES_PER_SPOT = 6
 SEALED_DIG_AFTER = 1500  # steps sealed in, searching, before tunnelling out
 DIG_COST = {0xD: 60, 0xC: 150}   # path cost of a quartz vein and a magma one (core/6502/tunnel.s: quartz gives way more easily)
 DIG_TRIES = 600          # tunnel turns at one square before it counts as too hard
+EARTHQUAKE_TRIES = 8     # Earthquake prayers per level to break out after digging fails
+EARTHQUAKE_RETRY = 40    # steps between Earthquake tries so grope/search can probe the breakout
 SEALED_SEARCHES = 25     # per spot when no exit is reachable: each search only
                          # sometimes finds an adjacent secret door (§14.3 round 7)
 SEARCH_BUDGET = 120      # search actions per level before giving up on secret doors
@@ -1019,6 +1021,8 @@ class LevelMemory:
     drainer_phases: int = 0           # finite Phase Door scrolls spent on drainers on this level (DRAINER_PHASE_CAP)
     mapped: bool = False              # Scroll of Magic Mapping already read on this level
     dig_tries: dict[Pos, int] = field(default_factory=dict)   # tunnel turns at each vein square
+    earthquake_tries: int = 0         # Earthquake breakouts tried on this level
+    earthquake_after: int = 0         # step before the next Earthquake breakout try
     known: int = 0
     since_progress: int = 0
     scum: bool = False
@@ -1869,16 +1873,10 @@ class Brain:
                 decision = self.search(obs, view, forced=True, per_spot=per_spot)
                 if decision is not None:
                     return decision
-        if (obs.dlvl > 0 and not self.adjacent
-                and (self.level.sealed_teleports < 6 or not self.lightless() or self.stuck(view))
-                and self.sealed(view)):
-            for spell in (TELEPORT_SELF, PORTAL, PHASE_DOOR):
-                if self.magic.can(obs, spell):
-                    self.level.sealed_teleports += 1
-                    self.level.searches.clear()
-                    self.level.groped.clear()
-                    self.level.dead_frontier.clear()
-                    return Decision(*self.magic.pray(spell, f"sealed in with nothing to search: cast {spell}"))
+        if obs.dlvl > 0 and not self.adjacent and self.sealed(view):
+            decision = self._sealed_escape(obs, view, sealed=True, reason="sealed in with nothing to search", exhausted=True)
+            if decision is not None:
+                return decision
         if obs.dlvl > 0 and obs.step < self.level.unseen_until:
             # Something unseen attacked lately: keep moving, not still.
             for (dx, dy), key in sorted(DIRS.items()):
@@ -7078,7 +7076,7 @@ class Brain:
         mp, mmp = self.magic.mana(obs)
         if obs.dlvl == 0 or self.threats(view) or self.unseen_attack or (obs.hp >= obs.mhp and mp >= mmp):
             return None
-        if self.walking_down(obs) and obs.hp >= obs.mhp and (not mmp or mp >= 0.5 * mmp):
+        if self.walking_down(obs) and obs.hp >= obs.mhp and (not mmp or mp >= 0.5 * mmp) and not self.sealed(view):
             return None
         if obs.hp >= obs.mhp and mmp and mp >= RESIST_UPKEEP_MANA * mmp \
                 and self.resist_div(obs, "fire") > self.resist_div(obs, "fire", lasting=True):
@@ -10003,6 +10001,16 @@ class Brain:
             return None
         target = self.dig_target(view)
         if target is None:
+            if (not self.adjacent and not self.unseen_attack and obs.step >= self.level.unseen_until
+                    and not self.recall and not self._has_sealed_jump(obs)
+                    and obs.step >= self.level.earthquake_after
+                    and self.level.earthquake_tries < EARTHQUAKE_TRIES
+                    and self.magic.can(obs, EARTHQUAKE)):
+                self.level.earthquake_tries += 1
+                self.level.earthquake_after = obs.step + EARTHQUAKE_RETRY
+                self.level.groped.clear()
+                self.level.felt.clear()
+                return Decision(*self.magic.pray(EARTHQUAKE, "sealed in: pray Earthquake to break out"))
             return None
         if chebyshev(target, view.pos) == 1:
             self.level.dig_tries[target] = self.level.dig_tries.get(target, 0) + 1
@@ -10121,6 +10129,15 @@ class Brain:
             step = view.step_toward(spots, avoid_monsters=True)
         return self.move(view, step, "search",
                          "go to a wall with unexplored space behind it")
+
+    def _has_sealed_jump(self, obs: Observation) -> bool:
+        """Whether `_sealed_escape` currently has a finite escape jump or castable long teleport."""
+        sealed_cap = 6 if not self.recall_returns(obs) else 2
+        can_finite = self.level.sealed_teleports < sealed_cap and (
+            self.magic.can(obs, PHASE_DOOR)
+            or (obs.step >= self.blind_until
+                and (self.teleports > 1 or self.wands.get(TELEPORT_STAFF, 0) > 1 or self.phase > 1)))
+        return can_finite or any(self.magic.can(obs, s) for s in (TELEPORT_SELF, PORTAL))
 
     def _sealed_escape(self, obs: Observation, view: View, *, sealed: bool, reason: str,
                        exhausted: bool = False) -> Decision | None:

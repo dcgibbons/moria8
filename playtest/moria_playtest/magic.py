@@ -52,7 +52,7 @@ DISPEL_EVIL, HOLY_WORD = "Dispel Evil", "Holy Word"   # Exorcisms and Dispelling
 MAGIC_MISSILE, DETECT_MONSTERS, PHASE_DOOR = "Magic Missile", "Detect Monsters", "Phase Door"   # Mage book
 FIND_TRAPS, STINKING_CLOUD = "Find Hidden Traps/Doors", "Stinking Cloud"   # Beginners-Magick, level 3
 BLESS, PRIEST_FIND_TRAPS, SLOW_POISON = "Bless", "Find Traps", "Slow Poison"   # Beginners Handbook
-NEUTRALIZE_POISON = "Neutralize Poison"                                         # Chants and Blessings
+NEUTRALIZE_POISON, EARTHQUAKE = "Neutralize Poison", "Earthquake"   # Chants and Blessings
 LIGHTNING_BOLT, CURE_POISON, SLEEP_I = "Lightning Bolt", "Cure Poison", "Sleep I"   # Magick I, level 5
 TELEPORT_SELF, FROST_BOLT = "Teleport Self", "Frost Bolt"   # Magick I, level 7
 # From this deep, the mana for a known long escape (Teleport Self, Portal) is

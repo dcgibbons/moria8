@@ -9706,6 +9706,168 @@ class SealedResupplyTest(unittest.TestCase):
         brain.level.dig_tries[(4, 1)] = 600
         self.assertIsNone(brain.dig_out(o, View(cols, rows, list(types), (3, 2), 1, veins=veins)))   # gave up after DIG_TRIES
 
+    def test_sealed_priest_prays_earthquake_after_dig_tries_exhausted(self) -> None:
+        """2026-12-14 (F0002): a sealed Dwarf Priest on DL1 failed DIG_TRIES=600
+        on an Earthquake-spawned magma vein and searched walls 100,000 steps."""
+        from moria_playtest.brain import DIG_TRIES, EARTHQUAKE_RETRY, EARTHQUAKE_TRIES, SEALED_DIG_AFTER, TELEPORT_STAFF
+        from moria_playtest.magic import EARTHQUAKE, PORTAL, Prayer
+        from moria_playtest.view import View
+
+        cols, rows = 12, 5
+        types = [WALL] * (cols * rows)
+        for x in range(1, 4):
+            types[2 * cols + x] = 0x0
+        for x in range(5, 9):
+            types[2 * cols + x] = 0x0
+        types[2 * cols + 8] = 0xA
+        veins = {(4, 2): 0xC}
+        view = View(cols, rows, list(types), (3, 2), 1, veins=veins)
+
+        priest = Brain(for_character(GOALS["balrog"], "dwarf-priest"))
+        priest.clvl, priest.recall = 11, 0
+        priest.magic.study_due = False
+        priest.magic.listed = True
+        priest.magic.known[EARTHQUAKE] = Prayer("a", 9, 11, "Chants and Blessings")
+        priest.level.dig_tries[(4, 2)] = DIG_TRIES
+
+        o_early = command_obs(pos=(3, 2), dlvl=1, clvl=11, hp=61, mhp=61,
+                              rows={23: "HP:61/61 MP:17/17 AC:22 AU:607"})
+        o_early.step = 1000
+        self.assertIsNone(priest.dig_out(o_early, view))   # SEALED_DIG_AFTER not elapsed yet
+
+        o_due = command_obs(pos=(3, 2), dlvl=1, clvl=11, hp=61, mhp=61,
+                            rows={23: "HP:61/61 MP:17/17 AC:22 AU:607"})
+        o_due.step = 1000 + SEALED_DIG_AFTER
+        priest.level.groped.add((3, 1))
+        priest.level.felt.add((3, 1))
+        priest.level.dead_frontier.add((3, 2))
+        d_eq = priest.dig_out(o_due, view)
+        self.assertIsNotNone(d_eq)
+        self.assertEqual((d_eq.layer, priest.magic.wanted), ("pray", EARTHQUAKE))
+        self.assertEqual(priest.level.earthquake_tries, 1)
+        self.assertEqual(priest.level.groped, set())
+        self.assertEqual(priest.level.felt, set())
+        self.assertEqual(priest.level.dead_frontier, {(3, 2)})   # preserves sealed_since across failed casts
+
+        # Guards: skips Earthquake if recall > 0, adjacent/unseen attacker, finite sealed_cap escape, or PORTAL castable.
+        priest.recall = 1
+        self.assertIsNone(priest.dig_out(o_due, view))
+        priest.recall = 0
+
+        priest.adjacent = [Creature("k", 2, "Kobold")]
+        self.assertIsNone(priest.dig_out(o_due, view))
+        priest.adjacent = []
+
+        priest.unseen_attack = True
+        self.assertIsNone(priest.dig_out(o_due, view))
+        priest.unseen_attack = False
+
+        priest.level.unseen_until = o_due.step + 5
+        self.assertIsNone(priest.dig_out(o_due, view))
+        priest.level.unseen_until = 0
+
+        priest.teleports = 2
+        self.assertIsNone(priest.dig_out(o_due, view))
+        priest.teleports = 0
+
+        priest.wands[TELEPORT_STAFF] = 2
+        self.assertIsNone(priest.dig_out(o_due, view))
+        priest.wands[TELEPORT_STAFF] = 0
+
+        priest.phase = 2
+        self.assertIsNone(priest.dig_out(o_due, view))
+        priest.level.sealed_teleports = 6   # once sealed_cap spent, Earthquake respects retry cooldown first
+        self.assertIsNone(priest.dig_out(o_due, view))
+        o_due.step += EARTHQUAKE_RETRY
+        self.assertIsNotNone(priest.dig_out(o_due, view))
+        self.assertEqual(priest.level.earthquake_tries, 2)
+        priest.phase = 0
+
+        # Stops once EARTHQUAKE_TRIES exhausted, or when PORTAL is castable.
+        priest.level.earthquake_tries = EARTHQUAKE_TRIES
+        self.assertIsNone(priest.dig_out(o_due, view))
+        priest.level.earthquake_tries = 2
+
+        priest.magic.known[PORTAL] = Prayer("b", 8, 9, "Words of Wisdom")
+        self.assertIsNone(priest.dig_out(o_due, view))
+
+        # End-to-end choose() in a 0-searchable-wall sealed pocket: fires finite Teleportation
+        # scroll under sealed_cap instead of Earthquake, then Earthquakes once sealed_cap spent;
+        # walking_down caster also rests to full MP for Earthquake when sealed.
+        from moria_playtest.brain import TELEPORT_SCROLL
+        thick_types = [WALL] * (cols * rows)
+        thick_types[2 * cols + 2] = 0x0
+        thick_types[2 * cols + 10] = 0x0
+        thick_view = View(cols, rows, thick_types, (2, 2), 1)
+        sealed_priest = Brain(for_character(GOALS["balrog"], "dwarf-priest"))
+        sealed_priest.clvl, sealed_priest.max_dlvl, sealed_priest.recall, sealed_priest.teleports = 11, 15, 0, 2
+        sealed_priest.food = 10.0
+        sealed_priest.equip_checked = True
+        sealed_priest.last_dlvl = 1
+        sealed_priest.level.exercise_after = 9999
+        sealed_priest.level.find_traps_after = 9999
+        sealed_priest.level.sealed_since = 1000
+        sealed_priest.magic.study_due = False
+        sealed_priest.magic.listed = True
+        sealed_priest.magic.known[EARTHQUAKE] = Prayer("a", 9, 11, "Chants and Blessings")
+
+        paladin = Brain(for_character(GOALS["balrog"], "human-paladin"))
+        paladin.clvl, paladin.max_dlvl, paladin.food = 21, 15, 10.0
+        paladin.clw, paladin.recall, paladin.torches, paladin.light_left = 5, 2, 5, 1000
+        o_walk_low = command_obs(pos=(2, 2), dlvl=1, clvl=21, hp=200, mhp=200,
+                                 rows={21: "bot            Search*    LV:21  DL:1",
+                                       23: "HP:200/200 MP:16/32 AC:40 AU:100"})
+        o_walk_low.step = 1000 + SEALED_DIG_AFTER
+        self.assertTrue(paladin.walking_down(o_walk_low))
+        d_rest = paladin.rest(o_walk_low, thick_view)
+        self.assertIsNotNone(d_rest)
+        self.assertEqual(d_rest.layer, "rest")
+        open_types = list(thick_types)
+        open_types[2 * cols + 3] = UNKNOWN
+        open_view = View(cols, rows, open_types, (2, 2), 1)
+        self.assertIsNone(paladin.rest(o_walk_low, open_view))
+
+        o_full = command_obs(pos=(2, 2), dlvl=1, clvl=11, hp=61, mhp=61,
+                             rows={21: "bot            Search*    LV:11  DL:1",
+                                   23: "HP:61/61 MP:16/16 AC:22 AU:607"})
+        o_full.step = 1000 + SEALED_DIG_AFTER
+        d_tp = sealed_priest.choose(o_full, thick_view)
+        self.assertEqual((d_tp.layer, sealed_priest.picking), ("phase", TELEPORT_SCROLL))
+        self.assertEqual(sealed_priest.level.sealed_teleports, 1)
+
+        sealed_priest.picking = None
+        sealed_priest.level.sealed_teleports = 6
+        sealed_priest.level.sealed_since = 1000
+        d_choose_eq = sealed_priest.choose(o_full, thick_view)
+        self.assertEqual((d_choose_eq.layer, sealed_priest.magic.wanted), ("pray", EARTHQUAKE))
+
+        # Pass 3 review: after Earthquake clears groped/felt in a dark pocket, cooldown yields
+        # so choose() probes newly opened UNKNOWN squares with grope() before Earthquake #2.
+        dark_types = [WALL] * (cols * rows)
+        dark_types[2 * cols + 2] = 0x0
+        dark_types[2 * cols + 3] = UNKNOWN
+        dark_view = View(cols, rows, dark_types, (2, 2), 1)
+        sealed_priest.dark, sealed_priest.torches, sealed_priest.lamp, sealed_priest.oil = True, 0, False, 0
+        sealed_priest.level.dead_frontier = {(2, 2)}
+        sealed_priest.level.groped = {(2, 3)}
+        sealed_priest.level.felt = {(2, 3)}
+        sealed_priest.level.earthquake_after = 0
+        sealed_priest.level.earthquake_tries = 0
+        sealed_priest.magic.wanted = None
+        o_dark1 = command_obs(pos=(2, 2), dlvl=1, clvl=11, hp=61, mhp=61,
+                              rows={21: "bot            Search*    LV:11  DL:1",
+                                    23: "HP:61/61 MP:16/16 AC:22 AU:607"})
+        o_dark1.step = 1000 + SEALED_DIG_AFTER
+        d_eq_dark = sealed_priest.choose(o_dark1, dark_view)
+        self.assertEqual((d_eq_dark.layer, sealed_priest.magic.wanted), ("pray", EARTHQUAKE))
+
+        o_dark2 = command_obs(pos=(2, 2), dlvl=1, clvl=11, hp=61, mhp=61,
+                              rows={21: "bot            Search*    LV:11  DL:1",
+                                    23: "HP:61/61 MP:16/16 AC:22 AU:607"})
+        o_dark2.step = o_dark1.step + 1
+        d_grope = sealed_priest.choose(o_dark2, dark_view)
+        self.assertEqual(d_grope.layer, "grope")
+
     def test_rubble_blocking_path_tunnels_without_tool(self) -> None:
         """Backlog #17: rubble blocks movement while keeping LOS transparent, and
         the bot tunnels through blocking rubble with '+' + direction even without
