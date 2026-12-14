@@ -18620,6 +18620,224 @@ class MotionObservationTest(unittest.TestCase):
         self.assertEqual(paladin.level.groped, set())
         self.assertEqual(paladin.level.dead_frontier, set())
 
+    def test_lightless_gropes_dark_corridor_before_searching_lit_room_walls(self) -> None:
+        """2026-12-14 (F0004): a lightless Ranger beside a lit room searched room
+        walls instead of groping into open dark corridors."""
+        from moria_playtest.magic import PHASE_DOOR, Prayer
+
+        ranger = Brain(for_character(GOALS["balrog"], "human-ranger"))
+        ranger.clvl, ranger.dark, ranger.light_left, ranger.food = 17, True, 0, 5.0
+        ranger.torches, ranger.lamp, ranger.oil, ranger.recall = 0, False, 0, 0
+        ranger.equip_checked = True
+        ranger.last_dlvl = 3
+        ranger.level.exercise_after = 999
+        ranger.level.find_traps_after = 999
+        ranger.level.detect_after = 999
+        ranger.level.lit_at = (10, 10)
+        ranger.magic.study_due = False
+        ranger.magic.listed = True
+        ranger.magic.known[PHASE_DOOR] = Prayer("c", 2, 1, "Beginners-Magick")
+
+        # 3x3 lit room centered at (10, 10) with walls having UNKNOWN beyond,
+        # plus one open dark corridor tip at (12, 10) -> UNKNOWN (13, 10) marked dead_frontier.
+        walls = [(10 + dx, 10 + dy)
+                 for dx in (-2, -1, 0, 1, 2) for dy in (-2, -1, 0, 1, 2)
+                 if max(abs(dx), abs(dy)) == 2 and not (dx == 2 and dy == 0)]
+        view = town_view((10, 10), (30, 30), dlvl=3, walls=walls)
+        view.types[30 * COLS + 30] = WALL
+        view.types[10 * COLS + 12] = 0x0
+        view.types[10 * COLS + 13] = UNKNOWN
+        view.types[9 * COLS + 13] = UNKNOWN
+        view.types[11 * COLS + 13] = UNKNOWN
+        ranger.level.dead_frontier |= view.frontier(traps=True)
+
+        obs_fed = command_obs(pos=(10, 10), dlvl=3, clvl=17, hp=126, mhp=126,
+                              rows={21: "bot            Search*    LV:17  DL:3",
+                                    23: "HP:126/126 MP:23/23 AC:0 AU:0"})
+        d_fed = ranger.choose(obs_fed, view)
+        self.assertEqual(d_fed.layer, "grope")
+
+        ranger.food = 0.0
+        ranger.no_food = True
+        ranger.level.groped.clear()
+        obs_faint = command_obs(pos=(10, 10), dlvl=3, clvl=17, hp=64, mhp=126,
+                                rows={21: "bot Faint                 LV:17  DL:3",
+                                      23: "HP:64/126  MP:23/23 AC:0 AU:0"})
+        d_faint = ranger.choose(obs_faint, view)
+        self.assertEqual(d_faint.layer, "grope")
+
+        # Once all dark corridor neighbours are groped, choose falls through to forced search.
+        ranger.level.groped.update({(13, 9), (13, 10), (13, 11)})
+        d_search = ranger.choose(obs_faint, view)
+        self.assertEqual(d_search.layer, "search")
+
+    def test_lightless_on_up_stairs_with_open_dark_corridor_gropes_before_climbing(self) -> None:
+        """Pass 1 review: broke, fed, non-stuck lightless character standing on
+        TYPE_STAIRS_UP in a lit room gropes open dark corridors instead of bouncing '<'/'>'."""
+        from moria_playtest.brain import TYPE_STAIRS_UP
+
+        walls = [(10 + dx, 10 + dy)
+                 for dx in (-2, -1, 0, 1, 2) for dy in (-2, -1, 0, 1, 2)
+                 if max(abs(dx), abs(dy)) == 2 and not (dx == 2 and dy == 0)]
+        view = town_view((10, 10), (10, 10), dlvl=3, walls=walls, stairs_type=TYPE_STAIRS_UP)
+        view.types[10 * COLS + 12] = 0x0
+        view.types[10 * COLS + 13] = UNKNOWN
+        view.types[9 * COLS + 13] = UNKNOWN
+        view.types[11 * COLS + 13] = UNKNOWN
+
+        ranger = Brain(for_character(GOALS["balrog"], "human-ranger"))
+        ranger.clvl, ranger.dark, ranger.light_left, ranger.food = 17, True, 0, 5.0
+        ranger.torches, ranger.lamp, ranger.oil, ranger.recall = 0, False, 0, 0
+        ranger.equip_checked = True
+        ranger.last_dlvl = 3
+        ranger.level.exercise_after = 999
+        ranger.level.find_traps_after = 999
+        ranger.level.detect_after = 999
+        ranger.level.lit_at = (10, 10)
+        ranger.magic.study_due = False
+        ranger.magic.listed = True
+        ranger.level.dead_frontier |= view.frontier(traps=True)
+
+        obs_fed = command_obs(pos=(10, 10), dlvl=3, clvl=17, hp=126, mhp=126,
+                              rows={21: "bot            Search*    LV:17  DL:3",
+                                    23: "HP:126/126 MP:23/23 AC:0 AU:0"})
+        self.assertEqual(ranger.choose(obs_fed, view).layer, "grope")
+
+        ranger.food = 0.0
+        ranger.no_food = True
+        ranger.level.groped.clear()
+        obs_faint = command_obs(pos=(10, 10), dlvl=3, clvl=17, hp=64, mhp=126,
+                                rows={21: "bot Faint                 LV:17  DL:3",
+                                      23: "HP:64/126  MP:23/23 AC:0 AU:0"})
+        d_climb = ranger.choose(obs_faint, view)
+        self.assertEqual((d_climb.layer, d_climb.key), ("stair-scum", ord("<")))
+
+    def test_sealed_dark_caster_respects_cap_in_sealed_escape_until_stuck(self) -> None:
+        """Pass 1 review: _sealed_escape keeps F0012 lightless sealed_cap until STUCK_STEPS."""
+        from moria_playtest.brain import PHASE_DOOR, SEALED_SEARCHES, STUCK_STEPS
+        from moria_playtest.magic import Prayer
+        from moria_playtest.view import sealed_search_spots
+
+        walls = [(10 + dx, 10 + dy)
+                 for dx in (-2, -1, 0, 1, 2) for dy in (-2, -1, 0, 1, 2)
+                 if max(abs(dx), abs(dy)) == 2]
+        view = town_view((10, 10), (30, 30), dlvl=3, walls=walls)
+        view.types[30 * COLS + 30] = WALL
+
+        ranger = Brain(for_character(GOALS["balrog"], "human-ranger"))
+        ranger.clvl, ranger.dark, ranger.light_left, ranger.food = 17, True, 0, 5.0
+        ranger.torches, ranger.lamp, ranger.oil, ranger.recall = 0, False, 0, 0
+        ranger.equip_checked = True
+        ranger.last_dlvl = 3
+        ranger.level.exercise_after = 999
+        ranger.level.find_traps_after = 999
+        ranger.level.detect_after = 999
+        ranger.level.lit_at = (10, 10)
+        ranger.magic.study_due = False
+        ranger.magic.listed = True
+        ranger.magic.known[PHASE_DOOR] = Prayer("c", 2, 1, "Beginners-Magick")
+
+        spots = sorted(sealed_search_spots(view, set()))
+        ranger.level.sealed_teleports = 6
+        ranger.level.searches = {spot: SEALED_SEARCHES for spot in spots}
+        ranger.level.since_progress = STUCK_STEPS - 1
+        obs = command_obs(pos=(10, 10), dlvl=3, clvl=17, hp=126, mhp=126,
+                          rows={21: "bot            Search*    LV:17  DL:3",
+                                23: "HP:126/126 MP:23/23 AC:0 AU:0"})
+        d_wait = ranger.choose(obs, view)
+        self.assertEqual(d_wait.layer, "search")
+        self.assertEqual(ranger.level.sealed_teleports, 6)
+
+        ranger.level.since_progress = STUCK_STEPS
+        ranger.level.searches = {spot: SEALED_SEARCHES for spot in spots}
+        d_look = ranger.choose(obs, view)
+        self.assertEqual(d_look.layer, "recall")
+        ranger.picking = None
+        d_stuck = ranger.choose(obs, view)
+        self.assertEqual((d_stuck.layer, ranger.magic.wanted), ("pray", PHASE_DOOR))
+        self.assertEqual(ranger.level.sealed_teleports, 7)
+
+    def test_view_step_toward_and_path_steps_short_circuit_empty_goals(self) -> None:
+        view = town_view((10, 10), (30, 30), dlvl=3)
+        calls = 0
+        orig_route = view.route
+
+        def fail_route(*args: object, **kwargs: object) -> object:
+            nonlocal calls
+            calls += 1
+            return orig_route(*args, **kwargs)  # type: ignore[arg-type]
+
+        view.route = fail_route  # type: ignore[method-assign]
+        try:
+            self.assertIsNone(view.step_toward(set(), avoid_monsters=True))
+            self.assertIsNone(view.path_steps(set(), avoid_monsters=True))
+            view.blocked.add((12, 10))
+            self.assertIsNone(view.step_toward({(12, 10)}, avoid_monsters=True))
+            self.assertIsNone(view.path_steps({(12, 10)}, avoid_monsters=False))
+        finally:
+            view.route = orig_route  # type: ignore[method-assign]
+        self.assertEqual(calls, 0)
+
+    def test_sealed_phase_door_finishes_all_room_walls_past_sealed_cap(self) -> None:
+        """2026-12-14 (F0004): past sealed_cap, Phase Door must not clear searches
+        mid-pass at SEARCH_BUDGET // 3 while unsearched room walls remain."""
+        from moria_playtest.brain import PHASE_DOOR, PORTAL, SEALED_SEARCHES, SEARCH_BUDGET
+        from moria_playtest.magic import Prayer
+        from moria_playtest.view import sealed_search_spots
+
+        walls = [(10 + dx, 10 + dy)
+                 for dx in (-2, -1, 0, 1, 2) for dy in (-2, -1, 0, 1, 2)
+                 if max(abs(dx), abs(dy)) == 2]
+        view = town_view((10, 10), (30, 30), dlvl=3, walls=walls)
+        view.types[30 * COLS + 30] = WALL
+
+        ranger = Brain(for_character(GOALS["balrog"], "human-ranger"))
+        ranger.clvl, ranger.max_dlvl, ranger.food, ranger.recall = 17, 15, 5.0, 0
+        ranger.equip_checked = True
+        ranger.last_dlvl = 3
+        ranger.level.exercise_after = 999
+        ranger.level.find_traps_after = 999
+        ranger.level.detect_after = 999
+        ranger.magic.study_due = False
+        ranger.magic.listed = True
+        ranger.magic.known[PHASE_DOOR] = Prayer("c", 2, 1, "Beginners-Magick")
+
+        spots = sorted(sealed_search_spots(view, set()))
+        self.assertGreaterEqual(len(spots), 3)
+        ranger.level.sealed_teleports = 6
+        ranger.level.searches = {
+            spots[0]: SEALED_SEARCHES,
+            spots[1]: SEARCH_BUDGET // 3 - SEALED_SEARCHES,
+        }
+        obs = command_obs(pos=(10, 10), dlvl=3, clvl=17, hp=126, mhp=126,
+                          rows={21: "bot            Search*    LV:17  DL:3",
+                                23: "HP:126/126 MP:23/23 AC:0 AU:0"})
+        d_search = ranger.choose(obs, view)
+        self.assertEqual(d_search.layer, "search")
+        self.assertEqual(ranger.level.sealed_teleports, 6)
+        self.assertEqual(ranger.level.searches[spots[0]], SEALED_SEARCHES)
+
+        # Once every reachable wall spot is searched, exhausted choose() still fires Phase Door.
+        ranger.level.searches = {spot: SEALED_SEARCHES for spot in spots}
+        ranger.level.groped.add((10, 9))
+        ranger.level.dead_frontier.add((10, 10))
+        d_phase = ranger.choose(obs, view)
+        self.assertEqual((d_phase.layer, ranger.magic.wanted), ("pray", PHASE_DOOR))
+        self.assertEqual(ranger.level.sealed_teleports, 7)
+        self.assertEqual(ranger.level.searches, {})
+        self.assertEqual(ranger.level.groped, set())
+        self.assertEqual(ranger.level.dead_frontier, set())
+
+        # With PORTAL known, stair_scum still escapes mid-search at search_cap past sealed_cap.
+        ranger.magic.wanted = None
+        ranger.magic.known[PORTAL] = Prayer("b", 8, 9, "Words of Wisdom")
+        ranger.level.searches = {spots[0]: SEARCH_BUDGET // 3}
+        d_portal = ranger.stair_scum(obs, view)
+        self.assertIsNotNone(d_portal)
+        self.assertEqual((d_portal.layer, ranger.magic.wanted), ("pray", PORTAL))
+        self.assertEqual(ranger.level.sealed_teleports, 8)
+        self.assertEqual(ranger.level.searches, {})
+
     def test_paralyzers_in_view_does_not_smear_named_mushroom_onto_harmless_mushroom(self) -> None:
         from moria_playtest import knowledge
 
