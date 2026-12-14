@@ -143,6 +143,8 @@ class View:
         start = self.pos
         self.last_path = []
         goals = goals - self.blocked   # a blocked tile is no goal either (round 17)
+        if not goals:
+            return None
         danger = ({(x + dx, y + dy) for x, y in self.creatures for dx in (-1, 0, 1) for dy in (-1, 0, 1)}
                   if keep_clear else set())
         near_unknown, near_hazard = self.near_costly()
@@ -173,6 +175,8 @@ class View:
         ``step_toward`` walks it (trap and glyph costs choose the path but do
         not count as steps); None if unreachable."""
         goals = goals - self.blocked
+        if not goals:
+            return None
         if self.pos in goals:
             return 0
         near_unknown, near_hazard = self.near_costly()
