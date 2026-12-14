@@ -1869,7 +1869,7 @@ class Brain:
                 if decision is not None:
                     return decision
         if (obs.dlvl > 0 and not self.adjacent
-                and (self.level.sealed_teleports < 6 or not self.lightless())
+                and (self.level.sealed_teleports < 6 or not self.lightless() or self.stuck(view))
                 and self.sealed(view)):
             for spell in (TELEPORT_SELF, PORTAL, PHASE_DOOR):
                 if self.magic.can(obs, spell):

@@ -18578,6 +18578,48 @@ class MotionObservationTest(unittest.TestCase):
         d2 = paladin.choose(obs, view)
         self.assertEqual((d2.layer, d2.key), ("fallback", KEY_SEARCH))
 
+    def test_sealed_dark_caster_resumes_portal_once_stuck(self) -> None:
+        """2026-12-13 (F0012): a lightless clvl 26 Paladin on DL12 with Words of Wisdom
+        searched in place 98,575 turns after hitting sealed_teleports == 6."""
+        from moria_playtest.brain import STUCK_STEPS
+        from moria_playtest.magic import PORTAL, Prayer
+
+        paladin = Brain(for_character(GOALS["balrog"], "human-paladin"))
+        paladin.clvl, paladin.dark, paladin.light_left, paladin.food = 26, True, 0, 10
+        paladin.torches, paladin.lamp, paladin.oil, paladin.recall = 0, False, 0, 0
+        paladin.equip_checked = True
+        paladin.last_dlvl = 12
+        paladin.level.exercise_after = 999
+        paladin.level.find_traps_after = 999
+        paladin.magic.study_due = False
+        paladin.magic.listed = True
+        paladin.magic.known[PORTAL] = Prayer("b", 8, 9, "Words of Wisdom")
+
+        walls = [(10 + dx, 10 + dy)
+                 for dx in range(-2, 3) for dy in range(-2, 3)
+                 if (dx, dy) != (0, 0)]
+        view = town_view((10, 10), (40, 40), walls=walls, dlvl=12)
+        obs = command_obs(pos=(10, 10), dlvl=12, clvl=26, hp=216, mhp=216,
+                          rows={21: "bot            Search*    LV:26  DL:12",
+                                23: "HP:216/216 MP:27/27 AC:38 AU:16867"})
+        paladin.level.sealed_teleports = 6
+        paladin.level.since_progress = STUCK_STEPS - 1
+        d_wait = paladin.choose(obs, view)
+        self.assertEqual((d_wait.layer, d_wait.key), ("fallback", KEY_SEARCH))
+
+        paladin.level.since_progress = STUCK_STEPS
+        paladin.level.groped.add((10, 9))
+        paladin.level.dead_frontier.add((10, 10))
+        d_look = paladin.choose(obs, view)   # recall_trip peeks once every STUCK_STEPS when recall == 0
+        self.assertEqual(d_look.layer, "recall")
+        paladin.picking = None
+        d_portal = paladin.choose(obs, view)
+        self.assertEqual((d_portal.layer, paladin.magic.wanted), ("pray", PORTAL))
+        self.assertEqual(paladin.level.sealed_teleports, 7)
+        self.assertEqual(paladin.level.searches, {})
+        self.assertEqual(paladin.level.groped, set())
+        self.assertEqual(paladin.level.dead_frontier, set())
+
     def test_paralyzers_in_view_does_not_smear_named_mushroom_onto_harmless_mushroom(self) -> None:
         from moria_playtest import knowledge
 
