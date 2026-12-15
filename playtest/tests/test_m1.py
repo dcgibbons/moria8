@@ -9706,6 +9706,168 @@ class SealedResupplyTest(unittest.TestCase):
         brain.level.dig_tries[(4, 1)] = 600
         self.assertIsNone(brain.dig_out(o, View(cols, rows, list(types), (3, 2), 1, veins=veins)))   # gave up after DIG_TRIES
 
+    def test_sealed_priest_prays_earthquake_after_dig_tries_exhausted(self) -> None:
+        """2026-12-14 (F0002): a sealed Dwarf Priest on DL1 failed DIG_TRIES=600
+        on an Earthquake-spawned magma vein and searched walls 100,000 steps."""
+        from moria_playtest.brain import DIG_TRIES, EARTHQUAKE_RETRY, EARTHQUAKE_TRIES, SEALED_DIG_AFTER, TELEPORT_STAFF
+        from moria_playtest.magic import EARTHQUAKE, PORTAL, Prayer
+        from moria_playtest.view import View
+
+        cols, rows = 12, 5
+        types = [WALL] * (cols * rows)
+        for x in range(1, 4):
+            types[2 * cols + x] = 0x0
+        for x in range(5, 9):
+            types[2 * cols + x] = 0x0
+        types[2 * cols + 8] = 0xA
+        veins = {(4, 2): 0xC}
+        view = View(cols, rows, list(types), (3, 2), 1, veins=veins)
+
+        priest = Brain(for_character(GOALS["balrog"], "dwarf-priest"))
+        priest.clvl, priest.recall = 11, 0
+        priest.magic.study_due = False
+        priest.magic.listed = True
+        priest.magic.known[EARTHQUAKE] = Prayer("a", 9, 11, "Chants and Blessings")
+        priest.level.dig_tries[(4, 2)] = DIG_TRIES
+
+        o_early = command_obs(pos=(3, 2), dlvl=1, clvl=11, hp=61, mhp=61,
+                              rows={23: "HP:61/61 MP:17/17 AC:22 AU:607"})
+        o_early.step = 1000
+        self.assertIsNone(priest.dig_out(o_early, view))   # SEALED_DIG_AFTER not elapsed yet
+
+        o_due = command_obs(pos=(3, 2), dlvl=1, clvl=11, hp=61, mhp=61,
+                            rows={23: "HP:61/61 MP:17/17 AC:22 AU:607"})
+        o_due.step = 1000 + SEALED_DIG_AFTER
+        priest.level.groped.add((3, 1))
+        priest.level.felt.add((3, 1))
+        priest.level.dead_frontier.add((3, 2))
+        d_eq = priest.dig_out(o_due, view)
+        self.assertIsNotNone(d_eq)
+        self.assertEqual((d_eq.layer, priest.magic.wanted), ("pray", EARTHQUAKE))
+        self.assertEqual(priest.level.earthquake_tries, 1)
+        self.assertEqual(priest.level.groped, set())
+        self.assertEqual(priest.level.felt, set())
+        self.assertEqual(priest.level.dead_frontier, {(3, 2)})   # preserves sealed_since across failed casts
+
+        # Guards: skips Earthquake if recall > 0, adjacent/unseen attacker, finite sealed_cap escape, or PORTAL castable.
+        priest.recall = 1
+        self.assertIsNone(priest.dig_out(o_due, view))
+        priest.recall = 0
+
+        priest.adjacent = [Creature("k", 2, "Kobold")]
+        self.assertIsNone(priest.dig_out(o_due, view))
+        priest.adjacent = []
+
+        priest.unseen_attack = True
+        self.assertIsNone(priest.dig_out(o_due, view))
+        priest.unseen_attack = False
+
+        priest.level.unseen_until = o_due.step + 5
+        self.assertIsNone(priest.dig_out(o_due, view))
+        priest.level.unseen_until = 0
+
+        priest.teleports = 2
+        self.assertIsNone(priest.dig_out(o_due, view))
+        priest.teleports = 0
+
+        priest.wands[TELEPORT_STAFF] = 2
+        self.assertIsNone(priest.dig_out(o_due, view))
+        priest.wands[TELEPORT_STAFF] = 0
+
+        priest.phase = 2
+        self.assertIsNone(priest.dig_out(o_due, view))
+        priest.level.sealed_teleports = 6   # once sealed_cap spent, Earthquake respects retry cooldown first
+        self.assertIsNone(priest.dig_out(o_due, view))
+        o_due.step += EARTHQUAKE_RETRY
+        self.assertIsNotNone(priest.dig_out(o_due, view))
+        self.assertEqual(priest.level.earthquake_tries, 2)
+        priest.phase = 0
+
+        # Stops once EARTHQUAKE_TRIES exhausted, or when PORTAL is castable.
+        priest.level.earthquake_tries = EARTHQUAKE_TRIES
+        self.assertIsNone(priest.dig_out(o_due, view))
+        priest.level.earthquake_tries = 2
+
+        priest.magic.known[PORTAL] = Prayer("b", 8, 9, "Words of Wisdom")
+        self.assertIsNone(priest.dig_out(o_due, view))
+
+        # End-to-end choose() in a 0-searchable-wall sealed pocket: fires finite Teleportation
+        # scroll under sealed_cap instead of Earthquake, then Earthquakes once sealed_cap spent;
+        # walking_down caster also rests to full MP for Earthquake when sealed.
+        from moria_playtest.brain import TELEPORT_SCROLL
+        thick_types = [WALL] * (cols * rows)
+        thick_types[2 * cols + 2] = 0x0
+        thick_types[2 * cols + 10] = 0x0
+        thick_view = View(cols, rows, thick_types, (2, 2), 1)
+        sealed_priest = Brain(for_character(GOALS["balrog"], "dwarf-priest"))
+        sealed_priest.clvl, sealed_priest.max_dlvl, sealed_priest.recall, sealed_priest.teleports = 11, 15, 0, 2
+        sealed_priest.food = 10.0
+        sealed_priest.equip_checked = True
+        sealed_priest.last_dlvl = 1
+        sealed_priest.level.exercise_after = 9999
+        sealed_priest.level.find_traps_after = 9999
+        sealed_priest.level.sealed_since = 1000
+        sealed_priest.magic.study_due = False
+        sealed_priest.magic.listed = True
+        sealed_priest.magic.known[EARTHQUAKE] = Prayer("a", 9, 11, "Chants and Blessings")
+
+        paladin = Brain(for_character(GOALS["balrog"], "human-paladin"))
+        paladin.clvl, paladin.max_dlvl, paladin.food = 21, 15, 10.0
+        paladin.clw, paladin.recall, paladin.torches, paladin.light_left = 5, 2, 5, 1000
+        o_walk_low = command_obs(pos=(2, 2), dlvl=1, clvl=21, hp=200, mhp=200,
+                                 rows={21: "bot            Search*    LV:21  DL:1",
+                                       23: "HP:200/200 MP:16/32 AC:40 AU:100"})
+        o_walk_low.step = 1000 + SEALED_DIG_AFTER
+        self.assertTrue(paladin.walking_down(o_walk_low))
+        d_rest = paladin.rest(o_walk_low, thick_view)
+        self.assertIsNotNone(d_rest)
+        self.assertEqual(d_rest.layer, "rest")
+        open_types = list(thick_types)
+        open_types[2 * cols + 3] = UNKNOWN
+        open_view = View(cols, rows, open_types, (2, 2), 1)
+        self.assertIsNone(paladin.rest(o_walk_low, open_view))
+
+        o_full = command_obs(pos=(2, 2), dlvl=1, clvl=11, hp=61, mhp=61,
+                             rows={21: "bot            Search*    LV:11  DL:1",
+                                   23: "HP:61/61 MP:16/16 AC:22 AU:607"})
+        o_full.step = 1000 + SEALED_DIG_AFTER
+        d_tp = sealed_priest.choose(o_full, thick_view)
+        self.assertEqual((d_tp.layer, sealed_priest.picking), ("phase", TELEPORT_SCROLL))
+        self.assertEqual(sealed_priest.level.sealed_teleports, 1)
+
+        sealed_priest.picking = None
+        sealed_priest.level.sealed_teleports = 6
+        sealed_priest.level.sealed_since = 1000
+        d_choose_eq = sealed_priest.choose(o_full, thick_view)
+        self.assertEqual((d_choose_eq.layer, sealed_priest.magic.wanted), ("pray", EARTHQUAKE))
+
+        # Pass 3 review: after Earthquake clears groped/felt in a dark pocket, cooldown yields
+        # so choose() probes newly opened UNKNOWN squares with grope() before Earthquake #2.
+        dark_types = [WALL] * (cols * rows)
+        dark_types[2 * cols + 2] = 0x0
+        dark_types[2 * cols + 3] = UNKNOWN
+        dark_view = View(cols, rows, dark_types, (2, 2), 1)
+        sealed_priest.dark, sealed_priest.torches, sealed_priest.lamp, sealed_priest.oil = True, 0, False, 0
+        sealed_priest.level.dead_frontier = {(2, 2)}
+        sealed_priest.level.groped = {(2, 3)}
+        sealed_priest.level.felt = {(2, 3)}
+        sealed_priest.level.earthquake_after = 0
+        sealed_priest.level.earthquake_tries = 0
+        sealed_priest.magic.wanted = None
+        o_dark1 = command_obs(pos=(2, 2), dlvl=1, clvl=11, hp=61, mhp=61,
+                              rows={21: "bot            Search*    LV:11  DL:1",
+                                    23: "HP:61/61 MP:16/16 AC:22 AU:607"})
+        o_dark1.step = 1000 + SEALED_DIG_AFTER
+        d_eq_dark = sealed_priest.choose(o_dark1, dark_view)
+        self.assertEqual((d_eq_dark.layer, sealed_priest.magic.wanted), ("pray", EARTHQUAKE))
+
+        o_dark2 = command_obs(pos=(2, 2), dlvl=1, clvl=11, hp=61, mhp=61,
+                              rows={21: "bot            Search*    LV:11  DL:1",
+                                    23: "HP:61/61 MP:16/16 AC:22 AU:607"})
+        o_dark2.step = o_dark1.step + 1
+        d_grope = sealed_priest.choose(o_dark2, dark_view)
+        self.assertEqual(d_grope.layer, "grope")
+
     def test_rubble_blocking_path_tunnels_without_tool(self) -> None:
         """Backlog #17: rubble blocks movement while keeping LOS transparent, and
         the bot tunnels through blocking rubble with '+' + direction even without
@@ -15997,6 +16159,103 @@ class HumanMageBalrogPrepTest(unittest.TestCase):
         d_town = warrior.quaff(town, town_view((5, 5), (2, 2)))
         self.assertIsNotNone(d_town)
         self.assertEqual(d_town.key, KEY_EAT)
+
+    def test_no_food_stops_quaff_from_looping_on_stale_mushroom_restorer(self) -> None:
+        from moria_playtest.brain import KEY_EAT
+        from moria_playtest.goals import for_character
+        priest = Brain(for_character(GOALS["balrog"], "half-troll-priest"))
+        priest.clvl, priest.food, priest.drained = 38, 0.0, {"ST"}
+        priest.restores = {"Mushroom of Restoring": 1}
+        town = town_view((5, 5), (2, 2), dlvl=0)
+
+        d1 = priest.decide(command_obs(pos=(5, 5), dlvl=0, clvl=38, hp=421, mhp=421), town)
+        self.assertEqual((d1.layer, d1.key), ("quaff", KEY_EAT))
+
+        d2 = priest.decide(command_obs(pos=(5, 5), dlvl=0, clvl=38, hp=421, mhp=421,
+                                       rows={0: "You have no food."}), town)
+        self.assertTrue(priest.no_food)
+        self.assertNotIn("Mushroom of Restoring", priest.restores)
+        self.assertNotEqual(d2.key, KEY_EAT)
+
+        d3 = priest.decide(command_obs(pos=(5, 5), dlvl=0, clvl=38, hp=421, mhp=421), town)
+        self.assertNotEqual(d3.key, KEY_EAT)
+
+        # Non-mushroom restorer potions survive "You have no food." and fall back to Q.
+        pot_priest = Brain(for_character(GOALS["balrog"], "half-troll-priest"))
+        pot_priest.clvl, pot_priest.drained = 38, {"ST"}
+        pot_priest.restores = {"Mushroom of Restoring": 1, "Potion of Restore Strength": 1}
+        pot_priest.count_food("You have no food.")
+        self.assertEqual(pot_priest.restores, {"Potion of Restore Strength": 1})
+        d_pot = pot_priest.quaff(command_obs(pos=(5, 5), dlvl=0, clvl=38, hp=421, mhp=421), town)
+        self.assertIsNotNone(d_pot)
+        self.assertEqual((d_pot.layer, d_pot.key), ("quaff", ord("Q")))
+
+        # Direct no_food guard in quaff skips mushroom restorers even if still in restores.
+        guarded = Brain(for_character(GOALS["balrog"], "half-troll-priest"))
+        guarded.clvl, guarded.drained, guarded.no_food = 38, {"ST"}, True
+        guarded.restores = {"Mushroom of Restoring": 1}
+        self.assertIsNone(guarded.quaff(command_obs(pos=(5, 5), dlvl=0, clvl=38, hp=421, mhp=421), town))
+
+        # Crediting a mushroom clears no_food only when n > 0.
+        guarded.credit("Mushroom of Restoring", -1)
+        self.assertTrue(guarded.no_food)
+        guarded.credit("Mushroom of Restoring", 1)
+        self.assertFalse(guarded.no_food)
+
+        # Live pickup of a Mushroom restorer credits restores and clears no_food.
+        picker = Brain(for_character(GOALS["balrog"], "half-troll-priest"))
+        picker.clvl, picker.drained, picker.no_food = 38, {"ST"}, True
+        d_pick = picker.decide(command_obs(pos=(5, 5), dlvl=0, clvl=38, hp=421, mhp=421,
+                                           rows={0: "You picked up a Mushroom of Restoring."}), town)
+        self.assertFalse(picker.no_food)
+        self.assertEqual(picker.restores.get("Mushroom of Restoring"), 1)
+        self.assertEqual((d_pick.layer, d_pick.key), ("quaff", KEY_EAT))
+
+        # sync_counts("potions") and nothing_carried("potions") preserve carried mushrooms; sync_counts("all") clears no_food when a mushroom is held.
+        picker.sync_counts([" a) 2 Potion of Cure Light Wounds"], "potions")
+        self.assertEqual(picker.restores.get("Mushroom of Restoring"), 1)
+        picker.picking = "Potion of Cure Light Wounds"
+        picker.nothing_carried()
+        self.assertEqual(picker.restores.get("Mushroom of Restoring"), 1)
+        picker.no_food = True
+        picker.sync_counts([" a) Mushroom of Restoring"], "all")
+        self.assertFalse(picker.no_food)
+
+        # 40-col clipped pickup and eat of Mushroom of Restore Constitution still credit/restore and clear no_food.
+        clipped = Brain(for_character(GOALS["balrog"], "half-troll-priest"))
+        clipped.clvl, clipped.drained, clipped.no_food = 38, {"CO"}, True
+        clipped.decide(command_obs(pos=(5, 5), dlvl=0, clvl=38, hp=421, mhp=421,
+                                   rows={0: "You picked up a Mushroom of Restore Cons"}), town)
+        self.assertFalse(clipped.no_food)
+        self.assertEqual(clipped.restores.get("Mushroom of Restore Constitution"), 1)
+        clipped.count_food("You eat the Mushroom of Restore Constitu")
+        self.assertEqual((clipped.drained, clipped.restores.get("Mushroom of Restore Constitution")), (set(), 0))
+
+        # Picking up gold/non-food does not reset no_food in eat().
+        picker.food, picker.no_food = 0.0, True
+        hungry_gold = command_obs(pos=(5, 5), dlvl=1, clvl=38, hp=421, mhp=421,
+                                  rows={0: "You picked up 12 gold pieces."})
+        hungry_gold.rows[23] = "HP:421/421 MP:0/0  AC:57 AU:9400241 Hungry"
+        self.assertIsNone(picker.eat(hungry_gold, town))
+        self.assertTrue(picker.no_food)
+
+        # Deferred pack check in dungeon (dlvl>0, food_low) preserves pack_check_due until town (dlvl=0).
+        thief_victim = Brain(for_character(GOALS["balrog"], "half-troll-priest"))
+        thief_victim.food, thief_victim.pack_check_due = 0.0, True
+        self.assertTrue(thief_victim.food_low())
+        self.assertIsNone(thief_victim.check_pack(command_obs(pos=(5, 5), dlvl=1, clvl=38, hp=421, mhp=421), town))
+        self.assertTrue(thief_victim.pack_check_due)
+        d_town_pack = thief_victim.check_pack(command_obs(pos=(5, 5), dlvl=0, clvl=38, hp=421, mhp=421), town)
+        self.assertIsNotNone(d_town_pack)
+        self.assertEqual((d_town_pack.layer, d_town_pack.key), ("gear", ord("I")))
+
+        # Combined thief + pickup + "You have no food." keeps food==0, no_food==True, pack_check_due==True.
+        combo = Brain(for_character(GOALS["balrog"], "half-troll-priest"))
+        combo.food = 2.0
+        combo.restores = {"Mushroom of Restore Constitution": 1, "Potion of Restore Strength": 1}
+        combo.count_food("You picked up a Ration of Food. Your backpack feels lighter. You have no food.")
+        self.assertEqual((combo.food, combo.no_food, combo.pack_check_due), (0, True, True))
+        self.assertEqual(combo.restores, {"Potion of Restore Strength": 1})
 
     def test_way_on_takes_safe_down_stairs_when_max_dlvl_already_deeper(self) -> None:
         from moria_playtest.goals import for_character
