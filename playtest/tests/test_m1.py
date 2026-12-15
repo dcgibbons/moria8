@@ -16160,6 +16160,103 @@ class HumanMageBalrogPrepTest(unittest.TestCase):
         self.assertIsNotNone(d_town)
         self.assertEqual(d_town.key, KEY_EAT)
 
+    def test_no_food_stops_quaff_from_looping_on_stale_mushroom_restorer(self) -> None:
+        from moria_playtest.brain import KEY_EAT
+        from moria_playtest.goals import for_character
+        priest = Brain(for_character(GOALS["balrog"], "half-troll-priest"))
+        priest.clvl, priest.food, priest.drained = 38, 0.0, {"ST"}
+        priest.restores = {"Mushroom of Restoring": 1}
+        town = town_view((5, 5), (2, 2), dlvl=0)
+
+        d1 = priest.decide(command_obs(pos=(5, 5), dlvl=0, clvl=38, hp=421, mhp=421), town)
+        self.assertEqual((d1.layer, d1.key), ("quaff", KEY_EAT))
+
+        d2 = priest.decide(command_obs(pos=(5, 5), dlvl=0, clvl=38, hp=421, mhp=421,
+                                       rows={0: "You have no food."}), town)
+        self.assertTrue(priest.no_food)
+        self.assertNotIn("Mushroom of Restoring", priest.restores)
+        self.assertNotEqual(d2.key, KEY_EAT)
+
+        d3 = priest.decide(command_obs(pos=(5, 5), dlvl=0, clvl=38, hp=421, mhp=421), town)
+        self.assertNotEqual(d3.key, KEY_EAT)
+
+        # Non-mushroom restorer potions survive "You have no food." and fall back to Q.
+        pot_priest = Brain(for_character(GOALS["balrog"], "half-troll-priest"))
+        pot_priest.clvl, pot_priest.drained = 38, {"ST"}
+        pot_priest.restores = {"Mushroom of Restoring": 1, "Potion of Restore Strength": 1}
+        pot_priest.count_food("You have no food.")
+        self.assertEqual(pot_priest.restores, {"Potion of Restore Strength": 1})
+        d_pot = pot_priest.quaff(command_obs(pos=(5, 5), dlvl=0, clvl=38, hp=421, mhp=421), town)
+        self.assertIsNotNone(d_pot)
+        self.assertEqual((d_pot.layer, d_pot.key), ("quaff", ord("Q")))
+
+        # Direct no_food guard in quaff skips mushroom restorers even if still in restores.
+        guarded = Brain(for_character(GOALS["balrog"], "half-troll-priest"))
+        guarded.clvl, guarded.drained, guarded.no_food = 38, {"ST"}, True
+        guarded.restores = {"Mushroom of Restoring": 1}
+        self.assertIsNone(guarded.quaff(command_obs(pos=(5, 5), dlvl=0, clvl=38, hp=421, mhp=421), town))
+
+        # Crediting a mushroom clears no_food only when n > 0.
+        guarded.credit("Mushroom of Restoring", -1)
+        self.assertTrue(guarded.no_food)
+        guarded.credit("Mushroom of Restoring", 1)
+        self.assertFalse(guarded.no_food)
+
+        # Live pickup of a Mushroom restorer credits restores and clears no_food.
+        picker = Brain(for_character(GOALS["balrog"], "half-troll-priest"))
+        picker.clvl, picker.drained, picker.no_food = 38, {"ST"}, True
+        d_pick = picker.decide(command_obs(pos=(5, 5), dlvl=0, clvl=38, hp=421, mhp=421,
+                                           rows={0: "You picked up a Mushroom of Restoring."}), town)
+        self.assertFalse(picker.no_food)
+        self.assertEqual(picker.restores.get("Mushroom of Restoring"), 1)
+        self.assertEqual((d_pick.layer, d_pick.key), ("quaff", KEY_EAT))
+
+        # sync_counts("potions") and nothing_carried("potions") preserve carried mushrooms; sync_counts("all") clears no_food when a mushroom is held.
+        picker.sync_counts([" a) 2 Potion of Cure Light Wounds"], "potions")
+        self.assertEqual(picker.restores.get("Mushroom of Restoring"), 1)
+        picker.picking = "Potion of Cure Light Wounds"
+        picker.nothing_carried()
+        self.assertEqual(picker.restores.get("Mushroom of Restoring"), 1)
+        picker.no_food = True
+        picker.sync_counts([" a) Mushroom of Restoring"], "all")
+        self.assertFalse(picker.no_food)
+
+        # 40-col clipped pickup and eat of Mushroom of Restore Constitution still credit/restore and clear no_food.
+        clipped = Brain(for_character(GOALS["balrog"], "half-troll-priest"))
+        clipped.clvl, clipped.drained, clipped.no_food = 38, {"CO"}, True
+        clipped.decide(command_obs(pos=(5, 5), dlvl=0, clvl=38, hp=421, mhp=421,
+                                   rows={0: "You picked up a Mushroom of Restore Cons"}), town)
+        self.assertFalse(clipped.no_food)
+        self.assertEqual(clipped.restores.get("Mushroom of Restore Constitution"), 1)
+        clipped.count_food("You eat the Mushroom of Restore Constitu")
+        self.assertEqual((clipped.drained, clipped.restores.get("Mushroom of Restore Constitution")), (set(), 0))
+
+        # Picking up gold/non-food does not reset no_food in eat().
+        picker.food, picker.no_food = 0.0, True
+        hungry_gold = command_obs(pos=(5, 5), dlvl=1, clvl=38, hp=421, mhp=421,
+                                  rows={0: "You picked up 12 gold pieces."})
+        hungry_gold.rows[23] = "HP:421/421 MP:0/0  AC:57 AU:9400241 Hungry"
+        self.assertIsNone(picker.eat(hungry_gold, town))
+        self.assertTrue(picker.no_food)
+
+        # Deferred pack check in dungeon (dlvl>0, food_low) preserves pack_check_due until town (dlvl=0).
+        thief_victim = Brain(for_character(GOALS["balrog"], "half-troll-priest"))
+        thief_victim.food, thief_victim.pack_check_due = 0.0, True
+        self.assertTrue(thief_victim.food_low())
+        self.assertIsNone(thief_victim.check_pack(command_obs(pos=(5, 5), dlvl=1, clvl=38, hp=421, mhp=421), town))
+        self.assertTrue(thief_victim.pack_check_due)
+        d_town_pack = thief_victim.check_pack(command_obs(pos=(5, 5), dlvl=0, clvl=38, hp=421, mhp=421), town)
+        self.assertIsNotNone(d_town_pack)
+        self.assertEqual((d_town_pack.layer, d_town_pack.key), ("gear", ord("I")))
+
+        # Combined thief + pickup + "You have no food." keeps food==0, no_food==True, pack_check_due==True.
+        combo = Brain(for_character(GOALS["balrog"], "half-troll-priest"))
+        combo.food = 2.0
+        combo.restores = {"Mushroom of Restore Constitution": 1, "Potion of Restore Strength": 1}
+        combo.count_food("You picked up a Ration of Food. Your backpack feels lighter. You have no food.")
+        self.assertEqual((combo.food, combo.no_food, combo.pack_check_due), (0, True, True))
+        self.assertEqual(combo.restores, {"Potion of Restore Strength": 1})
+
     def test_way_on_takes_safe_down_stairs_when_max_dlvl_already_deeper(self) -> None:
         from moria_playtest.goals import for_character
         warrior = Brain(for_character(GOALS["balrog"], "human-warrior"))

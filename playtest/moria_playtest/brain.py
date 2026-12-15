@@ -624,6 +624,15 @@ RESTORERS = {**{name: (stat,) for name, stat in RESTORE_POTIONS.items()},
              "Mushroom of Restore Constitution": ("CO",),
              "Mushroom of Restoring": ("ST", "IN", "WI", "DX", "CO", "CH"),
              RESTORE_LIFE: (LIFE,)}
+# 40-column ports clip long pickup/eat messages ("You picked up a Mushroom of
+# Restore Cons", "You eat the Mushroom of Restore Constitu"); unique prefixes
+# still match both 40-col and 80-col screens.
+MUSHROOM_RESTORER_PREFIXES = {
+    "Mushroom of Restore Constitution": "Mushroom of Restore Cons",
+    "Mushroom of Restoring": "Mushroom of Restoring",
+}
+MUSHROOM_PICKED = [(name, re.compile(rf"You picked up (?:an? |(\d+) ){re.escape(prefix)}"))
+                   for name, prefix in MUSHROOM_RESTORER_PREFIXES.items()]
 STAT_MAXED = 28          # 18/100 as track_stats reads it (18 + 100 // 10)
 RESIST_WORTH = 0.25      # a breather whose breath, as resisted now, is this share of HP: resist first
 TOWN_REST_STRIKES = 5    # town rests before Word of Recall to the Balrog that may gain nothing (recall_trip)
@@ -2190,9 +2199,7 @@ class Brain:
         count ran 7 over and it starved on DL1 with gold, never sent home
         (build queue, Phase 5, 2026-11-17). sync_counts sets every count.
         Not at the reserve already: that count goes home anyway."""
-        if self.food_low():
-            self.pack_check_due = False
-        if not self.pack_check_due or self.close_threats(obs, view):
+        if not self.pack_check_due or (obs.dlvl > 0 and self.food_low()) or self.close_threats(obs, view):
             return None
         self.pack_check_due, self.listing_pack = False, True
         return Decision(ord("I"), "gear", "look at the pack: count the food")
@@ -4295,6 +4302,8 @@ class Brain:
         elif item.startswith(tuple(RESTORERS)):
             kind = next(k for k in RESTORERS if item.startswith(k))
             self.restores[kind] = max(0, self.restores.get(kind, 0) + n)
+            if kind.startswith("Mushroom") and n > 0:
+                self.no_food = False
         elif item.startswith(tuple(GAIN_POTIONS)):
             kind = next(k for k in GAIN_POTIONS if item.startswith(k))
             self.gains[kind] = max(0, self.gains.get(kind, 0) + n)
@@ -4373,6 +4382,9 @@ class Brain:
         return self.picking is not None or self.pending_item is not None or self.dropping \
             or self.eat_listing or self.magic.listing_books
 
+    def _mushroom_restores(self) -> dict[str, int]:
+        return {k: v for k, v in self.restores.items() if k.startswith("Mushroom") and v}
+
     def sync_counts(self, rows: list[str], scope: str) -> None:
         """Counts kept from messages drift (a scroll burnt, a potion
         shattered, a ration stolen); a listing is the truth. ``scope`` is
@@ -4436,9 +4448,14 @@ class Brain:
             self.extra.update({kind: held(kind) for kind in (SUPER_HEROISM, INVULNERABILITY)})
             self.restore_mana = held(RESTORE_MANA)
             self.gains = {k: held(k) for k in GAIN_POTIONS if held(k)}
+            mushrooms = self._mushroom_restores() if scope == "potions" else {}
             self.restores = {k: held(k) for k in RESTORERS if held(k)}
+            self.restores.update(mushrooms)
             for kind in self.strong:
                 self.strong[kind] = held(kind)
+        if scope in ("food", "all") and (
+                self.food > 0 or (scope == "all" and any(k.startswith("Mushroom") and v for k, v in self.restores.items()))):
+            self.no_food = False
 
     def pick_item(self, obs: Observation) -> Decision:
         """Answer an item prompt (wear, throw): list the items, then pick by name."""
@@ -4599,7 +4616,7 @@ class Brain:
             self.clw = self.neutralize = self.resist_heat = self.resist_cold = self.heroism = self.restore_mana = 0
             self.extra.update({SUPER_HEROISM: 0, INVULNERABILITY: 0})
             self.gains = {}
-            self.restores = {}
+            self.restores = self._mushroom_restores()
             for name in self.strong:
                 self.strong[name] = 0
         self.forget_picking()
@@ -5317,22 +5334,30 @@ class Brain:
         return self.no_food or self.food < self.food_reserve()
 
     def count_food(self, messages: str) -> None:
-        if "You have no food." in messages:
-            self.food = 0
         if "Your backpack feels lighter." in messages:
             # A thief's touch took something (VMS: one of a stack, a whole
             # stack of missiles): the pack list sets every count again.
             self.pack_check_due = True
-        mushroom = next((k for k in RESTORERS if k.startswith("Mushroom") and f"You eat the {k}" in messages), None)
+        if "You have no food." in messages:
+            self.food = 0
+            self.no_food = True
+            for k in [k for k in self.restores if k.startswith("Mushroom")]:
+                self.restores.pop(k, None)
+            return
+        mushroom = next((k for k, prefix in MUSHROOM_RESTORER_PREFIXES.items()
+                         if f"You eat the {prefix}" in messages), None)
         if mushroom is not None:
             # By the message: the only food carried is eaten with no prompt.
             self.restored(mushroom)
         elif any(f"You eat the {f}" in messages for f in FOODS):   # a mushroom is no ration
             self.food = max(0, self.food - (SLIME if "Slime" in messages else 1))
             self.pack_check_due = True
-        elif "You picked up" in messages and any(f in messages for f in FOODS):
-            self.food += SLIME if "Slime" in messages else 1
-            self.no_food = False   # here, not only in eat: a prayer layer can come first
+        elif "You picked up" in messages:
+            if any(f in messages for f in FOODS):
+                self.food += SLIME if "Slime" in messages else 1
+                self.no_food = False   # here, not only in eat: a prayer layer can come first
+            elif any(prefix in messages for prefix in MUSHROOM_RESTORER_PREFIXES.values()):
+                self.no_food = False
 
     def track_fear(self, messages: str) -> bool:
         """Fear as the messages report it; the last fear message on a screen
@@ -5400,6 +5425,9 @@ class Brain:
                     # Resistance armour: worn as a ring found is.
                     self.gear[name] = ("armour", found)
                     self.to_wear.append(name)
+            for name, pat in MUSHROOM_PICKED:
+                if (m := pat.search(messages)):
+                    self.credit(name, int(m.group(1)) if m.group(1) else 1)
         for name in THIS_IS.findall(messages):
             # Identified: what it really is ("This is a Wand of Frost (5 charges).").
             if self.identifying is not None:
@@ -7486,7 +7514,9 @@ class Brain:
         messages = message_text(obs)
         if "You have no food." in messages:
             self.no_food = True
-        elif "You picked up" in messages:
+        elif "You picked up" in messages and (
+                any(f in messages for f in FOODS)
+                or any(prefix in messages for prefix in MUSHROOM_RESTORER_PREFIXES.values())):
             self.no_food = False
         status = status_states(obs)
         if self.no_food or not any(word in status for word in ("Hungry", "Weak", "Faint")):
@@ -8293,7 +8323,7 @@ class Brain:
         drained = self.drained | ({LIFE} if xp_drained else set())
         restore = next((k for k, stats in RESTORERS.items()
                         if drained.intersection(stats) and self.restores.get(k)
-                        and not (k.startswith("Mushroom") and obs.dlvl > 0 and self.food > 0)
+                        and not (k.startswith("Mushroom") and (self.no_food or (obs.dlvl > 0 and self.food > 0)))
                         and (k != RESTORE_LIFE
                              or obs.dlvl == 0
                              or (obs.clvl < MAX_CLVL and getattr(self, "max_clvl", 0) >= MAX_CLVL)
