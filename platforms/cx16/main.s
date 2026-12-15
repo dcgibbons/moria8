@@ -143,6 +143,7 @@ tsi_ram_banks_cached: .byte 0
 // save_slot_index lives in unbanked resident low RAM so the selected slot
 // survives overlay bank switches.
 save_slot_index:    .byte $ff
+save_quick_flags:   .byte 0
 
 // ============================================================
 // Resident import cascade
@@ -893,6 +894,7 @@ ovl_gen_end:
 .assert "Dungeon gen overlay fits 8KB bank", ovl_gen_end <= $c000, true
 
 .segment StorageOverlay
+#define SAVE_QUICK_FLAGS_EXTERNAL
 #import "../shared/save.s"
 #import "save_slot_menu.s"
 #import "disk_setup_cx16.s"

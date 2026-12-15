@@ -720,7 +720,7 @@ function run()
         rec = rec,
     }})
 
-    send_key(0xD3) -- Shift+S -> Disk Setup
+    send_key(0x18) -- Ctrl+X -> Disk Setup
     assert_line("subA_disk_setup", wait_screen("DISK SETUP", 80))
     send_key(0x33) -- '3' Done (default Save: D2:)
     assert_line("subA_init_prompt", wait_screen("Initialize this disk? (Y/N)", 80))
@@ -862,7 +862,7 @@ function run()
         rec = rec2,
     }})
 
-    send_key(0xD3) -- Shift+S -> Select Slot 1-4
+    send_key(0x18) -- Ctrl+X -> Select Slot 1-4
     assert_line("subB_save_slot_prompt_1", wait_screen("Select Slot 1-4", 80))
     check_no_insert()
     send_key(0x31) -- Slot 1
@@ -875,7 +875,7 @@ function run()
     end
     assert_line("subB_overwrite_cancel_returned_town", in_town())
 
-    send_key(0xD3) -- Shift+S again
+    send_key(0x18) -- Ctrl+X again
     assert_line("subB_save_slot_prompt_2", wait_screen("Select Slot 1-4", 80))
     check_no_insert()
     send_key(0x31) -- Slot 1

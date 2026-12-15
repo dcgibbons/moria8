@@ -55,7 +55,8 @@
     .byte $c3   // SHIFT+C — character info
     .byte $d1   // SHIFT+Q — quit
     .byte $c5   // SHIFT+E — eat
-    .byte $d3   // SHIFT+S — save and quit
+    .byte $d3   // SHIFT+S — quick-save (save and keep playing)
+    .byte $18   // CTRL+X — save and quit
     .byte $c6   // SHIFT+F — fire ranged weapon
     .byte $d4   // SHIFT+T — throw item
     .byte $d2   // SHIFT+R — refuel lamp
@@ -96,7 +97,7 @@
     .byte CMD_TAKEOFF, CMD_QUAFF, CMD_READ, CMD_AIM
     .byte CMD_USE, CMD_CAST, CMD_PRAY, CMD_HELP
     .byte CMD_LOOK, CMD_GAIN, CMD_GAIN
-    .byte CMD_CHAR_INFO, CMD_QUIT, CMD_EAT, CMD_SAVE
+    .byte CMD_CHAR_INFO, CMD_QUIT, CMD_EAT, CMD_QUICKSAVE, CMD_SAVE
     .byte CMD_FIRE, CMD_THROW, CMD_REFUEL, CMD_DISARM, CMD_BASH
     .byte CMD_JAM, CMD_MSG_HISTORY
     .byte CMD_AUTOREST, CMD_SEARCH_MODE

@@ -155,6 +155,7 @@ tsi_krev_cached:    .byte 0
 // can read back aux data when map code leaves RAMRD on. $aa is free in the
 // $90-$ef platform window (memory.s).
 .label save_slot_index = $aa
+.label save_quick_flags = $ae
 
 // tramp_dig_ability — pinned jump for tunnel code (resident).
 tramp_dig_ability:
@@ -181,6 +182,7 @@ tramp_dig_ability:
 // save_slot_index is declared in main.s (resident), not in the shared save
 // engine's overlay window, so the loaded/saved slot survives overlay swaps.
 #define SAVE_SLOT_INDEX_EXTERNAL
+#define SAVE_QUICK_FLAGS_EXTERNAL
 #import "reu_stub.s"
 #import "screen_a2.s"
 #import "../../core/6502/color.s"

@@ -158,6 +158,9 @@ rle_lit_len:    .byte 0         // Literal buffer length
 #endif
 save_io_error:  .byte 0         // I/O error flag
 load_result:    .byte LOAD_RESULT_IOERR
+#if !SAVE_QUICK_FLAGS_EXTERNAL
+save_quick_flags: .byte 0       // Quick-save flags (SAVE_QFLAG_*)
+#endif
 #if !SAVE_SLOT_INDEX_EXTERNAL
 save_slot_index: .byte $ff       // $ff until a slot is selected; then 0-3
 #endif
@@ -499,6 +502,8 @@ save_block_table_floor_items_direct_end:
 // ============================================================
 #if HAL_STORAGE_SAVE_CONFIRM_OVERWRITE_PROBE
 save_confirm_overwrite:
+    bit save_quick_flags
+    bvs !save_confirm_yes+      // Bit 6 (SAVE_QFLAG_FAST): skip probe & Overwrite? Y/N
 save_confirm_probe_len:
 #if SAVE_IN_STORAGE_OVERLAY
     lda save_active_probe_name_len
@@ -544,6 +549,8 @@ save_confirm_write_len:
     rts
 #else
 save_select_output_name_c64:
+    bit save_quick_flags
+    bvs !save_select_ok+        // Bit 6 (SAVE_QFLAG_FAST): skip probe & Overwrite? Y/N
     jsr save_file_exists
     bcc !save_select_ok+
     ldx #HSTR_SAVE_OVERWRITE
@@ -604,6 +611,9 @@ save_game:
 #endif
     jmp !save_not_bad_media+
 !save_bad_media:
+    lda save_quick_flags
+    ora #SAVE_QFLAG_SCREEN_DIRTY
+    sta save_quick_flags
     jsr tramp_disk_prepare_selected
     bcc !save_media_ok+
     jmp save_return_fail
@@ -652,6 +662,7 @@ save_return_c64_with_carry:
     bpl !save_slot_ready+
     jsr save_select_slot_prompt
 !save_slot_ready:
+    jsr save_slot_apply_name
 #endif
 #if HAL_STORAGE_SAVE_CONFIRM_OVERWRITE_PROBE
     jsr save_confirm_overwrite
@@ -671,13 +682,7 @@ save_return_c64_with_carry:
     jsr player_search_clear_transient_state
 
     // Reset checksum
-    lda #0
-    sta save_cksum_lo
-    sta save_cksum_hi
-    sta save_io_error
-#if HAL_STORAGE_APPEND_DISK_DETAIL
-    jsr disk_error_clear
-#endif
+    jsr save_reset_stream_state
 
     // Open file for writing
     // SETNAM
@@ -729,23 +734,19 @@ save_open_write_len:
     :save_block(save_magic, SAVE_MAGIC_SIZE)
 
     // 2. Regular resident state, then inventory/equipment (last entry).
-    lda #<save_block_table_pre_inventory
-    sta zp_ptr1
-    lda #>save_block_table_pre_inventory
-    sta zp_ptr1_hi
+    ldx #<save_block_table_pre_inventory
+    ldy #>save_block_table_pre_inventory
     lda #SAVE_BLOCK_PRE_INVENTORY_COUNT
-    jsr save_write_block_table
+    jsr save_write_block_table_xy
 
     // 3. Known-item bitset (ID_KNOWN_BYTES).
     jsr save_write_known_items
 
     // 4. Remaining resident state through monster table.
-    lda #<save_block_table_post_known
-    sta zp_ptr1
-    lda #>save_block_table_post_known
-    sta zp_ptr1_hi
+    ldx #<save_block_table_post_known
+    ldy #>save_block_table_post_known
     lda #SAVE_BLOCK_POST_KNOWN_COUNT
-    jsr save_write_block_table
+    jsr save_write_block_table_xy
 
     // 4b. Door-state and species table.
     jsr save_write_door_state
@@ -758,12 +759,10 @@ save_open_write_len:
     jsr save_write_recall_custom
 #endif
 #if !HAL_STORAGE_RECALL_CUSTOM || !HAL_STORAGE_MAP_BANKED
-    lda #<save_block_table_post_floor
-    sta zp_ptr1
-    lda #>save_block_table_post_floor
-    sta zp_ptr1_hi
+    ldx #<save_block_table_post_floor
+    ldy #>save_block_table_post_floor
     lda #SAVE_BLOCK_POST_FLOOR_COUNT
-    jsr save_write_block_table
+    jsr save_write_block_table_xy
 #endif
 #if HAL_STORAGE_MAP_BANKED
     jsr save_write_map_banked
@@ -810,9 +809,12 @@ save_open_write_len:
     jsr c64_restore_vic_bank0_after_serial
 #endif
 
-    // Show success
+    // Show success (quick-save prints HSTR_SAVE_DONE once after cleanup/redraw)
+    bit save_quick_flags
+    bmi !save_done_skip_msg+
     ldx #HSTR_SAVE_DONE
     jsr huff_print_msg
+!save_done_skip_msg:
 #if HAL_STORAGE_CPU_PORT_RESTORE_AFTER_IO
     lda #BANK_NO_BASIC
     sta hal_memory_cpu_port
@@ -917,13 +919,7 @@ load_game:
     jsr huff_print_msg
 
     // Reset checksum
-    lda #0
-    sta save_cksum_lo
-    sta save_cksum_hi
-    sta save_io_error
-#if HAL_STORAGE_APPEND_DISK_DETAIL
-    jsr disk_error_clear
-#endif
+    jsr save_reset_stream_state
 
 #if HAL_STORAGE_CLOSE_SAVE_FILE_BEFORE_LOAD
     jsr SAVE_CLRCHN
@@ -1050,12 +1046,10 @@ load_open_read_len:
     // --- Read all blocks in same order as save ---
 
     // 2. Regular resident state including inventory/equipment (`8 * TOTAL_INV_SLOTS`).
-    lda #<save_block_table_pre_inventory
-    sta zp_ptr1
-    lda #>save_block_table_pre_inventory
-    sta zp_ptr1_hi
+    ldx #<save_block_table_pre_inventory
+    ldy #>save_block_table_pre_inventory
     lda #SAVE_BLOCK_PRE_INVENTORY_COUNT
-    jsr load_read_block_table
+    jsr load_read_block_table_xy
     // Legacy V2/V3 saves stored slow as negative zp_eff_speed ($80..$ff).
     lda zp_eff_slow
     bne !load_speed_ok+
@@ -1077,13 +1071,11 @@ load_open_read_len:
     jsr load_read_known_items
 
     // 4. Remaining resident state through monster table.
-    lda #<save_block_table_post_known
-    sta zp_ptr1
-    lda #>save_block_table_post_known
-    sta zp_ptr1_hi
+    ldx #<save_block_table_post_known
+    ldy #>save_block_table_post_known
 .if (MAX_MONSTERS > SAVE_V2_MAX_MONSTERS) {
     lda #SAVE_BLOCK_POST_KNOWN_COUNT - 1
-    jsr load_read_block_table
+    jsr load_read_block_table_xy
     lda save_magic_buf + SAVE_MAGIC_SIZE - 1
     cmp #SAVE_VERSION_V2
     bne !load_mon_v3+
@@ -1095,7 +1087,7 @@ load_open_read_len:
 !load_mon_done:
 } else {
     lda #SAVE_BLOCK_POST_KNOWN_COUNT
-    jsr load_read_block_table
+    jsr load_read_block_table_xy
 }
 
     // 4b. Door-state and species table.
@@ -1110,12 +1102,10 @@ load_open_read_len:
     jsr load_read_recall_custom
 #endif
 #if !HAL_STORAGE_RECALL_CUSTOM || !HAL_STORAGE_MAP_BANKED
-    lda #<save_block_table_post_floor
-    sta zp_ptr1
-    lda #>save_block_table_post_floor
-    sta zp_ptr1_hi
+    ldx #<save_block_table_post_floor
+    ldy #>save_block_table_post_floor
     lda #SAVE_BLOCK_POST_FLOOR_COUNT
-    jsr load_read_block_table
+    jsr load_read_block_table_xy
 #endif
 #if HAL_STORAGE_MAP_BANKED
     jsr load_read_map_banked
@@ -1316,12 +1306,26 @@ load_open_read_len:
 #endif
 #endif
 
+save_reset_stream_state:
+    lda #0
+    sta save_cksum_lo
+    sta save_cksum_hi
+    sta save_io_error
+#if HAL_STORAGE_APPEND_DISK_DETAIL
+    jmp disk_error_clear
+#else
+    rts
+#endif
+
 // ============================================================
 // Table-driven regular block I/O
-// Input: zp_ptr1/hi = descriptor table, A = descriptor count
+// Input: zp_ptr1/hi = descriptor table (or X/Y for *_xy), A = descriptor count
 // Descriptor: .word address, .word size
 // Clobbers: A, X, Y, zp_temp2, zp_ptr0/hi for load
 // ============================================================
+save_write_block_table_xy:
+    stx zp_ptr1
+    sty zp_ptr1_hi
 save_write_block_table:
     sta zp_temp2
     ldy #0
@@ -1347,6 +1351,9 @@ save_write_block_table:
     bne !swbt_loop-
     rts
 
+load_read_block_table_xy:
+    stx zp_ptr1
+    sty zp_ptr1_hi
 load_read_block_table:
     sta zp_temp2
     ldy #0
@@ -1654,22 +1661,18 @@ load_read_known_items:
 // Door-state and species table (unconditional in V2)
 // ============================================================
 save_write_door_state:
-    lda #<save_block_table_door_state
-    sta zp_ptr1
-    lda #>save_block_table_door_state
-    sta zp_ptr1_hi
+    ldx #<save_block_table_door_state
+    ldy #>save_block_table_door_state
     lda #SAVE_BLOCK_DOOR_STATE_COUNT
-    jmp save_write_block_table
+    jmp save_write_block_table_xy
 
 load_read_door_state:
     lda #0
     sta door_state_count
-    lda #<save_block_table_door_state
-    sta zp_ptr1
-    lda #>save_block_table_door_state
-    sta zp_ptr1_hi
+    ldx #<save_block_table_door_state
+    ldy #>save_block_table_door_state
     lda #SAVE_BLOCK_DOOR_STATE_COUNT
-    jsr load_read_block_table
+    jsr load_read_block_table_xy
     lda door_state_count
     cmp #MAX_DOOR_STATES + 1
     bcs !lrds_bad+

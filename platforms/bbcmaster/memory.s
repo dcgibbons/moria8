@@ -167,6 +167,7 @@
 .label beeb_mmu_byte         = $9e   // Return byte scratch for mmu_safe_* readers
 .label beeb_ss_open          = $9f
 .label beeb_ss_slot          = $a0
+.label save_quick_flags      = $a1
 .label beeb_aux_ptr          = $a2   // 2 bytes ($a2-$a3): Bank 6 BeebAuxData physical pointer
 .label beeb_aux_ptr_hi       = $a3
 .label beeb_nc_ptr           = $a4   // 2 bytes ($a4-$a5): filename converter pointer

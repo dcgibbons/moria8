@@ -34,6 +34,7 @@
 // (maintainer decision 2026-07-25, strict cross-port parity).
 .const A2_DISK_MODE_TWO_DRIVE = 2
 .const A2_DISK_MODE_SWAP      = 3
+#define HAL_STORAGE_SWAP_DISK_MODE_IS_3
 
 // ProDOS MLI error codes used by the status classifier (shared by
 // storage_mli.s and save_stream.s).

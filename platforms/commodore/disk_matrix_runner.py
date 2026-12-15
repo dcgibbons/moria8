@@ -954,7 +954,7 @@ def _is_town_screen(screen_low: str) -> bool:
 
 def _handle_chargen_or_town_key(
     screen_low: str,
-    want_town_cmd: str = "\xd3",
+    want_town_cmd: str = "\x18",
     state: dict | None = None,
 ) -> str | None:
     """Return keypress advancing new-game creation or sending `want_town_cmd` in town."""
@@ -1150,7 +1150,7 @@ def _run_single_drive_program_rejected(
                     recorder.record("wrong_save_disk", screen)
                     return " "
             if via_save:
-                cg = _handle_chargen_or_town_key(low, "\xd3", state=state)
+                cg = _handle_chargen_or_town_key(low, "\x18", state=state)
                 if cg is not None:
                     return cg
             if "press any key" in low:
@@ -1314,7 +1314,7 @@ def _run_new_save_empty_disk(
                 s.attach_drive(8, boot_copy)
                 state["returned_after"] = True
                 return " "
-            cg = _handle_chargen_or_town_key(low, "\xd3", state=state)
+            cg = _handle_chargen_or_town_key(low, "\x18", state=state)
             if cg is not None:
                 return cg
             if "press any key" in low:
@@ -1449,7 +1449,7 @@ def _run_dual_drive_load_and_optional_save(
                 if not do_save_overwrite:
                     recorder.record("gameplay_resume_after_load", screen)
                     raise StopIteration
-                return "\xd3"
+                return "\x18"
             if "welcome back to moria8" in low or "press any key" in low:
                 return " "
             raise RuntimeError(f"Unexpected screen in {scenario.scenario_id}:\n{screen}")
@@ -1594,7 +1594,7 @@ def _verify_v2_upgrade(
             if "overwrite? y/n" in low:
                 return "Y"
             if _is_town_screen(low):
-                return "\xd3"
+                return "\x18"
             return " "
 
         sess.step_loop(handler)
@@ -1780,7 +1780,7 @@ def _run_load_then_save_new_empty_disk(
             if "press any key" in low:
                 return " "
             if state["in_town"] and _is_town_screen(low):
-                return "\xd3"
+                return "\x18"
             raise RuntimeError(f"Unexpected screen in {scenario.scenario_id}:\n{screen}")
 
         sess.step_loop(handler)
@@ -1889,7 +1889,7 @@ def _run_change_save_drive_flow(
             if "insert program disk" in low:
                 recorder.record("program_disk_prompt_after_save", screen)
                 return " "
-            cg = _handle_chargen_or_town_key(low, "\xd3", state=state)
+            cg = _handle_chargen_or_town_key(low, "\x18", state=state)
             if cg is not None:
                 return cg
             if "press any key" in low:
@@ -2139,7 +2139,7 @@ def _run_write_protected_flow(
                     return " "
                 return " "
             if state["loaded"] and _is_town_screen(low):
-                return "\xd3"
+                return "\x18"
             raise RuntimeError(f"Unexpected screen in {scenario.scenario_id}:\n{screen}")
 
         sess.step_loop(handler)

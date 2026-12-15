@@ -21,7 +21,7 @@ from typing import Any
 from .disk import TextMonitor, blank_d64
 from .game import Mode, Observation
 
-KEY_SAVE = 0xD3   # SHIFT+S: save and quit
+KEY_SAVE = 0x18   # CTRL+X: save and quit
 SAVE_DISK = "save.d64"
 BRAIN = "graduate.vsf"   # the name the brain files hang off (session.brain_pickle_path)
 TEXT_MONITOR_WORKER = 500   # launch.allocate_port range far above the binary monitors'
@@ -82,7 +82,7 @@ def _disk_setup_key(screen: str) -> str | None:
 
 
 def save(game: Any, text: TextMonitor, image: Path) -> None:
-    """At the command prompt, SHIFT+S, then slot 1 through the screens
+    """At the command prompt, CTRL+X, then slot 1 through the screens
     SAVE_SCREENS names; the save ends at the title. Then detach and reattach
     ``image``: true drive emulation writes its tracks to the file only then
     (disk.save_first_time, Rig.flush)."""

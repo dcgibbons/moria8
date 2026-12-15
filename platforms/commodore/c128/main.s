@@ -1198,28 +1198,28 @@ tramp_ui_exit:
 #import "../../../core/6502/item_defs.s"
 #import "legal.s"
 
-tramp_ui_help_display:
+c128_enter_help_pages:
     jsr tramp_ui_enter
     lda #C128_HELP_OVERLAY_ID
     jsr overlay_load
-    bcs !done+
+    bcs !cehp_done+
     lda #<help_pages
     sta help_pages_src_lo
     lda #>help_pages
     sta help_pages_src_hi
+!cehp_done:
+    rts
+
+tramp_ui_help_display:
+    jsr c128_enter_help_pages
+    bcs !fail+
     jsr ui_help_display
-!done:
+!fail:
     jmp tramp_ui_exit
 
 tramp_help_cmd_body:
-    jsr tramp_ui_enter
-    lda #C128_HELP_OVERLAY_ID
-    jsr overlay_load
+    jsr c128_enter_help_pages
     bcs !fail+
-    lda #<help_pages
-    sta help_pages_src_lo
-    lda #>help_pages
-    sta help_pages_src_hi
     jsr help_cmd_body
     jmp tramp_ui_exit
 !fail:
@@ -1227,11 +1227,17 @@ tramp_help_cmd_body:
     jmp tramp_ui_exit
 
 tramp_ui_ui_overlay_patch_target:
+    ldy #C128_UI_OVERLAY_ID
+    .byte $2c                 // BIT abs skips `ldy #C128_HELP_OVERLAY_ID`
+tramp_ui_inv_common:
+    ldy #C128_HELP_OVERLAY_ID
     sta !ui_target+ + 1
     stx !ui_target+ + 2
-tramp_ui_ui_overlay_common:
+    tya
+c128_ui_ovl_a_common:
+    pha
     jsr tramp_ui_enter
-    lda #C128_UI_OVERLAY_ID
+    pla
     jsr overlay_load
     bcs !done+
 !ui_target:
@@ -1239,20 +1245,14 @@ tramp_ui_ui_overlay_common:
 !done:
     jmp tramp_ui_exit
 
+tramp_ui_ui_overlay_common:
+    lda #C128_UI_OVERLAY_ID
+    bne c128_ui_ovl_a_common
+
 tramp_ui_inv_select_display:
     lda #<ui_inv_select_display
     ldx #>ui_inv_select_display
-tramp_ui_inv_common:
-    sta !inv_target+ + 1
-    stx !inv_target+ + 2
-    jsr tramp_ui_enter
-    lda #C128_HELP_OVERLAY_ID
-    jsr overlay_load
-    bcs !done+
-!inv_target:
-    jsr ui_inv_display
-!done:
-    jmp tramp_ui_exit
+    jmp tramp_ui_inv_common
 
 tramp_ui_equip_select_display:
     lda #<ui_equip_select_display
@@ -1293,18 +1293,22 @@ c128_storage_piw_dispatch:
     ldy #C128_STORAGE_OVERLAY_ID
     sty piw_return_overlay
 c128_storage_cmd_run:
-    sta !scmd_target+ + 1
-    stx !scmd_target+ + 2
-    lda #C128_STORAGE_OVERLAY_ID
+    ldy #C128_STORAGE_OVERLAY_ID
+    .byte $2c                 // BIT abs skips `ldy #C128_HELP_OVERLAY_ID` (safe read in $00xx-$0Fxx)
+c128_help_cmd_dispatch:
+    ldy #C128_HELP_OVERLAY_ID
+    sta !ocmd_target+ + 1
+    stx !ocmd_target+ + 2
+    tya
     jsr overlay_load
-    bcs !scmd_fail+
+    bcs !ocmd_fail+
     jsr c128_restore_runtime_guards
     sei
     lda $01
     pha
     :BankOutKernal()
-!scmd_target:
-    jsr item_wear
+!ocmd_target:
+    jsr door_try_open
     pla
     sta $01
     ldy #0
@@ -1314,7 +1318,7 @@ c128_storage_cmd_run:
     sta $ff00
     cli
     rts
-!scmd_fail:
+!ocmd_fail:
     lda #0
     sta piw_return_overlay
     sta c128_equip_return_overlay
@@ -1322,33 +1326,6 @@ c128_storage_cmd_run:
     rts
 
 c128_target_ovl: .byte 0
-
-c128_help_cmd_dispatch:
-    sta !hcmd_target+ + 1
-    stx !hcmd_target+ + 2
-    lda #C128_HELP_OVERLAY_ID
-    jsr overlay_load
-    bcs !hcmd_fail+
-    jsr c128_restore_runtime_guards
-    sei
-    lda $01
-    pha
-    :BankOutKernal()
-!hcmd_target:
-    jsr door_try_open
-    pla
-    sta $01
-    ldy #0
-    sty piw_return_overlay
-    lda #MMU_ALL_RAM
-    sta $ff00
-    cli
-    rts
-!hcmd_fail:
-    lda #0
-    sta piw_return_overlay
-    clc
-    rts
 
 c128_town_magic_dispatch:
     sta !tm_target+ + 1
@@ -2598,6 +2575,8 @@ c128_require_program_media:
 c128_program_media_error_prompt:
     lda #C128_MEDIA_UNKNOWN
     sta c128_media_state
+    lda #1
+    sta disk_prompt_redraw_pending
 c128_program_media_error_shown:
     jsr c128_restore_runtime_guards
     jmp disk_prompt_game_force
@@ -2607,17 +2586,20 @@ c128_require_save_media:
     lda disk_mode
     cmp #1
     bne !prompt_save+
+#if !C128_CARTRIDGE
+    jsr c128_mark_save_dirty
+#endif
     lda c128_media_state
     cmp #C128_MEDIA_SAVE
     bne !prepare_selected+
-    jsr disk_init_drive
-    rts
+    jmp disk_init_drive
 !prepare_selected:
-    jsr tramp_disk_prepare_selected
-    rts
+#if C128_CARTRIDGE
+    jsr c128_mark_save_dirty
+#endif
+    jmp tramp_disk_prepare_selected
 !prompt_save:
-    jsr disk_prompt_save
-    rts
+    jmp disk_prompt_save
 
 c128_modal_require_persist:
 !retry:
@@ -2659,6 +2641,13 @@ c128_modal_require_persist:
     sta c128_modal_slot_state
     rts
 
+c128_mark_save_dirty:
+    lda #SAVE_QFLAG_SCREEN_DIRTY
+c128_set_save_qflag:
+    ora save_quick_flags
+    sta save_quick_flags
+    rts
+
 c128_modal_save_game:
     jsr c128_modal_require_persist
     jsr c128_require_save_media
@@ -2666,19 +2655,30 @@ c128_modal_save_game:
 #if !BYPASS_SLOT_PROMPT
     lda c128_active_save_slot
     sta save_slot_index
+    bmi !cmg_prompt_slot+
+    bit save_quick_flags
+    bpl !cmg_prompt_slot+
+    jsr msg_clear
+    lda #SAVE_QFLAG_FAST
+    jsr c128_set_save_qflag
+    bne !cmg_do_save+           // always taken (SAVE_QFLAG_FAST != 0)
+!cmg_prompt_slot:
     jsr save_select_slot_prompt
 #endif
     jsr ui_prepare_fullscreen_transition
+    jsr c128_mark_save_dirty
+!cmg_do_save:
     jsr save_game
     bcc !save_done+
     lda save_slot_index
     sta c128_active_save_slot
-    jsr c128_modal_require_play
-    sec
-!save_done:
-    rts
+    bcs !save_done+             // always taken (C=1); skips clc
 !save_fail:
     clc
+!save_done:
+    php
+    jsr c128_modal_require_play
+    plp
     rts
 
 c128_modal_load_game:
@@ -2832,6 +2832,7 @@ c128_runtime_load_readst: .byte 0
 c128_modal_slot_state: .byte C128_MODAL_UNKNOWN
 c128_media_state: .byte C128_MEDIA_UNKNOWN
 c128_active_save_slot: .byte $ff
+save_quick_flags:      .byte 0
 kernal_hw_irq_vec_lo: .byte 0
 kernal_hw_irq_vec_hi: .byte 0
 kernal_hw_nmi_vec_lo: .byte 0
@@ -3900,8 +3901,7 @@ recall_clear_all:
 // state before a C128 full-screen prompt or status transition.
 ui_prepare_fullscreen_transition:
     jsr hal_screen_clear
-    jsr ui_reset_message_state
-    rts
+    jmp ui_reset_message_state
 
 welcome_str:
     .text "Welcome to Moria! ?=help. Shift+Q=quit." ; .byte 0
@@ -3928,6 +3928,7 @@ uinv_sep_str:
 
 .segment C128ResidentPersist
 c128_resident_persist_start:
+#define SAVE_QUICK_FLAGS_EXTERNAL
 #import "../../shared/save.s"
 save_prepare_slot_prompt:
     clc

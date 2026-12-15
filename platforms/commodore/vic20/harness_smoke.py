@@ -501,7 +501,7 @@ class VicExperiment:
         self.until(self.sym["main_loop"], blk3_bank=3)
 
     def save_slot(self, slot_key: str) -> None:
-        self.key_at_input(bytes([0xD3]))  # SHIFT+S
+        self.key_at_input(bytes([0x18]))  # CTRL+X
         self.key_at_input(slot_key)
         self.until(self.sym["save_game"], blk3_bank=3)
         self.forbidden.add((self.sym["save_return_fail"], 17))
@@ -770,7 +770,7 @@ def scenario_legal_about_and_help(args: argparse.Namespace, run_dir: Path, sym: 
         exp.forbidden.update(ro_forbidden)
         try:
             exp.write(sym["vic_flash_ready"], b"\x00")
-            exp.key_at_input(bytes([0xD3]))  # SHIFT+S
+            exp.key_at_input(bytes([0x18]))  # CTRL+X
             exp.key_at_input("1")
             exp.until(sym["input_get_modal_dismiss_key"])
             assert sc("Disk is write-protected.") in exp.screen_shadow()[:80], decode_screen(exp.screen_shadow())
@@ -779,7 +779,7 @@ def scenario_legal_about_and_help(args: argparse.Namespace, run_dir: Path, sym: 
             assert exp.snapshot_state() == before, "Read-only Flash save attempt mutated state"
 
             exp.write(sym["disk_setup_done"], b"\x00")
-            exp.key_at_input(bytes([0xD3]))  # SHIFT+S
+            exp.key_at_input(bytes([0x18]))  # CTRL+X
             exp.until(sym["tramp_disk_setup"], blk3_bank=3)
             exp.until(sym["hal_input_get_key"])
             assert sc("ULTIMEM FLASH") in exp.screen_shadow() and sc("(READ-ONLY)") in exp.screen_shadow(), decode_screen(exp.screen_shadow())
@@ -1325,7 +1325,7 @@ def scenario_iec_fault_recovery_and_hiscore(args: argparse.Namespace, run_dir: P
         _select_iec_drive8(exp_ro, sym)
         exp_ro.create_character(name="IECWP")
         before = exp_ro.snapshot_state()
-        exp_ro.key_at_input(bytes([0xD3]))  # SHIFT+S
+        exp_ro.key_at_input(bytes([0x18]))  # CTRL+X
         exp_ro.key_at_input("1")
         exp_ro.until(sym["input_get_modal_dismiss_key"])
         assert sc("Disk is write-protected.") in exp_ro.screen_shadow()[:80], decode_screen(exp_ro.screen_shadow())
@@ -1355,7 +1355,7 @@ def scenario_iec_fault_recovery_and_hiscore(args: argparse.Namespace, run_dir: P
         _select_iec_drive8(exp_full, sym)
         exp_full.create_character(name="IECFUL")
         before = exp_full.snapshot_state()
-        exp_full.key_at_input(bytes([0xD3]))  # SHIFT+S
+        exp_full.key_at_input(bytes([0x18]))  # CTRL+X
         exp_full.key_at_input("1")
         exp_full.until(sym["input_get_modal_dismiss_key"])
         assert sc("Disk is full.") in exp_full.screen_shadow()[:80], decode_screen(exp_full.screen_shadow())
@@ -1382,7 +1382,7 @@ def scenario_iec_fault_recovery_and_hiscore(args: argparse.Namespace, run_dir: P
     try:
         _select_iec_drive8(exp_hof1, sym)
         exp_hof1.create_character(name="IECHOF")
-        exp_hof1.key_at_input(bytes([0xD3]))  # SHIFT+S
+        exp_hof1.key_at_input(bytes([0x18]))  # CTRL+X
         exp_hof1.key_at_input("1")
         exp_hof1.until(sym["save_file_exists"], blk3_bank=3)
         exp_hof1.until(sym["vic_iec_close_cmd_channel_body"], blk3_bank=18)

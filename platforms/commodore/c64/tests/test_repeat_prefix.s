@@ -96,6 +96,8 @@ wizard_wall_walk_active:
     lda #0
     rts
 disk_setup_done:          .byte 0
+save_slot_index:          .byte $ff
+save_quick_flags:         .byte 0
 ds_game_str:              .byte 0
 tun_dig_ability:          .byte 0
 

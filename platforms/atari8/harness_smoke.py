@@ -628,7 +628,7 @@ function run()
     for i = 0, 46 do saved_known[#saved_known + 1] = prog:read_u8(ID_KNOWN_ADDR + i) end
     local saved_rec0 = RECALL_ADDR ~= 0 and prog:read_u8(RECALL_ADDR + 0) or 0
     local saved_rec1 = RECALL_ADDR ~= 0 and prog:read_u8(RECALL_ADDR + 1110) or 0
-    send_key(0xD3) -- SHIFT+S (save & quit) -> prompts Disk Setup on first save
+    send_key(0x18) -- CTRL+X (save & quit) -> prompts Disk Setup on first save
     assert_line("save_disk_setup_prompt", wait_screen("DISK SETUP", 80))
     send_key(0x33) -- 3) Done (default Save: D2:)
     assert_line("save_disk_init_prompt", wait_screen("Initialize this disk? (Y/N)", 80))
@@ -740,7 +740,7 @@ function run()
 
     local ok = start_new_game("A")
     assert_line("neg_chargen_town_ready", ok)
-    send_key(0xD3) -- SHIFT+S -> Disk Setup
+    send_key(0x18) -- CTRL+X -> Disk Setup
     assert_line("neg_disk_setup_prompt", wait_screen("DISK SETUP", 80))
     send_key(0x33) -- 3) Done (default Save: D2:)
     assert_line("neg_init_prompt", wait_screen("Initialize this disk? (Y/N)", 80))
@@ -857,7 +857,7 @@ function run()
     assert_line("neg_v2_loaded", prog:read_u8(PLAYER_X_ADDR) > 0 and in_town())
 
     dirty_sectors = {}
-    send_key(0xD3) -- SHIFT+S -> upgrade V2 in RAM back to V3 on disk
+    send_key(0x18) -- CTRL+X -> upgrade V2 in RAM back to V3 on disk
     assert_line("neg_v2_save_slots", wait_screen("Select Slot 1-4", 80))
     send_key(0x31)
     local overwrite_sent = false
@@ -924,7 +924,7 @@ function run()
     })
     assert_line("neg_mount_wr_fail", save_drive:load("LEGAL_SAVE_IMAGE") == nil)
 
-    send_key(0xD3) -- SHIFT+S -> Slot 3 (deleted SAVE2.SAV -> OPEN error)
+    send_key(0x18) -- CTRL+X -> Slot 3 (deleted SAVE2.SAV -> OPEN error)
     assert_line("neg_wr_open_slots", wait_screen("Select Slot 1-4", 80))
     send_key(0x33)
     assert_line("neg_wr_open_rejected", wait_screen("Disk error!", 100) and not screen_has("Game saved!") and not in_town())
@@ -932,7 +932,7 @@ function run()
     wait_frames(30)
     assert_line("neg_wr_open_recovery", in_town())
 
-    send_key(0xD3) -- SHIFT+S -> Slot 2 (4-sector SAVE1.SAV -> DISK_FULL mid-write)
+    send_key(0x18) -- CTRL+X -> Slot 2 (4-sector SAVE1.SAV -> DISK_FULL mid-write)
     assert_line("neg_wr_full_slots", wait_screen("Select Slot 1-4", 80))
     send_key(0x32)
     assert_line("neg_wr_full_rejected", wait_screen("Disk error!", 100) and not screen_has("Game saved!") and not in_town())
@@ -947,7 +947,7 @@ function run()
     })
     assert_line("neg_mount_wr_valid", save_drive:load("LEGAL_SAVE_IMAGE") == nil)
     dirty_sectors = {}
-    send_key(0xD3) -- SHIFT+S -> Slot 1 (writable 68-sector SAVE0.SAV)
+    send_key(0x18) -- CTRL+X -> Slot 1 (writable 68-sector SAVE0.SAV)
     assert_line("neg_wr_valid_slots", wait_screen("Select Slot 1-4", 80))
     send_key(0x31)
     assert_line("neg_wr_valid_overwrite", wait_screen("Overwrite?", 80))
@@ -1845,7 +1845,7 @@ function run()
     assert_line("v2_fixture_loaded", prog:read_u8(PLAYER_X_ADDR) > 0 and in_town())
 {inv_check_lua}
 
-    send_key(0xD3) -- SHIFT+S
+    send_key(0x18) -- CTRL+X
     assert_line("v2_fixture_resave_slots", wait_screen("Select Slot 1-4", 80))
     send_key(0x31)
     local overwrite_sent = false

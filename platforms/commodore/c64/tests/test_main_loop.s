@@ -23,7 +23,7 @@ bootstrap:
     jmp test_start
 
 test_finish:
-    ldx #58
+    ldx #63
 !copy:
     lda tc_results,x
     sta $0400,x
@@ -101,6 +101,10 @@ wizard_wall_walk_active:
 
 disk_setup_done:
     .byte 0
+save_slot_index:
+    .byte $ff
+save_quick_flags:
+    .byte 0
 
 cmd_wizard_entry:
     inc test_wizard_calls
@@ -108,11 +112,15 @@ cmd_wizard_entry:
 
 save_game:
     inc test_save_game_calls
+    lda save_quick_flags
+    sta test_save_quick_flags_seen
     lda test_save_success
     beq !save_fail+
     sec
     rts
 !save_fail:
+    lda #3                      // simulate candidate slot leak before fail/decline
+    sta save_slot_index
     clc
     rts
 
@@ -128,6 +136,11 @@ disk_prompt_save:
 
 disk_prompt_game:
     inc test_disk_prompt_game_calls
+    rts
+
+t55_probe_ok:
+    clc                              // the program disk answers this time
+t55_return:
     rts
 
 ds_game_str:
@@ -383,7 +396,7 @@ mad_dmg_hi: .byte 0
 save_welcome_str:
     .text "WELCOME BACK" ; .byte 0
 
-tc_results: .fill 59, $ff
+tc_results: .fill 64, $ff
 
 test_cmd_idx: .byte 0
 test_cmd_len: .byte 0
@@ -421,6 +434,8 @@ test_item_pickup_calls: .byte 0
 test_search_scan_calls: .byte 0
 test_wizard_calls: .byte 0
 test_save_game_calls: .byte 0
+test_save_quick_flags_seen: .byte 0
+test_huff_save_done_calls: .byte 0
 test_winner_royal_calls: .byte 0
 test_wpsb_calls: .byte 0
 test_disk_prompt_save_calls: .byte 0
@@ -606,6 +621,9 @@ reset_state:
     sta test_search_scan_calls
     sta test_wizard_calls
     sta test_save_game_calls
+    sta test_save_quick_flags_seen
+    sta test_huff_save_done_calls
+    sta save_quick_flags
     sta test_winner_royal_calls
     sta test_wpsb_calls
     sta test_disk_prompt_save_calls
@@ -684,6 +702,10 @@ reset_state:
     sta zp_search_count
     sta disk_setup_done
     sta player_data + PL_FLAGS
+    lda #$ff
+    sta save_slot_index
+    lda #0
+    sta disk_prompt_redraw_pending
     sta auto_rest_active
     lda #10
     sta zp_player_x
@@ -791,6 +813,13 @@ test_input_run_cancel_check:
 
 test_wpsb_spy:
     inc test_wpsb_calls
+    rts
+
+test_huff_print_msg:
+    cpx #HSTR_SAVE_DONE
+    bne !thpm_done+
+    inc test_huff_save_done_calls
+!thpm_done:
     rts
 
 test_msg_clear:
@@ -3192,11 +3221,16 @@ test_start:
     lda disk_prompt_redraw_pending
     beq !t55_fail+
     lda #$01
-    sta tc_results + 54
-    jmp !t56+
+    .byte $2c
 !t55_fail:
-    lda #0
+    lda #$00
     sta tc_results + 54
+    lda #$ee                    // restore `inc test_disk_prompt_game_calls`
+    sta disk_prompt_game
+    lda #<test_disk_prompt_game_calls
+    sta disk_prompt_game + 1
+    lda #>test_disk_prompt_game_calls
+    sta disk_prompt_game + 2
 
     // Test 56: a loaded game gets its weapon's to-hit back and the AC the
     // monsters and status line read (zp_player_ac) from the worn armour:
@@ -3398,17 +3432,213 @@ test_start:
     cmp #PLF_MALE
     bne !t59_fail+
     lda #$01
-    sta tc_results + 58
-    jmp test_finish
+    .byte $2c
 !t59_fail:
     lda #$00
     sta tc_results + 58
-    jmp test_finish
 
-t55_probe_ok:
-    clc                              // the program disk answers this time
-t55_return:
-    rts
+    // Test 60: first-time CMD_QUICKSAVE (save_slot_index == $ff) marks screen
+    // dirty, redraws gameplay view, prints HSTR_SAVE_DONE, clears flags, and
+    // resumes gameplay in 0 turns before the next command.
+!t60:
+    jsr reset_state
+    :PatchJump(huff_print_msg, test_huff_print_msg)
+    lda #59
+    sta test_case_idx
+    lda #1
+    sta disk_setup_done
+    sta test_save_success
+    sta test_move_ok
+    lda #CMD_QUICKSAVE
+    sta test_cmd_script
+    lda #CMD_MOVE_N
+    sta test_cmd_script + 1
+    lda #2
+    sta test_cmd_len
+    jsr run_case
+    lda test_save_game_calls
+    cmp #1
+    bne !t60_fail+
+    lda test_save_quick_flags_seen
+    cmp #(SAVE_QFLAG_QUICK | SAVE_QFLAG_SCREEN_DIRTY)
+    bne !t60_fail+
+    lda save_quick_flags
+    bne !t60_fail+
+    lda test_ui_safe_clear_calls
+    cmp #2                      // 1 pre-save clear + 1 in ui_view_redraw_gameplay_view
+    bne !t60_fail+
+    lda test_viewport_calls
+    cmp #2                      // 1 from ui_view_redraw_gameplay_view + 1 from CMD_MOVE_N
+    bne !t60_fail+
+    lda test_huff_save_done_calls
+    cmp #1
+    bne !t60_fail+
+    lda test_turn_calls
+    cmp #1                      // CMD_QUICKSAVE took 0 turns; CMD_MOVE_N took 1 turn
+    bne !t60_fail+
+    lda test_player_try_move_calls
+    cmp #1
+    bne !t60_fail+
+    lda test_game_over_prompt_calls
+    cmp #1                      // only trailing auto-CMD_QUIT exited
+    bne !t60_fail+
+    lda #$01
+    .byte $2c
+!t60_fail:
+    lda #$00
+    sta tc_results + 59
+
+    // Test 61: repeat CMD_QUICKSAVE (save_slot_index = 2) uses SAVE_QFLAG_FAST,
+    // skips full-screen clear/redraw, refreshes status + HSTR_SAVE_DONE in place,
+    // and resumes gameplay in 0 turns.
+!t61:
+    jsr reset_state
+    lda #60
+    sta test_case_idx
+    lda #1
+    sta disk_setup_done
+    sta test_save_success
+    lda #2
+    sta save_slot_index
+    lda #CMD_QUICKSAVE
+    sta test_cmd_script
+    lda #1
+    sta test_cmd_len
+    jsr run_case
+    lda test_save_game_calls
+    cmp #1
+    bne !t61_fail+
+    lda test_save_quick_flags_seen
+    cmp #(SAVE_QFLAG_QUICK | SAVE_QFLAG_FAST)
+    bne !t61_fail+
+    lda save_quick_flags
+    bne !t61_fail+
+    lda test_ui_safe_clear_calls
+    bne !t61_fail+
+    lda test_viewport_calls
+    bne !t61_fail+
+    lda test_status_calls
+    cmp #1
+    bne !t61_fail+
+    lda test_huff_save_done_calls
+    cmp #1
+    bne !t61_fail+
+    lda test_turn_calls
+    bne !t61_fail+
+    lda #$01
+    .byte $2c
+!t61_fail:
+    lda #$00
+    sta tc_results + 60
+
+    // Test 62: failed/cancelled CMD_QUICKSAVE clears flags and continues gameplay
+    // without printing HSTR_SAVE_DONE.
+!t62:
+    jsr reset_state
+    lda #61
+    sta test_case_idx
+    lda #1
+    sta disk_setup_done
+    sta test_move_ok
+    lda #2
+    sta save_slot_index
+    lda #CMD_QUICKSAVE
+    sta test_cmd_script
+    lda #CMD_MOVE_N
+    sta test_cmd_script + 1
+    lda #2
+    sta test_cmd_len
+    jsr run_case
+    lda test_save_game_calls
+    cmp #1
+    bne !t62_fail+
+    lda save_quick_flags
+    bne !t62_fail+
+    lda test_huff_save_done_calls
+    bne !t62_fail+
+    lda save_slot_index
+    cmp #2
+    bne !t62_fail+
+    lda test_player_try_move_calls
+    cmp #1
+    bne !t62_fail+
+    lda #$01
+    .byte $2c
+!t62_fail:
+    lda #$00
+    sta tc_results + 61
+
+    // Test 63: CMD_QUICKSAVE with GAME_FLAG_WINNER is blocked without calling save_game.
+!t63:
+    jsr reset_state
+    :PatchJump(winner_print_save_blocked, test_wpsb_spy)
+    lda #62
+    sta test_case_idx
+    lda #1
+    sta disk_setup_done
+    sta test_save_success
+    lda zp_game_flags
+    ora #GAME_FLAG_WINNER
+    sta zp_game_flags
+    lda #CMD_QUICKSAVE
+    sta test_cmd_script
+    lda #1
+    sta test_cmd_len
+    jsr run_case
+    lda test_save_game_calls
+    bne !t63_fail+
+    lda test_wpsb_calls
+    cmp #1
+    bne !t63_fail+
+    lda save_quick_flags
+    bne !t63_fail+
+    lda #$01
+    .byte $2c
+!t63_fail:
+    lda #$00
+    sta tc_results + 62
+    lda zp_game_flags
+    and #~GAME_FLAG_WINNER & $ff
+    sta zp_game_flags
+
+    // Test 64: CMD_SAVE (CTRL+X) with an active slot still clears screen, runs
+    // non-quick save, omits game_loop HSTR_SAVE_DONE, and exits to title.
+!t64:
+    jsr reset_state
+    lda #63
+    sta test_case_idx
+    lda #1
+    sta disk_setup_done
+    sta test_save_success
+    lda #2
+    sta save_slot_index
+    lda #CMD_SAVE
+    sta test_cmd_script
+    lda #1
+    sta test_cmd_len
+    jsr run_case
+    lda test_save_game_calls
+    cmp #1
+    bne !t64_fail+
+    lda test_save_quick_flags_seen
+    cmp #SAVE_QFLAG_SCREEN_DIRTY
+    bne !t64_fail+
+    lda save_quick_flags
+    bne !t64_fail+
+    lda test_ui_safe_clear_calls
+    cmp #1
+    bne !t64_fail+
+    lda test_huff_save_done_calls
+    bne !t64_fail+
+    lda test_game_over_prompt_calls
+    cmp #1
+    bne !t64_fail+
+    lda #$01
+    .byte $2c
+!t64_fail:
+    lda #$00
+    sta tc_results + 63
+    jmp test_finish
 
 // A trap of type 0 at the player's reset position (10, 10).
 t49_trap_under_player:

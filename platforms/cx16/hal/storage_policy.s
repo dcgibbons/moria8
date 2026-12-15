@@ -35,9 +35,11 @@
 // and streamed by the platform map helpers (save_stream.s).
 #define HAL_STORAGE_MAP_BANKED
 #define HAL_STORAGE_NO_UNIT_TEST_STUBS
+// All 21 RAM banks are preloaded on both SD/HostFS and cartridge builds
+// (disk_prompt_save/disk_prompt_game are no-ops in platforms/cx16/main.s).
+#define HAL_STORAGE_PROGRAM_MEDIA_ALWAYS_AVAILABLE
 
 #if CX16_CARTRIDGE
-#define HAL_STORAGE_PROGRAM_MEDIA_ALWAYS_AVAILABLE
 #define HAL_STORAGE_ASSET_LOAD_INFALLIBLE
 #else
 #define HAL_STORAGE_LEGAL_BURST_READ

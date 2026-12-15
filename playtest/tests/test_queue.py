@@ -3288,7 +3288,7 @@ class GraduateSaveTest(unittest.TestCase):
 
         def press(self, key: int):   # type: ignore[no-untyped-def]
             want, screen = self.screens.pop(0)
-            self.keys.append(chr(key) if key < 0x80 else "S+")
+            self.keys.append(chr(key))
             assert self.keys[-1] == want, (self.keys, want)
             return mock.Mock(rows=screen.split("\n"))
 
@@ -3304,7 +3304,7 @@ class GraduateSaveTest(unittest.TestCase):
     def test_a_detach_error_fails(self) -> None:
         from moria_playtest import graduate
         slots = "Save Slots:\n1) *bot\n2)  Empty\nSelect Slot 1-4"
-        game = self.Game([("S+", slots), ("1", "Overwrite? Y/N"),
+        game = self.Game([("\x18", slots), ("1", "Overwrite? Y/N"),
                           ("Y", "Overwrite? Y/N\nSaving game... -more-"), (" ", "N)ew  L)oad")])
         text = mock.Mock(command=mock.Mock(return_value="ERROR: detach 9 failed"))
         with self.assertRaises(graduate.GraduateError):
@@ -3313,27 +3313,27 @@ class GraduateSaveTest(unittest.TestCase):
 
     def test_a_first_save(self) -> None:
         slots = "Save Slots:\n1)  Empty\nSelect Slot 1-4"
-        self.assertEqual(self.save([("S+", "Disk Setup\n3) Done"), ("3", "Insert a Save Disk"),
+        self.assertEqual(self.save([("\x18", "Disk Setup\n3) Done"), ("3", "Insert a Save Disk"),
                                     (" ", "Initialize this disk? Y/N"), ("Y", slots), ("1", "N)ew  L)oad")]),
-                         ["S+", "3", " ", "Y", "1"])
+                         ["\x18", "3", " ", "Y", "1"])
 
     def test_a_loaded_games_save_overwrites_slot_1(self) -> None:
         slots = "Save Slots:\n1) *bot\n2)  Empty\nSelect Slot 1-4"
-        self.assertEqual(self.save([("S+", slots), ("1", "Overwrite? Y/N"),
+        self.assertEqual(self.save([("\x18", slots), ("1", "Overwrite? Y/N"),
                                     ("Y", "Overwrite? Y/N\nSaving game... -more-"), (" ", "N)ew  L)oad")]),
-                         ["S+", "1", "Y", " "])
+                         ["\x18", "1", "Y", " "])
 
     def test_an_unknown_screen_fails(self) -> None:
         from moria_playtest import graduate
         with self.assertRaises(graduate.GraduateError):
-            self.save([("S+", "Disk error")])
+            self.save([("\x18", "Disk error")])
 
     def test_a_first_save_switches_save_drive_to_9(self) -> None:
         slots = "Save Slots:\n1)  Empty\nSelect Slot 1-4"
         menu8 = "Disk Setup\nProgram:  8\nSave:     8\n1) Same as program\n2) Pick save drive\n3) Done"
         menu9 = "Disk Setup\nProgram:  8\nSave:     9\n1) Same as program\n2) Pick save drive\n3) Done"
         self.assertEqual(self.save([
-            ("S+", menu8),
+            ("\x18", menu8),
             ("2", "Disk Setup\nSave drive (8-11): "),
             ("9", "Disk Setup\nSave drive (8-11): 9"),
             ("\r", menu9),
@@ -3341,18 +3341,18 @@ class GraduateSaveTest(unittest.TestCase):
             (" ", "Disk Setup\nNo Save Disk marker found.\nInitialize this disk? (Y/N)"),
             ("Y", slots),
             ("1", "N)ew  L)oad"),
-        ]), ["S+", "2", "9", "\r", "3", " ", "Y", "1"])
+        ]), ["\x18", "2", "9", "\r", "3", " ", "Y", "1"])
 
     def test_a_first_save_keeps_drive_9_when_already_selected(self) -> None:
         slots = "Save Slots:\n1)  Empty\nSelect Slot 1-4"
         menu9 = "Disk Setup\nProgram:  8\nSave:     9\n1) Same as program\n2) Pick save drive\n3) Done"
         self.assertEqual(self.save([
-            ("S+", menu9),
+            ("\x18", menu9),
             ("3", "Disk Setup\nInsert a Save Disk in\ndrive  9.\nPress any key"),
             (" ", "Disk Setup\nNo Save Disk marker found.\nInitialize this disk? (Y/N)"),
             ("Y", slots),
             ("1", "N)ew  L)oad"),
-        ]), ["S+", "3", " ", "Y", "1"])
+        ]), ["\x18", "3", " ", "Y", "1"])
 
     def test_load_switches_save_drive_to_9(self) -> None:
         from moria_playtest import graduate
@@ -3376,7 +3376,7 @@ class GraduateSaveTest(unittest.TestCase):
 
             def press(self, key: int):   # type: ignore[no-untyped-def]
                 want, screen, mode = screens.pop(0)
-                self.keys.append(chr(key) if key < 0x80 else "S+")
+                self.keys.append(chr(key))
                 assert self.keys[-1] == want, (self.keys, want)
                 return mock.Mock(rows=screen.split("\n"), mode=mode)
 

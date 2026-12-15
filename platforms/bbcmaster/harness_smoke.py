@@ -667,7 +667,7 @@ function run()
     inv_seed(32, {ITEM_SLOT_CLOAK, 1, 0, 0, 0, 2, 2, ITEM_PAGE_CLOAK})
     inv_seed(33, {ITEM_SLOT_DAGGER, 1, 0, 3, 4, 0, 2, ITEM_PAGE_DAGGER | 6})
     write_shadow_u8(0x43D8, 0x5A)             -- BeebLynneAux $3F80 + 278 * 4 (recall[278] byte 0)
-    send_key(0xD3) -- SHIFT+S (save & quit) -> prompts Disk Setup on first save
+    send_key(0x18) -- CTRL+X (save & quit) -> prompts Disk Setup on first save
     assert_line("save_disk_setup_prompt", wait_screen("DISK SETUP", 80))
     send_key(0x32) -- 2) Pick save drive
     wait_screen("Save drive (0-3):", 60)
@@ -792,7 +792,7 @@ end
     local function init_drive1()
         local ok = start_new_game("A")
         assert_line("neg_chargen_town_ready", ok)
-        send_key(0xD3) -- SHIFT+S -> Disk Setup
+        send_key(0x18) -- CTRL+X -> Disk Setup
         assert_line("neg_disk_setup_prompt", wait_screen("DISK SETUP", 80))
         send_key(0x32)
         wait_screen("Save drive (0-3):", 60)
@@ -828,7 +828,7 @@ end
     save_drive:unload()
     write_ssd(make_ssd_image({{0xA4, "SAVE0", 64, 3, "M8SV\x07\x02\x30\x23"}, {0x24, "MORIAID", 6, 2}}))
     assert_line("neg_mount_wr_locked", save_drive:load("LEGAL_SAVE_IMAGE") == nil)
-    send_key(0xD3)
+    send_key(0x18)
     assert_line("neg_wr_locked_slots", wait_screen("Select Slot 1-4", 80))
     send_key(0x31)
     assert_line("neg_wr_locked_overwrite", wait_screen("Overwrite?", 80))
@@ -848,7 +848,7 @@ end
     save_drive:unload()
     write_ssd(ssd_blank)
     assert_line("neg_mount_wr_valid", save_drive:load("LEGAL_SAVE_IMAGE") == nil)
-    send_key(0xD3)
+    send_key(0x18)
     assert_line("neg_wr_valid_slots", wait_screen("Select Slot 1-4", 80))
     send_key(0x31)
     for _ = 1, 300 do
@@ -964,7 +964,7 @@ end
         end
     end
     assert_line("neg_v2_monster_tail_padded", v2_tail_ok)
-    send_key(0xD3) -- SHIFT+S -> upgrade V2 back to V3
+    send_key(0x18) -- CTRL+X -> upgrade V2 back to V3
     assert_line("neg_v2_save_slots", wait_screen("Select Slot 1-4", 80))
     send_key(0x31)
     local sent_y = false
@@ -2539,7 +2539,7 @@ function run()
     end
     assert_line("v2_fixture_monster_tail_padded", tail_ok)
 
-    send_key(0xD3) -- SHIFT+S
+    send_key(0x18) -- CTRL+X
     assert_line("v2_fixture_resave_slots", wait_screen("Select Slot 1-4", 80))
     send_key(0x31)
     local overwrite_sent = false

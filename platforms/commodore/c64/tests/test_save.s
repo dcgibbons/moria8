@@ -27,7 +27,7 @@ bootstrap:
 // Must be in low memory (before imports) so BRK address is below $A000.
 // VICE breakpoint on $A000+ can false-trigger during BASIC ROM execution.
 test_finish:
-    ldx #44
+    ldx #45
 !copy:
     lda tc_results,x
     sta $0400,x
@@ -386,7 +386,7 @@ rle_decompress_map:
 !:  rts
 
 // Test result buffer — copy to $0400 at end (msg_print clobbers $0400)
-tc_results: .fill 45, $ff
+tc_results: .fill 46, $ff
 
 // ui_character.s dropped to keep the test body under MAP_BASE.
 ui_char_display:
@@ -844,7 +844,7 @@ test_start:
     sta rle_work_hi
 
     // Initialize result area to $ff (untested)
-    ldx #44
+    ldx #45
     lda #$ff
 !clr:
     sta tc_results,x
@@ -4267,6 +4267,47 @@ t29_fail_code:
     sta tc_results + 44
     lda #0
     sta test_save_t45_ck_active
+    sta test_save_eof_hi
+    sta test_save_readst_value
+    sta test_save_marker_present
+
+    // ============================================================
+    // Test 46: Quick-Save fast path (SAVE_QFLAG_QUICK | SAVE_QFLAG_FAST)
+    // skips overwrite confirmation probe/prompt and omits HSTR_SAVE_DONE
+    // inside save_game so game_loop handles message timing.
+    // ============================================================
+    jsr ts_reset_io_state
+    :PatchJump(save_file_exists, test_save_file_exists)
+    lda #0
+    sta test_save_file_exists_calls
+    sta test_save_dismiss_calls
+    lda #$ff
+    sta test_save_last_msg
+    sta test_save_eof_hi
+    lda #1
+    sta test_save_marker_present
+    sta disk_setup_done
+    lda #<T45_STREAM_BUF
+    sta zp_ptr2
+    lda #>T45_STREAM_BUF
+    sta zp_ptr2_hi
+    lda #(SAVE_QFLAG_QUICK | SAVE_QFLAG_FAST)
+    sta save_quick_flags
+    jsr save_game
+    bcc !t46_fail+
+    lda test_save_file_exists_calls
+    bne !t46_fail+
+    lda test_save_last_msg
+    cmp #HSTR_SAVE_SAVING
+    bne !t46_fail+
+    lda #$01
+    .byte $2c
+!t46_fail:
+    lda #$00
+    sta tc_results + 45
+    :PatchJump(save_file_exists, test_save_file_not_exists)
+    lda #0
+    sta save_quick_flags
     sta test_save_eof_hi
     sta test_save_readst_value
     sta test_save_marker_present

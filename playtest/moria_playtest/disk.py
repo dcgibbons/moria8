@@ -642,12 +642,12 @@ def read_hof_media(rig: Rig, save: Path) -> list[dict[str, int | str]]:
 
 # -- flows (the screens and keys of the C64 UI; see the explore option) ------------
 
-KEY_SAVE = 0xD3   # SHIFT+S: save and quit
+KEY_SAVE = 0x18   # CTRL+X: save and quit
 KEY_QUIT = 0xD1   # SHIFT+Q: quit without saving
 
 
 def save_first_time(rig: Rig, slot: str = "1") -> None:
-    """SHIFT+S with no Disk Setup yet: initialize save media and pick ``slot``."""
+    """CTRL+X with no Disk Setup yet: initialize save media and pick ``slot``."""
     rig.press(KEY_SAVE)
     if rig.port.name == "cx16":
         rig.expect("Select Slot")
@@ -789,7 +789,7 @@ def overwrite_slot_losing_status(rig: Rig, slot: str) -> None:
 
 
 def overwrite_slot(rig: Rig, slot: str) -> None:
-    """SHIFT+S, a used ``slot``, Y to overwrite: the save starts."""
+    """CTRL+X, a used ``slot``, Y to overwrite: the save starts."""
     rig.press(KEY_SAVE)
     rig.expect("Select Slot")
     rig.press(slot)
@@ -798,7 +798,7 @@ def overwrite_slot(rig: Rig, slot: str) -> None:
 
 
 def save_again(rig: Rig, slot: str = "1") -> None:
-    """SHIFT+S after Disk Setup: the slot (overwriting), ending at the title."""
+    """CTRL+X after Disk Setup: the slot (overwriting), ending at the title."""
     rig.press(KEY_SAVE)
     answer(rig, [("Select Slot", slot), ("Y/N", "Y"), ("Press any key", " ")], "N)ew  L)oad")
 

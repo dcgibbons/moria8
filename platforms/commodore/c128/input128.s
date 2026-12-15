@@ -796,7 +796,7 @@ input_normalize_ctrl_chords_with_state:
     stx inct_save_x
     pha
     and #$7f
-    ldx #4
+    ldx #5
 !inct_loop:
     cmp inct_keys,x
     beq !inct_hit+
@@ -812,7 +812,7 @@ input_normalize_ctrl_chords_with_state:
     ldx inct_save_x
     rts
 inct_keys:
-    .byte $57, $42, $52, $44, $50
+    .byte $57, $42, $52, $44, $50, $58
 inct_save_x:
     .byte 0
 #endif

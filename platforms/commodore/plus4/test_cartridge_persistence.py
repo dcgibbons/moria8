@@ -98,7 +98,7 @@ def snapshot(exp: Experiment) -> dict[str, bytes]:
 
 
 def save(exp: Experiment, overwrite: bool = False, cancel: bool = False) -> dict[str, bytes] | None:
-    exp.key_at_input(bytes([0xD3]))  # SHIFT+S, normal Save and Quit dispatch
+    exp.key_at_input(bytes([0x18]))  # CTRL+X, normal Save and Quit dispatch
     exp.key_at_input("1")             # real slot selector
     exp.until(exp.sym["save_game"])
     target = exp.return_address()

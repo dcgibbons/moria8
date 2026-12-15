@@ -223,7 +223,8 @@ Platform movement notes:
 | `=` | *(CP/M 2.2 Z80 / 8080 only)* Cycle terminal mode (`ADM-3A` / `ANSI Color` / `ANSI Mono`). |
 | `CTRL+P` | Message history (last 8 messages). |
 | `?` | Help command reference (`L` inside Help opens License / Source Offer). |
-| `SHIFT+S` | Save and quit after a successful save. |
+| `SHIFT+S` | Quick-save and keep playing (0 turns; first time picks a slot `1`–`4`, subsequent presses save straight to the active slot). |
+| `CTRL+X` | Save to a chosen slot `1`–`4` and quit to the title menu on success. |
 | `SHIFT+Q` | Quit without saving (prompts `Y/N`). |
 | `CTRL+W` | Wizard/debug mode. Wizard games cannot record high scores. |
 

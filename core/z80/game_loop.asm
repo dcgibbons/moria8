@@ -306,7 +306,8 @@ _gl_cmd_tbl:
     DB   'x'        : DW tramp_ui_look
     DB   'X'        : DW _gl_cmd_exchange
     DB   KEY_CTRL_W : DW _gl_cmd_wizard
-    DB   'S'        : DW _gl_cmd_save
+    DB   'S'        : DW _gl_cmd_quicksave
+    DB   KEY_CTRL_X : DW _gl_cmd_save
     DB   '='        : DW tramp_help_toggle_mono
     DB   'Q'        : DW _gl_cmd_quit
     DB   0
@@ -384,18 +385,28 @@ _gl_cmd_wizard:
     CALL msg_print_str
     JP   game_loop_flush_at_player
 
+_gl_cmd_quicksave:
+    LD   A, 1
+    JR   _gl_save_common
 _gl_cmd_save:
+    XOR  A
+_gl_save_common:
+    PUSH AF
     LD   HL, zp_game_flags
     LD   A, (abi_game_flags)
     OR   (HL)
     AND  GAME_FLAG_WINNER
     JR   Z, .do_save
+    POP  AF
     LD   A, 1
     JP   tramp_help_cold
 .do_save:
     CALL player_sync_to_abi
+    POP  AF
     CALL tramp_save_game
     JR   C, .cancel
+    OR   A
+    RET  NZ                     ; Quick-save succeeded (ovl_storage redrew/printed/flushed)
     POP  HL
     JP   _gl_exit_game
 .cancel:

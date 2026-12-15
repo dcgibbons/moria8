@@ -1256,6 +1256,7 @@ ovl_gen_end:
 .assert "zp_save_buf fits ANDY top below $9000", zp_save_buf + ZP_SAVE_SIZE <= BEEB_HUFFDATA_LIMIT, true
 
 .segment StorageOverlay
+#define SAVE_QUICK_FLAGS_EXTERNAL
 #import "../../platforms/shared/save.s"
 #import "save_slot_menu.s"
 #import "disk_setup_beeb.s"

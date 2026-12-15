@@ -1378,11 +1378,7 @@ LUA_SAVE_LOAD_BODY = r"""
 -- Save-and-quit then reload: the full storage roundtrip through the slot UI.
 -- The first save in a session passes through Disk Setup (menu -> game disk ->
 -- possible marker init) before the slot prompt appears.
-local s = keymap["Left Shift"]
-local f = findkey("S")
-s:set_value(1) emu.wait(0.02)
-f:set_value(1) emu.wait(0.03) f:set_value(0) emu.wait(0.02)
-s:set_value(0)
+ctrl("X")
 local prompt_ok = false
 -- Strict parity: saves go to a separate disk (SAVE1 in drive 2). Drive the
 -- setup once: open the pick screen, choose /SAVE1, Done, init the marker.
@@ -1461,11 +1457,7 @@ for tag, img in pairs(manager.machine.images) do
 end
 assert_line("neg_flop2_found", flop2 ~= nil, "flop2 drive missing")
 
-local s = keymap["Left Shift"]
-local f = findkey("S")
-s:set_value(1) emu.wait(0.02)
-f:set_value(1) emu.wait(0.03) f:set_value(0) emu.wait(0.02)
-s:set_value(0)
+ctrl("X")
 local prompt_ok = false
 local DISK_MODE = 0x0a05
 for i = 1, 90 do
@@ -1651,12 +1643,7 @@ for mi = 0, 191 do
     end
 end
 assert_line("neg_v2_monster_tail_padded", v2_tail_ok, "slots 32..47 not padded $FF on V2 load")
-local function shift_s()
-    local s_k = keymap["Left Shift"]
-    local k_s = findkey("S")
-    s_k:set_value(1) emu.wait(0.02) k_s:set_value(1) emu.wait(0.03) k_s:set_value(0) emu.wait(0.02) s_k:set_value(0)
-end
-shift_s()
+ctrl("X")
 assert_line("neg_v2_save_slots", wait_screen("Select Slot 1-4", 20), "save slot prompt missing after V2 load")
 press("1")
 local v2_title_ok = false
@@ -1712,7 +1699,7 @@ for i = 1, 512 do bm_zero[i] = 0 end
 patch_po({{6 * 512, pack_bm(bm_zero)}})
 flop2:load("SAVE_IMAGE")
 emu.wait(0.5)
-shift_s()
+ctrl("X")
 assert_line("neg_wr_open_slots", wait_screen("Select Slot 1-4", 20), "slot prompt missing (0-free)")
 press("2")
 assert_line("neg_wr_open_rejected",
@@ -1736,7 +1723,7 @@ end
 patch_po({{6 * 512, pack_bm(bm_ten)}})
 flop2:load("SAVE_IMAGE")
 emu.wait(0.5)
-shift_s()
+ctrl("X")
 assert_line("neg_wr_full_slots", wait_screen("Select Slot 1-4", 20), "slot prompt missing (10-free)")
 press("2")
 assert_line("neg_wr_full_rejected",
@@ -1752,7 +1739,7 @@ flop2:unload()
 patch_po({{6 * 512, bm_orig}})
 flop2:load("SAVE_IMAGE")
 emu.wait(0.5)
-shift_s()
+ctrl("X")
 assert_line("neg_wr_valid_slots", wait_screen("Select Slot 1-4", 20), "slot prompt missing (writable save)")
 press("2")
 local wr_title_ok = false
@@ -2237,11 +2224,7 @@ LUA_REBOOT_SAVE_BODY = r"""
 -- volume in drive 2 (same setup flow as save_load). The secondary weapon
 -- slot (33) holds a Dagger (+3,+4) (Defender); slot 32 (cloak) & 31 stay empty.
 inv_seed(33, {ITEM_SLOT_DAGGER, 1, 0, 3, 4, 0, 2, ITEM_PAGE_DAGGER | 6})
-local s = keymap["Left Shift"]
-local f = findkey("S")
-s:set_value(1) emu.wait(0.02)
-f:set_value(1) emu.wait(0.03) f:set_value(0) emu.wait(0.02)
-s:set_value(0)
+ctrl("X")
 local prompt_ok = false
 local DISK_MODE = 0x0a05
 for i = 1, 90 do
@@ -2328,13 +2311,6 @@ LUA_SLOT_TRACKING_BODY = r"""
 -- again — the in-game save slot menu must mark the loaded slot with '*'.
 -- Regression: save_slot_index must live outside the OVL.STORAGE window or
 -- the marker is forgotten across the overlay swap.
-local s = keymap["Left Shift"]
-local f = findkey("S")
-local function shift_s()
-    s:set_value(1) emu.wait(0.02)
-    f:set_value(1) emu.wait(0.03) f:set_value(0) emu.wait(0.02)
-    s:set_value(0) emu.wait(0.12)
-end
 local DISK_MODE = 0x0a05
 local function drive_setup_to_slots()
     for i = 1, 90 do
@@ -2350,7 +2326,7 @@ local function drive_setup_to_slots()
     end
     return false
 end
-shift_s()
+ctrl("X")
 assert_line("st_slot_prompt", drive_setup_to_slots(),
             "save slot prompt did not appear")
 press("2")
@@ -2387,7 +2363,7 @@ for i = 1, 10 do
     if screen_has("DL:1") then descended = true break end
 end
 assert_line("st_descended", descended, "did not descend after load")
-shift_s()
+ctrl("X")
 local marked = false
 for i = 1, 40 do
     emu.wait(0.5)
@@ -2754,7 +2730,7 @@ local flop2 = nil
 for tag, img in pairs(manager.machine.images) do
     if string.find(tag, "diskiing:1:525") then flop2 = img end
 end
-shift("S")
+ctrl("X")
 local sp_ok = false
 for i = 1, 40 do
     emu.wait(0.5)

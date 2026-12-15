@@ -2329,15 +2329,15 @@ def scenario_save_v2_roundtrip_and_checksum(
             pre_map = cli1.read_mem(MAP_BASE_ADDR, MAP_SIZE_BYTES)
             pre_pbg = cli1.read_mem(syms["player_background"], 160)
 
-            # S -> select slot 1 -> SAVE0.SAV (Save & Quit returns to Title)
-            cli1.send_keys("S")
+            # CTRL+X -> select slot 1 -> SAVE0.SAV (Save & Quit returns to Title)
+            cli1.send_keys("\x18")
             cli1.run_idle()
             st_sv = cli1.read_i8080_state()
             assert st_sv["current_overlay"] == OVL_STORAGE and st_sv["overlay_depth"] == 1
             cli1.send_keys("1")
             cli1.run_idle()
             assert cli1.read_i8080_state()["current_overlay"] == OVL_TITLE, (
-                f"expected S save-and-quit to return to Title: {cli1.read_i8080_state()}"
+                f"expected CTRL+X save-and-quit to return to Title: {cli1.read_i8080_state()}"
             )
             assert list(workdir.glob("*.TMP")) == [], "stale .TMP files remain after save"
 
@@ -2368,7 +2368,7 @@ def scenario_save_v2_roundtrip_and_checksum(
             # Atomic failure guard: blocking directory SAVE0.TMP fails BDOS 22 -> SAVE0.SAV intact!
             tmp_blocker = workdir / "SAVE0.TMP"
             tmp_blocker.mkdir()
-            cli1.send_keys("S1y")
+            cli1.send_keys("\x181y")
             cli1.run_idle()
             err_save_lines, _ = cli1.screen_lines()
             assert "Disk is full." in "\n".join(err_save_lines), (
@@ -2385,7 +2385,7 @@ def scenario_save_v2_roundtrip_and_checksum(
             cli1.write_mem(syms["player_data"] + 54, bytes([cur_plf | 0x10]))
             _write_mem(cli1, syms["zp_search_count"], [5])
             cli1.write_mem(syms["zp_run_dir"], b"\x02")
-            cli1.send_keys("S2")
+            cli1.send_keys("\x182")
             cli1.run_idle()
             assert cli1.read_i8080_state()["current_overlay"] == OVL_TITLE
             assert cli1.read_mem(syms["zp_search_count"], 1)[0] == 0, "zp_search_count not cleared on save"
@@ -2398,7 +2398,7 @@ def scenario_save_v2_roundtrip_and_checksum(
             _write_mem(cli1, syms["player_data"] + 21, [118])
             _write_mem(cli1, syms["player_data"] + 27, [118])
             _set_inv_item(cli1, syms, 29, 54, qty=1, p1=5, flags=0x02, ego=0x40)
-            cli1.send_keys("S3")
+            cli1.send_keys("\x183")
             cli1.run_idle()
             assert cli1.read_i8080_state()["current_overlay"] == OVL_TITLE
             assert list(workdir.glob("*.TMP")) == []
@@ -2411,7 +2411,7 @@ def scenario_save_v2_roundtrip_and_checksum(
             _write_mem(cli1, syms["player_data"] + 27, [3])
             _write_mem(cli1, syms["player_stat_res"], [0])
             _set_inv_item(cli1, syms, 29, 67, qty=1, p1=(-2) & 0xFF, flags=0x02, ego=0x40)
-            cli1.send_keys("S4")
+            cli1.send_keys("\x184")
             cli1.run_idle()
             assert cli1.read_i8080_state()["current_overlay"] == OVL_TITLE
             assert list(workdir.glob("*.TMP")) == []
@@ -2675,7 +2675,7 @@ def scenario_save_v2_roundtrip_and_checksum(
             assert cli2.read_mem(syms["zp_eff_slow"], 1)[0] == 50, (
                 f"legacy zp_eff_speed=0xCE did not migrate to zp_eff_slow=50: {cli2.read_mem(syms['zp_eff_slow'], 1)[0]}"
             )
-            cli2.send_keys("S1y")
+            cli2.send_keys("\x181y")
             cli2.run_idle()
             assert cli2.read_i8080_state()["current_overlay"] == OVL_TITLE
             upgraded_raw = (workdir / "SAVE0.SAV").read_bytes()
@@ -2705,7 +2705,7 @@ def scenario_save_v2_roundtrip_and_checksum(
             assert cli2.read_mem(syms["monster_table"] + 384, 192) == b"\xff" * 192, (
                 "archived V2 fixture load did not pad monster slots 32..47 with 0xFF"
             )
-            cli2.send_keys("S1y")
+            cli2.send_keys("\x181y")
             cli2.run_idle()
             assert cli2.read_i8080_state()["current_overlay"] == OVL_TITLE
             schema = json.loads((ROOT / "data" / "save_schema.json").read_text(encoding="utf-8"))
@@ -2716,6 +2716,78 @@ def scenario_save_v2_roundtrip_and_checksum(
             assert cli2.read_stack_canary() == STACK_CANARY_BYTES
         finally:
             cli2.force_cleanup()
+
+        # 5. Quick-Save (SHIFT+S / 'S') E2E round-trip: first-time slot pick stays in
+        #    gameplay, repeat 'S' saves in place without slot/overwrite prompt, 'QY'+Load
+        #    preserves 2nd snapshot, and CTRL+X still prompts slot & quits to Title.
+        for slot_idx in range(4):
+            sp = workdir / f"SAVE{slot_idx}.SAV"
+            if sp.exists():
+                sp.unlink()
+        cli3 = ControlClient([
+            str(runner), "--control", "--workdir", str(workdir), str(workdir / "MORIA8.COM"),
+        ])
+        try:
+            _create_human_warrior(cli3, name="QSave")
+            cli3.send_keys("5")
+            cli3.run_idle()
+            assert cli3.read_mem(syms["save_slot_selected"], 1)[0] == 0xFF
+            turn_before_qs1 = cli3.read_mem(syms["zp_turn_lo"], 1)[0]
+
+            # 1st 'S' -> prompts Save Slots, pick 1 -> stays in gameplay with "Game saved." & 0 turns
+            cli3.send_keys("S")
+            cli3.run_idle()
+            st_qs1 = cli3.read_i8080_state()
+            assert st_qs1["current_overlay"] == OVL_STORAGE and st_qs1["overlay_depth"] == 1
+            qs1_lines, _ = cli3.screen_lines()
+            assert "Select Slot 1-4" in "\n".join(qs1_lines)
+            cli3.send_keys("1")
+            cli3.run_idle()
+            st_after1 = cli3.read_i8080_state()
+            assert st_after1["overlay_depth"] == 0 and st_after1["current_overlay"] != OVL_TITLE, (
+                f"expected first-time quick-save to stay in gameplay: {st_after1}"
+            )
+            assert cli3.read_mem(syms["save_slot_selected"], 1)[0] == 0
+            assert cli3.read_mem(syms["zp_turn_lo"], 1)[0] == turn_before_qs1
+            after1_lines, _ = cli3.screen_lines()
+            assert "Game saved." in after1_lines[0], f"missing Row 0 save confirmation: {after1_lines[0]!r}"
+
+            # Step & enable Search mode -> mutate turn/pos and show Search*
+            _walk_steps(cli3, "5#")
+            turn_before_qs2 = cli3.read_mem(syms["zp_turn_lo"], 1)[0]
+            assert turn_before_qs2 == turn_before_qs1 + 1
+            assert "Search*" in "\n".join(cli3.screen_lines()[0][21:])
+
+            # Repeat 'S' -> skips slot menu & overwrite prompt cleanly in one idle step, keeps map
+            cli3.send_keys("S")
+            cli3.run_idle()
+            st_after2 = cli3.read_i8080_state()
+            assert st_after2["overlay_depth"] == 0 and st_after2["current_overlay"] != OVL_TITLE
+            assert cli3.read_mem(syms["zp_turn_lo"], 1)[0] == turn_before_qs2
+            after2_lines, _ = cli3.screen_lines()
+            assert "Game saved." in after2_lines[0], f"missing Row 0 save confirmation: {after2_lines[0]!r}"
+            assert "@" in "\n".join(after2_lines[1:21]), "in-place quick-save cleared viewport map"
+            assert "Search*" not in "\n".join(after2_lines[21:]), "status bar still shows Search*"
+
+            # Quit without saving -> Load slot 1 -> verify 2nd quick-save snapshot persisted
+            cli3.send_keys("QYL1")
+            cli3.run_idle()
+            loaded_lines, _ = cli3.screen_lines()
+            assert "Welcome back to Moria8!" in "\n".join(loaded_lines)
+            assert cli3.read_mem(syms["zp_turn_lo"], 1)[0] == turn_before_qs2
+
+            # CTRL+X still opens slot menu even with active slot and returns to Title
+            cli3.send_keys("\x18")
+            cli3.run_idle()
+            assert cli3.read_i8080_state()["current_overlay"] == OVL_STORAGE
+            assert "Select Slot 1-4" in "\n".join(cli3.screen_lines()[0])
+            cli3.send_keys("1y")
+            cli3.run_idle()
+            assert cli3.read_i8080_state()["current_overlay"] == OVL_TITLE
+            cli3.send_keys("Q")
+            assert cli3.run_until_exit()["exit_code"] == 0
+        finally:
+            cli3.force_cleanup()
 
 
 def scenario_multi_drive_save_setup(
@@ -2774,7 +2846,7 @@ def scenario_multi_drive_save_setup(
 
             # Create character (loads OVL_START, OVL_GEN, OVL_TOWN from A:!) & save to B:SAVE0.SAV
             _create_human_warrior(cli1, name="DrvHero")
-            cli1.send_keys("5S")
+            cli1.send_keys("5\x18")
             cli1.run_idle()
             slines, _ = cli1.screen_lines()
             assert "Save Slots:" in "\n".join(slines) and "Select Slot 1-4" in "\n".join(slines)
@@ -5108,7 +5180,7 @@ def scenario_z80pack_cpm22_8080_parity(
                     lambda: "DL:1" in pty_screen.text() and "@" in pty_screen.text(),
                     "DL1 dungeon descend under z80pack cpmsim",
                 )
-                os.write(master_fd, b"S")
+                os.write(master_fd, b"\x18")
                 _pty_pump_until(
                     master_fd,
                     buf,
@@ -5161,7 +5233,7 @@ def scenario_z80pack_cpm22_8080_parity(
                     "Loaded DL1 game on z80pack cpmsim",
                 )
                 save2_pos = len(buf)
-                os.write(master_fd, b"S")
+                os.write(master_fd, b"\x18")
                 _pty_pump_until(
                     master_fd,
                     buf,

@@ -321,6 +321,7 @@ t_read_cmd_status:
     sta (zp_ptr0),y
 }
 
+#import "../../../../core/6502/input_contract.s"
 #import "../../../../core/6502/runtime_ui_strings.s"
 #import "../../../shared/save.s"
 #import "../../common/disk_swap.s"

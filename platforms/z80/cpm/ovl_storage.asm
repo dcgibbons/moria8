@@ -2,7 +2,7 @@
 ; (OVL_STORAGE = 12, DAT slot 11)
 ;
 ; Fixed vector jump table at OVL_WINDOW_BASE (0x5600):
-;   +0:  JP ovl_storage_save_game     (CF=0 saved, CF=1 cancel/error)
+;   +0:  JP ovl_storage_save_game     (A=0 Save&Quit, A=1 Quick-Save; CF=0 saved, CF=1 cancel/error)
 ;   +3:  JP ovl_storage_load_menu     (CF=0 loaded, CF=1 cancel/error)
 ;   +6:  JP ovl_storage_disk_setup    (Drive A:..P: selection via BIOS SELDSK probe)
 ;   +9:  JP ovl_storage_hiscore_load  (Read HISCORE.DAT from abi_save_drive)
@@ -45,11 +45,18 @@ ovl_start:
     JP   ovl_storage_hiscore_save
 
 ; ============================================================================
-; Save Game Entry (+0) — CF=0 saved, CF=1 cancelled or I/O/drive error
+; Save Game Entry (+0)
+;   In:  A = 0 (Save & Quit) or A = 1 (Quick-Save)
+;   Out: CF=0 saved (A=0 for Save & Quit, A!=0 for Quick-Save)
+;        CF=1 cancelled or I/O/drive error
 ; ============================================================================
 ovl_storage_save_game:
     PUSH IX
     PUSH IY
+
+    LD   (ovl_storage_quick_mode), A
+    LD   A, 1
+    LD   (ovl_storage_quick_dirty), A
 
     CALL player_sync_from_abi
 
@@ -62,6 +69,18 @@ ovl_storage_save_game:
     JP   .save_err_wait
 
 .save_drv_ok:
+    LD   A, (ovl_storage_quick_mode)
+    OR   A
+    JR   Z, .prompt_slot
+    LD   A, (save_slot_selected)
+    CP   SAVE_SLOT_COUNT
+    JR   NC, .prompt_slot
+    LD   (ovl_storage_cur_slot), A
+    XOR  A
+    LD   (ovl_storage_quick_dirty), A
+    JR   .do_write
+
+.prompt_slot:
     CALL ovl_storage_draw_slot_menu
 
 .save_prompt_loop:
@@ -120,8 +139,7 @@ ovl_storage_save_game:
 
     LD   A, HSTR_SAVE_SAVING
     LD   E, COL_CYAN
-    CALL ovl_storage_show_status_huff
-    CALL screen_flush
+    CALL ovl_storage_show_save_msg
 
     CALL busy_corner_begin
     LD   A, (ovl_storage_cur_slot)
@@ -131,12 +149,36 @@ ovl_storage_save_game:
 
     LD   A, (ovl_storage_cur_slot)
     LD   (save_slot_selected), A
+    LD   A, (ovl_storage_quick_mode)
+    OR   A
+    JR   NZ, .quicksave_done
+
     LD   A, HSTR_SAVE_DONE
     LD   E, COL_CYAN
     CALL ovl_storage_show_status_huff
     CALL screen_flush
     CALL screen_hard_clear
+    XOR  A                      ; A=0 (Save & Quit) and CF=0
+    POP  IY
+    POP  IX
+    RET
+
+.quicksave_done:
+    LD   A, (ovl_storage_quick_dirty)
     OR   A
+    JR   Z, .qs_in_place
+    CALL game_loop_redraw_fresh
+    JR   .qs_after_clear
+.qs_in_place:
+    CALL msg_clear
+    CALL status_mark_dirty
+    CALL status_draw
+.qs_after_clear:
+    LD   A, HSTR_SAVE_DONE
+    CALL msg_print_huff
+    CALL game_loop_flush_at_player
+    LD   A, 1
+    OR   A                      ; A=1 (Quick-Save ok) and CF=0
     POP  IY
     POP  IX
     RET
@@ -144,8 +186,7 @@ ovl_storage_save_game:
 .save_err_wait:
     LD   A, (ovl_storage_last_huff)
     LD   E, COL_RED
-    CALL ovl_storage_show_status_huff
-    CALL screen_flush
+    CALL ovl_storage_show_save_msg
     CALL input_get_key
 
 .save_cancel:
@@ -1942,18 +1983,40 @@ ovl_storage_append_str:
     INC  DE
     JR   ovl_storage_append_str
 
+; Show Huffman string A in attr E on Row 0 (in-place quick-save) or INPUT_ROW, then flush
+ovl_storage_show_save_msg:
+    PUSH AF
+    LD   A, (ovl_storage_quick_dirty)
+    OR   A
+    JR   NZ, .msg_input_row
+    PUSH DE
+    CALL msg_clear
+    POP  DE
+    POP  AF
+    LD   BC, 0
+    JR   ovl_storage_show_bc_huff_flush
+.msg_input_row:
+    POP  AF
+    CALL ovl_storage_show_status_huff
+    JP   screen_flush
+
+ovl_storage_show_bc_huff_flush:
+    CALL ovl_storage_show_bc_huff
+    JP   screen_flush
+
 ; Decode Huffman string A into line_buf and draw at INPUT_ROW col 2 with attr E
 ovl_storage_show_status_huff:
+    LD   BC, (INPUT_ROW << 8) | 2
+ovl_storage_show_bc_huff:
+    PUSH BC
     PUSH DE
     PUSH AF
-    LD   B, INPUT_ROW
     CALL screen_clear_row
     POP  AF
     LD   DE, line_buf
     CALL huff_decode_string
     POP  DE
-    LD   B, INPUT_ROW
-    LD   C, 2
+    POP  BC
     JP   screen_put_str
 
 ; Sanitize loaded 9-bit item IDs matching save_sanitize_*_ids in platforms/shared/save.s
@@ -2131,6 +2194,8 @@ ovl_storage_str_pick_slot:  DB "Select Slot 1-4", 0
 ovl_storage_str_empty:      DB "Empty", 0
 
 ovl_storage_cur_slot:        DB 0
+ovl_storage_quick_mode:      DB 0
+ovl_storage_quick_dirty:     DB 0
 ovl_storage_tmp_slot:        DB 0
 ovl_storage_tmp_row:         DB 0
 ovl_storage_tmp_drv:         DB 0

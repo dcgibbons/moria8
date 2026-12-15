@@ -56,6 +56,7 @@ KEY_CTRL_P          EQU 0x10
 KEY_CTRL_R          EQU 0x12
 KEY_CTRL_S          EQU 0x13
 KEY_CTRL_W          EQU 0x17
+KEY_CTRL_X          EQU 0x18
 
 ; Non-ASCII normalized navigation codes (0x80..0x87)
 KEY_UP              EQU 0x80

@@ -71,7 +71,7 @@ def snapshot(exp):
 
 
 def save(exp, overwrite=False, cancel=False):
-    exp.key_at_input(bytes([0xD3]))  # SHIFT+S, normal Save and Quit dispatch
+    exp.key_at_input(bytes([0x18]))  # CTRL+X, normal Save and Quit dispatch
     exp.key_at_input("1")          # real slot selector
     exp.until(exp.sym["save_game"])
     target = exp.return_address()

@@ -544,7 +544,7 @@ c64_test_input_script:
     .byte $33              // 3 = done
     .byte $20              // SPACE = acknowledge insert-save-disk prompt
     .byte $32              // 2 = load non-default slot
-    .byte $d3              // SHIFT+S = save in gameplay
+    .byte $18              // CTRL+X = save-and-quit in gameplay
     .byte $32              // 2 = save to slot 2
     .byte $59              // Y = overwrite non-default slot
     .byte $53              // S = start from title after save

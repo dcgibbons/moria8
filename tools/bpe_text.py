@@ -382,6 +382,8 @@ def run_selftest() -> int:
 
 def run_check() -> int:
     h40_expected = (
+        "SHIFT+S<FF> QuickSave",
+        "CTRL+X <FF>Save and Quit",
         "[ <FF>Armor",
         "] <FF>Helm/Bt",
         "[ <FF>Ammo",
@@ -402,6 +404,8 @@ def run_check() -> int:
     )
     h80_expected = (
         "SHIFT+F<FF> Fire",
+        "SHIFT+S<FF> Quick-Save",
+        "CTRL+X<FF> Save & Quit",
         "X<FF> Look",
         "Z<FF> Use Staff",
         "] / [ \\<FF> Helm",

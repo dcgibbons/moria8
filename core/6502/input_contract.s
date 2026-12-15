@@ -62,6 +62,12 @@
 .const CMD_JAM       = $37
 .const CMD_MSG_HISTORY = $38
 .const CMD_REPEAT    = $39
+.const CMD_QUICKSAVE = $3a
+
+// Quick-save flags (resident 1-byte bitmask `save_quick_flags`)
+.const SAVE_QFLAG_QUICK        = $80  // bit 7: stay in gameplay on success
+.const SAVE_QFLAG_FAST         = $40  // bit 6: active slot 0..3 known, skip slot/overwrite/clear
+.const SAVE_QFLAG_SCREEN_DIRTY = $01  // bit 0: full-screen UI ran, redraw gameplay view
 
 // Index = CMD_MOVE_x - CMD_MOVE_N
 dir_dx: .byte  0,  0, -1, 1, -1, 1, -1, 1

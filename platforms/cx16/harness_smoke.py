@@ -1806,7 +1806,7 @@ def scenario_save_load(tb: X16Bench) -> None:
     _inv_seed(tb, EQUIP_SECONDARY, sec_rec)
     for i, val in enumerate(recall_sample):
         tb.write_bank_u8(3, recall_aux + i, val)
-    tb.shift("S")
+    tb.ctrl("X")
     tb.assert_line("save_slot_prompt", tb.screen_has("Select Slot 1-4"), "save slot prompt did not appear")
     tb.press("1")
     title_ok = _finish_save_to_title(tb)
@@ -1869,7 +1869,7 @@ def scenario_save_load(tb: X16Bench) -> None:
     # Legacy Save V2 ("MORIA01\x22", 17,164 B, 32 monsters): convert V3 on HostFS
     # back to V2, load via Save Slots, verify slots 32..47 are padded $FF, and
     # re-save to verify automatic upgrade back to V3 (17,356 B).
-    tb.shift("S")
+    tb.ctrl("X")
     tb.press("1")
     tb.assert_line("v2_prep_save_title", _finish_save_to_title(tb), "failed returning to title before V2 check")
     v3_bytes = save_path.read_bytes()
@@ -1904,7 +1904,7 @@ def scenario_save_load(tb: X16Bench) -> None:
         padded_tail == [0xFF] * 192,
         f"slots 32..47 not padded $FF on V2 load: slot32={padded_tail[:12]}",
     )
-    tb.shift("S")
+    tb.ctrl("X")
     tb.press("1")
     tb.assert_line("v2_upgraded_title", _finish_save_to_title(tb), "re-save after V2 load failed")
     upgraded_bytes = save_path.read_bytes()
@@ -1946,7 +1946,7 @@ def scenario_save_load(tb: X16Bench) -> None:
         fix_tail == [0xFF] * 192,
         f"archived V2 fixture slots 32..47 not padded $FF: slot32={fix_tail[:12]}",
     )
-    tb.shift("S")
+    tb.ctrl("X")
     tb.press("1")
     tb.assert_line("v2_fixture_upgraded_title", _finish_save_to_title(tb), "re-save after archived V2 load failed")
     v3_errs = check_save_schema.verify_upgraded_v3_save("cx16", save_path, schema, ROOT)
@@ -2064,7 +2064,7 @@ def verify_negative_save_cases(
 
 def scenario_save_negative(tb: X16Bench) -> None:
     tb.chargen("A")
-    tb.shift("S")
+    tb.ctrl("X")
     tb.assert_line("neg_slot_prompt", tb.screen_has("Select Slot 1-4"), "save slot prompt did not appear")
     tb.press("1")
     title_ok = _finish_save_to_title(tb)
@@ -2078,7 +2078,7 @@ def scenario_save_negative(tb: X16Bench) -> None:
     block_dir.mkdir()
     (block_dir / "keep").write_text("x", encoding="utf-8")
     try:
-        tb.shift("S")
+        tb.ctrl("X")
         tb.assert_line("neg_wr_coll_slots", tb.screen_has("Select Slot 1-4"), "slot prompt missing (write failure)")
         tb.press("2")
         tb.assert_line(
@@ -2093,7 +2093,7 @@ def scenario_save_negative(tb: X16Bench) -> None:
             shutil.rmtree(block_dir)
 
     # Verify normal writable Slot 2 save + load still succeeds.
-    tb.shift("S")
+    tb.ctrl("X")
     tb.assert_line("neg_wr_valid_slots", tb.screen_has("Select Slot 1-4"), "slot prompt missing (writable save)")
     tb.press("2")
     tb.assert_line("neg_wr_valid_save_ok", _finish_save_to_title(tb), "writable save after write error failed")
@@ -2110,7 +2110,7 @@ def scenario_save_negative(tb: X16Bench) -> None:
 
 def scenario_save_slot_tracking(tb: X16Bench) -> None:
     tb.chargen("A")
-    tb.shift("S")
+    tb.ctrl("X")
     tb.assert_line("st_slot_prompt", tb.screen_has("Select Slot 1-4"), "save slot prompt did not appear")
     tb.press("2")
     title_ok = _finish_save_to_title(tb)
@@ -2127,15 +2127,64 @@ def scenario_save_slot_tracking(tb: X16Bench) -> None:
     tb.drain_more()
     descended = _descend_to_dl1(tb)
     tb.assert_line("st_descended", descended, "did not descend after load")
+    slot_addr = tb.syms["save_slot_index"]
     tb.shift("S")
+    tb.assert_line(
+        "st_quicksave_inplace",
+        not tb.screen_has("Select Slot 1-4")
+        and not tb.screen_has("Overwrite?")
+        and tb.screen_has("Game saved.")
+        and tb.screen_has("DL:1")
+        and tb.read_u8(slot_addr) == 1,
+        f"row0={tb.rowtext(0)!r} slot={tb.read_u8(slot_addr)}",
+    )
+    tb.ctrl("X")
     tb.assert_line(
         "st_marker",
         tb.screen_has("Select Slot 1-4") and tb.screen_has("2) *"),
         "loaded slot not marked with '*' in the save menu",
     )
     tb.press("2")
+    tb.assert_line("st_declined_overwrite_prompt", tb.screen_has("Overwrite?"), "Overwrite? missing on slot 2")
+    tb.press("N")
+    tb.assert_line(
+        "st_declined_overwrite_keeps_slot",
+        tb.screen_has("DL:1") and tb.read_u8(slot_addr) == 1,
+        f"slot={tb.read_u8(slot_addr)} row0={tb.rowtext(0)!r}",
+    )
+    tb.ctrl("X")
+    tb.assert_line(
+        "st_marker_after_decline",
+        tb.screen_has("Select Slot 1-4") and tb.screen_has("2) *"),
+        "slot marker missing after declined overwrite",
+    )
+    tb.press("2")
     saved2 = _finish_save_to_title(tb)
     tb.assert_line("st_resaved", saved2, "re-save to slot 2 did not complete")
+
+    # Fresh character with save_slot_index == $FF: declining Overwrite? on occupied
+    # Slot 2 must restore save_slot_index == $FF so next SHIFT+S still prompts.
+    tb.chargen("B")
+    tb.assert_line("st_new_slot_unset", tb.read_u8(slot_addr) == 0xFF, f"slot={tb.read_u8(slot_addr)}")
+    tb.shift("S")
+    tb.assert_line("st_new_quicksave_slots", tb.screen_has("Select Slot 1-4"), "slot menu missing for new char SHIFT+S")
+    tb.press("2")
+    tb.assert_line("st_new_overwrite_prompt", tb.screen_has("Overwrite?"), "Overwrite? missing on occupied slot 2")
+    tb.press("N")
+    tb.assert_line(
+        "st_new_decline_restores_ff",
+        tb.in_town() and not tb.on_title() and tb.read_u8(slot_addr) == 0xFF,
+        f"slot={tb.read_u8(slot_addr)} row0={tb.rowtext(0)!r}",
+    )
+    tb.shift("S")
+    tb.assert_line(
+        "st_new_reprompt_after_decline",
+        tb.screen_has("Select Slot 1-4"),
+        "SHIFT+S leaked declined slot instead of re-prompting",
+    )
+    tb.press("1")
+    tb.assert_line("st_new_saved_slot1", not tb.on_title() and tb.in_town() and tb.read_u8(slot_addr) == 0,
+                   f"slot={tb.read_u8(slot_addr)} row0={tb.rowtext(0)!r}")
     tb.dump("after_slot_tracking")
     tb.log("SCENARIO DONE")
 
@@ -2584,7 +2633,7 @@ def _run_save_reboot_load(x16emu: Path, rom: Path | None, workdir: Path, syms: d
     try:
         tb_a.start()
         tb_a.chargen("A")
-        tb_a.shift("S")
+        tb_a.ctrl("X")
         tb_a.assert_line("save_slot_prompt", tb_a.screen_has("Select Slot 1-4"), "save slot prompt did not appear")
         tb_a.press("1")
         title_ok = _finish_save_to_title(tb_a)

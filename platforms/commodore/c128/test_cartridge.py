@@ -539,7 +539,7 @@ def setup_disk(exp: Experiment, *, initialize: bool = False, disk_build: bool = 
 
 
 def save_character(exp: Experiment, *, overwrite: bool = False) -> dict[str, bytes]:
-    exp.key(b"\xd3")  # Shift+S
+    exp.key(b"\x18")  # Ctrl+X (Save and Quit)
     exp.key("1")
     exp.until(exp.sym["save_game"])
     target = exp.return_address()
@@ -734,7 +734,7 @@ def run_md128_gameplay_and_reset(args: argparse.Namespace) -> int:
 
 
 def run_persistence_failure_paths(args: argparse.Namespace) -> int:
-    # 1. Zero-disk cancels on D)isk Setup, L)oad, and in-game Shift+S
+    # 1. Zero-disk cancels on D)isk Setup, L)oad, and in-game Ctrl+X
     exp0 = Experiment(args, name="crt-zero-disk-cancels")
     try:
         exp0.until(exp0.sym["title_menu_loop"])
@@ -753,12 +753,15 @@ def run_persistence_failure_paths(args: argparse.Namespace) -> int:
         exp0.check("L)oad without setup cancelled Disk Setup cleanly back to title")
 
         create_character(exp0)
-        exp0.key(b"\xd3")  # Shift+S triggers Disk Setup when unconfigured
+        exp0.key(b"\x18")  # Ctrl+X triggers Disk Setup when unconfigured
         exp0.until(exp0.sym["tramp_disk_setup"])
         exp0.key("Q")
         exp0.until(exp0.sym["main_loop"])
         assert exp0.memory(exp0.sym["disk_setup_done"], 1) == b"\x00"
-        exp0.check("in-game Shift+S cancelled Disk Setup cleanly back to gameplay")
+        assert exp0.memory(exp0.sym["c128_modal_slot_state"], 1) == b"\x01"
+        exp0.key("K")
+        exp0.until(exp0.sym["main_loop"])
+        exp0.check("in-game Ctrl+X cancelled Disk Setup cleanly back to gameplay")
         count = exp0.count
     finally:
         exp0.close()
@@ -803,12 +806,51 @@ def run_persistence_failure_paths(args: argparse.Namespace) -> int:
 def run_persistence_and_interchange(args: argparse.Namespace) -> int:
     count = run_persistence_failure_paths(args)
 
+    qs_disk = blank_d71(args, "quicksave")
+    exp_qs = Experiment(args, name="crt-quicksave", drive8=qs_disk)
+    try:
+        exp_qs.until(exp_qs.sym["title_menu_loop"])
+        setup_disk(exp_qs, initialize=True, drive=8)
+        create_character(exp_qs)
+
+        # Quick-save round-trip (SHIFT+S): 1st press prompts slot & stays in gameplay;
+        # repeat press skips slot & Overwrite? prompt, writes in place, and persists.
+        exp_qs.key(b"\xd3")  # First-time SHIFT+S (active slot == $FF)
+        exp_qs.key("1")
+        exp_qs.until(exp_qs.sym["save_game"])
+        exp_qs.until(exp_qs.sym["main_loop"])
+        assert exp_qs.memory(exp_qs.sym["c128_active_save_slot"], 1) == b"\x00"
+
+        gold_addr = exp_qs.sym["player_data"] + 43
+        exp_qs.write(gold_addr, b"\xd2\x04\x00")
+        qs_expected = snapshot(exp_qs)
+        prev_forbidden = set(exp_qs.forbidden)
+        exp_qs.forbidden = prev_forbidden | {
+            exp_qs.sym["save_select_slot_prompt"],
+            exp_qs.sym["title_menu_loop"],
+        }
+        try:
+            exp_qs.key(b"\xd3")  # Repeat SHIFT+S skips slot & Overwrite?
+            exp_qs.until(exp_qs.sym["save_game"])
+            exp_qs.until(exp_qs.sym["main_loop"])
+        finally:
+            exp_qs.forbidden = prev_forbidden
+        exp_qs.key(b"\xd1")  # Shift+Q back to title
+        exp_qs.key("Y")
+        exp_qs.until(exp_qs.sym["title_menu_loop"])
+        load_character(exp_qs, qs_expected)
+        exp_qs.check("C128 quick-save roundtrip skipped repeat slot/overwrite prompts and persisted in place")
+        count += exp_qs.count
+    finally:
+        exp_qs.close()
+
     save_disk = blank_d71(args, "save")
     exp = Experiment(args, name="crt-save-reload", drive8=save_disk)
     try:
         exp.until(exp.sym["title_menu_loop"])
         setup_disk(exp, initialize=True, drive=8)
         create_character(exp)
+
         expected = save_character(exp)
         exp.until(exp.sym["title_menu_loop"])
         load_character(exp, expected)
@@ -817,12 +859,15 @@ def run_persistence_and_interchange(args: argparse.Namespace) -> int:
         # Declining Overwrite? ('N') returns to main_loop and preserves prior Drive 8 save
         gold_addr = exp.sym["player_data"] + 43
         exp.write(gold_addr, b"\xe7\x03\x00")
-        exp.key(b"\xd3")  # Shift+S
+        exp.key(b"\x18")  # Ctrl+X (Save and Quit)
         exp.key("1")
         exp.until(exp.sym["save_game"])
         exp.key("N")
         exp.until(exp.sym["save_return_fail"])
         exp.assert_carry(expected=False)
+        exp.until(exp.sym["main_loop"])
+        assert exp.memory(exp.sym["c128_modal_slot_state"], 1) == b"\x01"
+        exp.key("K")
         exp.until(exp.sym["main_loop"])
         exp.key(b"\xd1")  # Shift+Q back to title to verify disk still holds original save
         exp.key("Y")

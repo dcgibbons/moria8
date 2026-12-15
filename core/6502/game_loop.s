@@ -1059,32 +1059,68 @@ c128_town_move_diag_after_input_get_command:
 !dispatch_cmd:
     // --- Dispatch command ---
 
-    // Save and quit?
+    // Save and quit (CTRL+X) or Quick-Save (SHIFT+S)?
     cmp #CMD_SAVE
-    bne !not_save+
+    beq !do_save_cmd+
+    cmp #CMD_QUICKSAVE
+    beq !do_quicksave_cmd+
+    jmp !not_save+
+!do_quicksave_cmd:
+    lda #SAVE_QFLAG_QUICK
+    .byte $2c               // BIT abs skips next 2 bytes (`lda #0`)
+!do_save_cmd:
+    lda #0
+    sta save_quick_flags
     lda zp_game_flags
     and #GAME_FLAG_WINNER
     beq !save_not_winner+
     jsr winner_print_save_blocked
+!save_abort_jmp:
     jmp !save_return_view+
 !save_not_winner:
     lda disk_setup_done
     bne !save_setup_ready+
+    jsr save_mark_screen_dirty
 #if HAL_PLATFORM_GAME_LOOP_MODAL_PERSIST
     jsr c128_modal_require_persist
 #endif
     jsr tramp_disk_setup
     lda disk_setup_done
-    beq !save_return_view+
+    beq !save_abort_jmp-
 !save_setup_ready:
 #if HAL_PLATFORM_GAME_LOOP_MODAL_PERSIST
     jsr c128_modal_save_game
 #else
 #if !BYPASS_SLOT_PROMPT && !C64_UNIT_TEST
     jsr save_prepare_slot_prompt
-    bcs !save_return_view+
+    bcs !save_abort_jmp-
 #endif
+    lda save_slot_index
+    pha                         // preserve prior active slot across prompt/save
+    bit save_quick_flags        // preserves A
+    bpl !save_check_swap+
+    tax                         // sets N from prior save_slot_index
+    bmi !save_check_swap+
+    lda save_quick_flags
+    ora #SAVE_QFLAG_FAST
+    sta save_quick_flags
+!save_check_swap:
     jsr disk_prompt_save        // Swap to save disk if dual
+#if !HAL_STORAGE_PROGRAM_MEDIA_ALWAYS_AVAILABLE && !C64_UNIT_TEST
+#if HAL_STORAGE_SWAP_DISK_MODE_IS_3
+    lda disk_mode
+    cmp #3
+#else
+    lda disk_mode
+    cmp #1
+#endif
+    bne !save_no_swap_dirty+
+    jsr save_mark_screen_dirty
+!save_no_swap_dirty:
+#endif
+    bit save_quick_flags
+    bvs !save_fast_in_place+
+    jsr save_mark_screen_dirty
 #if HAL_PLATFORM_GAME_LOOP_SAVE_CLEARS_SCREEN
 #if HAL_PLATFORM_SAVE_SLOT_NATIVE_COLS
     jsr hal_screen_clear_native
@@ -1106,10 +1142,18 @@ c128_town_move_diag_after_input_get_command:
 #if C64_TEST_SCRIPTED_SLOT2_SAVE_PRODUCT
     jsr save_product_seed_secondary
 #endif
+    jmp !save_invoke+
+!save_fast_in_place:
+    jsr msg_clear
+!save_invoke:
     jsr save_game
 #if C64_TEST_SCRIPTED_SLOT2_SAVE_PRODUCT
 c64_test_after_save_game:
 #endif
+    pla                         // restore prior save_slot_index on fail/cancel (preserves C)
+    bcs !save_keep_slot+
+    sta save_slot_index
+!save_keep_slot:
 #endif
     lda #0
     adc #0
@@ -1124,18 +1168,53 @@ c64_test_after_save_game:
 #endif
 #endif
     pla
+    ldx #0
+    ldy save_quick_flags
+    stx save_quick_flags
+    cmp #0
     beq !save_return_main+
+    tya
+    bpl !save_exit_quit+
+#if HAL_PLATFORM_GAME_LOOP_SAVE_RETURN_VIEW
+    pha
+    jsr hal_platform_runtime_resync
+    pla
+#endif
+    and #SAVE_QFLAG_SCREEN_DIRTY
+    ora disk_prompt_redraw_pending
+    beq !quicksave_in_place+
+    lda #0
+    sta disk_prompt_redraw_pending
+    jsr ui_view_redraw_gameplay_view
+    jmp !quicksave_done_msg+
+!quicksave_in_place:
+    jsr msg_clear
+#if HAL_PLATFORM_MONSTER_TURN_TRAMPOLINE
+    jsr tramp_status_draw
+#else
+    jsr status_draw
+#endif
+!quicksave_done_msg:
+    ldx #HSTR_SAVE_DONE
+    jsr huff_print_msg
+    jsr hal_input_wait_release
+    jmp main_loop
+!save_exit_quit:
     jmp !quit+
 !save_return_main:
 #if HAL_PLATFORM_GAME_LOOP_SAVE_RETURN_VIEW
-    jsr hal_platform_runtime_resync
-    jsr hal_input_wait_release
-    jmp ui_view_return_to_gameplay_view
+    jmp !save_return_view_resync+
 #else
     jsr ui_view_redraw_gameplay_view
     jmp main_loop
 #endif
 !save_return_view:
+    lda #0
+    sta save_quick_flags
+#if HAL_PLATFORM_GAME_LOOP_MODAL_PERSIST
+    jsr c128_modal_require_play
+#endif
+!save_return_view_resync:
 #if HAL_PLATFORM_GAME_LOOP_SAVE_RETURN_VIEW
     jsr hal_platform_runtime_resync
     jsr hal_input_wait_release
@@ -1332,11 +1411,40 @@ c128_town_move_diag_after_status_draw:
     sta zp_ptr0
     lda command_dispatch_hi,x
     sta zp_ptr0_hi
+    ldy command_dispatch_mode,x
+    beq !dd_direct+
+    lda dd_post_hi - 1,y
+    pha
+    lda dd_post_lo - 1,y
+    pha
+    lda zp_ptr0_hi
+    pha
+    lda zp_ptr0
+    pha
+    jmp msg_clear
+!dd_direct:
     jmp (zp_ptr0)
 
 !unknown_command:
     // Unknown command — ignore
     jmp main_loop
+
+.const DD_MODE_DIRECT = 0
+.const DD_MODE_ACTION = 1
+.const DD_MODE_REDRAW = 2
+.const DD_MODE_MAIN   = 3
+.const DD_MODE_TURN   = 4
+
+dd_post_lo:
+    .byte <(command_result_main_or_update_visibility - 1)
+    .byte <(command_result_main_or_redraw_full - 1)
+    .byte <(main_loop - 1)
+    .byte <(post_turn_update_visibility_or_die - 1)
+dd_post_hi:
+    .byte >(command_result_main_or_update_visibility - 1)
+    .byte >(command_result_main_or_redraw_full - 1)
+    .byte >(main_loop - 1)
+    .byte >(post_turn_update_visibility_or_die - 1)
 
 command_dispatch_lo:
 command_dispatch_lo_stairs_dn:
@@ -1346,45 +1454,85 @@ command_dispatch_lo_stairs_up:
 command_dispatch_lo_rest:
     .byte <cmd_rest
 command_dispatch_lo_search:
-    .byte <cmd_search
+    .byte <(do_search - 1)
 command_dispatch_lo_open:
     .byte <cmd_open
 command_dispatch_lo_close:
     .byte <cmd_close
 command_dispatch_lo_pickup:
-    .byte <cmd_pickup
+#if HAL_PLATFORM_ITEM_PICKUP_OVERLAY && !HAL_PLATFORM_ITEM_PICKUP_IN_MAIN
+    .byte <(tramp_item_pickup - 1)
+#else
+    .byte <(item_pickup - 1)
+#endif
 command_dispatch_lo_drop:
-    .byte <cmd_drop
+#if ITEM_DROP_EXTERNAL
+    .byte <(tramp_item_drop - 1)
+#else
+    .byte <(item_drop - 1)
+#endif
 command_dispatch_lo_inventory:
     .byte <cmd_inventory
 command_dispatch_lo_equipment:
-    .byte <cmd_equipment
+    .byte <cmd_show_equipment_view
 command_dispatch_lo_wear:
-    .byte <cmd_wear
+#if HAL_PLATFORM_GAME_LOOP_ITEM_ACTIONS_TRAMPOLINED
+    .byte <(tramp_item_wear - 1)
+#else
+    .byte <(item_wear - 1)
+#endif
 command_dispatch_lo_takeoff:
-    .byte <cmd_takeoff
+#if HAL_PLATFORM_GAME_LOOP_ITEM_ACTIONS_TRAMPOLINED
+    .byte <(tramp_item_takeoff - 1)
+#else
+    .byte <(item_takeoff - 1)
+#endif
 command_dispatch_lo_eat:
-    .byte <cmd_eat
+#if HAL_PLATFORM_GAME_LOOP_ITEM_ACTIONS_TRAMPOLINED
+    .byte <(tramp_item_eat - 1)
+#else
+    .byte <(item_eat - 1)
+#endif
 command_dispatch_lo_quaff:
-    .byte <cmd_quaff
+#if HAL_PLATFORM_GAME_LOOP_ITEM_ACTIONS_TRAMPOLINED
+    .byte <(tramp_item_quaff - 1)
+#else
+    .byte <(item_quaff - 1)
+#endif
 command_dispatch_lo_read:
-    .byte <cmd_read
+    .byte <(tramp_item_read_scroll - 1)
 command_dispatch_lo_aim:
-    .byte <cmd_aim
+    .byte <(tramp_item_aim_wand - 1)
 command_dispatch_lo_use:
-    .byte <cmd_use
+    .byte <(tramp_item_use_staff - 1)
 command_dispatch_lo_cast:
-    .byte <cmd_cast
+#if HAL_PLATFORM_PLAYER_MAGIC_HELPERS_EXTERNAL
+    .byte <(tramp_player_cast_spell - 1)
+#else
+    .byte <(player_cast_spell - 1)
+#endif
 command_dispatch_lo_pray:
-    .byte <cmd_pray
+#if HAL_PLATFORM_PLAYER_MAGIC_HELPERS_EXTERNAL
+    .byte <(tramp_player_pray - 1)
+#else
+    .byte <(player_pray - 1)
+#endif
 command_dispatch_lo_char_info:
     .byte <cmd_show_character_view
 command_dispatch_lo_exchange:
+#if C64_TEST_SCRIPTED_EXCHANGE_PRODUCT || PLUS4_TEST_SCRIPTED_EXCHANGE_PRODUCT || C128_TEST_SCRIPTED_EXCHANGE_PRODUCT
     .byte <cmd_exchange
+#else
+    .byte <(tramp_item_exchange - 1)
+#endif
 command_dispatch_lo_recall:
     .byte <cmd_recall_view
 command_dispatch_lo_look:
-    .byte <cmd_look
+#if PLAYER_LOOK_EXTERNAL
+    .byte <(tramp_do_look - 1)
+#else
+    .byte <(do_look - 1)
+#endif
 command_dispatch_lo_run:
     .byte <cmd_dispatch_ignore    // CMD_RUN meta-command unused
 command_dispatch_lo_save:
@@ -1416,17 +1564,17 @@ command_dispatch_lo_run_sw:
 command_dispatch_lo_run_se:
     .byte <cmd_dispatch_ignore    // CMD_RUN_SE handled above
 command_dispatch_lo_gain:
-    .byte <cmd_gain
+    .byte <(tramp_item_gain_spell - 1)
 command_dispatch_lo_fire:
-    .byte <cmd_fire
+    .byte <(tramp_ranged_fire - 1)
 command_dispatch_lo_throw:
-    .byte <cmd_throw
+    .byte <(tramp_throw_item - 1)
 command_dispatch_lo_refuel:
-    .byte <cmd_refuel
+    .byte <(tramp_item_refuel - 1)
 command_dispatch_lo_bash:
-    .byte <cmd_bash
+    .byte <(tramp_bash_command - 1)
 command_dispatch_lo_tunnel:
-    .byte <cmd_tunnel
+    .byte <(tramp_player_tunnel - 1)
 command_dispatch_lo_wizard:
     .byte <cmd_wizard_entry
 command_dispatch_lo_search_mode:
@@ -1436,7 +1584,13 @@ command_dispatch_lo_disarm:
 command_dispatch_lo_autorest:
     .byte <cmd_autorest
 command_dispatch_lo_jam:
+#if CMD_JAM_WRAPPER_CUSTOM
     .byte <cmd_jam
+#elif CMD_JAM_EXTERNAL
+    .byte <(tramp_cmd_jam - 1)
+#else
+    .byte <(door_jam_command - 1)
+#endif
 command_dispatch_lo_msg_history:
     .byte <cmd_show_help_view
 command_dispatch_lo_end:
@@ -1448,45 +1602,85 @@ command_dispatch_hi_stairs_up:
 command_dispatch_hi_rest:
     .byte >cmd_rest
 command_dispatch_hi_search:
-    .byte >cmd_search
+    .byte >(do_search - 1)
 command_dispatch_hi_open:
     .byte >cmd_open
 command_dispatch_hi_close:
     .byte >cmd_close
 command_dispatch_hi_pickup:
-    .byte >cmd_pickup
+#if HAL_PLATFORM_ITEM_PICKUP_OVERLAY && !HAL_PLATFORM_ITEM_PICKUP_IN_MAIN
+    .byte >(tramp_item_pickup - 1)
+#else
+    .byte >(item_pickup - 1)
+#endif
 command_dispatch_hi_drop:
-    .byte >cmd_drop
+#if ITEM_DROP_EXTERNAL
+    .byte >(tramp_item_drop - 1)
+#else
+    .byte >(item_drop - 1)
+#endif
 command_dispatch_hi_inventory:
     .byte >cmd_inventory
 command_dispatch_hi_equipment:
-    .byte >cmd_equipment
+    .byte >cmd_show_equipment_view
 command_dispatch_hi_wear:
-    .byte >cmd_wear
+#if HAL_PLATFORM_GAME_LOOP_ITEM_ACTIONS_TRAMPOLINED
+    .byte >(tramp_item_wear - 1)
+#else
+    .byte >(item_wear - 1)
+#endif
 command_dispatch_hi_takeoff:
-    .byte >cmd_takeoff
+#if HAL_PLATFORM_GAME_LOOP_ITEM_ACTIONS_TRAMPOLINED
+    .byte >(tramp_item_takeoff - 1)
+#else
+    .byte >(item_takeoff - 1)
+#endif
 command_dispatch_hi_eat:
-    .byte >cmd_eat
+#if HAL_PLATFORM_GAME_LOOP_ITEM_ACTIONS_TRAMPOLINED
+    .byte >(tramp_item_eat - 1)
+#else
+    .byte >(item_eat - 1)
+#endif
 command_dispatch_hi_quaff:
-    .byte >cmd_quaff
+#if HAL_PLATFORM_GAME_LOOP_ITEM_ACTIONS_TRAMPOLINED
+    .byte >(tramp_item_quaff - 1)
+#else
+    .byte >(item_quaff - 1)
+#endif
 command_dispatch_hi_read:
-    .byte >cmd_read
+    .byte >(tramp_item_read_scroll - 1)
 command_dispatch_hi_aim:
-    .byte >cmd_aim
+    .byte >(tramp_item_aim_wand - 1)
 command_dispatch_hi_use:
-    .byte >cmd_use
+    .byte >(tramp_item_use_staff - 1)
 command_dispatch_hi_cast:
-    .byte >cmd_cast
+#if HAL_PLATFORM_PLAYER_MAGIC_HELPERS_EXTERNAL
+    .byte >(tramp_player_cast_spell - 1)
+#else
+    .byte >(player_cast_spell - 1)
+#endif
 command_dispatch_hi_pray:
-    .byte >cmd_pray
+#if HAL_PLATFORM_PLAYER_MAGIC_HELPERS_EXTERNAL
+    .byte >(tramp_player_pray - 1)
+#else
+    .byte >(player_pray - 1)
+#endif
 command_dispatch_hi_char_info:
     .byte >cmd_show_character_view
 command_dispatch_hi_exchange:
+#if C64_TEST_SCRIPTED_EXCHANGE_PRODUCT || PLUS4_TEST_SCRIPTED_EXCHANGE_PRODUCT || C128_TEST_SCRIPTED_EXCHANGE_PRODUCT
     .byte >cmd_exchange
+#else
+    .byte >(tramp_item_exchange - 1)
+#endif
 command_dispatch_hi_recall:
     .byte >cmd_recall_view
 command_dispatch_hi_look:
-    .byte >cmd_look
+#if PLAYER_LOOK_EXTERNAL
+    .byte >(tramp_do_look - 1)
+#else
+    .byte >(do_look - 1)
+#endif
 command_dispatch_hi_run:
     .byte >cmd_dispatch_ignore
 command_dispatch_hi_save:
@@ -1518,17 +1712,17 @@ command_dispatch_hi_run_sw:
 command_dispatch_hi_run_se:
     .byte >cmd_dispatch_ignore
 command_dispatch_hi_gain:
-    .byte >cmd_gain
+    .byte >(tramp_item_gain_spell - 1)
 command_dispatch_hi_fire:
-    .byte >cmd_fire
+    .byte >(tramp_ranged_fire - 1)
 command_dispatch_hi_throw:
-    .byte >cmd_throw
+    .byte >(tramp_throw_item - 1)
 command_dispatch_hi_refuel:
-    .byte >cmd_refuel
+    .byte >(tramp_item_refuel - 1)
 command_dispatch_hi_bash:
-    .byte >cmd_bash
+    .byte >(tramp_bash_command - 1)
 command_dispatch_hi_tunnel:
-    .byte >cmd_tunnel
+    .byte >(tramp_player_tunnel - 1)
 command_dispatch_hi_wizard:
     .byte >cmd_wizard_entry
 command_dispatch_hi_search_mode:
@@ -1538,13 +1732,79 @@ command_dispatch_hi_disarm:
 command_dispatch_hi_autorest:
     .byte >cmd_autorest
 command_dispatch_hi_jam:
+#if CMD_JAM_WRAPPER_CUSTOM
     .byte >cmd_jam
+#elif CMD_JAM_EXTERNAL
+    .byte >(tramp_cmd_jam - 1)
+#else
+    .byte >(door_jam_command - 1)
+#endif
 command_dispatch_hi_msg_history:
     .byte >cmd_show_help_view
 command_dispatch_hi_end:
 
+command_dispatch_mode:
+    .byte DD_MODE_DIRECT        // CMD_STAIRS_DN
+    .byte DD_MODE_DIRECT        // CMD_STAIRS_UP
+    .byte DD_MODE_DIRECT        // CMD_REST
+    .byte DD_MODE_TURN          // CMD_SEARCH
+    .byte DD_MODE_DIRECT        // CMD_OPEN
+    .byte DD_MODE_DIRECT        // CMD_CLOSE
+    .byte DD_MODE_ACTION        // CMD_PICKUP
+    .byte DD_MODE_REDRAW        // CMD_DROP
+    .byte DD_MODE_DIRECT        // CMD_INVENTORY
+    .byte DD_MODE_DIRECT        // CMD_EQUIPMENT
+    .byte DD_MODE_REDRAW        // CMD_WEAR
+    .byte DD_MODE_REDRAW        // CMD_TAKEOFF
+    .byte DD_MODE_ACTION        // CMD_EAT
+    .byte DD_MODE_ACTION        // CMD_QUAFF
+    .byte DD_MODE_ACTION        // CMD_READ
+    .byte DD_MODE_ACTION        // CMD_AIM
+    .byte DD_MODE_ACTION        // CMD_USE
+    .byte DD_MODE_ACTION        // CMD_CAST
+    .byte DD_MODE_ACTION        // CMD_PRAY
+    .byte DD_MODE_DIRECT        // CMD_CHAR_INFO
+#if C64_TEST_SCRIPTED_EXCHANGE_PRODUCT || PLUS4_TEST_SCRIPTED_EXCHANGE_PRODUCT || C128_TEST_SCRIPTED_EXCHANGE_PRODUCT
+    .byte DD_MODE_DIRECT        // CMD_EXCHANGE (fixture)
+#else
+    .byte DD_MODE_ACTION        // CMD_EXCHANGE
+#endif
+    .byte DD_MODE_DIRECT        // CMD_RECALL
+    .byte DD_MODE_MAIN          // CMD_LOOK
+    .byte DD_MODE_DIRECT        // CMD_RUN
+    .byte DD_MODE_DIRECT        // CMD_SAVE
+    .byte DD_MODE_DIRECT        // CMD_QUIT
+    .byte DD_MODE_DIRECT        // CMD_HELP
+    .byte DD_MODE_DIRECT        // CMD_VERSION
+    .byte DD_MODE_DIRECT        // CMD_RUN_N
+    .byte DD_MODE_DIRECT        // CMD_RUN_S
+    .byte DD_MODE_DIRECT        // CMD_RUN_W
+    .byte DD_MODE_DIRECT        // CMD_RUN_E
+    .byte DD_MODE_DIRECT        // CMD_RUN_NW
+    .byte DD_MODE_DIRECT        // CMD_RUN_NE
+    .byte DD_MODE_DIRECT        // CMD_RUN_SW
+    .byte DD_MODE_DIRECT        // CMD_RUN_SE
+    .byte DD_MODE_ACTION        // CMD_GAIN
+    .byte DD_MODE_ACTION        // CMD_FIRE
+    .byte DD_MODE_ACTION        // CMD_THROW
+    .byte DD_MODE_ACTION        // CMD_REFUEL
+    .byte DD_MODE_ACTION        // CMD_BASH
+    .byte DD_MODE_ACTION        // CMD_TUNNEL
+    .byte DD_MODE_DIRECT        // CMD_WIZARD
+    .byte DD_MODE_DIRECT        // CMD_SEARCH_MODE
+    .byte DD_MODE_DIRECT        // CMD_DISARM
+    .byte DD_MODE_DIRECT        // CMD_AUTOREST
+#if CMD_JAM_WRAPPER_CUSTOM
+    .byte DD_MODE_DIRECT        // CMD_JAM (custom wrapper)
+#else
+    .byte DD_MODE_ACTION        // CMD_JAM
+#endif
+    .byte DD_MODE_DIRECT        // CMD_MSG_HISTORY
+command_dispatch_mode_end:
+
 .assert "command dispatch lo count", command_dispatch_lo_end - command_dispatch_lo, CMD_MSG_HISTORY - CMD_STAIRS_DN + 1
 .assert "command dispatch hi count", command_dispatch_hi_end - command_dispatch_hi, CMD_MSG_HISTORY - CMD_STAIRS_DN + 1
+.assert "command dispatch mode count", command_dispatch_mode_end - command_dispatch_mode, CMD_MSG_HISTORY - CMD_STAIRS_DN + 1
 .assert "CMD_STAIRS_DN dispatch index", command_dispatch_lo_stairs_dn - command_dispatch_lo, CMD_STAIRS_DN - CMD_STAIRS_DN
 .assert "CMD_STAIRS_UP dispatch index", command_dispatch_lo_stairs_up - command_dispatch_lo, CMD_STAIRS_UP - CMD_STAIRS_DN
 .assert "CMD_REST dispatch index", command_dispatch_lo_rest - command_dispatch_lo, CMD_REST - CMD_STAIRS_DN
@@ -1644,6 +1904,12 @@ command_dispatch_hi_end:
 
 cmd_dispatch_ignore:
     jmp main_loop
+
+save_mark_screen_dirty:
+    lda save_quick_flags
+    ora #SAVE_QFLAG_SCREEN_DIRTY
+    sta save_quick_flags
+    rts
 
 cmd_stairs_dn:
     jsr check_stairs_at_player
@@ -1870,12 +2136,6 @@ cmd_close:
 !close_no_turn:
     jmp repeat_stop_main_loop
 
-cmd_search:
-    jsr msg_clear
-    jsr do_search
-    // Always consumes a turn
-    jmp post_turn_update_visibility_or_die
-
 cmd_search_mode:
     jsr msg_clear
     lda player_data + PL_FLAGS
@@ -1920,131 +2180,20 @@ cmd_autorest:
     sta player_data + PL_FLAGS
     jmp main_loop
 
-cmd_pickup:
-    jsr msg_clear
-#if HAL_PLATFORM_ITEM_PICKUP_OVERLAY && !HAL_PLATFORM_ITEM_PICKUP_IN_MAIN
-    jsr tramp_item_pickup
-#else
-    jsr item_pickup
-#endif
-    jmp command_result_main_or_status_only
-
-cmd_drop:
-    jsr msg_clear
-#if ITEM_DROP_EXTERNAL
-    jsr tramp_item_drop
-#else
-    jsr item_drop
-#endif
-    jmp command_result_main_or_redraw_full
-
 cmd_inventory:
     lda #$ff
     sta piw_filter              // Show all items
     jmp cmd_show_inventory_view
 
-cmd_equipment:
-    jmp cmd_show_equipment_view
-
-cmd_wear:
-    jsr msg_clear
-#if HAL_PLATFORM_GAME_LOOP_ITEM_ACTIONS_TRAMPOLINED
-    jsr tramp_item_wear
-#else
-    jsr item_wear
-#endif
-    jmp command_result_main_or_redraw_full
-
-cmd_takeoff:
-    jsr msg_clear
-#if HAL_PLATFORM_GAME_LOOP_ITEM_ACTIONS_TRAMPOLINED
-    jsr tramp_item_takeoff
-#else
-    jsr item_takeoff
-#endif
-    jmp command_result_main_or_redraw_full
-
-cmd_eat:
-    jsr msg_clear
-#if HAL_PLATFORM_GAME_LOOP_ITEM_ACTIONS_TRAMPOLINED
-    jsr tramp_item_eat
-#else
-    jsr item_eat
-#endif
-    jmp command_result_main_or_status_only
-
-cmd_quaff:
-    jsr msg_clear
-#if HAL_PLATFORM_GAME_LOOP_ITEM_ACTIONS_TRAMPOLINED
-    jsr tramp_item_quaff
-#else
-    jsr item_quaff
-#endif
-    jmp command_result_main_or_status_only
-
-cmd_read:
-    jsr msg_clear
-    jsr tramp_item_read_scroll
-    // After teleportation or light, need visibility + render
-    jmp command_result_main_or_update_visibility
-
-cmd_aim:
-    jsr msg_clear
-    jsr tramp_item_aim_wand
-    jmp command_result_main_or_update_visibility
-
-cmd_use:
-    jsr msg_clear
-    jsr tramp_item_use_staff
-    jmp command_result_main_or_update_visibility
-
-cmd_cast:
-    jsr msg_clear
-#if HAL_PLATFORM_PLAYER_MAGIC_HELPERS_EXTERNAL
-    jsr tramp_player_cast_spell
-#else
-    jsr player_cast_spell
-#endif
-    jmp command_result_main_or_update_visibility
-
-cmd_pray:
-    jsr msg_clear
-#if HAL_PLATFORM_PLAYER_MAGIC_HELPERS_EXTERNAL
-    jsr tramp_player_pray
-#else
-    jsr player_pray
-#endif
-    jmp command_result_main_or_update_visibility
-
-cmd_gain:
-    jsr msg_clear
-    jsr tramp_item_gain_spell
-    jmp command_result_main_or_status_only
-
-cmd_fire:
-    jsr msg_clear
-    jsr tramp_ranged_fire
-    jmp command_result_main_or_update_visibility
-
-cmd_throw:
-    jsr msg_clear
-    jsr tramp_throw_item
-    jmp command_result_main_or_update_visibility
-
-cmd_refuel:
-    jsr msg_clear
-    jsr tramp_item_refuel
-    jmp command_result_main_or_status_only
-
 // cmd_exchange — SHIFT+X: swap the primary and secondary weapons (VMS `x`).
 // Carry set from item_exchange = a turn was taken; refusals are free.
-cmd_exchange:
 #if C64_TEST_SCRIPTED_EXCHANGE_PRODUCT || PLUS4_TEST_SCRIPTED_EXCHANGE_PRODUCT || C128_TEST_SCRIPTED_EXCHANGE_PRODUCT
+cmd_exchange:
     jsr exchange_product_stage
-#endif
     jsr msg_clear
     jsr tramp_item_exchange
     jmp command_result_main_or_status_only
+#endif
 
 #if C64_TEST_SCRIPTED_SLOT2_SAVE_PRODUCT
 // Save round-trip fixture (test builds only): the game is saved with a
@@ -2135,11 +2284,6 @@ exchange_product_expect_row1: .text "Secondary: Mace (+1,+0)" ; .byte 0
 #endif
 #endif
 
-cmd_bash:
-    jsr msg_clear
-    jsr tramp_bash_command
-    jmp command_result_main_or_update_visibility
-
 cmd_disarm:
     jsr msg_clear
 #if DISARM_COMMAND_EXTERNAL
@@ -2150,10 +2294,7 @@ cmd_disarm:
     jsr chest_run_pending_summons  // Deferred chest summoning-trap spawns
     jmp command_result_main_or_update_visibility
 
-#if !CMD_JAM_WRAPPER_CUSTOM
-.macro CmdJamWrapperSegment() {}
-.macro CmdJamWrapperRestoreSegment() {}
-#endif
+#if CMD_JAM_WRAPPER_CUSTOM
 :CmdJamWrapperSegment()
 cmd_jam:
     jsr msg_clear
@@ -2164,20 +2305,7 @@ cmd_jam:
 #endif
     jmp command_result_main_or_update_visibility
 :CmdJamWrapperRestoreSegment()
-
-cmd_tunnel:
-    jsr msg_clear
-    jsr tramp_player_tunnel
-    jmp command_result_main_or_update_visibility
-
-cmd_look:
-    jsr msg_clear
-#if PLAYER_LOOK_EXTERNAL
-    jsr tramp_do_look
-#else
-    jsr do_look
 #endif
-    jmp main_loop
 
 cmd_run:
     pha                         // Save command ID — msg_clear clobbers A
@@ -2206,6 +2334,7 @@ run_stop_running:
 run_continue_step:
     jsr run_continue
     bcc run_step
+run_stop_main_loop:
     jsr run_stop_running
     jmp main_loop
 
@@ -2301,9 +2430,7 @@ run_step:
     lda zp_run_dir
     cmp #$ff
     bne !run_active_post+
-    jsr try_store_entry
-    jsr status_draw
-    jmp main_loop
+    jmp scene_post_move
 !run_active_post:
     jsr status_draw
     lda zp_msg_flags
@@ -2314,8 +2441,7 @@ run_step:
     jmp main_loop
 
 !run_blocked:
-    jsr run_stop_running
-    jmp main_loop
+    jmp run_stop_main_loop
 
 !run_trap_stop:
     jsr run_stop_running

@@ -3378,7 +3378,7 @@ run_test "memory" "tests/test_memory.s" "0400 0406" 7
 run_test "config" "tests/test_config.s" "0400 0400" 1
 run_test "input"  "tests/test_input.s"  "0400 0410" 17
 run_test "repeat_prefix" "tests/test_repeat_prefix.s" "0400 0408" 9 500000000
-run_test "main_loop" "tests/test_main_loop.s" "0400 043a" 59 500000000
+run_test "main_loop" "tests/test_main_loop.s" "0400 043f" 64 500000000
 run_test "run_visibility_bank" "tests/test_run_visibility_bank.s" "0400 0400" 1 500000000
 run_test "turn" "tests/test_turn.s" "0400 0426" 39 500000000
 run_test "player" "tests/test_player.s" "0400 040b" 12
@@ -3480,7 +3480,7 @@ run_test "ui_views" "tests/test_ui_views.s" "0400 0418" 25 500000000
 run_test "ui_views_filters" "tests/test_ui_views_filters.s" "0400 0413" 7 500000000
 run_test "subsystems" "tests/test_subsystems.s" "0400 040a" 11
 run_suite_function "sound" run_sound_monitor_test
-run_test "save"  "tests/test_save.s"  "0400 042c" 45 1000000000
+run_test "save"  "tests/test_save.s"  "0400 042d" 46 1000000000
 run_test "score" "tests/test_score.s" "0400 040f" 16 500000000
 run_test "wands_staves" "tests/test_wands_staves.s" "0400 0407" 8 100000000
 run_test "monster_magic" "tests/test_monster_magic.s" "0400 0429" 22 500000000

@@ -30,12 +30,11 @@ cmd_show_character_view:
 
 cmd_show_inventory_view:
     jsr tramp_ui_inv_display
-    jsr input_prepare_modal_dismiss_key
-    jsr hal_input_get_key
-    jmp ui_view_return_to_gameplay_view
+    jmp ui_view_wait_and_return
 
 cmd_show_equipment_view:
     jsr tramp_ui_equip_display
+ui_view_wait_and_return:
     jsr input_prepare_modal_dismiss_key
     jsr hal_input_get_key
     jmp ui_view_return_to_gameplay_view
@@ -202,11 +201,6 @@ command_result_main_or_redraw_full:
     jmp repeat_stop_main_loop
 
 command_result_main_or_status_only:
-    bcc !crso_no_turn+
-    jmp post_turn_status_only_or_die
-!crso_no_turn:
-    jmp repeat_stop_main_loop
-
 command_result_main_or_update_visibility:
     bcc !cruv_no_turn+
     jmp post_turn_update_visibility_or_die
@@ -262,8 +256,6 @@ main_loop_snapshot_view:
     rts
 
 post_turn_status_only_or_die:
-    jmp post_turn_update_visibility_or_die
-
 post_turn_update_visibility_or_die:
     jsr turn_post_action_searchable_or_die
     bcc !ptuvs_alive+
@@ -279,21 +271,14 @@ post_turn_update_visibility_after_action:
 	    jsr viewport_update
 	    lda zp_view_x
 	    cmp old_view_x
-    beq !ptuvs_chk_y+
-	    jmp !ptuvs_full+
-!ptuvs_chk_y:
+	    bne !ptuvs_full+
 	    lda zp_view_y
 	    cmp old_view_y
-    beq !ptuvs_chk_reveal+
-	    jmp !ptuvs_full+
-!ptuvs_chk_reveal:
+	    bne !ptuvs_full+
 	    lda vis_room_revealed
-    beq !ptuvs_chk_scene+
-	    jmp !ptuvs_full+
-!ptuvs_chk_scene:
+	    bne !ptuvs_full+
 	    lda turn_scene_dirty
-    beq !ptuvs_local+
-	    jmp !ptuvs_full+
+	    bne !ptuvs_full+
 !ptuvs_local:
 	    jsr render_local_area
 	    jsr status_draw

@@ -18,7 +18,7 @@ input_tree_keys:
     .byte $3e, $3c, $2e, $53, $4f, $43, $47, $2c
     .byte $44, $49, $45, $57, $54, $51, $52, $41
     .byte $5a, $4d, $50, $3f, $58, $46, $66
-    .byte $c3, $d1, $c5, $d3, $c6, $d4, $d2, $c4, $02
+    .byte $c3, $d1, $c5, $d3, $c6, $d4, $d2, $c4, $02, $18
     .byte $04, $12, $23, $2b, $2f, $17, $10
     .byte $cb, $ca, $c8, $cc, $d9, $d5, $c2, $ce
 
@@ -35,8 +35,8 @@ input_tree_cmds:
     .byte CMD_TAKEOFF, CMD_QUAFF, CMD_READ, CMD_AIM
     .byte CMD_USE, CMD_CAST, CMD_PRAY, CMD_HELP
     .byte CMD_LOOK, CMD_GAIN, CMD_GAIN
-    .byte CMD_CHAR_INFO, CMD_QUIT, CMD_EAT, CMD_SAVE
-    .byte CMD_FIRE, CMD_THROW, CMD_REFUEL, CMD_DISARM, CMD_BASH
+    .byte CMD_CHAR_INFO, CMD_QUIT, CMD_EAT, CMD_QUICKSAVE
+    .byte CMD_FIRE, CMD_THROW, CMD_REFUEL, CMD_DISARM, CMD_BASH, CMD_SAVE
     .byte CMD_JAM, CMD_AUTOREST, CMD_SEARCH_MODE, CMD_TUNNEL, CMD_RECALL, CMD_WIZARD, CMD_MSG_HISTORY
     .byte CMD_RUN_N, CMD_RUN_S, CMD_RUN_W, CMD_RUN_E
     .byte CMD_RUN_NW, CMD_RUN_NE, CMD_RUN_SW, CMD_RUN_SE
@@ -262,7 +262,11 @@ test_start:
     jsr petscii_to_command
     cmp #CMD_QUIT
     bne !t6_fail+
-    lda #$d3               // SHIFT+S
+    lda #$d3               // SHIFT+S -> Quick-Save
+    jsr petscii_to_command
+    cmp #CMD_QUICKSAVE
+    bne !t6_fail+
+    lda #$18               // CTRL+X -> Save and Quit
     jsr petscii_to_command
     cmp #CMD_SAVE
     bne !t6_fail+

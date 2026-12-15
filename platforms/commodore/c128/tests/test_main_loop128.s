@@ -27,6 +27,7 @@ test_start:
 .const HSTR_SAVE_WELCOME = 0
 .const HSTR_EFF_PARALYZE_END = 0   // game_loop.s paralysis expiry (TRN-011)
 .const HSTR_QUIT_CONFIRM = 0       // game_loop.s quit prompt (huff_print_msg is a stub here)
+.const HSTR_SAVE_DONE = 2          // game_loop.s quick-save completion message
 .const EGO_TYPE_COUNT = 56
 .const IF_IDENTIFIED = $02
 .const IF_SENSED = $08
@@ -60,6 +61,10 @@ hal_sound_play:
     rts
 
 huff_print_msg:
+    cpx #HSTR_SAVE_DONE
+    bne !hpm_done+
+    inc test_huff_save_done_calls
+!hpm_done:
     rts
 
 detect_evil_clear_reveal:
@@ -174,6 +179,8 @@ disk_setup_done:
     .byte 0
 disk_mode:
     .byte 0
+save_quick_flags:
+    .byte 0
 
 cmd_wizard_entry:
     inc test_wizard_calls
@@ -181,6 +188,8 @@ cmd_wizard_entry:
 
 save_game:
     inc test_save_game_calls
+    lda save_quick_flags
+    sta test_save_quick_flags_seen
     lda test_save_success
     beq !save_fail+
     sec
@@ -189,11 +198,12 @@ save_game:
     clc
     rts
 
-c128_modal_save_game:
-    jmp save_game
-
 c128_modal_require_persist:
     inc test_c128_modal_require_persist_calls
+    rts
+
+c128_modal_require_play:
+    inc test_c128_modal_require_play_calls
     rts
 
 load_game:
@@ -829,6 +839,18 @@ repeat_target_tile: .byte 0
 auto_rest_turns:    .byte 0
 df_target_row_ptr:
     rts
+c128_modal_save_game:
+    lda test_modal_quick_fast
+    beq !cmg_dirty+
+    lda save_quick_flags
+    ora #SAVE_QFLAG_FAST
+    sta save_quick_flags
+    jmp save_game
+!cmg_dirty:
+    lda save_quick_flags
+    ora #SAVE_QFLAG_SCREEN_DIRTY
+    sta save_quick_flags
+    jmp save_game
 #define REPEAT_PREFIX_INLINE
 #import "../../../../core/6502/game_loop.s"
 // No chest items exist in these dispatch tests, so the deferred chest hooks
@@ -909,6 +931,9 @@ test_exchange_carry: .byte 0
 test_search_scan_calls: .byte 0
 test_wizard_calls: .byte 0
 test_save_game_calls: .byte 0
+test_save_quick_flags_seen: .byte 0
+test_huff_save_done_calls: .byte 0
+test_modal_quick_fast: .byte 0
 test_winner_royal_calls: .byte 0
 test_wpsb_calls: .byte 0
 test_load_game_calls: .byte 0
@@ -923,6 +948,7 @@ test_death_screen_dismissed: .byte 0
 test_disk_prompt_before_death_dismiss: .byte 0
 test_delete_savefile_calls: .byte 0
 test_c128_modal_require_persist_calls: .byte 0
+test_c128_modal_require_play_calls: .byte 0
 test_store_enter_calls: .byte 0
 test_store_door_idx: .byte $ff
 msg_row1_col: .byte 0
@@ -1021,6 +1047,10 @@ reset_state:
     sta test_search_scan_calls
     sta test_wizard_calls
     sta test_save_game_calls
+    sta test_save_quick_flags_seen
+    sta test_huff_save_done_calls
+    sta test_modal_quick_fast
+    sta save_quick_flags
     sta test_winner_royal_calls
     sta test_wpsb_calls
     sta test_load_game_calls
@@ -1035,6 +1065,7 @@ reset_state:
     sta test_disk_prompt_before_death_dismiss
     sta test_delete_savefile_calls
     sta test_c128_modal_require_persist_calls
+    sta test_c128_modal_require_play_calls
     sta test_store_enter_calls
     sta test_cast_ok
     sta test_save_success
@@ -2942,6 +2973,176 @@ test_entry:
     jmp test_fail
     lda player_data + PL_FLAGS
     cmp #PLF_MALE
+    beq *+5
+    jmp test_fail
+
+    // Test 42: C128 first-time CMD_QUICKSAVE (dirty modal slot prompt) redraws
+    // gameplay view, prints HSTR_SAVE_DONE, clears flags, consumes 0 turns,
+    // and resumes gameplay.
+    lda #42
+    sta test_case_id
+    jsr reset_state
+    lda #1
+    sta disk_setup_done
+    sta test_save_success
+    sta test_move_ok
+    lda #CMD_QUICKSAVE
+    sta test_cmd_script
+    lda #CMD_MOVE_N
+    sta test_cmd_script + 1
+    lda #2
+    sta test_cmd_len
+    jsr run_case
+    lda test_save_game_calls
+    cmp #1
+    beq *+5
+    jmp test_fail
+    lda test_save_quick_flags_seen
+    cmp #(SAVE_QFLAG_QUICK | SAVE_QFLAG_SCREEN_DIRTY)
+    beq *+5
+    jmp test_fail
+    lda save_quick_flags
+    beq *+5
+    jmp test_fail
+    lda test_viewport_calls
+    cmp #2                      // 1 from quick-save redraw + 1 from CMD_MOVE_N
+    beq *+5
+    jmp test_fail
+    lda test_huff_save_done_calls
+    cmp #1
+    beq *+5
+    jmp test_fail
+    lda test_turn_calls
+    cmp #1
+    beq *+5
+    jmp test_fail
+    lda test_game_over_prompt_calls
+    cmp #1
+    beq *+5
+    jmp test_fail
+
+    // Test 43: C128 repeat CMD_QUICKSAVE (SAVE_QFLAG_FAST, clean screen) skips
+    // full gameplay redraw, refreshes status + HSTR_SAVE_DONE in place, and takes 0 turns.
+    lda #43
+    sta test_case_id
+    jsr reset_state
+    lda #1
+    sta disk_setup_done
+    sta test_save_success
+    sta test_modal_quick_fast
+    lda #CMD_QUICKSAVE
+    sta test_cmd_script
+    lda #1
+    sta test_cmd_len
+    jsr run_case
+    lda test_save_quick_flags_seen
+    cmp #(SAVE_QFLAG_QUICK | SAVE_QFLAG_FAST)
+    beq *+5
+    jmp test_fail
+    lda save_quick_flags
+    beq *+5
+    jmp test_fail
+    lda test_viewport_calls
+    beq *+5
+    jmp test_fail
+    lda test_status_calls
+    cmp #1
+    beq *+5
+    jmp test_fail
+    lda test_huff_save_done_calls
+    cmp #1
+    beq *+5
+    jmp test_fail
+    lda test_turn_calls
+    beq *+5
+    jmp test_fail
+
+    // Test 44: C128 failed CMD_QUICKSAVE resumes gameplay without HSTR_SAVE_DONE.
+    lda #44
+    sta test_case_id
+    jsr reset_state
+    lda #1
+    sta disk_setup_done
+    sta test_move_ok
+    sta test_modal_quick_fast
+    lda #CMD_QUICKSAVE
+    sta test_cmd_script
+    lda #CMD_MOVE_N
+    sta test_cmd_script + 1
+    lda #2
+    sta test_cmd_len
+    jsr run_case
+    lda test_player_try_move_calls
+    cmp #1
+    beq *+5
+    jmp test_fail
+    lda test_huff_save_done_calls
+    beq *+5
+    jmp test_fail
+    lda save_quick_flags
+    beq *+5
+    jmp test_fail
+
+    // Test 45: C128 CMD_QUICKSAVE with GAME_FLAG_WINNER is blocked cleanly.
+    lda #45
+    sta test_case_id
+    jsr reset_state
+    :PatchJump(winner_print_save_blocked, test_wpsb_spy)
+    lda #1
+    sta disk_setup_done
+    sta test_save_success
+    lda zp_game_flags
+    ora #GAME_FLAG_WINNER
+    sta zp_game_flags
+    lda #CMD_QUICKSAVE
+    sta test_cmd_script
+    lda #1
+    sta test_cmd_len
+    jsr run_case
+    lda test_save_game_calls
+    beq *+5
+    jmp test_fail
+    lda test_wpsb_calls
+    cmp #1
+    beq *+5
+    jmp test_fail
+    lda save_quick_flags
+    beq *+5
+    jmp test_fail
+
+    // Test 46: cancelling Disk Setup on C128 restores C128ResidentPlay before returning to gameplay.
+    lda #46
+    sta test_case_id
+    jsr reset_state
+    lda #1
+    sta test_move_ok
+    lda #CMD_QUICKSAVE
+    sta test_cmd_script
+    lda #CMD_MOVE_N
+    sta test_cmd_script + 1
+    lda #2
+    sta test_cmd_len
+    jsr run_case
+    lda test_c128_modal_require_persist_calls
+    cmp #1
+    beq *+5
+    jmp test_fail
+    lda test_tramp_disk_setup_calls
+    cmp #1
+    beq *+5
+    jmp test_fail
+    lda test_c128_modal_require_play_calls
+    cmp #1
+    beq *+5
+    jmp test_fail
+    lda test_save_game_calls
+    beq *+5
+    jmp test_fail
+    lda test_player_try_move_calls
+    cmp #1
+    beq *+5
+    jmp test_fail
+    lda save_quick_flags
     beq *+5
     jmp test_fail
 

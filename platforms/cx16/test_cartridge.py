@@ -578,7 +578,7 @@ def check_legal_viewer(tb: harness_smoke.X16Bench, from_gameplay: bool) -> None:
 
 def save_character_from_town(tb: harness_smoke.X16Bench) -> None:
     tb.drain_more()
-    tb.shift("S")
+    tb.ctrl("X")
     tb.assert_line("save_slot_prompt", tb.screen_has("Select Slot 1-4"), "save slot prompt did not appear")
     tb.press("1")
     tb.assert_line("save_completed_to_title", harness_smoke._finish_save_to_title(tb), "save did not return to title")
