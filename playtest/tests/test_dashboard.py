@@ -1154,6 +1154,7 @@ console.log(JSON.stringify({{
         self.assertIn("cpm8080", cfg["build_platforms"])
         self.assertIn("cpm8080", cfg["qualification_platforms"])
         self.assertIn("vic20-p3", cfg["build_platforms"])
+        self.assertIn("vic20-p3", cfg["qualification_platforms"])
         expected_ports = sorted(set(port_defs.PORTS) | set(ports_payload["ports"]) |
                                 set(cfg["build_platforms"]) | set(cfg["qualification_platforms"]))
 
