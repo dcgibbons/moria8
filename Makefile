@@ -258,8 +258,8 @@ playtest-gate: $(PLAYTEST_GATE_DEPS)
 playtest-m0-report: disk64
 	$(PLAYTEST_RUN) -m moria_playtest.m0
 
-# Disk, save/load, Hall of Fame, and required-load edge cases through the real
-# UI (VICE, MAME Apple IIe/Atari8/BBC Master, CX16 HostFS); SCENARIOS=a,b filters.
+# Disk, save/load, quick-save, Hall of Fame, and required-load edge cases through the real
+# UI (VICE C64/Plus4/C128/VIC-20/cartridges, MAME Apple IIe/Atari8/BBC, CX16, CP/M); SCENARIOS=a,b filters.
 playtest-disk: $(PLAYTEST_DISK)
 	$(PLAYTEST_RUN) -m moria_playtest.disk $(PLAYTEST_PORT) $(if $(SCENARIOS),--scenarios $(SCENARIOS)) $(PLAYTEST_ARGS)
 

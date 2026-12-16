@@ -274,3 +274,54 @@ def ssd_lock_file(image: Path, name: str) -> None:
     raw = bytearray(image.read_bytes())
     raw[8 + idx * 8 + 7] |= 0x80
     image.write_bytes(raw)
+
+
+# -- VIC-20 UltiMem Flash CRT (.crt) ------------------------------------------
+
+VIC20_CRT_HDR_SIZE = 64
+VIC20_CRT_CHIP_HDR_SIZE = 16
+VIC20_FLASH_SLOT0_BANK = 24
+VIC20_FLASH_BANK_STEP = 8
+
+
+def crt_read_bank(image: Path, bank: int) -> bytes | None:
+    """Return the ROM/Flash payload for ``bank`` from a VIC-20 UltiMem ``.crt``."""
+    data = image.read_bytes()
+    if len(data) < VIC20_CRT_HDR_SIZE or not data.startswith(b"VIC20 CARTRIDGE"):
+        return None
+    pos = VIC20_CRT_HDR_SIZE
+    while pos + VIC20_CRT_CHIP_HDR_SIZE <= len(data):
+        magic, pkt_len, _chip_type, chip_bank, _load_addr, rom_size = struct.unpack(
+            ">4sIHHHH", data[pos : pos + VIC20_CRT_CHIP_HDR_SIZE]
+        )
+        if magic != b"CHIP" or pkt_len < VIC20_CRT_CHIP_HDR_SIZE or pos + pkt_len > len(data):
+            break
+        payload_len = min(rom_size, pkt_len - VIC20_CRT_CHIP_HDR_SIZE)
+        payload_start = pos + VIC20_CRT_CHIP_HDR_SIZE
+        if chip_bank == bank:
+            return data[payload_start : payload_start + payload_len]
+        pos += pkt_len
+    return None
+
+
+def crt_parse_flash_record(raw: bytes, magic: bytes) -> bytes | None:
+    """Decode an UltiMem Flash sector header (8-byte magic + little-endian uint16 len)."""
+    if len(raw) < 10 or raw[:8] != magic:
+        return None
+    (length,) = struct.unpack("<H", raw[8:10])
+    if length == 0 or 10 + length > len(raw):
+        return None
+    return raw[10 : 10 + length]
+
+
+def crt_read_slot(image: Path, slot: int) -> bytes | None:
+    """Read Save V3 payload from UltiMem Flash slot ``0..3`` inside ``image``."""
+    if not 0 <= slot < 4:
+        raise ValueError(f"slot must be 0..3, got {slot}")
+    raw = crt_read_bank(image, VIC20_FLASH_SLOT0_BANK + slot * VIC20_FLASH_BANK_STEP)
+    if raw is None:
+        return None
+    payload = crt_parse_flash_record(raw, f"M8VCS{slot}".encode("ascii") + b"\x01\x00")
+    if payload is None or not payload.startswith(b"M8SV"):
+        return None
+    return payload

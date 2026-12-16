@@ -1,11 +1,13 @@
 import os
+import struct
 import tempfile
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
 from unittest import mock
 
-from moria_playtest import disk, disk_media, launch as launchmod, mame as mamemod
+from moria_playtest import cpm as cpmmod, disk, disk_media, launch as launchmod, mame as mamemod, ports as portsmod, vic20 as vic20mod
+from moria_playtest.game import Game, Mode
 from moria_playtest.session import Character
 
 # c1541 -list of a save disk with another program's file (VICE 3.10).
@@ -226,6 +228,155 @@ class DiskMediaTest(unittest.TestCase):
             idx = files["$.HISCORE"][3]
             self.assertEqual(raw[8 + idx * 8 + 7] & 0x80, 0x80)
 
+    def test_crt_flash_helpers(self) -> None:
+        slot_payload = b"M8SV" + b"\x01\x02\x03\x04"
+        hof_payload = b"MH\x01\x00"
+        bank24 = (b"M8VCS0\x01\x00" + struct.pack("<H", len(slot_payload)) + slot_payload).ljust(0x2000, b"\xFF")
+        bank56 = (b"M8VHOF\x01\x00" + struct.pack("<H", len(hof_payload)) + hof_payload).ljust(0x2000, b"\xFF")
+        crt_buf = bytearray(b"VIC20 CARTRIDGE ".ljust(disk_media.VIC20_CRT_HDR_SIZE, b"\x00"))
+        for bank_id, data in ((24, bank24), (56, bank56)):
+            crt_buf.extend(b"CHIP" + struct.pack(">IHHHH", 16 + len(data), 0, bank_id, 0xA000, len(data)))
+            crt_buf.extend(data)
+        with tempfile.TemporaryDirectory() as tmp:
+            crt = Path(tmp) / "test.crt"
+            crt.write_bytes(crt_buf)
+            self.assertEqual(disk_media.crt_read_slot(crt, 0), slot_payload)
+            self.assertIsNone(disk_media.crt_read_slot(crt, 1))
+            self.assertEqual(
+                disk_media.crt_parse_flash_record(disk_media.crt_read_bank(crt, 56) or b"", b"M8VHOF\x01\x00"),
+                hof_payload,
+            )
+            with self.assertRaises(ValueError):
+                disk_media.crt_read_slot(crt, 4)
+
+
+class QuickSaveAndPortMatrixTest(unittest.TestCase):
+    def test_key_constants_and_apple2_translation(self) -> None:
+        self.assertEqual(disk.KEY_QUICKSAVE, 0xD3)
+        self.assertEqual(disk.KEY_SAVE, 0x18)
+        self.assertEqual(mamemod.apple2_keys(disk.KEY_QUICKSAVE), ord("S"))
+        self.assertEqual(mamemod.apple2_keys(disk.KEY_SAVE), 0x18)
+
+    def test_title_and_wrapped_prompt_helpers(self) -> None:
+        fake = SimpleNamespace(_scr="N)ew      L)oad\nD)isk Setup   A)bout", screen=lambda: fake._scr)
+        self.assertTrue(disk.at_title(fake))  # type: ignore[arg-type]
+        fake._scr = "N)ew  L)oad"
+        self.assertTrue(disk.at_title(fake))  # type: ignore[arg-type]
+        fake._scr = "Do you really want to\nquit? Y/N"
+        disk.expect_norm(fake, "Do you really want to quit? Y/N")  # type: ignore[arg-type]
+
+    def test_quicksave_first_time_flows(self) -> None:
+        flows = {
+            "c64": (["Adventurer", "Disk Setup\n3) Done", "Insert a Save Disk", "Initialize this disk?", "Select Slot", "Game saved."],
+                    [disk.KEY_QUICKSAVE, "3", " ", "Y", "1"]),
+            "plus4-cart": (["Adventurer", "3) Done\nSave:     8", "Save drive (8-11):", "Save drive (8-11): 9", "3) Done\nSave:     9", "Insert a Save Disk", "Initialize this disk?", "Select Slot", "Game saved."],
+                           [disk.KEY_QUICKSAVE, "2", "9", "\r", "3", " ", "Y", "1"]),
+            "atari8-cart": (["Adventurer", "3) Done\nDISK SETUP\nSave:    D1:", "Save drive (1-4):", "3) Done\nDISK SETUP\nSave:    D2:", "Initialize this disk?", "Select Slot", "Press any key", "Game saved."],
+                            [disk.KEY_QUICKSAVE, "2", "2", "3", "Y", "1", " "]),
+            "vic20": (["Adventurer", "Select Slot", "Game saved."],
+                      [disk.KEY_QUICKSAVE, "1"]),
+            "vic20-p3": (["Adventurer", "Select Slot", "Game saved."],
+                         [disk.KEY_QUICKSAVE, "1"]),
+            "cpm": (["Adventurer", "Select Slot", "Game saved."],
+                    [disk.KEY_QUICKSAVE, "1"]),
+        }
+        for port_name, (screens, want_keys) in flows.items():
+            idx = [0]
+            sent: list[object] = []
+
+            class FakeRig:
+                port = portsmod.PORTS[port_name]
+                obs = SimpleNamespace(mode=Mode.COMMAND, rows=["", ""])
+
+                def screen(self) -> str:
+                    return screens[idx[0]]
+
+                def press(self, k: int | str) -> SimpleNamespace:
+                    sent.append(k)
+                    idx[0] += 1
+                    row0 = screens[idx[0]].splitlines()[0]
+                    mode = Mode.COMMAND if idx[0] == len(screens) - 1 else Mode.DISMISS
+                    self.obs = SimpleNamespace(mode=mode, rows=[row0])
+                    return self.obs
+
+                def keys(self, sequence: str) -> SimpleNamespace:
+                    for ch in sequence:
+                        self.press(ch)
+                    return self.obs
+
+            rig = FakeRig()
+            disk.quicksave_first_time(rig, slot="1")  # type: ignore[arg-type]
+            self.assertEqual(sent, want_keys, port_name)
+
+    def test_rig_character_cpm_overlays_abi_fields(self) -> None:
+        rig = disk.Rig.__new__(disk.Rig)
+        rig.port = portsmod.PORTS["cpm"]
+        player_buf = bytearray(114)
+        state_buf = bytearray(64)
+        state_buf[0x15] = 17                  # abi_player_x -> PL_MAP_X (49)
+        state_buf[0x16] = 22                  # abi_player_y -> PL_MAP_Y (50)
+        state_buf[0x17] = 3                   # abi_player_dlvl -> PL_DLEVEL (20)
+        state_buf[0x18] = 5                   # abi_player_lvl -> PL_LEVEL (19)
+        state_buf[0x19:0x1B] = b"\x2c\x01"    # abi_player_hp -> PL_HP_LO (33)
+        state_buf[0x27] = 2                   # abi_light_rad -> PL_LIGHT_RAD (55)
+        inv_buf = bytes(range(256)) + bytes(16)
+        abi = SimpleNamespace(
+            player_data=0x7000, PL_STRUCT_SIZE=114,
+            labels={"z80_state": 0x6A00}, z80_state=0x6A00,
+            PL_MAP_X=49, PL_MAP_Y=50, PL_DLEVEL=20, PL_LEVEL=19,
+            PL_HP_LO=33, PL_MHP_LO=35, PL_MANA=37, PL_MAX_MANA=38, PL_LIGHT_RAD=55,
+            all_symbols={
+                "abi_player_x": [0x6A15], "abi_player_y": [0x6A16], "abi_player_dlvl": [0x6A17],
+                "abi_player_lvl": [0x6A18], "abi_player_hp": [0x6A19], "abi_player_mhp": [0x6A1B],
+                "abi_player_mp": [0x6A1D], "abi_player_mmp": [0x6A1E], "abi_light_rad": [0x6A27],
+                "inv_item_id": [0x8000], "inv_flags": [0x80CC], "inv_ego": [0x80EE],
+            },
+        )
+
+        def mem_get(addr: int, n: int, bank: object) -> bytes:
+            if addr == 0:
+                raise AssertionError("CPM character() must not read 6502 ZP $0000")
+            if addr == 0x7000:
+                return bytes(player_buf)
+            if addr == 0x6A00:
+                return bytes(state_buf)
+            if addr == 0x8000:
+                return inv_buf
+            raise AssertionError(f"unexpected read {addr:#x}")
+
+        rig.worker = SimpleNamespace(game=SimpleNamespace(abi=abi, mon=SimpleNamespace(mem_get=mem_get), ram=0))
+        out = rig.character()
+        self.assertEqual(out[49], 17)
+        self.assertEqual(out[50], 22)
+        self.assertEqual(out[20], 3)
+        self.assertEqual(out[19], 5)
+        self.assertEqual(out[33:35], b"\x2c\x01")
+        self.assertEqual(out[55], 2)
+
+    def test_scenario_matrix_covers_all_save_ports(self) -> None:
+        core_required = {"save_resume", "save_overwrite", "quicksave_roundtrip",
+                         "quicksave_decline_and_ctrlx", "quit_confirm", "hof_death", "hof_retire"}
+        for port_name in disk.ALL_SAVE_PORTS:
+            chosen = {sc.name for sc in disk.SCENARIOS if not sc.ports or port_name in sc.ports}
+            self.assertTrue(core_required.issubset(chosen), f"{port_name} missing {core_required - chosen}")
+            if port_name in ("plus4-cart", "atari8-cart", "cx16-cart", "vic20", "vic20-p3", "cpm", "cpm8080"):
+                self.assertNotIn("swap_save_resume", chosen, port_name)
+                self.assertNotIn("load_retry_town", chosen, port_name)
+        swap_ports = {sc.name: sc.ports for sc in disk.SCENARIOS}.get("quicksave_swap", ())
+        self.assertEqual(set(swap_ports), set(disk.VICE_PORTS))
+
+
+class ViceQuitCleanTest(unittest.TestCase):
+    def test_quit_clean_calls_monitor_quit_and_waits(self) -> None:
+        vp = launchmod.ViceProcess.__new__(launchmod.ViceProcess)
+        calls: list[str] = []
+        vp.monitor = SimpleNamespace(quit=lambda: calls.append("quit"), close=lambda: calls.append("close"))  # type: ignore[assignment]
+        vp.proc = SimpleNamespace(poll=lambda: None, wait=lambda timeout=None: calls.append(f"wait:{timeout}"))  # type: ignore[assignment]
+        vp.quit_clean(grace=3.5)
+        self.assertEqual(calls, ["quit", "close", "wait:3.5"])
+        self.assertIsNone(vp.monitor)
+        self.assertIsNone(vp.proc)
+
 
 class EmulatorResolutionTest(unittest.TestCase):
     def test_find_mame_prefers_env_then_path_then_usr_games(self) -> None:
@@ -253,6 +404,53 @@ class EmulatorResolutionTest(unittest.TestCase):
             self.assertEqual(launchmod.normalize_vice_arg("xplus4", "+busdevice8"), "+busdevice8")
         with mock.patch.object(launchmod, "vice_version", return_value=""):
             self.assertEqual(launchmod.normalize_vice_arg("xplus4", "-busdevice9"), "-busdevice9")
+
+    def test_vic20_cpu_clock_fallback_on_missing_maincpu(self) -> None:
+        g = vic20mod.Vic20Game.__new__(vic20mod.Vic20Game)
+        g.port = portsmod.PORTS["vic20"]
+        with mock.patch.object(Game, "cpu_clock", side_effect=RuntimeError("no MAINCPU module")) as base_clock, \
+             mock.patch.object(vic20mod.time, "monotonic", return_value=12.5):
+            self.assertEqual(g.cpu_clock(), int(12.5 * g.port.cycles_per_second))
+            self.assertEqual(g.cpu_clock(), int(12.5 * g.port.cycles_per_second))
+            self.assertEqual(base_clock.call_count, 1)
+        g2 = vic20mod.Vic20Game.__new__(vic20mod.Vic20Game)
+        g2.port = portsmod.PORTS["vic20"]
+        with mock.patch.object(Game, "cpu_clock", return_value=987654):
+            self.assertEqual(g2.cpu_clock(), 987654)
+
+    def test_cpm_rig_passes_strict_drives_and_cpm_process_forwards_extra_args(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            runner = root / "cpm_runner"
+            runner.write_bytes(b"")
+            com = root / "MORIA8.COM"
+            com.write_bytes(b"")
+            proc = cpmmod.CpmProcess(
+                worker=0,
+                workdir=root / "work",
+                disk=root,
+                target=portsmod.PORTS["cpm"],
+                extra_args=("--strict-drives", "--custom"),
+            )
+            (root / "work").mkdir()
+            fake_popen = SimpleNamespace(stdin=object(), stdout=SimpleNamespace(fileno=lambda: 99))
+            with mock.patch.object(cpmmod.subprocess, "Popen", return_value=fake_popen), \
+                 mock.patch.object(cpmmod.os, "set_blocking"):
+                proc.start_cpm()
+            self.assertIn("--strict-drives", proc.args)
+            self.assertIn("--custom", proc.args)
+            self.assertLess(proc.args.index("--strict-drives"), proc.args.index("--control"))
+
+        captured: dict[str, object] = {}
+
+        def fake_worker(run_dir: Path, worker: int, *, build: object, extra_args: tuple[str, ...],
+                        extra_env: dict[str, str]) -> SimpleNamespace:
+            captured["extra_args"] = extra_args
+            return SimpleNamespace(disk=Path("."), workdir=run_dir)
+
+        with mock.patch.object(disk, "Worker", side_effect=fake_worker):
+            disk.Rig(portsmod.PORTS["cpm"], SimpleNamespace(), Path("unused"), extra_args=("--extra",))  # type: ignore[arg-type]
+        self.assertEqual(captured["extra_args"], ("--strict-drives", "--extra"))
 
     def test_vice_version_returns_empty_on_subprocess_error(self) -> None:
         launchmod.vice_version.cache_clear()

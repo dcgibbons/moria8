@@ -369,8 +369,9 @@ class ViceProcess:
             self.args += ["-8", str(self.disk)]
         self.log_path = self.workdir / "vice.log"
         log = self.log_path.open("ab")
+        env = dict(os.environ, SDL_VIDEODRIVER="dummy", SDL_AUDIODRIVER="dummy")
         self.proc = subprocess.Popen(
-            self.args, cwd=self.workdir, stdin=subprocess.DEVNULL, stdout=log,
+            self.args, cwd=self.workdir, env=env, stdin=subprocess.DEVNULL, stdout=log,
             stderr=subprocess.STDOUT, start_new_session=True, preexec_fn=parent_death_hook())
         log.close()
         self.monitor = ViceMonitor(port=self.port, response_timeout=response_timeout)
@@ -383,6 +384,24 @@ class ViceProcess:
 
     def alive(self) -> bool:
         return self.proc is not None and self.proc.poll() is None
+
+    def quit_clean(self, grace: float = 5.0) -> None:
+        """Ask VICE to exit via binary monitor quit so writeback (e.g. ``-umwriteback``) flushes."""
+        if self.monitor is not None and self.alive():
+            try:
+                self.monitor.quit()
+            except Exception:
+                pass
+            self.monitor.close()
+            self.monitor = None
+            if self.proc is not None:
+                try:
+                    self.proc.wait(timeout=grace)
+                    self.proc = None
+                    return
+                except subprocess.TimeoutExpired:
+                    pass
+        self.kill(grace=grace)
 
     def kill(self, grace: float = 2.0) -> None:
         """Terminate this worker's own process group only (never killall)."""

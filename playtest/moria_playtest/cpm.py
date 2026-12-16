@@ -68,6 +68,7 @@ class CpmProcess:
     target: Port
     hang_emulated_seconds: float = 300.0
     build_disk: Path | None = None
+    extra_args: tuple[str, ...] = ()
     proc: subprocess.Popen[bytes] | None = None
     args: list[str] = field(default_factory=list)
     log_path: Path | None = None
@@ -87,7 +88,7 @@ class CpmProcess:
         com_path = self.disk / self.target.program
         if not com_path.is_file():
             raise FileNotFoundError(f"CP/M program not found: {com_path}")
-        self.args = [str(runner), *self.target.resource_args, "--control", "--workdir", str(self.disk), str(com_path)]
+        self.args = [str(runner), *self.target.resource_args, *self.extra_args, "--control", "--workdir", str(self.disk), str(com_path)]
         self.log_path = self.workdir / "cpm_runner.log"
         log = self.log_path.open("ab")
         self.proc = subprocess.Popen(
