@@ -59,11 +59,13 @@ vic_kernal_open:
     cmp #5
     bcc !vko_direct+
     lda vic_io_name_lo
-    sta !vko_peek+ + 1
+    sta vic_kernal_open_peek + 1
     lda vic_io_name_hi
-    sta !vko_peek+ + 2
-!vko_peek:
-    lda $0000
+    sta vic_kernal_open_peek + 2
+vic_kernal_open_peek:
+    lda $ffff                       // 3-byte absolute SMC operand patched above (never ZP $0000)
+vic_kernal_open_peek_end:
+    .assert "vic_kernal_open SMC peek is 3-byte absolute LDA", vic_kernal_open_peek_end - vic_kernal_open_peek, 3
     cmp #$40                        // '@' scratch-before-overwrite slow path -> VicBlk3Aux
     bne !vko_direct+
     jsr vic_call_blk3_aux
