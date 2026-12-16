@@ -32,6 +32,8 @@ from .disk_media import (
     blank_atr,
     blank_po,
     blank_ssd,
+    crt_parse_flash_record,
+    crt_read_slot,
     parse_hiscore,
     po_files,
     po_read,
@@ -43,7 +45,7 @@ from .disk_media import (
 )
 from .game import Game, Mode, Observation
 from .goals import GOALS
-from .launch import PLAYTEST_OUT, Build, ViceProcess, allocate_port, check_disk, rom_args
+from .launch import PLAYTEST_OUT, Build, ViceProcess, allocate_port, check_disk, missing_prereqs, rom_args
 from .mame import MameGame, MameProcess
 from .ports import PORTS, Port
 from .recorder import SessionLog
@@ -76,10 +78,14 @@ HOF_FILES = {
     "c64": "hall.of.fame",
     "plus4": "p4.hall.fame",
     "c128": "hall.of.fame",
+    "vic20": "vc.hall.fame",
+    "vic20-p3": "vc.hall.fame",
     "apple2": "HALL.OF.FAME",
     "atari8": "HISCORE.DAT",
     "bbcmaster": "$.HISCORE",
     "cx16": "HALL.OF.FAME",
+    "cpm": "HISCORE.DAT",
+    "cpm8080": "HISCORE.DAT",
 }
 
 
@@ -102,6 +108,7 @@ STATUS_READERS = {
     "c64": ("c64_storage_read_command_status", "c64_disk_readst", 3, 0),
     "plus4": ("plus4_disk_read_command_status", "plus4_kernal_readst", "disk_error_dos0", 1),
     "c128": ("c128_storage_read_command_status", "w_readst", "disk_diag_cmd_status0", 1),
+    "vic20-p3": ("vic_storage_read_command_status", "vic_kernal_readst", 3, 1),
 }
 # The program-disk check a resume makes, which reads the drive's status, and
 # where a failed check goes (C128 on two drives: a silent retry, so the
@@ -123,6 +130,20 @@ ZP_PLAYER_FIELDS = (
     ("zp_player_lvl", ("PL_LEVEL", 0)), ("zp_player_dlvl", ("PL_DLEVEL", 0)),
     ("zp_player_ac", ("PL_AC", 0)), ("zp_player_food", ("PL_FOOD_LO", 0)),
     ("zp_player_food_hi", ("PL_FOOD_LO", 1)), ("zp_light_radius", ("PL_LIGHT_RAD", 0)),
+)
+
+
+# Z80/8080 player_sync_from_abi: abi symbol -> (PL_ constant, byte_count)
+CPM_ABI_PLAYER_FIELDS = (
+    ("abi_player_x", "PL_MAP_X", 1),
+    ("abi_player_y", "PL_MAP_Y", 1),
+    ("abi_player_dlvl", "PL_DLEVEL", 1),
+    ("abi_player_lvl", "PL_LEVEL", 1),
+    ("abi_player_hp", "PL_HP_LO", 2),
+    ("abi_player_mhp", "PL_MHP_LO", 2),
+    ("abi_player_mp", "PL_MANA", 1),
+    ("abi_player_mmp", "PL_MAX_MANA", 1),
+    ("abi_light_rad", "PL_LIGHT_RAD", 1),
 )
 
 
@@ -204,7 +225,7 @@ class Rig:
     def __post_init__(self) -> None:
         if not self.spawn:
             return
-        if self.port.backend == "vice":
+        if self.port.backend in ("vice", "vic20", "vic20_p3"):
             text_port = allocate_port(500)   # far above the binary monitors' range
             args = ["-remotemonitor", "-remotemonitoraddress", f"127.0.0.1:{text_port}"]
             if self.drive9:
@@ -222,7 +243,7 @@ class Rig:
                 self.mame_save_path = make_blank_save(self.port.name, media_dir / "save2")
                 args = ["-flop2", str(self.mame_save_path), *args]
             env = dict(self.extra_env)
-            if self.port.name == "atari8":
+            if self.port.platform == "atari8":
                 syms = abimod.parse_vs(self.build.vs)
                 env.setdefault("MORIA8_BRIDGE_ATARI_SIO", f"{syms['ExitSio'][0]:X},{syms['sio_sector_buf'][0]:X},2")
             elif self.port.name == "bbcmaster":
@@ -230,6 +251,9 @@ class Rig:
             self.worker = Worker(self.run_dir, 0, build=self.build, extra_args=tuple(args), extra_env=env)
         elif self.port.backend == "x16":
             self.worker = Worker(self.run_dir, 0, build=self.build, extra_args=self.extra_args, extra_env=self.extra_env)
+        elif self.port.backend == "cpm":
+            args = ("--strict-drives", *self.extra_args)
+            self.worker = Worker(self.run_dir, 0, build=self.build, extra_args=args, extra_env=self.extra_env)
         else:
             raise ScenarioFail(f"unsupported backend {self.port.backend!r}")
 
@@ -239,6 +263,16 @@ class Rig:
         fsroot = getattr(self.worker.vp, "fsroot", None)
         assert isinstance(fsroot, Path)
         return fsroot
+
+    @property
+    def cpm_dir(self) -> Path:
+        assert self.worker is not None
+        return Path(self.worker.disk)
+
+    @property
+    def vic20_cart_copy(self) -> Path:
+        assert self.worker is not None
+        return self.worker.workdir / "cartridge.crt"
 
     # -- keys and screens --------------------------------------------------
 
@@ -318,13 +352,13 @@ class Rig:
         """Detach and reattach ``image`` (or flush SIO sectors on Atari 8-bit)."""
         port = getattr(self, "port", None)
         if port is not None and port.backend == "mame":
-            if port.name == "atari8" and device == 9:
+            if port.platform == "atari8" and device == 9:
                 self.game.mon.atari_flush_sio(image)
             slot = "flop1" if device == 8 else "flop2"
             self.game.mon.media_unload(slot)
             self.game.mon.media_load(slot, image)
             return image
-        if port is not None and port.backend == "x16":
+        if port is not None and port.backend in ("x16", "cpm", "vic20"):
             return image
         assert self.text is not None
         # Detach before re-attaching so VICE writes dirty GCR tracks and
@@ -337,21 +371,28 @@ class Rig:
 
     # -- play --------------------------------------------------------------
 
-    def _clean_x16_workdir(self) -> None:
-        if self.port.backend != "x16":
-            return
-        for p in self.fsroot.iterdir():
-            up = p.name.upper()
-            if up.startswith("THE.GAME") or up in ("HALL.OF.FAME", "MORIA8.ID"):
-                if p.is_dir():
-                    shutil.rmtree(p)
-                else:
-                    p.unlink()
+    def _clean_save_workdir(self) -> None:
+        if self.port.backend == "x16":
+            for p in self.fsroot.iterdir():
+                up = p.name.upper()
+                if up.startswith("THE.GAME") or up in ("HALL.OF.FAME", "MORIA8.ID"):
+                    if p.is_dir():
+                        shutil.rmtree(p)
+                    else:
+                        p.unlink()
+        elif self.port.backend == "cpm":
+            for p in self.cpm_dir.iterdir():
+                up = p.name.upper()
+                if (up.startswith("SAVE") and (up.endswith(".SAV") or up.endswith(".TMP"))) or up == "HISCORE.DAT":
+                    if p.is_dir():
+                        shutil.rmtree(p)
+                    else:
+                        p.unlink()
 
     def boot(self, seed: int = DISK_SEED) -> Observation:
         assert self.worker is not None
         self.obs = self.worker.start_at_title()
-        self._clean_x16_workdir()
+        self._clean_save_workdir()
         self.game.seed_title(seed)
         return self.obs
 
@@ -364,7 +405,7 @@ class Rig:
         result = character.play()
         if result.outcome != "reached":
             raise ScenarioFail(f"the bot did not reach {goal} ({result.outcome}: {result.findings})")
-        self._clean_x16_workdir()
+        self._clean_save_workdir()
         self.obs = self.game.last
         return self.obs
 
@@ -441,7 +482,9 @@ class Rig:
         ``code``, the bytes ``caller`` starts with, for one in an overlay.
         Returns the list the lost reads are counted in."""
         game, abi = self.game, self.game.abi
-        reader, readst_name, reader_byte_at, reader_skip = STATUS_READERS[self.port.name]
+        reader, readst_name, reader_byte_at, reader_skip = STATUS_READERS.get(
+            self.port.name, STATUS_READERS[self.port.platform]
+        )
         byte_at = reader_byte_at if byte_at is None else byte_at
         skip = reader_skip if skip is None else skip
         entry = abi.all_symbols[caller or reader][0]
@@ -501,14 +544,21 @@ class Rig:
         return game.mon.mem_get(game.abi.all_symbols["asset_load_retries"][0], 1, game.ram)[0]
 
     def character(self) -> bytes:
-        """Everything a save must bring back: the player record (with the
-        fields play keeps in zero page, as player_sync_from_zp copies them),
-        the pack and equipment."""
+        """Everything a save must bring back: the player record (with live
+        zero-page / ABI mirrored fields applied), the pack and equipment."""
         game, abi = self.game, self.game.abi
         record = bytearray(game.mon.mem_get(abi.player_data, abi.PL_STRUCT_SIZE, game.ram))
-        zp = game.mon.mem_get(0, 256, game.ram)
-        for label, offset in ZP_PLAYER_FIELDS:
-            record[getattr(abi, offset[0]) + offset[1]] = zp[abi.all_symbols[label][0]]
+        if self.port.backend == "cpm":
+            state_sym = abi.labels.get("i8080_state") or abi.z80_state
+            state = game.mon.mem_get(state_sym, 64, game.ram)
+            for label, pl_const, size in CPM_ABI_PLAYER_FIELDS:
+                off = abi.all_symbols[label][0] - state_sym
+                dst = getattr(abi, pl_const)
+                record[dst : dst + size] = state[off : off + size]
+        else:
+            zp = game.mon.mem_get(0, 256, game.ram)
+            for label, offset in ZP_PLAYER_FIELDS:
+                record[getattr(abi, offset[0]) + offset[1]] = zp[abi.all_symbols[label][0]]
         inv = abi.all_symbols["inv_item_id"][0]
         inv_end = abi.all_symbols["inv_ego"][0] + (abi.all_symbols["inv_ego"][0] - abi.all_symbols["inv_flags"][0])
         return bytes(record) + game.mon.mem_get(inv, inv_end - inv, game.ram)
@@ -517,6 +567,17 @@ class Rig:
         if self.text is not None:
             self.text.close()
         if self.worker is not None:
+            self.worker.stop()
+
+    def clean_stop(self) -> None:
+        """Flush writeback media via clean monitor quit before stopping the worker."""
+        if self.text is not None:
+            self.text.close()
+            self.text = None
+        if self.worker is not None:
+            vp = self.worker.vp
+            if isinstance(vp, ViceProcess):
+                vp.quit_clean()
             self.worker.stop()
 
 
@@ -573,11 +634,15 @@ def has_save(image: Path) -> bool:
 def make_blank_save(port_name: str, stem: Path) -> Path:
     if port_name == "apple2":
         return blank_po(stem.with_suffix(".po"))
-    if port_name == "atari8":
+    if port_name.startswith("atari8"):
         return blank_atr(stem.with_suffix(".atr"))
     if port_name == "bbcmaster":
         return blank_ssd(stem.with_suffix(".ssd"))
     return blank_d64(stem.with_suffix(".d64"))
+
+
+def _vic20_p3_save_dev(rig: Rig, save: Path) -> int:
+    return 8 if rig.worker is not None and save == Path(rig.worker.disk) else 9
 
 
 def save_media_handle(rig: Rig, media: Path) -> Path:
@@ -585,49 +650,81 @@ def save_media_handle(rig: Rig, media: Path) -> Path:
         save = blank_d64(media / "save.d64")
         rig.attach(9, save)
         return save
+    if rig.port.backend == "vic20_p3":
+        assert rig.worker is not None
+        return Path(rig.worker.disk)
+    if rig.port.backend == "vic20":
+        return rig.vic20_cart_copy
     if rig.port.backend == "mame":
         assert rig.mame_save_path is not None
         return rig.mame_save_path
+    if rig.port.backend == "cpm":
+        return rig.cpm_dir
     return rig.fsroot
 
 
 def has_save_media(rig: Rig, save: Path) -> bool:
-    name = rig.port.name
+    platform = rig.port.platform
     if rig.port.backend == "vice":
         return has_save(rig.flush(9, save))
-    if name == "apple2":
+    if rig.port.backend == "vic20_p3":
+        dev = _vic20_p3_save_dev(rig, save)
+        return any(n.startswith(SAVE_PREFIX) for n in d64_files(rig.flush(dev, save)))
+    if rig.port.backend == "vic20":
+        for slot in range(4):
+            raw = rig.game.read_blk5_flash(24 + 8 * slot, 0xA000, 16)
+            magic = f"M8VCS{slot}".encode("ascii") + b"\x01\x00"
+            if raw[:8] == magic and struct.unpack("<H", raw[8:10])[0] > 0 and raw[10:14] == b"M8SV":
+                return True
+        return False
+    if rig.port.backend == "cpm":
+        return any(p.name.upper().startswith("SAVE") and p.name.upper().endswith(".SAV")
+                   and p.stat().st_size > 0 for p in rig.cpm_dir.iterdir() if p.is_file())
+    if platform == "apple2":
         files = po_files(rig.flush(9, save))
         return "MORIA8.ID" in files and any(f.startswith("THE.GAME") for f in files)
-    if name == "atari8":
+    if platform == "atari8":
         flushed = rig.flush(9, save)
         entries = atr_list(flushed)
         return "MORIA8.ID" in entries and any(
             k.startswith("SAVE") and len(atr_read(flushed, k) or b"") > 0 for k in entries
         )
-    if name == "bbcmaster":
+    if platform == "bbcmaster":
         flushed = rig.flush(9, save)
         entries = ssd_files(flushed)
         return "$.MORIAID" in entries and any(
             k.startswith("$.SAVE") and len(ssd_read(flushed, k) or b"") > 0 for k in entries
         )
-    if name == "cx16":
+    if platform == "cx16":
         return any(p.name.upper().startswith("THE.GAME") for p in rig.fsroot.iterdir() if p.is_file())
     return False
 
 
 def read_hof_media(rig: Rig, save: Path) -> list[dict[str, int | str]]:
     name = rig.port.name
-    hof_name = HOF_FILES[name]
+    platform = rig.port.platform
+    hof_name = HOF_FILES.get(name, HOF_FILES[platform])
     raw: bytes | None = None
     if rig.port.backend == "vice":
         raw = d64_read(rig.flush(9, save), hof_name, rig.run_dir / "hof.bin")
-    elif name == "apple2":
+    elif rig.port.backend == "vic20_p3":
+        dev = _vic20_p3_save_dev(rig, save)
+        raw = d64_read(rig.flush(dev, save), hof_name, rig.run_dir / "hof.bin")
+    elif rig.port.backend == "vic20":
+        blk = rig.game.read_blk5_flash(56, 0xA000, 0x400)
+        raw = crt_parse_flash_record(blk, b"M8VHOF\x01\x00")
+    elif rig.port.backend == "cpm":
+        for p in rig.cpm_dir.iterdir():
+            if p.is_file() and p.name.upper() == hof_name:
+                raw = p.read_bytes()
+                break
+    elif platform == "apple2":
         raw = po_read(rig.flush(9, save), hof_name)
-    elif name == "atari8":
+    elif platform == "atari8":
         raw = atr_read(rig.flush(9, save), hof_name)
-    elif name == "bbcmaster":
+    elif platform == "bbcmaster":
         raw = ssd_read(rig.flush(9, save), hof_name)
-    elif name == "cx16":
+    elif platform == "cx16":
         for p in rig.fsroot.iterdir():
             if p.is_file() and p.name.upper() == hof_name:
                 raw = p.read_bytes()
@@ -642,53 +739,83 @@ def read_hof_media(rig: Rig, save: Path) -> list[dict[str, int | str]]:
 
 # -- flows (the screens and keys of the C64 UI; see the explore option) ------------
 
-KEY_SAVE = 0x18   # CTRL+X: save and quit
-KEY_QUIT = 0xD1   # SHIFT+Q: quit without saving
+KEY_SAVE = 0x18       # CTRL+X: save and quit
+KEY_QUICKSAVE = 0xD3  # SHIFT+S: quick-save (save and keep playing)
+KEY_QUIT = 0xD1       # SHIFT+Q: quit without saving
 
 
-def save_first_time(rig: Rig, slot: str = "1") -> None:
-    """CTRL+X with no Disk Setup yet: initialize save media and pick ``slot``."""
-    rig.press(KEY_SAVE)
-    if rig.port.name == "cx16":
-        rig.expect("Select Slot")
-        rig.press(slot)
-        rig.expect("N)ew  L)oad")
+def _first_save_flow(rig: Rig, key: int, slot: str, end: str | Callable[[Rig], bool]) -> None:
+    """Trigger save ``key`` (with initial Disk Setup where needed) and pick ``slot``."""
+    rig.press(key)
+    name = rig.port.name
+    if rig.port.platform == "cx16" or rig.port.backend in ("vic20", "vic20_p3", "cpm"):
+        answer(rig, [("Y/N", "Y"), ("Select Slot", slot), ("Press any key", " ")], end, limit=12)
         return
-    if rig.port.name == "apple2":
+    if name == "apple2":
         answer(rig, [
             ("R) Rescan", "2"),
             ("Initialize this disk?", "Y"),
             ("Pick save drive", lambda r: r.press("3" if "/SAVE1" in r.screen() else "2")),
             ("Select Slot", slot),
             ("Press any key", " "),
-        ], "N)ew  L)oad", limit=24)
+        ], end, limit=24)
         return
-    if rig.port.name == "bbcmaster":
+    if name == "bbcmaster":
         answer(rig, [
             ("Save drive (0-3):", "1"),
             ("DISK SETUP", lambda r: r.press("3" if "Save:    :1" in r.screen() else "2")),
             ("Initialize this disk?", "Y"),
             ("Select Slot", slot),
             ("Press any key", " "),
-        ], "N)ew  L)oad", limit=20)
+        ], end, limit=20)
         return
-    if rig.port.name == "atari8":
+    if name == "atari8-cart":
+        answer(rig, [
+            ("Save drive (1-4):", "2"),
+            ("3) Done", lambda r: r.press("3" if "Save:    D2:" in r.screen() else "2")),
+            ("Initialize this disk?", "Y"),
+            ("Select Slot", slot),
+            ("Press any key", " "),
+        ], end, limit=20)
+        return
+    if name == "atari8":
         answer(rig, [
             ("DISK SETUP", "3"),
             ("Initialize this disk?", "Y"),
             ("Select Slot", slot),
             ("Press any key", " "),
-        ], "N)ew  L)oad", limit=20)
+        ], end, limit=20)
         return
-    rig.expect("Disk Setup")
-    rig.press("3")
-    rig.expect("Insert a Save Disk")
-    rig.press(" ")
-    rig.expect("Initialize this disk?")
-    rig.press("Y")
-    rig.expect("Select Slot")
-    rig.press(slot)
-    rig.expect("N)ew  L)oad")
+    if name == "plus4-cart":
+        answer(rig, [
+            ("Save drive (8-11):", lambda r: r.keys("9\r")),
+            ("3) Done", lambda r: r.press("3" if re.search(r"Save:\s+9", r.screen()) else "2")),
+            ("Insert a Save Disk", " "),
+            ("Initialize this disk?", "Y"),
+            ("Select Slot", slot),
+            ("Press any key", " "),
+        ], end, limit=24)
+        return
+    answer(rig, [
+        ("3) Done", "3"),
+        ("Insert a Save Disk", " "),
+        ("Initialize this disk?", "Y"),
+        ("Select Slot", slot),
+        ("Press any key", " "),
+    ], end, limit=20)
+
+
+def save_first_time(rig: Rig, slot: str = "1") -> None:
+    """CTRL+X with no Disk Setup yet: initialize save media and pick ``slot``."""
+    _first_save_flow(rig, KEY_SAVE, slot, at_title)
+
+
+def quicksave_first_time(rig: Rig, slot: str = "1") -> None:
+    """SHIFT+S with no Disk Setup yet: initialize/save to ``slot`` and stay in game."""
+    _first_save_flow(rig, KEY_QUICKSAVE, slot, in_game)
+    assert rig.obs is not None
+    if "game saved." not in rig.obs.rows[0].lower():
+        raise ScenarioFail(f"expected 'Game saved.' on Row 0 after quick-save:\n{rig.screen()}")
 
 
 Action = int | str | Callable[["Rig"], None]
@@ -740,7 +867,10 @@ def back_out(rig: Rig, want: Callable[[Rig], bool], limit: int = 6) -> None:
         if want(rig):
             return
         screen = rig.screen()
-        rig.press("Q" if ("Q) Back" in screen or "Q Back" in screen) else " ")
+        if "Q) Back" in screen or "Q Back" in screen or (rig.port.backend == "cpm" and "Select Slot" in screen):
+            rig.press("Q")
+        else:
+            rig.press(" ")
     if not want(rig):
         raise ScenarioFail(f"could not back out of:\n{rig.screen()}")
 
@@ -750,7 +880,55 @@ def save_failed(rig: Rig) -> bool:
 
 
 def at_title(rig: Rig) -> bool:
-    return "N)ew  L)oad" in rig.screen()
+    screen = rig.screen()
+    return "N)ew  L)oad" in screen or "N)ew      L)oad" in screen
+
+
+def expect_title(rig: Rig) -> None:
+    if not at_title(rig):
+        raise ScenarioFail(f"expected title menu on screen:\n{rig.screen()}")
+
+
+def norm_screen(rig: Rig) -> str:
+    return " ".join(rig.screen().split())
+
+
+def expect_norm(rig: Rig, text: str) -> None:
+    if text.lower() not in norm_screen(rig).lower():
+        raise ScenarioFail(f"expected {text!r} on screen:\n{rig.screen()}")
+
+
+def _press_quit_to_confirm(rig: Rig) -> None:
+    """Press SHIFT+Q and advance past any buffered ``-more-`` to the quit prompt."""
+    rig.press(KEY_QUIT)
+    answer(rig, [("-more-", " ")], lambda r: "do you really want to quit? y/n" in norm_screen(r).lower(), limit=4)
+
+
+def quit_to_title(rig: Rig) -> None:
+    """Quit the active character without saving (SHIFT+Q -> Y) to the title menu."""
+    _press_quit_to_confirm(rig)
+    rig.press("Y")
+    expect_title(rig)
+
+
+def new_character_from_title(rig: Rig, name: str = "QSTWO") -> None:
+    """Create a fresh Human Warrior from the title menu without rebooting."""
+    for _ in range(32):
+        assert rig.obs is not None
+        if in_game(rig):
+            return
+        rig.press(Game.chargen_key(rig.obs, name, "A", "A"))
+    raise ScenarioFail(f"chargen did not reach command prompt:\n{rig.screen()}")
+
+
+def vic20_p3_select_drive9(rig: Rig) -> None:
+    """Switch VIC-20 P3DCR Storage Setup from trapped unit 8 to true-drive 9."""
+    rig.press("D")
+    rig.expect("STORAGE SETUP")
+    rig.press("1")
+    rig.expect("IEC DRIVE (8-11)")
+    rig.keys("9\r")
+    expect_title(rig)
 
 
 def _save_file_exists_code(syms: dict[str, list[int]]) -> bytes:
@@ -800,7 +978,7 @@ def overwrite_slot(rig: Rig, slot: str) -> None:
 def save_again(rig: Rig, slot: str = "1") -> None:
     """CTRL+X after Disk Setup: the slot (overwriting), ending at the title."""
     rig.press(KEY_SAVE)
-    answer(rig, [("Select Slot", slot), ("Y/N", "Y"), ("Press any key", " ")], "N)ew  L)oad")
+    answer(rig, [("Y/N", "Y"), ("Select Slot", slot), ("Press any key", " ")], at_title)
 
 
 def resume(rig: Rig, slot: str = "1") -> None:
@@ -842,6 +1020,34 @@ def assert_printable_screen(rig: Rig) -> None:
         raise ScenarioFail(f"non-printable screen glyph detected:\n{screen}")
 
 
+def _verify_vic20_flash_cold_restart(
+    rig: Rig, media: Path, expected_char: bytes, expected_turn: int | None = None, slot: str = "1"
+) -> None:
+    """Clean-quit UltiMem VICE so ``-umwriteback`` flushes, inspect host CRT, and reload cold."""
+    src_crt = rig.vic20_cart_copy
+    rig.clean_stop()
+    saved_crt = media / rig.port.cartridge
+    shutil.copyfile(src_crt, saved_crt)
+    slot_idx = int(slot) - 1
+    if crt_read_slot(saved_crt, slot_idx) is None:
+        raise ScenarioFail(f"UltiMem -umwriteback did not persist slot {slot} M8VCS{slot_idx}/M8SV to host CRT")
+    cold_build = Build(disk=saved_crt, prg=rig.build.prg, vs=rig.build.vs, port=rig.port.name)
+    check_rig = Rig(rig.port, cold_build, rig.run_dir / "cold_reload", drive9=False)
+    try:
+        check_rig.boot()
+        resume(check_rig, slot=slot)
+        same_character(expected_char, check_rig.character())
+        if expected_turn is not None:
+            assert check_rig.obs is not None
+            if check_rig.obs.turn != expected_turn:
+                raise ScenarioFail(
+                    f"cold-restart turn mismatch: got {check_rig.obs.turn}, expected {expected_turn}"
+                )
+    finally:
+        rig.screens.extend(check_rig.screens)
+        check_rig.stop()
+
+
 def s_save_resume(rig: Rig, media: Path) -> None:
     rig.play_to("enter_dungeon")
     save = save_media_handle(rig, media)
@@ -851,6 +1057,8 @@ def s_save_resume(rig: Rig, media: Path) -> None:
         raise ScenarioFail(f"no saved game on the save media ({rig.port.name})")
     resume(rig)
     same_character(before, rig.character())
+    if rig.port.backend == "vic20":
+        _verify_vic20_flash_cold_restart(rig, media, before)
 
 
 def s_save_overwrite(rig: Rig, media: Path) -> None:
@@ -864,6 +1072,145 @@ def s_save_overwrite(rig: Rig, media: Path) -> None:
     save_again(rig)
     resume(rig)
     same_character(after_rest, rig.character())
+
+
+def _search_tag(rig: Rig) -> str:
+    return "srh" if rig.port.platform == "vic20" else "search*"
+
+
+def _assert_quicksave_row0(rig: Rig, before_turn: int, *, expect_in_place: bool) -> None:
+    assert rig.obs is not None
+    if not in_game(rig):
+        raise ScenarioFail(f"quick-save left command mode:\n{rig.screen()}")
+    if "game saved." not in rig.obs.rows[0].lower():
+        raise ScenarioFail(f"expected 'Game saved.' on Row 0 after quick-save:\n{rig.screen()}")
+    if rig.obs.turn != before_turn:
+        raise ScenarioFail(f"quick-save consumed turns ({before_turn} -> {rig.obs.turn})")
+    if expect_in_place:
+        if "@" not in "\n".join(rig.obs.rows[1:21]):
+            raise ScenarioFail(f"in-place quick-save did not preserve viewport '@':\n{rig.screen()}")
+        if _search_tag(rig) in "\n".join(rig.obs.rows[21:]).lower():
+            raise ScenarioFail(f"quick-save left {_search_tag(rig)} active on status bar:\n{rig.screen()}")
+
+
+def s_quicksave_roundtrip(rig: Rig, media: Path) -> None:
+    rig.play_to("enter_dungeon")
+    save = save_media_handle(rig, media)
+    assert rig.obs is not None
+    turn1 = rig.obs.turn
+    snap1 = rig.character()
+
+    # Phase 1: first-time SHIFT+S (with Disk Setup if needed + slot choice), stays live in game.
+    quicksave_first_time(rig, slot="1")
+    if rig.obs.turn != turn1:
+        raise ScenarioFail(f"first quick-save consumed turns ({turn1} -> {rig.obs.turn})")
+    same_character(snap1, rig.character())
+
+    # Phase 2: play on, enable Search mode, then repeat SHIFT+S (single-key fast path in place).
+    for _ in range(3):
+        rig.press("5")
+    if rig.obs.turn <= turn1:
+        raise ScenarioFail(f"turns did not advance after resting ({turn1} -> {rig.obs.turn})")
+    rig.press("#")
+    search_tag = _search_tag(rig)
+    if search_tag not in "\n".join(rig.obs.rows[21:]).lower():
+        raise ScenarioFail(f"expected {search_tag!r} on status bar after '#':\n{rig.screen()}")
+    turn2 = rig.obs.turn
+    rig.press(KEY_QUICKSAVE)
+    _assert_quicksave_row0(rig, turn2, expect_in_place=True)
+    snap2 = rig.character()
+
+    # Phase 3: diverge with more turns, quit without saving, reload slot 1 -> matches QS #2.
+    for _ in range(3):
+        rig.press("5")
+    if rig.obs.turn <= turn2:
+        raise ScenarioFail(f"post-quicksave turns did not advance ({turn2} -> {rig.obs.turn})")
+    quit_to_title(rig)
+    resume(rig, slot="1")
+    same_character(snap2, rig.character())
+    if rig.obs.turn != turn2:
+        raise ScenarioFail(f"loaded turn mismatch: got {rig.obs.turn}, expected {turn2}")
+
+    # Phase 4: SHIFT+S immediately after L)oad uses the same fast in-place path and persists cleanly.
+    rig.press("5")
+    turn3 = rig.obs.turn
+    snap3 = rig.character()
+    rig.press(KEY_QUICKSAVE)
+    _assert_quicksave_row0(rig, turn3, expect_in_place=True)
+    quit_to_title(rig)
+    resume(rig, slot="1")
+    same_character(snap3, rig.character())
+    if rig.obs.turn != turn3:
+        raise ScenarioFail(f"post-reload quick-save turn mismatch: got {rig.obs.turn}, expected {turn3}")
+
+    # Check save media after reload so rig.flush() (detach/attach) never trips 1541 disk-change mid-play.
+    if not has_save_media(rig, save):
+        raise ScenarioFail(f"no saved game on save media after quick-save ({rig.port.name})")
+
+    # Phase 5: UltiMem -umwriteback persistence across cold emulator restart.
+    if rig.port.backend == "vic20":
+        _verify_vic20_flash_cold_restart(rig, media, snap3, expected_turn=turn3, slot="1")
+
+
+def s_quicksave_decline_and_ctrlx(rig: Rig, media: Path) -> None:
+    rig.play_to("enter_dungeon")
+    save_media_handle(rig, media)
+    save_first_time(rig, slot="1")
+
+    # Start a second character in the same session so disk setup persists but active slot is $FF.
+    new_character_from_title(rig)
+    rig.press(KEY_QUICKSAVE)
+    rig.expect("Select Slot")
+    rig.press("1")
+    rig.expect("Overwrite?")
+    rig.press("N")
+    if not in_game(rig):
+        raise ScenarioFail(f"declining quick-save overwrite did not return to game:\n{rig.screen()}")
+    assert rig.obs is not None
+    if "game saved." in rig.obs.rows[0].lower():
+        raise ScenarioFail("declined quick-save printed 'Game saved.'")
+
+    # Active slot must still be unset: pressing SHIFT+S again must prompt Select Slot, not clobber slot 1.
+    turn_before = rig.obs.turn
+    rig.press(KEY_QUICKSAVE)
+    rig.expect("Select Slot")
+    rig.press("2")
+    _assert_quicksave_row0(rig, turn_before, expect_in_place=False)
+
+    # CTRL+X afterwards prompts Select Slot (marking active slot 2) and exits to title cleanly.
+    rig.press(KEY_SAVE)
+    rig.expect("Select Slot")
+    rig.press("2")
+    rig.expect("Overwrite?")
+    rig.press("Y")
+    answer(rig, [("Press any key", " "), ("-more-", " ")], at_title, limit=6)
+
+
+def s_quicksave_swap(rig: Rig, media: Path) -> None:
+    rig.play_to("enter_dungeon")
+    program = Path(rig.worker.disk)
+    save = blank_d64(media / "save.d64")
+    swaps = swap_prompts(program, save)
+
+    rig.press(KEY_QUICKSAVE)
+    answer(rig, [("3) Done", "1"), *swaps], in_game, limit=20)
+    assert rig.obs is not None
+    if "game saved." not in rig.obs.rows[0].lower():
+        raise ScenarioFail(f"single-drive quick-save #1 missing Row 0 confirmation:\n{rig.screen()}")
+
+    rig.press("5")
+    turn2 = rig.obs.turn
+    snap2 = rig.character()
+    rig.press(KEY_QUICKSAVE)
+    answer(rig, [p for p in swaps if p[0] not in ("Initialize this disk?", "Select Slot")], in_game, limit=12)
+    _assert_quicksave_row0(rig, turn2, expect_in_place=True)
+
+    quit_to_title(rig)
+    rig.press("L")
+    answer(rig, [("3) Done", "1"), *swaps], in_game, limit=16)
+    same_character(snap2, rig.character())
+    if rig.obs.turn != turn2:
+        raise ScenarioFail(f"single-drive quick-save reload turn mismatch ({rig.obs.turn} != {turn2})")
 
 
 def s_decline_init(rig: Rig, media: Path) -> None:
@@ -910,7 +1257,7 @@ def s_unformatted_disk(rig: Rig, media: Path) -> None:
     save = blank_d64(media / "save.d64")
     rig.attach(9, save)
     answer(rig, [("Press any key", " "), ("3) Done", "3"), ("Insert a Save Disk", " "),
-                 ("Initialize this disk?", "Y"), ("Select Slot", "1")], "N)ew  L)oad")
+                 ("Initialize this disk?", "Y"), ("Select Slot", "1")], at_title)
     if not has_save(rig.flush(9, save)):
         raise ScenarioFail(f"no saved game after recovering: {d64_files(save)}")
 
@@ -978,74 +1325,8 @@ def s_status_lost_protected(rig: Rig, media: Path) -> None:
     s_write_protected(rig, media, lose_status=True)
 
 
-def s_full_disk(rig: Rig, media: Path) -> None:
-    rig.play_to("enter_dungeon")
-    if rig.port.name == "apple2":
-        save = save_media_handle(rig, media)
-        save_first_time(rig)
-        resume(rig)
-        first = po_read(rig.flush(9, save), "THE.GAME")
-        po_set_free_blocks(save, 10)
-        rig.attach(9, save)
-        rig.press(KEY_SAVE)
-        answer(rig, [("Select Slot", "2"), ("Y/N", "Y"), ("-more-", " ")], save_failed)
-        if at_title(rig) or "Game saved!" in rig.screen():
-            raise ScenarioFail("full ProDOS save succeeded unexpectedly")
-        back_out(rig, in_game)
-        if po_read(rig.flush(9, save), "THE.GAME") != first:
-            raise ScenarioFail("slot 1 save changed after failed full-disk write")
-        return
-    if rig.port.name == "atari8":
-        save = save_media_handle(rig, media)
-        save_first_time(rig)
-        resume(rig)
-        first = atr_read(rig.flush(9, save), "SAVE0.SAV")
-        rig.detach(9)
-        atr_set_file_count(save, "SAVE1.SAV", 4)
-        rig.attach(9, save)
-        rig.press(KEY_SAVE)
-        answer(rig, [("Select Slot", "2"), ("Y/N", "Y"), ("-more-", " ")], save_failed)
-        if at_title(rig) or "Game saved!" in rig.screen():
-            raise ScenarioFail("full Atari DOS 2.5 save succeeded unexpectedly")
-        back_out(rig, in_game)
-        if atr_read(rig.flush(9, save), "SAVE0.SAV") != first:
-            raise ScenarioFail("slot 1 save changed after failed full-disk write")
-        return
-    if rig.port.name == "bbcmaster":
-        save = save_media_handle(rig, media)
-        save_first_time(rig)
-        resume(rig)
-        before_save0 = ssd_read(rig.flush(9, save), "$.SAVE0")
-        rig.detach(9)
-        save.write_bytes(ssd_make_image([(0x24, "FILLER", 780 * 256, 20, b""), (0x24, "MORIAID", 6, 2, b"M8SAVE")]))
-        rig.attach(9, save)
-        rig.press(KEY_SAVE)
-        answer(rig, [("Select Slot", "1"), ("Y/N", "Y"), ("-more-", " ")], save_failed)
-        if at_title(rig) or "Game saved!" in rig.screen() or before_save0 is None:
-            raise ScenarioFail("full BBC DFS save succeeded unexpectedly")
-        back_out(rig, in_game)
-        return
-    if rig.port.name == "cx16":
-        save_first_time(rig)
-        resume(rig)
-        first = (rig.fsroot / "THE.GAME").read_bytes()
-        block_dir = rig.fsroot / "THE.GAME2"
-        block_dir.mkdir(exist_ok=True)
-        (block_dir / "LOCK").write_bytes(b"x")
-        try:
-            rig.press(KEY_SAVE)
-            answer(rig, [("Select Slot", "2"), ("Y/N", "Y"), ("-more-", " ")], save_failed)
-            if at_title(rig) or "Game saved!" in rig.screen():
-                raise ScenarioFail("colliding CX16 save write succeeded unexpectedly")
-            back_out(rig, in_game)
-            if (rig.fsroot / "THE.GAME").read_bytes() != first:
-                raise ScenarioFail("slot 1 save changed after colliding HostFS write")
-        finally:
-            shutil.rmtree(block_dir, ignore_errors=True)
-        return
-    save = blank_d64(media / "save.d64")
-    rig.attach(9, save)
-    save_first_time(rig)
+def _verify_full_d64_slot1_intact(rig: Rig, media: Path, save: Path, *, check_drive_status: bool) -> None:
+    """Fill ``save`` below save size, verify slot 2 fails cleanly, and keep slot 1 intact."""
     rig.flush(9, save)
     filler = media / "filler.seq"
     # Leave fewer free blocks than a save takes (26 on the C64, 62 on the
@@ -1058,20 +1339,128 @@ def s_full_disk(rig: Rig, media: Path) -> None:
     first = d64_read(save, SAVE_PREFIX, media / "slot1.bin")
     rig.press(KEY_SAVE)
     answer(rig, [("Select Slot", "2"), ("Y/N", "Y"), ("-more-", " ")], save_failed)
-    # The 1541 says 72 DISK FULL, or, when its search runs past track 35,
-    # 67 ILLEGAL TRACK OR SECTOR: the game names only the first.
-    drive = rig.drive_error(9)
-    if not drive.startswith(("72", "67")):
-        raise ScenarioFail(f"the fill did not run the disk out: the drive says {drive!r}")
-    rig.expect("Disk is full." if drive.startswith("72") else "Disk error")
+    if at_title(rig) or "game saved" in rig.screen().lower():
+        raise ScenarioFail("full D64 save succeeded unexpectedly")
+    if check_drive_status:
+        # The 1541 says 72 DISK FULL, or, when its search runs past track 35,
+        # 67 ILLEGAL TRACK OR SECTOR: the game names only the first.
+        drive = rig.drive_error(9)
+        if not drive.startswith(("72", "67")):
+            raise ScenarioFail(f"the fill did not run the disk out: the drive says {drive!r}")
+        rig.expect("Disk is full." if drive.startswith("72") else "Disk error")
+    else:
+        rig.expect("Disk is full.")
     back_out(rig, in_game)
-    overwrite_slot(rig, "1")   # overwriting slot 1 needs room too
-    for _ in range(6):
-        if save_failed(rig) or at_title(rig):
-            break
-        rig.press(" ")
+    if check_drive_status:
+        # CBM Save-With-Replace (@0:) fails when free blocks are exhausted; VIC-20 P3DCR
+        # intentionally scratches the existing slot before writing so overwrite would succeed.
+        overwrite_slot(rig, "1")
+        for _ in range(6):
+            if save_failed(rig) or at_title(rig):
+                break
+            rig.press(" ")
     if d64_read(rig.flush(9, save), SAVE_PREFIX, media / "slot1-after.bin") != first:
         raise ScenarioFail("a failed save on a full disk lost or changed the slot 1 save")
+
+
+def s_full_disk(rig: Rig, media: Path) -> None:
+    if rig.port.backend == "vic20_p3":
+        rig.boot()
+        save = blank_d64(media / "save.d64")
+        rig.attach(9, save)
+        vic20_p3_select_drive9(rig)
+        new_character_from_title(rig)
+        rig.press(KEY_SAVE)
+        answer(rig, [("Select Slot", "1"), ("Y/N", "Y"), ("Press any key", " ")], at_title)
+        _verify_full_d64_slot1_intact(rig, media, save, check_drive_status=False)
+        return
+    rig.play_to("enter_dungeon")
+    platform = rig.port.platform
+    if platform == "apple2":
+        save = save_media_handle(rig, media)
+        save_first_time(rig)
+        resume(rig)
+        first = po_read(rig.flush(9, save), "THE.GAME")
+        po_set_free_blocks(save, 10)
+        rig.attach(9, save)
+        rig.press(KEY_SAVE)
+        answer(rig, [("Select Slot", "2"), ("Y/N", "Y"), ("-more-", " ")], save_failed)
+        if at_title(rig) or "game saved" in rig.screen().lower():
+            raise ScenarioFail("full ProDOS save succeeded unexpectedly")
+        back_out(rig, in_game)
+        if po_read(rig.flush(9, save), "THE.GAME") != first:
+            raise ScenarioFail("slot 1 save changed after failed full-disk write")
+        return
+    if platform == "atari8":
+        save = save_media_handle(rig, media)
+        save_first_time(rig)
+        resume(rig)
+        first = atr_read(rig.flush(9, save), "SAVE0.SAV")
+        rig.detach(9)
+        atr_set_file_count(save, "SAVE1.SAV", 4)
+        rig.attach(9, save)
+        rig.press(KEY_SAVE)
+        answer(rig, [("Select Slot", "2"), ("Y/N", "Y"), ("-more-", " ")], save_failed)
+        if at_title(rig) or "game saved" in rig.screen().lower():
+            raise ScenarioFail("full Atari DOS 2.5 save succeeded unexpectedly")
+        back_out(rig, in_game)
+        if atr_read(rig.flush(9, save), "SAVE0.SAV") != first:
+            raise ScenarioFail("slot 1 save changed after failed full-disk write")
+        return
+    if platform == "bbcmaster":
+        save = save_media_handle(rig, media)
+        save_first_time(rig)
+        resume(rig)
+        before_save0 = ssd_read(rig.flush(9, save), "$.SAVE0")
+        rig.detach(9)
+        save.write_bytes(ssd_make_image([(0x24, "FILLER", 780 * 256, 20, b""), (0x24, "MORIAID", 6, 2, b"M8SAVE")]))
+        rig.attach(9, save)
+        rig.press(KEY_SAVE)
+        answer(rig, [("Select Slot", "1"), ("Y/N", "Y"), ("-more-", " ")], save_failed)
+        if at_title(rig) or "game saved" in rig.screen().lower() or before_save0 is None:
+            raise ScenarioFail("full BBC DFS save succeeded unexpectedly")
+        back_out(rig, in_game)
+        return
+    if platform == "cx16":
+        save_first_time(rig)
+        resume(rig)
+        first = (rig.fsroot / "THE.GAME").read_bytes()
+        block_dir = rig.fsroot / "THE.GAME2"
+        block_dir.mkdir(exist_ok=True)
+        (block_dir / "LOCK").write_bytes(b"x")
+        try:
+            rig.press(KEY_SAVE)
+            answer(rig, [("Select Slot", "2"), ("Y/N", "Y"), ("-more-", " ")], save_failed)
+            if at_title(rig) or "game saved" in rig.screen().lower():
+                raise ScenarioFail("colliding CX16 save write succeeded unexpectedly")
+            back_out(rig, in_game)
+            if (rig.fsroot / "THE.GAME").read_bytes() != first:
+                raise ScenarioFail("slot 1 save changed after colliding HostFS write")
+        finally:
+            shutil.rmtree(block_dir, ignore_errors=True)
+        return
+    if rig.port.backend == "cpm":
+        save_first_time(rig)
+        resume(rig)
+        first = (rig.cpm_dir / "SAVE0.SAV").read_bytes()
+        block_dir = rig.cpm_dir / "SAVE1.TMP"
+        block_dir.mkdir(exist_ok=True)
+        (block_dir / "LOCK").write_bytes(b"x")
+        try:
+            rig.press(KEY_SAVE)
+            answer(rig, [("Select Slot", "2"), ("Y/N", "Y"), ("-more-", " ")], save_failed)
+            if at_title(rig) or "game saved" in rig.screen().lower():
+                raise ScenarioFail("colliding CP/M save write succeeded unexpectedly")
+            back_out(rig, in_game)
+            if (rig.cpm_dir / "SAVE0.SAV").read_bytes() != first:
+                raise ScenarioFail("slot 1 save changed after colliding CP/M write")
+        finally:
+            shutil.rmtree(block_dir, ignore_errors=True)
+        return
+    save = blank_d64(media / "save.d64")
+    rig.attach(9, save)
+    save_first_time(rig)
+    _verify_full_d64_slot1_intact(rig, media, save, check_drive_status=True)
 
 
 def s_load_empty_slot(rig: Rig, media: Path) -> None:
@@ -1186,11 +1575,7 @@ def s_status_lost_save(rig: Rig, media: Path) -> None:
     # mid-message), so the save must report an error rather than guess "saved".
     overwrite_slot_losing_status(rig, "1")
     back_out(rig, in_game)
-    rig.press(KEY_QUIT)
-    rig.expect("Do you really want to quit? Y/N")
-    rig.press("Y")
-    if not at_title(rig):
-        raise ScenarioFail(f"Y did not quit to the title:\n{rig.screen()}")
+    quit_to_title(rig)
     resume(rig)                             # the file itself was written
     same_character(after_rest, rig.character())
 
@@ -1279,19 +1664,14 @@ def up_to_town_after_key(rig: Rig) -> None:
 def s_quit_confirm(rig: Rig, media: Path) -> None:
     rig.play_to("enter_dungeon")
     before = rig.character()
-    rig.press(KEY_QUIT)
-    rig.expect("Do you really want to quit? Y/N")
+    _press_quit_to_confirm(rig)
     rig.press("N")
     if not in_game(rig):
         raise ScenarioFail(f"N did not return to the game:\n{rig.screen()}")
-    if "really want to quit" in rig.screen():
+    if "really want to quit" in norm_screen(rig):
         raise ScenarioFail("the answered question stayed on the message line")
     same_character(before, rig.character())   # no turn taken
-    rig.press(KEY_QUIT)
-    rig.expect("Do you really want to quit? Y/N")
-    rig.press("Y")
-    if not at_title(rig):
-        raise ScenarioFail(f"Y did not quit to the title:\n{rig.screen()}")
+    quit_to_title(rig)
 
 
 def _pick_save_device(rig: Rig, device_text: str) -> None:
@@ -1304,6 +1684,32 @@ def _pick_save_device(rig: Rig, device_text: str) -> None:
 def s_absent_save_drive(rig: Rig, media: Path) -> None:
     rig.boot()
     rig.press("D")
+    if rig.port.backend == "vic20_p3":
+        rig.expect("STORAGE SETUP")
+        rig.press("1")
+        rig.expect("IEC DRIVE (8-11)")
+        rig.keys("10\r")
+        expect_norm(rig, "NO DRIVE ON DEVICE #10")
+        assert_printable_screen(rig)
+        save_dev = rig.game.mon.mem_get(rig.game.abi.all_symbols["save_device"][0], 1, rig.game.ram)[0]
+        if save_dev == 10:
+            raise ScenarioFail("absent unit 10 was accepted into save_device")
+        rig.press(" ")
+        rig.expect("STORAGE SETUP")
+        return
+    if rig.port.backend == "cpm":
+        rig.expect("Disk Setup")
+        rig.press("2")
+        rig.expect("Save drive (A-P)")
+        rig.press("P")
+        rig.expect("Drive is not ready.")
+        assert_printable_screen(rig)
+        save_drv = rig.game.mon.mem_get(rig.game.abi.all_symbols["abi_save_drive"][0], 1, rig.game.ram)[0]
+        if save_drv != 0:
+            raise ScenarioFail(f"absent CP/M drive P: was accepted into abi_save_drive={save_drv}")
+        rig.press(" ")
+        rig.expect("3) Done")
+        return
     _pick_save_device(rig, "10")
     rig.expect("Drive not found.")
     assert_printable_screen(rig)
@@ -1317,9 +1723,24 @@ def s_absent_save_drive(rig: Rig, media: Path) -> None:
 def s_empty_drive(rig: Rig, media: Path) -> None:
     rig.boot()
     rig.press("D")
+    if rig.port.backend == "vic20_p3":
+        rig.expect("STORAGE SETUP")
+        rig.press("1")
+        rig.expect("IEC DRIVE (8-11)")
+        rig.keys("9\r")
+        rig.expect("DRIVE NOT READY")
+        assert_printable_screen(rig)
+        rig.press(" ")
+        rig.expect("STORAGE SETUP")
+        save_dev = rig.game.mon.mem_get(rig.game.abi.all_symbols["save_device"][0], 1, rig.game.ram)[0]
+        if save_dev == 9:
+            raise ScenarioFail(f"empty drive 9 was accepted into save_device={save_dev}")
+        return
+    if rig.port.name == "plus4-cart":
+        _pick_save_device(rig, "9")
     answer(rig, [("3) Done", "3"), ("Insert a Save Disk", " "), ("Insert a separate Save Disk", " "),
                  ("Initialize this disk?", "Y")], "Could not initialize disk.")
-    rig.expect("Drive is not ready." if rig.port.name == "plus4" else "Check the disk and try again.")
+    rig.expect("Drive is not ready." if rig.port.platform == "plus4" else "Check the disk and try again.")
     assert_printable_screen(rig)
     setup_done = rig.game.mon.mem_get(rig.game.abi.all_symbols["disk_setup_done"][0], 1, rig.game.ram)[0]
     if setup_done != 0:
@@ -1342,7 +1763,7 @@ def s_plus4_1551_absent_10(rig: Rig, media: Path) -> None:
     save1551 = blank_d64(media / "save1551.d64")
     rig.attach(9, save1551)
     answer(rig, [("3) Done", "3"), ("Insert a Save Disk", " "), ("Insert a separate Save Disk", " "),
-                 ("Initialize this disk?", "Y")], "N)ew  L)oad")
+                 ("Initialize this disk?", "Y")], at_title)
     if MARKER not in d64_files(rig.flush(9, save1551)):
         raise ScenarioFail(f"1551 unit 9 did not initialize marker: {d64_files(save1551)}")
 
@@ -1389,7 +1810,11 @@ def s_hof_death(rig: Rig, media: Path) -> None:
     abi, syms = rig.game.abi, rig.game.abi.all_symbols
     mon, ram = rig.game.mon, rig.game.ram
     # Force guaranteed 4-HP/turn poison kill on the next single wait ('5').
-    mon.mem_set(abi.zp_player_hp_lo, b"\x01\x00", ram)
+    if rig.port.backend == "cpm":
+        mon.mem_set(abi.player_data + abi.PL_HP_LO, b"\x01\x00", ram)
+        mon.mem_set(syms["abi_player_hp"][0], b"\x01\x00", ram)
+    else:
+        mon.mem_set(abi.zp_player_hp_lo, b"\x01\x00", ram)
     mon.mem_set(syms["zp_eff_poison"][0], b"\x0a", ram)
     mon.mem_set(abi.player_data + abi.PL_CON_CUR, b"\x03", ram)
     rig.press("5")
@@ -1404,9 +1829,16 @@ def s_hof_retire(rig: Rig, media: Path) -> None:
     save, expected_raw = _hof_setup_and_play(rig, media)
     abi = rig.game.abi
     mon, ram = rig.game.mon, rig.game.ram
-    flags = mon.mem_get(abi.zp_game_flags, 1, ram)[0]
-    flags = (flags | abi.GAME_FLAG_WINNER) & (~abi.GAME_FLAG_WIZARD & 0xFF)
-    mon.mem_set(abi.zp_game_flags, bytes([flags]), ram)
+    if rig.port.backend == "cpm":
+        flag_addr = abi.all_symbols["abi_game_flags"][0]
+        flags = mon.mem_get(flag_addr, 1, ram)[0]
+        flags = (flags | abi.GAME_FLAG_WINNER) & (~abi.GAME_FLAG_WIZARD & 0xFF)
+        mon.mem_set(flag_addr, bytes([flags]), ram)
+        mon.mem_set(abi.all_symbols["zp_state"][0] + 3, bytes([flags]), ram)
+    else:
+        flags = mon.mem_get(abi.zp_game_flags, 1, ram)[0]
+        flags = (flags | abi.GAME_FLAG_WINNER) & (~abi.GAME_FLAG_WIZARD & 0xFF)
+        mon.mem_set(abi.zp_game_flags, bytes([flags]), ram)
     rig.press(KEY_QUIT)
     _dismiss_to_title_verifying_hof(rig)
     _verify_hof_entry(rig, save, expected_raw)
@@ -1590,15 +2022,28 @@ def s_boot_load_fail(rig: Rig, media: Path) -> None:
 
 ALL_DISK_PORTS = ("c64", "plus4", "c128", "apple2", "atari8", "bbcmaster", "cx16")
 VICE_PORTS = ("c64", "plus4", "c128")
+CART_SAVE_PORTS = ("plus4-cart", "atari8-cart", "cx16-cart")
+VIC20_PORTS = ("vic20", "vic20-p3")
+CPM_PORTS = ("cpm", "cpm8080")
+ALL_SAVE_PORTS = ALL_DISK_PORTS + CART_SAVE_PORTS + VIC20_PORTS + CPM_PORTS
 
 
 SCENARIOS = [
     Scenario("save_resume", s_save_resume,
-             "first save to a blank disk/fsroot (initialize it), resume from the title",
-             ports=ALL_DISK_PORTS),
+             "first save to a blank disk/fsroot/Flash (initialize it), resume from the title",
+             ports=ALL_SAVE_PORTS),
     Scenario("save_overwrite", s_save_overwrite,
              "save over slot 1 after playing on; the newer game loads",
-             ports=ALL_DISK_PORTS),
+             ports=ALL_SAVE_PORTS),
+    Scenario("quicksave_roundtrip", s_quicksave_roundtrip,
+             "SHIFT+S quick-saves in place (0 turns, clears Search*), continues play, and reloads",
+             ports=ALL_SAVE_PORTS),
+    Scenario("quicksave_decline_and_ctrlx", s_quicksave_decline_and_ctrlx,
+             "declining quick-save overwrite keeps active slot unset; CTRL+X still prompts slot list",
+             ports=ALL_SAVE_PORTS),
+    Scenario("quicksave_swap", s_quicksave_swap,
+             "one drive: SHIFT+S first save and in-place repeat save both handle disk swaps and reload",
+             drive9=False, ports=VICE_PORTS),
     Scenario("decline_init", s_decline_init,
              "a blank save disk, initialize declined: nothing written, then accepted",
              ports=VICE_PORTS),
@@ -1613,13 +2058,13 @@ SCENARIOS = [
              ports=VICE_PORTS),
     Scenario("write_protected", s_write_protected,
              "saving to a write-protected/locked save disk: reported, image unchanged",
-             ports=("c64", "plus4", "c128", "bbcmaster")),
+             ports=("c64", "plus4", "plus4-cart", "c128", "bbcmaster")),
     Scenario("full_disk", s_full_disk,
              "a new save on a full/colliding save target: reported, slot 1 intact",
-             ports=ALL_DISK_PORTS),
+             ports=ALL_DISK_PORTS + CART_SAVE_PORTS + ("vic20-p3",) + CPM_PORTS),
     Scenario("load_empty_slot", s_load_empty_slot,
              "loading an empty slot does not start a game",
-             ports=("c64", "plus4", "c128", "apple2", "atari8", "bbcmaster")),
+             ports=ALL_SAVE_PORTS),
     Scenario("swap_save_resume", s_swap_save_resume,
              "one drive: swap to a blank save disk, save, swap back; resume the same way",
              drive9=False, ports=VICE_PORTS),
@@ -1628,7 +2073,7 @@ SCENARIOS = [
              drive9=False, ports=VICE_PORTS),
     Scenario("quit_confirm", s_quit_confirm,
              "SHIFT+Q asks first: N plays on (no turn taken), Y quits",
-             drive9=False, ports=ALL_DISK_PORTS),
+             drive9=False, ports=ALL_SAVE_PORTS),
     Scenario("load_retry_town", s_load_retry_town,
              "one failed load on a cold overlay/town transition is repeated: play goes on",
              reu=False, ports=("c64", "plus4", "c128", "apple2", "atari8", "bbcmaster")),
@@ -1651,11 +2096,11 @@ SCENARIOS = [
              "a cold load that keeps failing asks for the program disk/file by name;"
              " a key tries again and the game goes on", reu=False, ports=ALL_DISK_PORTS),
     Scenario("absent_save_drive", s_absent_save_drive,
-             "picking an unattached save unit (10) shows Drive not found with clean screen output",
-             drive9=False, ports=VICE_PORTS),
+             "picking an unattached save unit shows not-found/not-ready with clean screen output",
+             drive9=False, ports=VICE_PORTS + ("plus4-cart", "vic20-p3") + CPM_PORTS),
     Scenario("empty_drive", s_empty_drive,
              "initializing with no disk in drive 9 fails cleanly with zero garbage bytes",
-             ports=VICE_PORTS),
+             ports=VICE_PORTS + ("plus4-cart", "vic20-p3")),
     Scenario("plus4_1551_absent_10", s_plus4_1551_absent_10,
              "Plus/4 with 1551 drives: unit 10 is rejected cleanly and unit 9 initializes without hanging",
              drive9=True, drive9_type="1551",
@@ -1663,10 +2108,10 @@ SCENARIOS = [
              ports=("plus4",)),
     Scenario("hof_death", s_hof_death,
              "death on poisoned player updates on-disk Hall of Fame MH\\x01 record",
-             ports=ALL_DISK_PORTS),
+             ports=ALL_SAVE_PORTS),
     Scenario("hof_retire", s_hof_retire,
              "winner retirement via SHIFT+Q updates on-disk Hall of Fame MH\\x01 record",
-             ports=ALL_DISK_PORTS),
+             ports=ALL_SAVE_PORTS),
     Scenario("boot_load_fail", s_boot_load_fail,
              "early-boot/cold required-load failure shows prompt with missing filename and recovers",
              drive9=False, spawn=False, ports=("c128", "apple2", "atari8", "bbcmaster", "cx16")),
@@ -1762,9 +2207,13 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--scenarios", help="comma-separated scenario names (default: all)")
     args = parser.parse_args(argv)
     port = PORTS[args.port]
-    if port.backend not in ("vice", "mame", "x16"):
+    if port.backend not in ("vice", "vic20", "vic20_p3", "mame", "x16", "cpm"):
         print(f"playtest-disk: {port.name} backend ({port.backend}) is not covered yet "
               "(docs/AI_PLAYTEST_DESIGN.md)", file=sys.stderr)
+        return 2
+    missing = missing_prereqs(port)
+    if missing:
+        print(f"playtest-disk: {port.name} prerequisite missing: {'; '.join(missing)}", file=sys.stderr)
         return 2
     check_disk(Build.shipping(port))
     if args.explore is not None:

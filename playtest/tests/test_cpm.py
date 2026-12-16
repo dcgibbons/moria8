@@ -142,6 +142,8 @@ class CpmAdapterTest(unittest.TestCase):
         self.assertEqual(cpm_keys(ord("Z")), b"z")
         self.assertEqual(cpm_keys(0xC5), b"E")
         self.assertEqual(cpm_keys(0xD1), b"Q")
+        self.assertEqual(cpm_keys(0xD3), b"S")
+        self.assertEqual(cpm_keys(0x18), b"\x18")
         self.assertEqual(cpm_keys(0x9D), b"\x1b[D")
         self.assertEqual(cpm_keys(0x1D), b"\x1b[C")
         self.assertEqual(cpm_keys(0x91), b"\x1b[A")

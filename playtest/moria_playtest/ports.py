@@ -569,7 +569,7 @@ C128_VDC64K = replace(C128, name="c128-vdc64k", source="c128",
 # build/cx16-cart): the X16's only build from 2026-11-13 (maintainer). x16emu
 # -cart with an empty -fsroot for saves; x16.py hands over to its boot.
 CX16_CART = replace(CX16, name="cx16-cart", source="cx16", out="cx16-cart", disk="cx16-cart",
-                    disk_target="buildcx16", cartridge="moria8-cx16.crt",
+                    disk_target="cartridgecx16", cartridge="moria8-cx16.crt",
                     labels={**CX16.labels, "cx16_preload_banks": "platforms/cx16/overlay_storage.s"})
 
 CPM = Port(

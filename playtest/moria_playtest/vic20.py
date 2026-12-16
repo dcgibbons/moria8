@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import struct
+import time
 from pathlib import Path
 
 from .game import Game, find_jsr
@@ -13,6 +14,7 @@ ULTIMEM_CFG2 = 0x9FF2
 ULTIMEM_BLK3_BANK_LO = 0x9FFC
 ULTIMEM_BLK5_BANK_LO = 0x9FFE
 ULTIMEM_CFG2_SRAM = 0xFF
+ULTIMEM_CFG2_FLASH = 0x7F
 
 VIC_BANK_BLK3_MAIN = 3
 VIC_BANK_RUNTIME = 5
@@ -54,16 +56,23 @@ class Vic20Game(Game):
         body = struct.pack("<BHHBH", 1, addr, addr + len(data) - 1, MEMSPACE_MAIN, self.ram) + data
         self.mon.wait(self.mon.send(CMD_MEM_SET, body), CMD_MEM_SET)
 
-    def _read_blk5_sram(self, bank: int, addr: int, length: int) -> bytes:
+    def _read_blk5(self, cfg2: int, bank: int, addr: int, length: int) -> bytes:
         saved = self.mon.mem_get(self.abi.vic_blk5_cfg, 2, self.ram)
         cfg, cur_bank = saved[0], saved[1]
         try:
-            self._write_ultimem(ULTIMEM_CFG2, bytes([ULTIMEM_CFG2_SRAM]))
+            self._write_ultimem(ULTIMEM_CFG2, bytes([cfg2]))
             self._write_ultimem(ULTIMEM_BLK5_BANK_LO, bytes([bank, 0]))
             return self.mon.mem_get(addr, length, self.ram)
         finally:
             self._write_ultimem(ULTIMEM_CFG2, bytes([cfg]))
             self._write_ultimem(ULTIMEM_BLK5_BANK_LO, bytes([cur_bank, 0]))
+
+    def _read_blk5_sram(self, bank: int, addr: int, length: int) -> bytes:
+        return self._read_blk5(ULTIMEM_CFG2_SRAM, bank, addr, length)
+
+    def read_blk5_flash(self, bank: int, addr: int, length: int) -> bytes:
+        """Read UltiMem Flash bank mapped at BLK5 (``$A000-$BFFF``) and restore state."""
+        return self._read_blk5(ULTIMEM_CFG2_FLASH, bank, addr, length)
 
     def _read_blk3_sram(self, bank: int, addr: int, length: int) -> bytes:
         cur_bank = self.mon.mem_get(self.abi.vic_blk3_bank, 1, self.ram)[0]
@@ -124,6 +133,16 @@ class Vic20Game(Game):
     def screenshot(self, path: Path) -> bool:
         self.mon.screenshot(path)
         return True
+
+    def cpu_clock(self) -> int:
+        if getattr(self, "_no_maincpu", False):
+            return int(time.monotonic() * self.port.cycles_per_second)
+        try:
+            return super().cpu_clock()
+        except RuntimeError:
+            # UltiMem / Penultimate+3dcr xvic builds do not write a MAINCPU snapshot chunk.
+            self._no_maincpu = True
+            return int(time.monotonic() * self.port.cycles_per_second)
 
 
 class Vic20P3Game(Vic20Game):
