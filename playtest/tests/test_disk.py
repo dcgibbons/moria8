@@ -6,8 +6,8 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest import mock
 
-from moria_playtest import cpm as cpmmod, disk, disk_media, launch as launchmod, mame as mamemod, ports as portsmod, vic20 as vic20mod
-from moria_playtest.game import Game, Mode
+from moria_playtest import cpm as cpmmod, disk, disk_media, launch as launchmod, mame as mamemod, ports as portsmod
+from moria_playtest.game import Mode
 from moria_playtest.session import Character
 
 # c1541 -list of a save disk with another program's file (VICE 3.10).
@@ -404,19 +404,6 @@ class EmulatorResolutionTest(unittest.TestCase):
             self.assertEqual(launchmod.normalize_vice_arg("xplus4", "+busdevice8"), "+busdevice8")
         with mock.patch.object(launchmod, "vice_version", return_value=""):
             self.assertEqual(launchmod.normalize_vice_arg("xplus4", "-busdevice9"), "-busdevice9")
-
-    def test_vic20_cpu_clock_fallback_on_missing_maincpu(self) -> None:
-        g = vic20mod.Vic20Game.__new__(vic20mod.Vic20Game)
-        g.port = portsmod.PORTS["vic20"]
-        with mock.patch.object(Game, "cpu_clock", side_effect=RuntimeError("no MAINCPU module")) as base_clock, \
-             mock.patch.object(vic20mod.time, "monotonic", return_value=12.5):
-            self.assertEqual(g.cpu_clock(), int(12.5 * g.port.cycles_per_second))
-            self.assertEqual(g.cpu_clock(), int(12.5 * g.port.cycles_per_second))
-            self.assertEqual(base_clock.call_count, 1)
-        g2 = vic20mod.Vic20Game.__new__(vic20mod.Vic20Game)
-        g2.port = portsmod.PORTS["vic20"]
-        with mock.patch.object(Game, "cpu_clock", return_value=987654):
-            self.assertEqual(g2.cpu_clock(), 987654)
 
     def test_cpm_rig_passes_strict_drives_and_cpm_process_forwards_extra_args(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

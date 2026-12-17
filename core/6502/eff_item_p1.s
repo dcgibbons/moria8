@@ -656,9 +656,14 @@ ep1_curse_weapon:
     lda #1
     sta piw_recalc_pending
 #else
-    stx ep1_tmp
+    // Preserve the Huffman string ID on the hardware stack: on C64, Plus/4,
+    // C128, and Atari 8-bit, player_recalc_equipment -> hal_player_recalc_pflags
+    // evicts and reloads OVL_HOME, resetting ep1_tmp back to 0 (HSTR #0).
+    txa
+    pha
     jsr player_recalc_equipment
-    ldx ep1_tmp
+    pla
+    tax
 #endif
     jmp huff_print_msg
 

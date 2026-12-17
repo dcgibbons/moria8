@@ -77,6 +77,6 @@
   "cpm",
   "cpm8080"
  ],
- "qualification_workers": 26,
+ "qualification_workers": 30,
  "qualification_after_commit": "b3ed3447944283aaee036d158bb817263ee8b8f8"
 }

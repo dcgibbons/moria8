@@ -674,6 +674,114 @@ class BuildQueueTest(unittest.TestCase):
         # It reached the bar: its combination joins the Balrog queue (maintainer, 2026-11-15).
         self.assertEqual(list(queue.Balrog(self.home).state["items"]), [f"c64/{combo}"])
 
+    def test_carry_accepts_inflight_finished_and_abandoned_runs_from_carried_build(self) -> None:
+        order = queue.combos("c64")
+        c0, c1, c2 = (self.buildq.take("c64", "b1") for _ in range(3))
+        self.assertEqual([c0, c1, c2], order[:3])
+        # Failed c2 and c0 on b1 are set to retrying, then bot/docs carry moves active build to b2 -> b3.
+        self.buildq.finish({"id": "r-err", "platform": "c64", "character": c2, "outcome": "error", "build": "b1", "clvl": 1})
+        self.buildq.finish({"id": "r-err0", "platform": "c64", "character": c0, "outcome": "finding", "build": "b1", "clvl": 1})
+        self.buildq.retry_smoke("c64", "b1")
+        self.buildq.carry("b1", "b2")
+        self.buildq.carry("b2", "b3")
+        # Carried retry finishing died clears "retrying"; carried reached marks ready; abandoned retries under b3.
+        self.buildq.finish({"id": "r0d", "platform": "c64", "character": c0, "outcome": "died", "build": "b1", "clvl": 3})
+        self.assertEqual(self.buildq.platform("c64")["smoke"][c0]["outcome"], "died")
+        self.buildq.finish({"id": "r0", "platform": "c64", "character": c2, "outcome": "reached", "build": "b1", "clvl": 10})
+        self.buildq.finish({"id": "r1", "platform": "c64", "character": c1, "outcome": "abandoned", "build": "b1"})
+        self.assertTrue(self.buildq.smoke_status("b3", ["c64"])["ready"])
+        self.assertEqual([self.buildq.take("c64", "b3"), self.buildq.take("c64", "b3"), self.buildq.take("c64", "b3")],
+                         [c2, c0, c1])
+        # Late carried death must not overwrite a newer b3 reached, while finding/error still records.
+        self.buildq.finish({"id": "r2", "platform": "c64", "character": c1, "outcome": "reached", "build": "b3", "clvl": 10})
+        self.buildq.finish({"id": "r3", "platform": "c64", "character": c1, "outcome": "died", "build": "b1", "clvl": 3})
+        self.assertEqual(self.buildq.platform("c64")["smoke"][c1]["outcome"], "reached")
+        self.buildq.finish({"id": "r4", "platform": "c64", "character": c1, "outcome": "finding", "build": "b1", "clvl": 2})
+        self.assertEqual(self.buildq.platform("c64")["smoke"][c1]["outcome"], "finding")
+        # A genuine new game build clears carried provenance.
+        self.buildq.take("c64", "b4")
+        self.assertEqual(self.buildq.platform("c64")["carried"], [])
+
+    def test_smoke_exhausted_without_reached_requeues_and_subset_ports_do_not_keyerror(self) -> None:
+        service = queue.Service(self.home, self.home / "queue.json")
+        service.ci_build = "g1-bot-t1"
+        service.config.update(
+            build_platforms=["c64", "plus4"],
+            qualification_platforms=["c64"],
+            qualification_enabled=True,
+            build_workers=2,
+        )
+        # Subsetting qualification_platforms vs build_platforms must not raise KeyError for "plus4".
+        self.assertEqual(service.build_ready(service.config), ["c64", "c64"])
+        order = queue.combos("c64")
+        for _ in range(len(order)):
+            combo = service.buildq.take("c64", service.ci_build)
+            assert combo is not None
+            service.buildq.finish({"id": f"r-{combo}", "platform": "c64", "character": combo,
+                                 "outcome": "died", "build": service.ci_build, "clvl": 4})
+        # Still in-flight run prevents duplicate requeue on c64; remaining 1 worker goes to plus4.
+        service.running["inflight"] = {"id": "inflight", "queue": "build", "platform": "c64",
+                                       "character": order[0], "goal": "clvl10", "pid": 0, "started": 0}
+        self.assertEqual(service.build_ready(service.config), ["plus4"])
+        service.running.clear()
+        # Once idle with 0 reached, c64 retries up to UNREACHED_SMOKE_RETRY_CAP times, then escalates once.
+        for idx in range(service.buildq.UNREACHED_SMOKE_RETRY_CAP):
+            ready = service.build_ready(service.config)
+            self.assertEqual(ready[0], "c64")
+            retried = service.buildq.take("c64", service.ci_build)
+            self.assertEqual(retried, order[idx])
+            service.buildq.finish({"id": f"r-retry-{idx}", "platform": "c64", "character": order[idx],
+                                   "outcome": "died", "build": service.ci_build, "clvl": 4})
+        self.assertEqual(service.build_ready(service.config), ["plus4", "plus4"])
+        self.assertTrue(any("Needs you: smoke c64: 0 reached" in line for line in service.log_lines))
+        self.assertTrue(service.buildq.smoke_status(service.ci_build, ["c64"])["targets"]["c64"]["exhausted"])
+        # Manual retry_smoke or carried bot update resets exhaustion cleanly.
+        service.buildq.retry_smoke("c64", service.ci_build)
+        self.assertEqual(service.build_ready(service.config)[0], "c64")
+        self.assertEqual(service.buildq.take("c64", service.ci_build), order[0])
+        service.buildq.finish({"id": "r-manual", "platform": "c64", "character": order[0],
+                               "outcome": "died", "build": service.ci_build, "clvl": 4})
+        service.buildq.carry(service.ci_build, "g1-bot-t2")
+        service.ci_build = "g1-bot-t2"
+        self.assertEqual(service.build_ready(service.config)[0], "c64")
+        self.assertEqual(service.buildq.take("c64", service.ci_build), order[0])
+        # A finding must block rather than requeue, and must not outrank clean unready smoke ports.
+        service.buildq.finish({"id": "r-find", "platform": "c64", "character": order[0],
+                               "outcome": "finding", "build": service.ci_build, "clvl": 2})
+        service.config.update(qualification_platforms=["c64", "plus4"])
+        self.assertEqual(service.build_ready(service.config), ["plus4", "plus4"])
+
+    def test_reap_blocks_pinned_campaign_on_carried_nongame_smoke_finding(self) -> None:
+        service = queue.Service(self.home, self.home / "queue.json")
+        service.config.update(qualification_enabled=True)
+        q = queue.Queue("deep", self.home)
+        service.campaigns.state["active"] = "g1"
+        service.campaigns.state["campaigns"]["g1"] = {
+            "game": "g1", "commit": "c1", "platforms": ["c64"], "created": "now", "smoke_build": "g1-bot-t1", "blocked": {}
+        }
+        balrog = service.campaigns.balrog()
+        assert balrog is not None
+        balrog.join("c64")
+        balrog.save()
+        # Simulate newer ineligible ci_build (g3) while in-flight non-game g2-bot-t2 finishes with finding.
+        queue.write_json(self.home / "builds" / "g2-bot-t2" / "build.json", {"commit": "c2", "platforms": ["c64"]})
+        service.ci_build = "g3-bot-t3"
+        service.campaigns.state["candidate"] = {
+            "game": "g3", "build": "g3-bot-t3", "commit": "c3",
+            "platforms": ["c64"], "smoke": {"ready": False, "targets": {}},
+            "status": "waiting for smoke",
+        }
+        combo = service.buildq.take("c64", "g1-bot-t1")
+        service.buildq.carry("g1-bot-t1", "g2-bot-t2")
+        run_dir = self.home / "runs" / "b_find"
+        queue.write_json(run_dir / "result.json", {**record(combo, "finding", clvl=3), "id": "b_find",
+                                                    "queue": "build", "goal": "clvl10", "build": "g2-bot-t2"})
+        service.running["b_find"] = {"id": "b_find", "queue": "build", "platform": "c64", "character": combo,
+                                     "goal": "clvl10", "build": "g2-bot-t2", "pid": 0, "started": 0}
+        with mock.patch.object(queue, "game_changed", side_effect=lambda old, new: (old, new) != ("c1", "c2")):
+            service.reap(q, {})
+        self.assertIn("c64", service.campaigns.state["campaigns"]["g1"]["blocked"])
+
 
 class SubqueueReportTest(unittest.TestCase):
     def test_suites_pass_at_their_bar(self) -> None:
