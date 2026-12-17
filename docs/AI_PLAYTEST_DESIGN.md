@@ -3608,7 +3608,8 @@ timeout 30s tools/isolated.sh env PYTHONPATH=playtest python3 -m moria_playtest.
 ```
 
 Use a new output directory each time. CP/M uses stdio and needs no isolation
-wrapper. Cases are `invulnerability`, `spells`, `interactions`, and `devices`.
+wrapper. Cases are `invulnerability`, `spells`, `interactions`, `devices`,
+`ranger-spells`, `rogue-identify`, `priest-prayers`, and `paladin-holy-word`.
 To retain evidence in the dashboard, put the output beneath
 `var/moria8/scenarios/`. The results record the source build and catalog hash;
 spell and item tables distinguish controlled evidence from natural runs.

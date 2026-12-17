@@ -55,19 +55,25 @@ class Vic20Game(Game):
         body = struct.pack("<BHHBH", 1, addr, addr + len(data) - 1, MEMSPACE_MAIN, self.ram) + data
         self.mon.wait(self.mon.send(CMD_MEM_SET, body), CMD_MEM_SET)
 
-    def _read_blk5(self, cfg2: int, bank: int, addr: int, length: int) -> bytes:
+    def _with_blk5(self, cfg2: int, bank: int, op):
         saved = self.mon.mem_get(self.abi.vic_blk5_cfg, 2, self.ram)
         cfg, cur_bank = saved[0], saved[1]
         try:
             self._write_ultimem(ULTIMEM_CFG2, bytes([cfg2]))
             self._write_ultimem(ULTIMEM_BLK5_BANK_LO, bytes([bank, 0]))
-            return self.mon.mem_get(addr, length, self.ram)
+            return op()
         finally:
             self._write_ultimem(ULTIMEM_CFG2, bytes([cfg]))
             self._write_ultimem(ULTIMEM_BLK5_BANK_LO, bytes([cur_bank, 0]))
 
+    def _read_blk5(self, cfg2: int, bank: int, addr: int, length: int) -> bytes:
+        return self._with_blk5(cfg2, bank, lambda: self.mon.mem_get(addr, length, self.ram))
+
     def _read_blk5_sram(self, bank: int, addr: int, length: int) -> bytes:
         return self._read_blk5(ULTIMEM_CFG2_SRAM, bank, addr, length)
+
+    def _write_blk5_sram(self, bank: int, addr: int, data: bytes) -> None:
+        self._with_blk5(ULTIMEM_CFG2_SRAM, bank, lambda: self.mon.mem_set(addr, data, self.ram))
 
     def read_blk5_flash(self, bank: int, addr: int, length: int) -> bytes:
         """Read UltiMem Flash bank mapped at BLK5 (``$A000-$BFFF``) and restore state."""
@@ -129,6 +135,9 @@ class Vic20Game(Game):
         size = self.abi.hal_layout_map_cols * self.abi.hal_layout_map_rows
         return self._read_blk5_sram(VIC_BANK_AUXDATA, self.abi.MAP_BASE, size)
 
+    def write_map_byte(self, offset: int, value: int) -> None:
+        self._write_blk5_sram(VIC_BANK_AUXDATA, self.abi.MAP_BASE + offset, bytes([value]))
+
     def screenshot(self, path: Path) -> bool:
         self.mon.screenshot(path)
         return True
@@ -140,18 +149,27 @@ class Vic20P3Game(Vic20Game):
     def _write_p3_bank(self, bank: int) -> None:
         self._write_ultimem(P3_BANK_REG, bytes([bank]))
 
-    def _read_p3_bank(self, bank: int, addr: int, length: int) -> bytes:
+    def _with_p3_bank(self, bank: int, op):
         try:
             self._write_p3_bank(bank)
-            return self.mon.mem_get(addr, length, self.ram)
+            return op()
         finally:
             self._write_p3_bank(P3_BANK_ACTIVE)
+
+    def _read_p3_bank(self, bank: int, addr: int, length: int) -> bytes:
+        return self._with_p3_bank(bank, lambda: self.mon.mem_get(addr, length, self.ram))
 
     def _read_blk5_sram(self, bank: int, addr: int, length: int) -> bytes:
         if bank == VIC_BANK_RUNTIME:
             return self._read_p3_bank(P3_BANK_MAP_RUNTIME, addr - P3_RUNTIME_OFFSET, length)
         if bank == VIC_BANK_AUXDATA:
             return self._read_p3_bank(P3_BANK_MAP_RUNTIME, addr, length)
+        raise ValueError(f"unsupported VIC-20 P3DCR BLK5 bank {bank}")
+
+    def _write_blk5_sram(self, bank: int, addr: int, data: bytes) -> None:
+        if bank == VIC_BANK_AUXDATA:
+            self._with_p3_bank(P3_BANK_MAP_RUNTIME, lambda: self.mon.mem_set(addr, data, self.ram))
+            return
         raise ValueError(f"unsupported VIC-20 P3DCR BLK5 bank {bank}")
 
     def _read_blk3_sram(self, bank: int, addr: int, length: int) -> bytes:

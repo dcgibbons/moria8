@@ -3,7 +3,7 @@
 :BasicUpstart2(test_bootstrap)
 
 .pc = $E000 "Result Buffer"
-tid_results: .fill 4, $ff
+tid_results: .fill 5, $ff
 tid_msg_buf: .fill 42, 0
 tid_expected_identify:
     .text "This is a Potion of Cure Serious Wounds." ; .byte 0
@@ -20,7 +20,7 @@ test_finish:
     sei
     :BankOutBasic()
     :BankOutKernal()
-    ldx #3
+    ldx #4
 !copy:
     lda tid_results,x
     sta $0400,x
@@ -522,10 +522,59 @@ test_start:
     bne !t4_fail+
     lda #$01
     sta tid_results + 3
-    jmp test_finish
+    jmp !t5+
 !t4_fail:
     lda #$00
     sta tid_results + 3
+
+    // Test 5: Rogue clvl 29 with the first 12 spells learnt gets 1 new spell
+    // slot (allowed=13, known=12, learnable=1 -> Identify is learnable).
+!t5:
+    lda class_spell_total + CLASS_ROGUE
+    cmp #13
+    bne !t5_fail+
+    jsr test_reset_identify_state
+    lda #CLASS_ROGUE
+    sta player_data + PL_CLASS
+    lda #SPELL_MAGE
+    sta player_data + PL_SPELL_TYPE
+    lda #29
+    sta zp_player_lvl
+    sta player_data + PL_LEVEL
+    lda #118
+    sta player_data + PL_INT_CUR
+    lda #$be
+    sta player_data + PL_SPELLS_LEARNT_0
+    lda #$2e
+    sta player_data + PL_SPELLS_LEARNT_1
+    lda #$03
+    sta player_data + PL_SPELLS_LEARNT_2
+    lda #0
+    sta player_data + PL_SPELLS_LEARNT_3
+    sta player_data + PL_SPELLS_FORGOTTEN_0
+    sta player_data + PL_SPELLS_FORGOTTEN_1
+    sta player_data + PL_SPELLS_FORGOTTEN_2
+    sta player_data + PL_SPELLS_FORGOTTEN_3
+    sta player_data + PL_NEW_SPELLS
+    jsr magic_check_new_spells
+    lda mcns_allowed
+    cmp #13
+    bne !t5_fail+
+    lda mcns_known
+    cmp #12
+    bne !t5_fail+
+    lda mcns_learnable
+    cmp #1
+    bne !t5_fail+
+    lda player_data + PL_NEW_SPELLS
+    cmp #1
+    bne !t5_fail+
+    lda #$01
+    sta tid_results + 4
+    jmp test_finish
+!t5_fail:
+    lda #$00
+    sta tid_results + 4
     jmp test_finish
 // Dropped the ui_character.s import to keep the test body under MAP_BASE
 // (map-overlap boundary); stubs satisfy the trampoline references.
@@ -533,3 +582,4 @@ ui_char_display:
     rts
 count_spells_known:
     jmp spell_mask_count_ptr
+.assert "Identify test stays below MAP_BASE", * <= MAP_BASE, true

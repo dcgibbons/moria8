@@ -3409,7 +3409,7 @@ run_test "cure_poison" "tests/test_cure_poison.s" "0400 0402" 3 500000000
 run_test "fire_bolt" "tests/test_fire_bolt.s" "0400 0402" 3 500000000
 run_test "slow_monster" "tests/test_slow_monster.s" "0400 0402" 3 500000000
 run_test "polymorph_other" "tests/test_polymorph_other.s" "0400 0402" 3 500000000
-run_test "identify_spell" "tests/test_identify_spell.s" "0400 0403" 4 500000000
+run_test "identify_spell" "tests/test_identify_spell.s" "0400 0404" 5 500000000
 run_test "teleport_self" "tests/test_teleport_self.s" "0400 0401" 2 500000000
 run_test "remove_curse" "tests/test_remove_curse.s" "0400 0402" 3 500000000
 run_test "find_hidden_traps_doors" "tests/test_find_hidden_traps_doors.s" "0400 0408" 9 500000000
