@@ -202,7 +202,23 @@ class X16Monitor:
         return bytes(self._run(commands))
 
     def mem_set(self, start: int, data: bytes, bank: tuple[str, int] = ("cpu", 0)) -> None:
-        assert bank[0] == "cpu", bank
+        kind, _ = bank
+        if kind == "map":
+            if not data:
+                return
+            saved = self._run([f"RQM {RAM_BANK_REG:04X}"])[0]
+            commands, cur_bank = [], -1
+            for i, value in enumerate(data):
+                off = start - self.map_base + i
+                b, addr = 1 + off // BANK_SIZE, BANK_WINDOW + off % BANK_SIZE
+                if b != cur_bank:
+                    commands.append(f"RAM {b:02X}")
+                    cur_bank = b
+                commands.append(f"STM {addr:04X} {value:02X}")
+            commands.append(f"RAM {saved:02X}")
+            self._run(commands)
+            return
+        assert kind == "cpu", bank
         if self.block:
             self._run([f"STB {start:04X} {data.hex()}"])
             return
@@ -258,6 +274,11 @@ class X16Game(MameGame):
                                                                          x1 - x0, ("map", 0))
         self.map_dlvl, self.map_keys = dlvl, len(self.keylog)
         return bytes(self.map)
+
+    def write_map_byte(self, offset: int, value: int) -> None:
+        self.mon.mem_set(self.abi.MAP_BASE + offset, bytes([value]), ("map", 0))
+        if self.map is not None:
+            self.map[offset] = value
 
     def read_screen(self) -> bytes:
         cols = self.port.screen_cols

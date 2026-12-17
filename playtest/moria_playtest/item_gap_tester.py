@@ -1,12 +1,12 @@
-"""One-off targeted Wizard-Mode tester for unattempted item-catalog entries.
+"""One-off targeted Wizard-Mode tester for unverified item-catalog entries.
 
-Scans ``var/moria8`` coverage evidence for catalog items with zero natural or
-passed controlled attempts (or all items with ``--all``), boots a Human Priest
-(and Human Mage if Mage spellbooks are targeted) in Wizard Mode through real
-UI prompts on the requested port(s), verifies observable state/message effect
-oracles, and writes controlled ``item-coverage.json`` / ``result.json`` records
-into ``var/moria8/scenarios/`` so the dashboard Coverage view displays them
-separately from natural runs.
+Scans ``var/moria8`` coverage evidence for catalog items with zero passed
+controlled ``effect_verified`` evidence (or all items with ``--all``), boots a
+Human Priest (and Human Mage if Mage spellbooks are targeted) in Wizard Mode
+through real UI prompts on the requested port(s), verifies observable
+state/message effect oracles, and writes controlled ``item-coverage.json`` /
+``result.json`` records into ``var/moria8/scenarios/`` so the dashboard Coverage
+view displays them separately from natural runs.
 """
 from __future__ import annotations
 
@@ -43,14 +43,17 @@ MAX_FLOOR_ITEMS = 42
 MAX_DOOR_STATES = 16
 EQUIP_WEAPON_SLOT = 22
 EQUIP_ARMOR_SLOT = 23
-PL_DEX_CUR = 30
 CHEST_P1_OPENED = 0x80
 CHEST_OPEN_WORDS = ("already open", "unlocked", "nothing inside", "empty", "destroyed", "exploded")
 TUNNEL_OK_WORDS = ("dig in", "finished the tunnel", "found something", "crumbles")
 WALL_TYPES = (0x1, 0x2, 0x3, 0x4, 0x5)
 WIZARD_TARGET_LEVEL = 35
 
+RATION_FOOD_ID = 41
 POTION_GAIN_DEX_ID = 77
+POTION_LOSE_MEMORIES_ID = 81
+POTION_SALT_WATER_ID = 82
+SCROLL_IDENTIFY_ID = 98
 SCROLL_REMOVE_CURSE_ID = 99
 SCROLL_RECHARGING_ID = 121
 WAND_LIGHT_ID = 137
@@ -91,7 +94,7 @@ def find_untested_items(
         for item in catalog.values()
         if item.category not in dashboard.NOT_USED
     }
-    attempted = {iid: 0 for iid in usable}
+    verified = {iid: 0 for iid in usable}
     if not include_all and home.is_dir():
         paths = list(home.glob("runs/*/item-coverage.json"))
         if not natural_only:
@@ -110,11 +113,11 @@ def find_untested_items(
             if data.get("queue") == "scenario" and not data.get("passed"):
                 continue
             for iid, counts in (data.get("items") or {}).items():
-                if iid in attempted:
-                    attempted[iid] += int(counts.get("attempted", 0))
+                if iid in verified:
+                    verified[iid] += int(counts.get("effect_verified", 0))
     selected = [
         item for iid, item in usable.items()
-        if (include_all or attempted[iid] == 0)
+        if (include_all or verified[iid] == 0)
         and (ids is None or item.id in ids)
         and (categories is None or item.category in categories or item.category[5:].lower() in categories)
     ]
@@ -281,7 +284,8 @@ class ItemGapSession(Tour):
         if self.wizard_on:
             return
         self.press(KEY_WIZARD)
-        if self.obs.mode != Mode.DISMISS and "wizard" not in self.text().lower():
+        self.settle()
+        if "wizard" not in self.text().lower():
             raise GapCheckError(f"CTRL+W did not open wizard prompt: {self.obs.rows[0]!r}")
         self.press(ord("Y"))
         self.at_command("wizard mode enabled")
@@ -528,12 +532,24 @@ class ItemGapSession(Tour):
             raise GapCheckError(f"quaff did not consume potion ({before_qty} -> {after_qty}, msgs={self.messages_text()!r})")
         self.log.event("item_effect", step=self.obs.step, id=kind.id, effect_verified=True,
                        oracle=f"consumed via Quaff ({before_qty} -> {after_qty})")
+        if kind.id == POTION_LOSE_MEMORIES_ID and self.obs.clvl < WIZARD_TARGET_LEVEL:
+            self.wizard_level_to(WIZARD_TARGET_LEVEL)
+        elif kind.id == POTION_SALT_WATER_ID:
+            self.wizard_heal()
+            self.clear_pack()
+            self.wizard_generate_item(RATION_FOOD_ID)
+            if self.find_pack_slot(RATION_FOOD_ID) is None:
+                raise GapCheckError("Ration of Food missing after Salt Water recovery")
+            self.press(KEY_EAT, decision={"key": KEY_EAT, "reason": "setup"})
+            self.at_command("post-saltwater ration returned to command")
+            self.clear_pack()
         return f"consumed via Quaff ({before_qty} -> {after_qty})"
 
     def _verify_scroll(self, kind: ItemKind) -> str:
         self.clear_equipment()
         weapon_before = armor_before = b""
         wand_slot: int | None = None
+        id_target_slot: int | None = None
         wand_p1_before = 0
         if kind.id in ENCHANT_CURSE_SCROLL_IDS:
             for gear_id, expected_slot in ((DAGGER_ID, EQUIP_WEAPON_SLOT), (LEATHER_ARMOR_ID, EQUIP_ARMOR_SLOT)):
@@ -549,12 +565,19 @@ class ItemGapSession(Tour):
             armor_before = self.gear_signature(EQUIP_ARMOR_SLOT)
         elif kind.id == SCROLL_RECHARGING_ID:
             self.wizard_generate_item(WAND_LIGHT_ID)
+        elif kind.id == SCROLL_IDENTIFY_ID:
+            self.wizard_generate_item(DAGGER_ID)
         self.wizard_generate_item(kind.id)
         if kind.id == SCROLL_RECHARGING_ID:
             wand_slot = self.find_pack_slot(WAND_LIGHT_ID)
             if wand_slot is None:
                 raise GapCheckError("Wand of Light missing for Recharging scroll")
             wand_p1_before = self.slot_p1(wand_slot)
+        elif kind.id == SCROLL_IDENTIFY_ID:
+            id_target_slot = self.find_pack_slot(DAGGER_ID)
+            if id_target_slot is None:
+                raise GapCheckError("Dagger missing for Identify scroll")
+            self.poke(self.sym("inv_flags") + id_target_slot, b"\0")
         slot = self.find_pack_slot(kind.id)
         if slot is None:
             raise GapCheckError("scroll missing from pack")
@@ -564,7 +587,7 @@ class ItemGapSession(Tour):
         if self.obs.mode == Mode.GENOCIDE:
             self.press(ord("A"))
         elif self.obs.mode == Mode.ITEM:
-            pick = wand_slot if wand_slot is not None else 0
+            pick = wand_slot if wand_slot is not None else (id_target_slot if id_target_slot is not None else 0)
             count = self.peek(self.sym("piw_visible_count"), 1)[0]
             visible = self.peek(self.sym("piw_visible_slots"), count) if count else b""
             if pick in visible:
@@ -591,6 +614,10 @@ class ItemGapSession(Tour):
                     raise GapCheckError(f"Recharging scroll did not increase charges ({wand_p1_before} -> {wand_p1_after})")
             elif "bright flash" not in msgs:
                 raise GapCheckError(f"Recharging scroll vanished wand without bright flash (msgs={msgs!r})")
+        elif kind.id == SCROLL_IDENTIFY_ID:
+            id_after = self.find_pack_slot(DAGGER_ID)
+            if id_after is None or not (self.peek(self.sym("inv_flags") + id_after, 1)[0] & 0x02):
+                raise GapCheckError(f"Identify scroll did not identify Dagger (slot={id_after}, msgs={msgs!r})")
         self.log.event("item_effect", step=self.obs.step, id=kind.id, effect_verified=True,
                        oracle=f"consumed via Read ({before_qty} -> {after_qty})")
         self.wizard_heal()
@@ -729,8 +756,9 @@ class ItemGapSession(Tour):
         return f"jammed closed door (doors {before_doors} -> {after_doors})"
 
     def _ensure_chest_dex(self) -> None:
+        dex_idx = self.abi.PL_DEX_CUR
         for _ in range(16):
-            if self.obs.player[PL_DEX_CUR] >= 18:
+            if self.obs.player[dex_idx] >= 18:
                 return
             self.clear_pack()
             self.wizard_generate_item(POTION_GAIN_DEX_ID)
@@ -739,8 +767,8 @@ class ItemGapSession(Tour):
                 raise GapCheckError("Potion of Gain Dexterity missing from pack")
             self.select_item_slot(ord("Q"), pslot, pick_reason="setup")
             self.at_command("gain dex potion finished")
-        if self.obs.player[PL_DEX_CUR] < 18:
-            raise GapCheckError(f"failed to boost DEX to >= 18 (at {self.obs.player[PL_DEX_CUR]})")
+        if self.obs.player[dex_idx] < 18:
+            raise GapCheckError(f"failed to boost DEX to >= 18 (at {self.obs.player[dex_idx]})")
 
     def _verify_chest(self, kind: ItemKind) -> str:
         self._ensure_chest_dex()
@@ -1083,7 +1111,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--platform", default="", help="Optional platform scope when scanning existing gaps")
     parser.add_argument("--ids", default="", help="Optional comma-separated catalog item IDs to filter")
     parser.add_argument("--categories", default="", help="Optional comma-separated categories (e.g. food,wand)")
-    parser.add_argument("--all", action="store_true", help="Include already-attempted catalog items")
+    parser.add_argument("--all", action="store_true", help="Include items with already-verified effects")
     parser.add_argument("--natural-only", action="store_true", help="Ignore prior controlled scenarios when finding gaps")
     parser.add_argument("--dry-run", action="store_true", help="List matched gap items and exit")
     args = parser.parse_args(argv)

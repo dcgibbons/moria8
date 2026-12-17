@@ -2567,7 +2567,7 @@ ovl_ui_stat_names:
     DB   "STR:", 0, "INT:", 0, "WIS:", 0
     DB   "DEX:", 0, "CON:", 0, "CHR:", 0
 ovl_ui_class_spell_total:
-    DB   0, 31, 31, 12, 30, 31
+    DB   0, 31, 31, 13, 30, 31
 
 ovl_ui_str_wizard: DB   0xF3, "ZARD", 0 ; "WIZARD"
 ovl_ui_str_male: DB   "Ma", 0x8A, 0 ; "Male"

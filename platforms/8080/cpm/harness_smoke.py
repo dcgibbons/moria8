@@ -9147,6 +9147,39 @@ def scenario_spells_prayers_and_detect_lifecycle(
         assert (cli.read_mem(pl_p + 54, 1)[0] & 0x20) == 0, "Word of Recall during Auto-Rest stranded PLF_RESTING"
         assert cli.read_mem(syms["levelup_magic_pending"], 1)[0] == 0, "Level transition dropped or skipped levelup_magic_pending"
         assert cli.read_mem(pl_p + 73, 1)[0] > 0, "Level transition dropped levelup_magic_pending before tramp_spell_recalc_levelup ran"
+        cli.send_keys("QY")
+        cli.run_idle()
+
+        # 3. Rogue ('d') clvl 29 with 12 prior spells gets 13th slot for Identify & renders 13/13
+        _create_human_warrior(cli, name="Cutpurse", class_key="d")
+        _clear_all_monsters(cli, syms)
+        pl_r = syms["player_data"]
+        _write_mem(cli, pl_r + 19, [29])
+        _write_mem(cli, syms["abi_player_lvl"], [29])
+        _write_mem(cli, pl_r + 28, [118])
+        _write_mem(cli, pl_r + 61, [0xBE, 0x2E, 0x03, 0x00])
+        _write_mem(cli, pl_r + 69, [0, 0, 0, 0])  # clear PL_SPELLS_FORGOTTEN_0..3
+        _write_mem(cli, pl_r + 73, [0])
+        _write_mem(cli, syms["levelup_magic_pending"], [1])
+        cli.send_keys("5")
+        cli.run_idle()
+        _dismiss_more(cli)
+        assert cli.read_mem(pl_r + 73, 1)[0] == 1, (
+            f"Rogue clvl 29 with 12 spells should get PL_NEW_SPELLS=1 for Identify, got {cli.read_mem(pl_r + 73, 1)[0]}"
+        )
+        cli.write_mem(syms["inv_item_id"], bytes([0xFF] * 22))
+        _set_inv_item(cli, syms, 0, 188, qty=1, flags=0x02)  # Spellbook Magick II
+        cli.send_keys("faa")
+        cli.run_idle()
+        _dismiss_more(cli)
+        assert (cli.read_mem(pl_r + 63, 1)[0] & 0x10) != 0, "Rogue failed to study 13th spell Identify"
+        assert cli.read_mem(pl_r + 73, 1)[0] == 0, "Rogue Study Identify did not decrement PL_NEW_SPELLS"
+        cli.send_keys("C")
+        cli.run_idle()
+        char_screen = "\n".join(cli.screen_lines()[0])
+        assert "13/13" in char_screen, f"Rogue Character Info did not display 13/13 spells: {char_screen!r}"
+        cli.send_keys(" ")
+        cli.run_idle()
         _quit_game_and_title(cli)
 
 

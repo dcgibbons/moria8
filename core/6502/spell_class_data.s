@@ -8,7 +8,7 @@ class_spell_min_level:
     .byte 0, 1, 1, 5, 3, 1
 
 class_spell_total:
-    .byte 0, 31, 31, 12, 30, 31
+    .byte 0, 31, 31, 13, 30, 31
 
 class_spell_mana_lo:
     .byte 0, <mage_spell_mana, <priest_spell_mana, <rogue_spell_mana, <ranger_spell_mana, <paladin_spell_mana

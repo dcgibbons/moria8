@@ -65,6 +65,7 @@ CONSTS: dict[str, tuple[str, int]] = {
     "PL_LEVEL": ("core/6502/player.s", 19),
     "PL_SPELLS_LEARNT_0": ("core/6502/player.s", 61),
     "PL_SPELLS_FORGOTTEN_0": ("core/6502/player.s", 69),
+    "PL_NEW_SPELLS": ("core/6502/player.s", 73),
     "PL_DLEVEL": ("core/6502/player.s", 20),
     "PL_HP_LO": ("core/6502/player.s", 33),
     "PL_MHP_LO": ("core/6502/player.s", 35),
@@ -82,8 +83,11 @@ CONSTS: dict[str, tuple[str, int]] = {
     "PL_WEIGHT": ("core/6502/player.s", 59),      # body weight, lb (the character sheet's; the weight limit adds it)
     "PL_STR_BASE": ("core/6502/player.s", 21),    # 6 contiguous base stats (ST..CH), 3..118 (undrained)
     "PL_STR_CUR": ("core/6502/player.s", 27),     # 6 contiguous current stats (ST..CH), 3..118 (18/xx = 18 + xx)
+    "PL_INT_CUR": ("core/6502/player.s", 28),
+    "PL_DEX_CUR": ("core/6502/player.s", 30),
     "PL_CON_CUR": ("core/6502/player.s", 31),     # CON as played, 3..118 (18/xx = 18 + xx): its HP bonus steps (player_con_hp_adj)
     "PL_STRUCT_SIZE": ("core/6502/player.s", 114),
+    "IF_IDENTIFIED": ("core/6502/item_defs.s", 0x02),
     "MAX_MONSTERS": ("core/6502/monster.s", 32),
     "TIER_DUNGEON_CREATURES": ("core/6502/monster.s", 57),      # dungeon creature rows, tier builds
     "CATALOG_DUNGEON_CREATURES": ("core/6502/monster.s", 32),   # ... monster-catalog builds
@@ -95,6 +99,10 @@ CONSTS: dict[str, tuple[str, int]] = {
     "MX_TYPE": ("core/6502/monster.s", 2),
     "MX_HP_LO": ("core/6502/monster.s", 3),
     "MX_FLAGS": ("core/6502/monster.s", 5),
+    "MX_SLEEP_CUR": ("core/6502/monster.s", 7),
+    "MX_CONFUSE": ("core/6502/monster.s", 9),
+    "CF_UNDEAD": ("core/6502/monster.s", 0x02),
+    "CF_EVIL": ("core/6502/monster.s", 0x04),
     "MF_VISIBLE": ("core/6502/monster.s", 0x08),
     "MF_DETECTED": ("core/6502/monster.s", 0x10),
     "TILE_TYPE_MASK": ("core/6502/dungeon_data.s", 0xF0),

@@ -12,14 +12,29 @@ import time
 from pathlib import Path
 
 from . import knowledge
-from .game import Mode, derive_rng
-from .item_coverage import ItemCoverage, summarize
+from .game import KEY_SPACE, Mode, derive_rng
+from .item_coverage import ItemCoverage, inventory, summarize
 from .launch import ROOT, Build
 from .nav import find_tiles, read_map
 from .ports import PORTS
 from .recorder import SessionLog, write_json
 from .tour import INV_FIELDS, Tour, TourFailed
 from .worker import Worker
+
+KEY_WIZARD = 0x17
+KEY_GAIN = ord("F")
+ROGUE_PRE_IDENTIFY_MASK = bytes([0xBE, 0x2E, 0x03, 0x00])
+
+CASE_CLASSES: dict[str, tuple[str, str]] = {
+    "invulnerability": ("B", "human-mage"),
+    "spells": ("B", "human-mage"),
+    "interactions": ("B", "human-mage"),
+    "devices": ("B", "human-mage"),
+    "ranger-spells": ("E", "human-ranger"),
+    "rogue-identify": ("D", "human-rogue"),
+    "priest-prayers": ("C", "human-priest"),
+    "paladin-holy-word": ("F", "human-paladin"),
+}
 
 
 def monster_key(display: int, platform: str) -> int:
@@ -52,14 +67,51 @@ def record_evidence(out: Path, result: dict, items: dict, spells: dict) -> None:
 
 
 class Scenario(Tour):
-    def __init__(self, worker, obs, log, catalog):
+    def __init__(self, worker, obs, log, catalog, *, deadline_s: float = 23.0):
         super().__init__(worker, obs)
-        self.deadline = time.monotonic() + 23
+        self._budget_s = deadline_s
+        self.deadline = time.monotonic() + deadline_s
         self.log = log
         self.catalog = catalog
         self.items = ItemCoverage()
         self.spells: dict[str, dict] = {}
         self.timers: list[int] = []
+        self._patched_mflag: tuple[int, int] | None = None
+
+    def chargen_class(self, klass: str = "B") -> None:
+        self.game.seed_title(1001)
+        for _ in range(60):
+            if self.obs.mode == Mode.COMMAND:
+                break
+            key = self.game.chargen_key(self.obs, race="A", klass=klass) if self.obs.mode == Mode.CHARGEN \
+                else KEY_SPACE
+            self.press(key)
+        self.expect("chargen reaches the town", lambda: self.obs.mode == Mode.COMMAND and self.obs.dlvl == 0)
+
+    def _select_pack_slot(self, cmd_key: int, slot: int, what: str) -> None:
+        self.press(cmd_key)
+        self.expect(f"{what} selector", lambda: self.obs.mode in (Mode.ITEM, Mode.SPELL) or "book" in self.text().lower())
+        count = self.peek(self.sym("piw_visible_count"), 1)[0]
+        visible = self.peek(self.sym("piw_visible_slots"), count) if count else b""
+        if slot not in visible:
+            raise TourFailed(f"{what} slot {slot} missing from visible slots {list(visible)}")
+        self.press(ord("A") + visible.index(slot))
+
+    def enable_wizard(self) -> None:
+        if self.peek(self.sym("zp_game_flags"), 1)[0] & self.abi.GAME_FLAG_WIZARD:
+            return
+        self.press(KEY_WIZARD)
+        self.settle()
+        self.expect("wizard confirmation prompt", lambda: "wizard" in self.text().lower())
+        self.press(ord("Y"))
+        self.at_command("wizard mode enabled")
+
+    def _find_pack_slot(self, item_id: int) -> int:
+        rows = inventory(self.game) or []
+        slot = next((r[4] for r in rows if r[0] == item_id and r[4] < 22), None)
+        if slot is None:
+            raise TourFailed(f"item {item_id} missing from pack")
+        return slot
 
     def emit_items(self, decision=None):
         for kind, facts in self.items.observe(self.game, self.obs, decision or {}).items():
@@ -67,7 +119,7 @@ class Scenario(Tour):
 
     def press(self, key):
         if time.monotonic() >= self.deadline:
-            raise TourFailed("controlled scenario exceeded its 23 second input budget")
+            raise TourFailed(f"controlled scenario exceeded its {self._budget_s:g} second input budget")
         self.emit_items({"key": key, "reason": "pick scripted item"})
         super().press(key)
         self.emit_items()
@@ -97,7 +149,12 @@ class Scenario(Tour):
             self.log.event("item_effect", id=item_id, effect_verified=True,
                            oracle="eff_invuln_timer after real quaff", timer=timer)
 
-    def caster(self):
+    def caster(
+        self,
+        books: tuple[str, ...] = ("Spellbook Magick I", "Spellbook Magick II", "Spellbook The Mages Guide to Power"),
+        *,
+        learnt_mask: int = 0x7FFFFFFF,
+    ):
         pl = self.sym("player_data")
         self.poke(pl + self.abi.PL_LEVEL, b"\x28")
         self.poke(self.sym("zp_player_lvl"), b"\x28")
@@ -107,9 +164,9 @@ class Scenario(Tour):
         self.poke(self.sym("zp_player_hp_lo"), (400).to_bytes(2, "little"))
         self.poke(self.sym("zp_player_mhp_lo"), (400).to_bytes(2, "little"))
         self.poke(self.sym("zp_player_mp"), bytes([161, 161]))
-        self.poke(pl + self.abi.PL_SPELLS_LEARNT_0, (0x7fffffff).to_bytes(4, "little"))
+        self.poke(pl + self.abi.PL_SPELLS_LEARNT_0, learnt_mask.to_bytes(4, "little"))
         self.poke(pl + self.abi.PL_SPELLS_FORGOTTEN_0, bytes(4))
-        for name in ("Spellbook Magick I", "Spellbook Magick II", "Spellbook The Mages Guide to Power"):
+        for name in books:
             self.seed_item(name)
 
     def dungeon(self):
@@ -121,55 +178,105 @@ class Scenario(Tour):
         self.expect("dungeon depth one", lambda: self.obs.dlvl == 1)
 
     def map_write(self, x, y, value):
-        address = self.abi.MAP_BASE + y * self.abi.hal_layout_map_cols + x
-        self.game.mon.mem_set(address, bytes([value]), self.game.map_bank)
+        offset = y * self.abi.hal_layout_map_cols + x
+        if hasattr(self.game, "write_map_byte"):
+            self.game.write_map_byte(offset, value)
+        else:
+            self.game.mon.mem_set(self.abi.MAP_BASE + offset, bytes([value]), self.game.map_bank)
 
-    def monsters(self):
+    def _clear_monsters(self) -> None:
+        if getattr(self, "_patched_mflag", None) is not None:
+            pkind, orig_mflag = self._patched_mflag
+            self.poke(self.sym("cr_mflags") + pkind, bytes([orig_mflag]))
+            self._patched_mflag = None
         table, size = self.sym("monster_table"), self.abi.MONSTER_ENTRY_SIZE
         tiles = read_map(self.game)
         cols = self.abi.hal_layout_map_cols
         for index, tile in enumerate(tiles):
             if tile & 1:
                 self.map_write(index % cols, index // cols, tile & ~1)
-        for slot in range(self.abi.MAX_MONSTERS):
-            self.poke(table + slot * size, bytes([0, 0, 255]) + bytes(size - 3))
-        display = self.peek(self.sym("cr_display"), 32)
-        levels = self.peek(self.sym("cr_level"), 32)
+        empty_row = bytes([0, 0, self.abi.EMPTY_SLOT]) + bytes(size - 3)
+        self.poke(table, empty_row * self.abi.MAX_MONSTERS)
+        self.poke(self.sym("zp_mon_count"), b"\0")
+
+    def monsters(self, *, required_mflags: int = 0):
+        table, size = self.sym("monster_table"), self.abi.MONSTER_ENTRY_SIZE
+        self._clear_monsters()
+        max_c = (
+            self.abi.CATALOG_DUNGEON_CREATURES if knowledge.uses_catalog()
+            else getattr(self.abi, "TIER_DUNGEON_CREATURES", self.abi.CATALOG_DUNGEON_CREATURES)
+        )
+        display = self.peek(self.sym("cr_display"), min(32, max_c))
+        levels = self.peek(self.sym("cr_level"), max_c)
+        mflags = self.peek(self.sym("cr_mflags"), max_c) if required_mflags else b""
+        cdefense = self.peek(self.sym("cr_cdefense"), max_c) if required_mflags else b""
         kinds = []
-        for kind, glyph in enumerate(display):
-            try:
-                monster_key(glyph, self.game.port.platform)
-            except ValueError:
-                continue
-            if levels[kind] <= 5 and (not kinds or glyph != display[kinds[0]]):
-                kinds.append(kind)
-            if len(kinds) == 2:
-                break
-        self.expect("two harmless alphabetic creature types", lambda: len(kinds) == 2)
+        if required_mflags:
+            for kind in range(max_c):
+                if (mflags[kind] & required_mflags) == required_mflags and levels[kind] <= 30 and not (cdefense[kind] & 0x80):
+                    kinds = [kind, kind]
+                    break
+            if not kinds:
+                kind = next((k for k in range(max_c) if levels[k] <= 30 and not (cdefense[k] & 0x80)), 0)
+                self._patched_mflag = (kind, mflags[kind])
+                self.poke(self.sym("cr_mflags") + kind, bytes([mflags[kind] | required_mflags]))
+                kinds = [kind, kind]
+        else:
+            for kind, glyph in enumerate(display):
+                try:
+                    monster_key(glyph, self.game.port.platform)
+                except ValueError:
+                    continue
+                if levels[kind] <= 5 and (not kinds or glyph != display[kinds[0]]):
+                    kinds.append(kind)
+                if len(kinds) == 2:
+                    break
+            self.expect("two harmless alphabetic creature types", lambda: len(kinds) == 2)
         px, py = 40, 20
         self._set_player_pos(px, py)
-        for x in range(px - 1, px + 5):
-            for y in range(py - 1, py + 3):
-                self.map_write(x, y, 0x0c)
-        self.fixture = [(0, kinds[0], px + 2, py), (31, kinds[0], px + 3, py), (1, kinds[1], px + 2, py + 1)]
+        if required_mflags:
+            for x in range(px - 2, px + 5):
+                for y in range(py - 2, py + 3):
+                    border = x in (px - 2, px + 4) or y in (py - 2, py + 2)
+                    self.map_write(x, y, 0x10 if border else 0x0c)
+            self.fixture = [(0, kinds[0], px + 2, py)]
+        else:
+            for x in range(px - 1, px + 5):
+                for y in range(py - 1, py + 3):
+                    self.map_write(x, y, 0x0c)
+            self.fixture = [(0, kinds[0], px + 2, py), (31, kinds[0], px + 3, py), (1, kinds[1], px + 2, py + 1)]
         for slot, kind, x, y in self.fixture:
             row = bytearray(size)
-            row[:5] = bytes([x, y, kind, 65, 1])
-            row[7] = 255
+            hp = 250 if required_mflags else 65
+            row[self.abi.MX_X] = x
+            row[self.abi.MX_Y] = y
+            row[self.abi.MX_TYPE] = kind
+            row[self.abi.MX_HP_LO:self.abi.MX_HP_LO + 2] = hp.to_bytes(2, "little")
+            row[self.abi.MX_FLAGS] = self.abi.MF_VISIBLE if required_mflags else 0
+            row[self.abi.MX_SLEEP_CUR] = 255
             self.poke(table + slot * size, row)
             self.map_write(x, y, 0x0d)
-        self.poke(self.sym("zp_mon_count"), b"\3")
-        return display[kinds[0]]
+        self.poke(self.sym("zp_mon_count"), bytes([len(self.fixture)]))
+        return display[kinds[0]] if kinds[0] < len(display) else 0
 
-    def cast(self, name, letter, glyph=None):
+    def cast(
+        self,
+        name,
+        letter,
+        glyph=None,
+        *,
+        cmd_key: int = ord("M"),
+        book_id: int = 189,
+        pick_slot: int | None = None,
+        max_attempts: int = 24,
+    ):
         counters = self.spells.setdefault(name, {"cast": 0, "effect": 0})
-        for _ in range(8):
+        book_slot = self._find_pack_slot(book_id)
+        for _ in range(max_attempts):
             self.poke(self.sym("zp_player_mp"), b"\xa1")
             self.poke(self.sym("player_data") + self.abi.PL_MANA, b"\xa1")
-            self.press(ord("M"))
-            self.expect("book selector", lambda: "book" in self.text().lower())
-            self.press(ord("D"))
-            self.expect("fourth book spell selector", lambda: self.obs.mode == Mode.SPELL)
+            self._select_pack_slot(cmd_key, book_slot, "book")
+            self.expect("spell/prayer selector", lambda: self.obs.mode == Mode.SPELL)
             self.press(ord(letter))
             counters["cast"] += 1
             self.settle()
@@ -177,22 +284,31 @@ class Scenario(Tour):
                 self.press(monster_key(glyph, self.game.port.platform))
                 self.at_command("genocide returned to command")
                 return
+            if self.obs.mode == Mode.ITEM and pick_slot is not None:
+                count = self.peek(self.sym("piw_visible_count"), 1)[0]
+                visible = self.peek(self.sym("piw_visible_slots"), count) if count else b""
+                if pick_slot not in visible:
+                    raise TourFailed(f"target item slot {pick_slot} not in visible slots {list(visible)}")
+                self.press(ord("A") + visible.index(pick_slot))
+                self.at_command(f"{name} item selection returned to command")
+                return
             if any("fail" in row.lower() or "concentrat" in row.lower() for row in self.obs.rows[:2]):
                 continue
             self.at_command("spell returned to command")
             return
-        raise TourFailed(f"{name} failed eight consecutive casts")
+        raise TourFailed(f"{name} failed {max_attempts} consecutive casts")
 
-    def destructive_spells(self):
-        self.caster()
+    def _run_word_of_destruction(self, *, klass: str = "B") -> None:
+        self.caster(learnt_mask=0x3FFFFFFF if klass == "E" else 0x7FFFFFFF)
         self.dungeon()
-        for name, letter in (("Genocide", "G"), ("Word of Destruction", "F")):
+        names = (("Genocide", "G"), ("Word of Destruction", "F")) if klass == "B" else (("Word of Destruction", "F"),)
+        for name, letter in names:
             glyph = self.monsters()
             pl = self.sym("player_data")
             xp = self.peek(pl + self.abi.PL_XP_0, 3)
             flags = self.peek(self.sym("zp_game_flags"), 1)[0]
             before = read_map(self.game)
-            self.cast(name, letter, glyph)
+            self.cast(name, letter, glyph, cmd_key=ord("M"), book_id=189)
             table, size = self.sym("monster_table"), self.abi.MONSTER_ENTRY_SIZE
             tiles = read_map(self.game)
             for slot, kind, x, y in self.fixture:
@@ -209,6 +325,132 @@ class Scenario(Tour):
                 self.expect("destruction changes terrain and preserves the player floor", lambda:
                             tiles != before and tiles[20 * self.abi.hal_layout_map_cols + 40] >> 4 == 0)
             self.spells[name]["effect"] += 1
+
+    def destructive_spells(self):
+        self._run_word_of_destruction(klass="B")
+
+    def ranger_spells(self):
+        self._run_word_of_destruction(klass="E")
+
+    def rogue_identify(self):
+        self.dungeon()
+        self._clear_monsters()
+        self.enable_wizard()
+        pl = self.sym("player_data")
+        self.poke(pl + self.abi.PL_LEVEL, bytes([28]))
+        self.poke(self.sym("zp_player_lvl"), bytes([28]))
+        self.poke(pl + self.abi.PL_INT_CUR, bytes([118]))
+        self.poke(pl + self.abi.PL_SPELLS_LEARNT_0, ROGUE_PRE_IDENTIFY_MASK)
+        self.poke(pl + self.abi.PL_SPELLS_FORGOTTEN_0, bytes(4))
+        self.poke(pl + self.abi.PL_NEW_SPELLS, bytes([0]))
+        self.press(KEY_WIZARD)
+        self.press(ord("X"))
+        self.at_command("wizard level-up to 29")
+        if self.peek(pl + self.abi.PL_NEW_SPELLS, 1)[0] == 0:
+            self.press(ord("5"))
+            self.at_command("flush deferred level-up magic")
+        self.expect("Rogue at clvl 29 with 12 spells gets 13th spell slot",
+                    lambda: self.obs.clvl == 29 and self.peek(pl + self.abi.PL_NEW_SPELLS, 1)[0] == 1)
+        self._set_hp(400)
+        self.poke(pl + self.abi.PL_MHP_LO, (400).to_bytes(2, "little"))
+        self.poke(self.sym("zp_player_mhp_lo"), (400).to_bytes(2, "little"))
+        book_id, book_slot = self.seed_item("Spellbook Magick II")
+        _, potion_slot = self.seed_item("Potion of Cure Serious Wounds")
+        self.poke(self.sym("inv_flags") + potion_slot, b"\x00")
+        self._select_pack_slot(KEY_GAIN, book_slot, "study book")
+        self.expect("Rogue Study modal opens", lambda: self.obs.mode == Mode.SPELL)
+        self.press(ord("A"))
+        self.at_command("Rogue studied Identify")
+        self.expect("Identify learnt bit 20 set and PL_NEW_SPELLS decremented",
+                    lambda: bool(self.peek(pl + self.abi.PL_SPELLS_LEARNT_0 + 2, 1)[0] & 0x10)
+                    and self.peek(pl + self.abi.PL_NEW_SPELLS, 1)[0] == 0)
+        # Raise level after clvl-29 study verification so Identify cast failure drops from 81% to 33%.
+        self.poke(pl + self.abi.PL_LEVEL, bytes([45]))
+        self.poke(self.sym("zp_player_lvl"), bytes([45]))
+        self.cast("Identify", "C", cmd_key=ord("M"), book_id=book_id, pick_slot=potion_slot)
+        self.expect("Rogue Identify marked potion IF_IDENTIFIED",
+                    lambda: bool(self.peek(self.sym("inv_flags") + potion_slot, 1)[0] & self.abi.IF_IDENTIFIED))
+        self.spells["Identify"]["effect"] += 1
+
+    def _set_hp(self, hp: int) -> None:
+        pl = self.sym("player_data")
+        raw = hp.to_bytes(2, "little")
+        self.poke(pl + self.abi.PL_HP_LO, raw)
+        self.poke(self.sym("zp_player_hp_lo"), raw)
+
+    def _pray_heal(self, name: str, book_id: int, letter: str) -> None:
+        self._set_hp(50)
+        self.cast(name, letter, cmd_key=ord("P"), book_id=book_id)
+        self.expect(f"{name} restores HP above 50",
+                    lambda: int.from_bytes(self.peek(self.sym("zp_player_hp_lo"), 2), "little") > 50)
+        self.spells[name]["effect"] += 1
+
+    def _pray_holy_word(self) -> None:
+        self.monsters(required_mflags=self.abi.CF_EVIL)
+        table = self.sym("monster_table")
+        self._set_hp(50)
+        self.cast("Holy Word", "F", cmd_key=ord("P"), book_id=193)
+        self.expect("Holy Word heals and hits evil creature", lambda:
+                    int.from_bytes(self.peek(self.sym("zp_player_hp_lo"), 2), "little") > 50
+                    and (self.peek(table + self.abi.MX_TYPE, 1)[0] == self.abi.EMPTY_SLOT
+                         or int.from_bytes(self.peek(table + self.abi.MX_HP_LO, 2), "little") < 250))
+        self.spells["Holy Word"]["effect"] += 1
+
+    def priest_prayers(self):
+        self.caster(
+            ("Holy Book of Prayers Chants and Blessings", "Holy Book of Prayers Exorcism"),
+            learnt_mask=0x7FFFFFFF,
+        )
+        self.dungeon()
+
+        # Neutralize Poison (book 192, 'A')
+        self.poke(self.sym("zp_eff_poison"), b"\x0a")
+        self.cast("Neutralize Poison", "A", cmd_key=ord("P"), book_id=192)
+        self.expect("Neutralize Poison clears poison timer", lambda: self.peek(self.sym("zp_eff_poison"), 1)[0] == 0)
+        self.spells["Neutralize Poison"]["effect"] += 1
+
+        # Cure Serious Wounds & Cure Critical Wounds (book 192, 'C', 'H') & Heal (book 193, 'C')
+        self._pray_heal("Cure Serious Wounds", 192, "C")
+        self._pray_heal("Cure Critical Wounds", 192, "H")
+        self._pray_heal("Heal", 193, "C")
+
+        # Turn Undead (book 192, 'I')
+        self.monsters(required_mflags=self.abi.CF_UNDEAD)
+        table = self.sym("monster_table")
+        self.cast("Turn Undead", "I", cmd_key=ord("P"), book_id=192)
+        self.expect("Turn Undead fears visible undead creature",
+                    lambda: self.peek(table + self.abi.MX_CONFUSE, 1)[0] > 0)
+        self.spells["Turn Undead"]["effect"] += 1
+
+        # Dispel Evil (book 193, 'D')
+        self.monsters(required_mflags=self.abi.CF_EVIL)
+        self.cast("Dispel Evil", "D", cmd_key=ord("P"), book_id=193)
+        self.expect("Dispel Evil damages or destroys evil creature", lambda:
+                    self.peek(table + self.abi.MX_TYPE, 1)[0] == self.abi.EMPTY_SLOT
+                    or int.from_bytes(self.peek(table + self.abi.MX_HP_LO, 2), "little") < 250)
+        self.spells["Dispel Evil"]["effect"] += 1
+
+        # Glyph of Warding (book 193, 'E')
+        self.monsters()
+        self.poke(self.sym("glyph_active"), bytes(4))
+        self.cast("Glyph of Warding", "E", cmd_key=ord("P"), book_id=193)
+        self.expect("Glyph of Warding activates a floor glyph", lambda: any(self.peek(self.sym("glyph_active"), 4)))
+        self.spells["Glyph of Warding"]["effect"] += 1
+
+        # Holy Word (book 193, 'F')
+        self._pray_holy_word()
+
+        # Earthquake (book 192, 'F')
+        self.monsters()
+        before = read_map(self.game)
+        self.cast("Earthquake", "F", cmd_key=ord("P"), book_id=192)
+        self.expect("Earthquake alters dungeon terrain", lambda: read_map(self.game) != before)
+        self.spells["Earthquake"]["effect"] += 1
+
+    def paladin_holy_word(self):
+        self.caster(("Holy Book of Prayers Exorcism",), learnt_mask=0x7FFFFFFF)
+        self.dungeon()
+        self._pray_holy_word()
 
     def interactions(self):
         self.caster()
@@ -301,30 +543,36 @@ def main(argv=None):
     parser.add_argument("target", choices=PORTS)
     parser.add_argument("out", type=Path)
     parser.add_argument("--build", default="")
-    parser.add_argument("--case", choices=("invulnerability", "spells", "interactions", "devices"), default="invulnerability")
+    parser.add_argument("--case", choices=tuple(CASE_CLASSES), default="invulnerability")
     args = parser.parse_args(argv)
     out = args.out.resolve()
     out.mkdir(parents=True, exist_ok=False)
+    klass, character = CASE_CLASSES[args.case]
     source = ROOT / "var/moria8/builds" / args.build if args.build else ROOT
     catalog_path = source / "platforms/shared/item_catalog/item_catalog_spec.json"
     result = {"id": out.name, "platform": args.target, "build": args.build or "working-tree",
-              "character": "human-mage", "case": args.case, "catalog": knowledge.item_catalog_signature(catalog_path),
+              "character": character, "case": args.case, "catalog": knowledge.item_catalog_signature(catalog_path),
               "passed": False}
     log = SessionLog(out, {"mode": "controlled coverage"})
-    worker = Worker(out, build=Build.from_out(source / "build", PORTS[args.target]), hang_emulated_seconds=24)
+    worker = Worker(out, build=Build.from_out(source / "build", PORTS[args.target]), hang_emulated_seconds=60)
     scenario = None
     signal.signal(signal.SIGTERM, lambda signum, frame: sys_exit(signum))
     try:
-        scenario = Scenario(worker, worker.start_at_title(), log, knowledge.item_catalog(catalog_path))
-        scenario.chargen()
-        if args.case == "invulnerability":
-            scenario.invulnerability()
-        elif args.case == "spells":
-            scenario.destructive_spells()
-        elif args.case == "interactions":
-            scenario.interactions()
-        else:
-            scenario.devices()
+        deadline_s = 60.0 if args.case == "priest-prayers" else 35.0
+        scenario = Scenario(worker, worker.start_at_title(), log, knowledge.item_catalog(catalog_path),
+                            deadline_s=deadline_s)
+        scenario.chargen_class(klass=klass)
+        dispatch = {
+            "invulnerability": scenario.invulnerability,
+            "spells": scenario.destructive_spells,
+            "interactions": scenario.interactions,
+            "devices": scenario.devices,
+            "ranger-spells": scenario.ranger_spells,
+            "rogue-identify": scenario.rogue_identify,
+            "priest-prayers": scenario.priest_prayers,
+            "paladin-holy-word": scenario.paladin_holy_word,
+        }
+        dispatch[args.case]()
         result["passed"] = True
     except Exception as exc:
         result["error"] = repr(exc)

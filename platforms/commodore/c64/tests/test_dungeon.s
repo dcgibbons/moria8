@@ -118,7 +118,7 @@ monster_pick_spell:
     rts
 eff_detect_timer: .byte 0
 class_spell_min_level: .byte 0, 1, 1, 5, 3, 1
-class_spell_total:     .byte 0, 31, 31, 12, 30, 31
+class_spell_total:     .byte 0, 31, 31, 13, 30, 31
 spell_mask_count_ptr:
     lda #0
     rts

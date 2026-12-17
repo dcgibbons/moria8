@@ -20,10 +20,14 @@ from moria_playtest.item_gap_tester import (
     EQUIP_WEAPON_SLOT,
     FLASK_OIL_ID,
     KEY_CANCEL,
+    KEY_EAT,
     LEATHER_ARMOR_ID,
     MAGE_BOOK_IDS,
-    PL_DEX_CUR,
+    POTION_LOSE_MEMORIES_ID,
+    POTION_SALT_WATER_ID,
+    RATION_FOOD_ID,
     RING_WOE_ID,
+    SCROLL_IDENTIFY_ID,
     SCROLL_RECHARGING_ID,
     STAFF_REMOVE_CURSE_ID,
     TUNNEL_OK_WORDS,
@@ -55,13 +59,22 @@ class ItemGapTesterUnitTest(unittest.TestCase):
                 "build": "b1",
                 "items": {"197": {"attempted": 5}},
             }))
-            # Natural c64 run covers 197; passed cpm scenario covers 74; failed scenario must NOT hide 75.
+            # Natural c64 run with attempted=5, effect_verified=0 MUST still leave 197 untested.
+            (home / "runs" / "r-natural").mkdir(parents=True)
+            (home / "runs" / "r-natural" / "item-coverage.json").write_text(json.dumps({
+                "catalog": sig,
+                "platform": "c64",
+                "build": "b1",
+                "items": {"197": {"attempted": 5, "effect_verified": 0}},
+            }))
+            self.assertIn(197, {it.id for it in find_untested_items(home, ids={197})})
+            # Natural run with effect_verified=1 closes 197; passed cpm scenario closes 74; failed scenario must NOT hide 75.
             (home / "runs" / "r-match").mkdir(parents=True)
             (home / "runs" / "r-match" / "item-coverage.json").write_text(json.dumps({
                 "catalog": sig,
                 "platform": "c64",
                 "build": "b1",
-                "items": {"197": {"attempted": 1}},
+                "items": {"197": {"attempted": 1, "effect_verified": 1}},
             }))
             (home / "scenarios" / "s-pass").mkdir(parents=True)
             (home / "scenarios" / "s-pass" / "item-coverage.json").write_text(json.dumps({
@@ -70,7 +83,7 @@ class ItemGapTesterUnitTest(unittest.TestCase):
                 "build": "b1",
                 "queue": "scenario",
                 "passed": True,
-                "items": {"74": {"attempted": 1}},
+                "items": {"74": {"attempted": 1, "effect_verified": 1}},
             }))
             (home / "scenarios" / "s-fail").mkdir(parents=True)
             (home / "scenarios" / "s-fail" / "item-coverage.json").write_text(json.dumps({
@@ -79,7 +92,7 @@ class ItemGapTesterUnitTest(unittest.TestCase):
                 "build": "b1",
                 "queue": "scenario",
                 "passed": False,
-                "items": {"75": {"attempted": 1}},
+                "items": {"75": {"attempted": 1, "effect_verified": 1}},
             }))
 
             gaps = find_untested_items(home)
@@ -96,7 +109,7 @@ class ItemGapTesterUnitTest(unittest.TestCase):
                 "catalog": sig,
                 "platform": "c64",
                 "build": "working-tree",
-                "items": {"198": {"attempted": 1}},
+                "items": {"198": {"attempted": 1, "effect_verified": 1}},
             }))
             self.assertEqual([it.id for it in find_untested_items(home, build="", ids={197, 198})], [197])
             self.assertEqual([it.id for it in find_untested_items(home, natural_only=True, ids={74, 75})], [74, 75])
@@ -417,6 +430,57 @@ class ItemGapTesterUnitTest(unittest.TestCase):
         detail2 = sess._verify_scroll(ItemKind(SCROLL_RECHARGING_ID, "Scroll of Recharging", "ICAT_SCROLL", 1, 1, 1))
         self.assertIn("consumed via Read", detail2)
 
+        # Identify scroll stages Dagger, clears IF_IDENTIFIED before reading, and requires IF_IDENTIFIED afterward.
+        id_sess = ItemGapSession.__new__(ItemGapSession)
+        id_sess.log = mock.MagicMock()
+        id_sess.steps = []
+        id_sess._step_messages = []
+        id_sess.obs = SimpleNamespace(mode=Mode.COMMAND, rows=["", ""], step=10, pos=(10, 10))
+        id_sess.clear_equipment = lambda: None  # type: ignore[assignment]
+        id_sess.wizard_heal = lambda: None  # type: ignore[assignment]
+        id_sess.wizard_jump = lambda _d: None  # type: ignore[assignment]
+        id_sess.wizard_generate_item = lambda _i: None  # type: ignore[assignment]
+        id_sess.sym = lambda name: 0x3100 if name == "inv_flags" else 0x3200  # type: ignore[assignment]
+        id_flags = bytearray([0x02])
+        id_sess.poke = lambda _a, data: id_flags.__setitem__(0, data[0])  # type: ignore[assignment]
+        id_sess.peek = lambda _a, _n: bytes(id_flags)  # type: ignore[assignment]
+        id_sess.find_pack_slot = lambda iid: (0 if iid == DAGGER_ID else 1)  # type: ignore[assignment]
+        qtys_id = [1, 0]
+        id_sess.pack_item_count = lambda _i: qtys_id.pop(0)  # type: ignore[assignment]
+        def fake_select_id(_cmd, _slot, **_kw):
+            id_flags[0] = 0x02
+        id_sess.select_item_slot = fake_select_id  # type: ignore[assignment]
+        detail_id = id_sess._verify_scroll(ItemKind(SCROLL_IDENTIFY_ID, "Scroll of Identify", "ICAT_SCROLL", 1, 1, 1))
+        self.assertIn("consumed via Read", detail_id)
+
+    def test_verify_potion_handles_lose_memories_and_salt_water_recovery(self) -> None:
+        sess = ItemGapSession.__new__(ItemGapSession)
+        sess.log = mock.MagicMock()
+        sess.steps = []
+        sess._step_messages = []
+        sess.obs = SimpleNamespace(mode=Mode.COMMAND, rows=["", ""], step=10, pos=(10, 10), clvl=34)
+        sess.clear_pack = lambda: None  # type: ignore[assignment]
+        sess.wizard_generate_item = lambda _i: None  # type: ignore[assignment]
+        sess.find_pack_slot = lambda _i: 0  # type: ignore[assignment]
+        sess.select_item_slot = lambda _c, _s, **_kw: None  # type: ignore[assignment]
+        sess.at_command = lambda _w: None  # type: ignore[assignment]
+        leveled: list[int] = []
+        sess.wizard_level_to = lambda target: leveled.append(target)  # type: ignore[assignment]
+        qtys = [1, 0]
+        sess.pack_item_count = lambda _i: qtys.pop(0)  # type: ignore[assignment]
+        sess._verify_potion(ItemKind(POTION_LOSE_MEMORIES_ID, "Potion of Lose Memories", "ICAT_POTION", 1, 1, 1))
+        self.assertEqual(leveled, [35])
+
+        eaten: list[tuple[int, dict]] = []
+        healed = [0]
+        qtys2 = [1, 0]
+        sess.pack_item_count = lambda _i: qtys2.pop(0)  # type: ignore[assignment]
+        sess.wizard_heal = lambda: healed.__setitem__(0, healed[0] + 1)  # type: ignore[assignment]
+        sess.press = lambda key, decision=None: eaten.append((key, decision or {}))  # type: ignore[assignment]
+        sess._verify_potion(ItemKind(POTION_SALT_WATER_ID, "Potion of Salt Water", "ICAT_POTION", 1, 1, 1))
+        self.assertEqual(healed[0], 1)
+        self.assertEqual(eaten, [(KEY_EAT, {"key": KEY_EAT, "reason": "setup"})])
+
     def test_verify_wearable_book_oil_and_staff_uncurse(self) -> None:
         sess = ItemGapSession.__new__(ItemGapSession)
         sess.log = mock.MagicMock()
@@ -478,13 +542,14 @@ class ItemGapTesterUnitTest(unittest.TestCase):
             sess._verify_staff(ItemKind(STAFF_REMOVE_CURSE_ID, "Staff of Remove Curse", "ICAT_STAFF", 1, 1, 1))
 
         # _ensure_chest_dex stops once PL_DEX_CUR >= 18 and raises if 16 potions leave DEX < 18.
+        sess.abi.PL_DEX_CUR = 30
         quaffs = [0]
         sess.obs.player = bytearray(80)
-        sess.obs.player[PL_DEX_CUR] = 17
+        sess.obs.player[30] = 17
 
         def fake_quaff(_cmd, _slot, **_kw):
             quaffs[0] += 1
-            sess.obs.player[PL_DEX_CUR] = 18
+            sess.obs.player[30] = 18
 
         sess.select_item_slot = fake_quaff  # type: ignore[assignment]
         sess._ensure_chest_dex()
@@ -492,7 +557,7 @@ class ItemGapTesterUnitTest(unittest.TestCase):
         sess._ensure_chest_dex()
         self.assertEqual(quaffs[0], 1)
 
-        sess.obs.player[PL_DEX_CUR] = 12
+        sess.obs.player[30] = 12
         sess.select_item_slot = lambda _c, _s, **_kw: None  # type: ignore[assignment]
         with self.assertRaisesRegex(RuntimeError, "boost DEX"):
             sess._ensure_chest_dex()
@@ -645,10 +710,25 @@ class ItemGapTesterUnitTest(unittest.TestCase):
                 "catalog": sig,
                 "platform": "cpm",
                 "build": "working-tree",
-                "items": {"197": {"attempted": 1}},
+                "items": {"197": {"attempted": 1, "effect_verified": 0}},
             }))
             buf4 = io.StringIO()
             with redirect_stdout(buf4):
                 rc4 = main(["--home", tmp, "--build", "", "--ids", "197", "--dry-run"])
             self.assertEqual(rc4, 0)
-            self.assertIn("build=working-tree items=0", buf4.getvalue())
+            self.assertIn("build=working-tree items=1", buf4.getvalue())
+
+            (home / "scenarios" / "s-wt").mkdir(parents=True)
+            (home / "scenarios" / "s-wt" / "item-coverage.json").write_text(json.dumps({
+                "catalog": sig,
+                "platform": "cpm",
+                "build": "working-tree",
+                "queue": "scenario",
+                "passed": True,
+                "items": {"197": {"attempted": 1, "effect_verified": 1}},
+            }))
+            buf5 = io.StringIO()
+            with redirect_stdout(buf5):
+                rc5 = main(["--home", tmp, "--build", "", "--ids", "197", "--dry-run"])
+            self.assertEqual(rc5, 0)
+            self.assertIn("build=working-tree items=0", buf5.getvalue())

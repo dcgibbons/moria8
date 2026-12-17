@@ -1252,7 +1252,7 @@ ovl_spell_strcpy:
 ; Authoritative Tables & Names (core/6502/spell_class_data.s, spell_data.s, spell_names.s)
 ; ============================================================================
 ovl_spell_min_lvl_tbl:  DB 1, 1, 5, 3, 1
-ovl_spell_total_tbl:    DB 31, 31, 12, 30, 31
+ovl_spell_total_tbl:    DB 31, 31, 13, 30, 31
 ovl_spell_stat_thresh:  DB 8, 15, 18, 68, 88, 108, 118
 ovl_spell_mrm_halves:   DB 0, 2, 2, 3, 4, 5, 6, 8
 
