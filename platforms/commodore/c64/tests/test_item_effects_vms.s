@@ -244,6 +244,24 @@ spy_nop_rts:
 spy_pick_creature:
     lda #1
     rts
+saved_pre_bytes: .fill 3, 0
+spy_recalc_evict_ep1:
+    lda #0
+    sta ep1_tmp
+    rts
+restore_pre_if_patched:
+    lda saved_pre_bytes
+    beq !rpi_done+
+    ldx #2
+!rpi_lp:
+    lda saved_pre_bytes,x
+    sta player_recalc_equipment,x
+    dex
+    bpl !rpi_lp-
+    inx
+    stx saved_pre_bytes
+!rpi_done:
+    rts
 
 tc_results: .fill 5, $ff
 t_id:       .byte 0
@@ -1177,7 +1195,14 @@ test_start:
     jmp !t4_fail+
 
     // Spot-verify Enchant Weapon To-Hit (+1 to_hit, 0 to_dam) vs To-Dam (0 to_hit, +1 to_dam)
-!:  jsr reset_player_baseline
+    // and verify HSTR_PIQ_* survives simulated OVL_HOME eviction (ep1_tmp cleared inside player_recalc_equipment).
+!:  ldx #2
+!:  lda player_recalc_equipment,x
+    sta saved_pre_bytes,x
+    dex
+    bpl !-
+    :PatchJump(player_recalc_equipment, spy_recalc_evict_ep1)
+    jsr reset_player_baseline
     lda #ITEM_SLOT_DAGGER
     sta inv_item_id + EQUIP_WEAPON
     lda #ITEM_PAGE_DAGGER
@@ -1190,7 +1215,11 @@ test_start:
     sta inv_qty + 0
     jsr stuff_slot_a_keys
     jsr item_read_scroll
-    lda inv_to_hit + EQUIP_WEAPON
+    lda tpm_last_huff_id
+    cmp #HSTR_PIQ_WPN_GLOW
+    beq !+
+    jmp !t4_fail+
+!:  lda inv_to_hit + EQUIP_WEAPON
     cmp #1
     beq !+
     jmp !t4_fail+
@@ -1206,7 +1235,11 @@ test_start:
     sta inv_qty + 0
     jsr stuff_slot_a_keys
     jsr item_read_scroll
-    lda inv_to_hit + EQUIP_WEAPON
+    lda tpm_last_huff_id
+    cmp #HSTR_PIQ_WPN_GLOW
+    beq !+
+    jmp !t4_fail+
+!:  lda inv_to_hit + EQUIP_WEAPON
     cmp #1
     beq !+
     jmp !t4_fail+
@@ -1302,7 +1335,11 @@ test_start:
     jsr inven_recalc_weight
     jsr stuff_slot_a_keys
     jsr item_read_scroll
-    lda inv_ego + EQUIP_FEET
+    lda tpm_last_huff_id
+    cmp #HSTR_PIQ_HUMMING
+    beq !+
+    jmp !t4_fail+
+!:  lda inv_ego + EQUIP_FEET
     cmp #ITEM_PAGE_HARD_LEATHER_BOOTS
     beq !+
     jmp !t4_fail+
@@ -1313,11 +1350,11 @@ test_start:
 
 !t4_pass:
     lda #$01
-    sta tc_results + 3
-    jmp !t5_start+
+    .byte $2c
 !t4_fail:
     lda #$00
     sta tc_results + 3
+    jsr restore_pre_if_patched
 
     // =========================================================================
     // Test 5: All 24 VMS Wands (137..160) via item_aim_wand &
