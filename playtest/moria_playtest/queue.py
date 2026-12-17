@@ -1574,12 +1574,24 @@ class BuildQueue:
         retry = entry.get("retry")
         return [] if not retry else [retry] if isinstance(retry, str) else list(retry)
 
+    @staticmethod
+    def _entry_matches_build(entry: dict[str, Any], build: str | None) -> bool:
+        return build is not None and (build == entry.get("build") or build in (entry.get("carried") or ()))
+
     def carry(self, old: str | None, new: str) -> None:
         """Every port covering ``old`` goes on covering as ``new``: a build of
         the same game (``game_changed``), its coverage not started again."""
+        if old is None or old == new:
+            return
         for entry in self.state["platforms"].values():
-            if old is not None and entry.get("build") == old:
+            if entry.get("build") == old:
+                carried = list(entry.get("carried") or ())
+                if old not in carried:
+                    carried.append(old)
+                entry["carried"] = carried
                 entry["build"] = new
+                entry["smoke_retries"] = 0
+                entry["smoke_exhausted"] = False
 
     def coverage(self, name: str, build: str | None) -> dict[str, Any]:
         """Port ``name``'s entry, its coverage started again for a new ``build``."""
@@ -1587,16 +1599,24 @@ class BuildQueue:
         if entry.get("build") != build:
             if entry.get("build") is not None:
                 entry["cycle"] += 1
-            entry.update(build=build, next=0, retry=[], smoke={})
+            entry.update(build=build, carried=[], next=0, retry=[], smoke={}, smoke_retries=0, smoke_exhausted=False)
         return entry
 
     def finish(self, record: dict[str, Any]) -> None:
         entry = self.platform(record["platform"])
-        if record.get("build") == entry.get("build") and record["outcome"] in COUNTED:
-            entry.setdefault("smoke", {})[record["character"]] = {
-                "run": record["id"], "outcome": record["outcome"], "build": record.get("build")}
+        rec_build = record.get("build")
+        same_build = self._entry_matches_build(entry, rec_build)
+        if same_build and record["outcome"] in COUNTED:
+            smoke = entry.setdefault("smoke", {})
+            combo = record["character"]
+            prev = smoke.get(combo)
+            if (rec_build == entry.get("build") or prev is None
+                    or prev.get("outcome") == "retrying"
+                    or record["outcome"] in ("finding", "error")
+                    or (record["outcome"] == "reached" and prev.get("outcome") not in ("finding", "error"))):
+                smoke[combo] = {"run": record["id"], "outcome": record["outcome"], "build": rec_build}
         if record["outcome"] not in COUNTED:
-            if record.get("build") in (None, entry.get("build")):   # not an older build's run
+            if rec_build is None or same_build:   # not an older build's run
                 entry["retry"] = [*self.retries(entry), record["character"]]
             return
         item = entry["items"][record["character"]]
@@ -1619,20 +1639,52 @@ class BuildQueue:
             failures = [r for r in receipts.values() if r["outcome"] in ("finding", "error", "retrying")]
             passed = sum(r["outcome"] == "reached" for r in receipts.values())
             targets[platform] = {"ready": bool(passed) and not failures, "reached": passed,
-                                 "attempted": len(receipts), "failures": failures}
+                                 "attempted": len(receipts), "failures": failures,
+                                 "exhausted": bool(entry.get("build") == build and entry.get("smoke_exhausted"))}
         return {"ready": bool(targets) and all(t["ready"] for t in targets.values()), "targets": targets}
 
     def retry_smoke(self, platform: str, build: str) -> None:
         entry = self.platform(platform)
         if entry.get("build") != build:
             return
+        entry["smoke_retries"] = 0
+        entry["smoke_exhausted"] = False
         retry = self.retries(entry)
         for character, receipt in entry.get("smoke", {}).items():
-            if receipt["outcome"] in ("finding", "error"):
+            if receipt["outcome"] in ("finding", "error", "retrying"):
                 receipt["outcome"] = "retrying"
                 if character not in retry:
                     retry.append(character)
+        if not retry and self.remaining(platform, build) == 0:
+            receipts = entry.get("smoke", {}).values()
+            if not any(r["outcome"] == "reached" for r in receipts):
+                order = combos(platform)
+                if order:
+                    retry.append(order[0])
         entry["retry"] = retry
+
+    UNREACHED_SMOKE_RETRY_CAP = 3
+
+    def requeue_unreached_smoke(self, name: str, build: str) -> str:
+        """Re-queue up to UNREACHED_SMOKE_RETRY_CAP runs if coverage ends with 0 smoke passes."""
+        entry = self.platform(name)
+        if entry.get("build") != build or self.remaining(name, build) > 0:
+            return "skip"
+        receipts = entry.get("smoke", {}).values()
+        if any(r["outcome"] in ("reached", "finding", "error", "retrying") for r in receipts):
+            return "skip"
+        retries = int(entry.get("smoke_retries", 0))
+        if retries >= self.UNREACHED_SMOKE_RETRY_CAP:
+            if entry.get("smoke_exhausted"):
+                return "skip"
+            entry["smoke_exhausted"] = True
+            return "exhausted"
+        order = combos(name)
+        if not order:
+            return "skip"
+        entry["smoke_retries"] = retries + 1
+        entry["retry"] = [*self.retries(entry), order[retries % len(order)]]
+        return "requeued"
 
 
 class QualificationCampaigns:
@@ -2278,12 +2330,23 @@ class Service:
                 self.buildq.finish(record)
                 self.buildq.save()
                 self.build_graduate(record)
-                if (self.config.get("qualification_enabled") and self.campaigns.state["active"]
-                        and record["outcome"] in ("finding", "error")
-                        and job["build"].split(BOT_MARK)[0] == self.campaigns.state["active"]):
-                    self.block_qualification_target(job["platform"], run_id, f"smoke {record['outcome']}")
-                elif self.config.get("qualification_enabled") and record["outcome"] in ("finding", "error"):
-                    self.log(f"Needs you: smoke {job['platform']}: {record['outcome']}; inspect runs/{run_id}")
+                if self.config.get("qualification_enabled") and record["outcome"] in ("finding", "error"):
+                    active = self.campaigns.state["active"]
+                    job_build = job.get("build") or ""
+                    job_game = job_build.split(BOT_MARK)[0]
+                    same_game_active = bool(active and job_game == active)
+                    if active and not same_game_active and job_build:
+                        cand = self.campaigns.state.get("candidate") or {}
+                        camp_commit = (self.campaigns.state.get("campaigns", {}).get(active) or {}).get("commit", "")
+                        job_meta = build_meta(job_build, self.home) if camp_commit else {}
+                        same_game_active = bool(
+                            (cand.get("build") == job_build and cand.get("status") in ("pinned", "same game as pinned campaign"))
+                            or (camp_commit and job_meta.get("commit") and not game_changed(camp_commit, job_meta["commit"]))
+                        )
+                    if active and same_game_active:
+                        self.block_qualification_target(job["platform"], run_id, f"smoke {record['outcome']}")
+                    else:
+                        self.log(f"Needs you: smoke {job['platform']}: {record['outcome']}; inspect runs/{run_id}")
                 continue
             if job["queue"] == "balrog":
                 if self.config.get("qualification_enabled"):
@@ -2916,17 +2979,32 @@ class Service:
             return []
         left = {p: self.buildq.remaining(p, self.ci_build) for p in ports
                 if self.backoff.get(f"build/{p}", 0) < time.time()}
+        qual_ports = list(config.get("qualification_platforms") or ports)
+        smoke = self.buildq.smoke_status(self.ci_build, qual_ports)["targets"] if config.get("qualification_enabled") else {}
+        if smoke:
+            dirty = False
+            for p in list(left):
+                if (left[p] == 0 and playing[p] == 0 and p in smoke
+                        and not smoke[p]["ready"] and not smoke[p]["failures"]):
+                    action = self.buildq.requeue_unreached_smoke(p, self.ci_build)
+                    if action == "requeued":
+                        left[p] = self.buildq.remaining(p, self.ci_build)
+                        dirty = True
+                    elif action == "exhausted":
+                        self.log(f"Needs you: smoke {p}: 0 reached after {self.buildq.UNREACHED_SMOKE_RETRY_CAP} retries")
+                        dirty = True
+            if dirty:
+                self.buildq.save()
         pool = int(config.get("build_workers") or 0)
         if pool <= 0:
             per_port = max(1, int(config.get("build_per_port", 1)))
             return [p for p, n in left.items() for _ in range(min(per_port - playing[p], n))]
-        smoke = self.buildq.smoke_status(self.ci_build, ports)["targets"] if config.get("qualification_enabled") else {}
         ready: list[str] = []
         for _ in range(pool - sum(playing[p] for p in ports)):
             open_ports = [p for p in left if left[p] > 0]
             if not open_ports:
                 break
-            port = max(open_ports, key=lambda p: (bool(smoke) and not smoke[p]["ready"],
+            port = max(open_ports, key=lambda p: (p in smoke and not smoke[p]["ready"] and not smoke[p]["failures"],
                                                   playing[p] == 0, left[p] / (playing[p] + 1)))
             ready.append(port)
             left[port] -= 1
