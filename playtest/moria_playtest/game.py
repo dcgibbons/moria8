@@ -290,18 +290,45 @@ def derive_rng(seed: int, phase: int) -> bytes:
     return raw if any(raw) else b"\xa5\x00\x00\x00"
 
 
+_VSF_MAGIC = b"VICE Snapshot File\x1a"
+_VSF_VERSION_MAGIC = b"VICE Version\x1a"
+_CPU_SNAPSHOT_MODULES = frozenset((
+    b"MAINCPU".ljust(16, b"\x00"),
+    b"MAINVIC20CPU".ljust(16, b"\x00"),
+))
+
+
 def snapshot_cpu_clock(path: Path) -> int:
-    """Main CPU cycle counter from a VICE snapshot's MAINCPU module.
+    """Main CPU cycle counter from a VICE snapshot's CPU module.
 
     The binary monitor exposes only LIN/CYC (position within a frame), so the
     snapshot is the one exact, deterministic source of emulated time.
     """
-    data = path.read_bytes()
-    index = data.find(b"MAINCPU\x00")
-    if index < 0:
-        raise RuntimeError(f"no MAINCPU module in {path}")
-    # 16-byte name, major, minor, 32-bit size, then the 64-bit CLK.
-    return int.from_bytes(data[index + 22:index + 30], "little")
+    file_size = path.stat().st_size
+    with path.open("rb") as fh:
+        hdr = fh.read(37)
+        if len(hdr) < 37 or not hdr.startswith(_VSF_MAGIC):
+            raise RuntimeError(f"invalid VSF header in {path}")
+        if fh.read(len(_VSF_VERSION_MAGIC)) == _VSF_VERSION_MAGIC:
+            fh.seek(8, 1)   # 4-byte version + 4-byte svn revision (21-byte block)
+        else:
+            fh.seek(37)
+        while True:
+            mod = fh.read(22)
+            if len(mod) < 22:
+                break
+            mod_start = fh.tell() - 22
+            size = int.from_bytes(mod[18:22], "little")
+            if size < 22 or mod_start + size > file_size:
+                break
+            if mod[:16] in _CPU_SNAPSHOT_MODULES and size >= 30:
+                # 16-byte name, major, minor, 32-bit size, then the 64-bit CLK.
+                clk = fh.read(8)
+                if len(clk) == 8:
+                    return int.from_bytes(clk, "little")
+                break
+            fh.seek(size - 22, 1)
+    raise RuntimeError(f"no MAINCPU module in {path}")
 
 
 def find_jsr(code: bytes, base: int, target: int | tuple[int, ...]) -> int:

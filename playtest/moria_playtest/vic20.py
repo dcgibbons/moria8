@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import struct
-import time
 from pathlib import Path
 
 from .game import Game, find_jsr
@@ -133,16 +132,6 @@ class Vic20Game(Game):
     def screenshot(self, path: Path) -> bool:
         self.mon.screenshot(path)
         return True
-
-    def cpu_clock(self) -> int:
-        if getattr(self, "_no_maincpu", False):
-            return int(time.monotonic() * self.port.cycles_per_second)
-        try:
-            return super().cpu_clock()
-        except RuntimeError:
-            # UltiMem / Penultimate+3dcr xvic builds do not write a MAINCPU snapshot chunk.
-            self._no_maincpu = True
-            return int(time.monotonic() * self.port.cycles_per_second)
 
 
 class Vic20P3Game(Vic20Game):

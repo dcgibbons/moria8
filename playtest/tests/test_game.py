@@ -412,11 +412,30 @@ class HelpersTest(unittest.TestCase):
         self.assertEqual(custom.hang_emulated_seconds, 900.0)
 
     def test_snapshot_cpu_clock(self) -> None:
-        module = b"MAINCPU" + bytes(9) + bytes([1, 4]) + struct.pack("<I", 125) + struct.pack("<Q", 286899223)
+        hdr = b"VICE Snapshot File\x1a" + bytes([3, 1]) + b"VIC20".ljust(16, b"\x00")
+        ver = b"VICE Version\x1a" + bytes(8)
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "s.vsf"
-            path.write_bytes(b"VICE Snapshot File\x1a" + bytes(20) + module + bytes(16))
-            self.assertEqual(snapshot_cpu_clock(path), 286899223)
+            for prefix in (hdr + ver, hdr):
+                for name, clk in ((b"MAINCPU", 286899223), (b"MAINVIC20CPU", 40006252261)):
+                    module = name.ljust(16, b"\x00") + bytes([1, 4]) + struct.pack("<I", 125) + struct.pack("<Q", clk) + bytes(125 - 30)
+                    path.write_bytes(prefix + module + bytes(16))
+                    self.assertEqual(snapshot_cpu_clock(path), clk)
+            # Preceding memory module payload containing fake MAINCPU bytes must be skipped, not matched.
+            bogus_payload = b"MAINCPU".ljust(16, b"\x00") + bytes([1, 4]) + struct.pack("<I", 64) + struct.pack("<Q", 999)
+            mem_mod = b"VIC20MEM".ljust(16, b"\x00") + bytes([1, 1]) + struct.pack("<I", 22 + len(bogus_payload)) + bogus_payload
+            vic_mod = b"MAINVIC20CPU".ljust(16, b"\x00") + bytes([1, 5]) + struct.pack("<I", 105) + struct.pack("<Q", 40006252261) + bytes(75)
+            path.write_bytes(hdr + ver + mem_mod + vic_mod)
+            self.assertEqual(snapshot_cpu_clock(path), 40006252261)
+            for bad in (
+                b"NOT A VSF HEADER",
+                hdr + ver,
+                hdr + ver + b"MAINVIC20CPU".ljust(16, b"\x00") + bytes([1, 5]) + struct.pack("<I", 105) + bytes(8),
+                hdr + ver + b"MAINVIC20CPU".ljust(16, b"\x00") + bytes([1, 5]) + struct.pack("<I", 29) + bytes(7),
+            ):
+                path.write_bytes(bad)
+                with self.assertRaises(RuntimeError):
+                    snapshot_cpu_clock(path)
 
     def test_screen_codes(self) -> None:
         self.assertEqual("".join(screen_code_to_char(c) for c in (0x00, 0x01, 0x41, 0x3E, 0x81)), "@aA>a")
