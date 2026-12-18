@@ -59,6 +59,74 @@ class PublishTest(unittest.TestCase):
                 self.assertTrue((Path(tmp) / "data" / f"{slice_name}.json").is_file())
             self.assertEqual(counts, {"suites": 0, "workers": 0})
 
+    def test_snapshot_writes_per_release_coverage_files_and_prunes_stale(self) -> None:
+        import os
+        from unittest import mock
+        from moria_playtest import publish
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp) / "out"
+            out2 = Path(tmp) / "out2"
+            cov_dir = out / "data" / "coverage"
+            cov_dir2 = out2 / "data" / "coverage"
+            cov_dir.mkdir(parents=True)
+            cov_dir2.mkdir(parents=True)
+            (cov_dir / "oldstale.json").write_text("{}")
+            (cov_dir2 / "rel2.json").write_text('{"stale":true}')
+            queue_payload = {"live": [], "coverage": {"default_release": "rel2", "releases": [{"release": "rel2"}, {"release": "rel1"}]}}
+            rel_payload = {"spells": {}, "items_by_id": {}, "monsters": {}, "scope": {"build": "rel2"}}
+            rel1_payload = {"spells": {}, "items_by_id": {}, "monsters": {}, "scope": {"build": "rel1"}}
+            publish._COV_DIGESTS.clear()
+            publish._PUBLISHED_REL_META.clear()
+            publish._ACTIVE_RELS.clear()
+            seen_skips: list[frozenset[str]] = []
+
+            def fake_cov_by_rel(_home):
+                skip = dashboard._cov_session_local.bundle["skip"]
+                seen_skips.append(skip)
+                all_rels = {"rel2": rel_payload, "rel1": rel1_payload, "../bad": rel_payload}
+                return {k: v for k, v in all_rels.items() if k not in skip}
+
+            with (mock.patch.object(publish.dashboard, "overview", return_value={"round": None, "rounds": [], "suites": []}),
+                  mock.patch.object(publish.dashboard, "milestone", return_value={"cells": {}}),
+                  mock.patch.object(publish.dashboard, "queue", return_value=queue_payload),
+                  mock.patch.object(publish.dashboard, "coverage_by_release", side_effect=fake_cov_by_rel) as mock_by_rel):
+                publish.snapshot(out)
+                self.assertEqual(mock_by_rel.call_count, 1)
+                self.assertEqual(seen_skips[-1], frozenset())
+                target = cov_dir / "rel2.json"
+                self.assertTrue(target.is_file())
+                self.assertFalse((cov_dir / "oldstale.json").exists())
+                self.assertFalse((out / "data" / "bad.json").exists())
+                self.assertEqual(json.loads(target.read_text())["scope"]["build"], "rel2")
+                old_mtime = target.stat().st_mtime - 60
+                os.utime(target, (old_mtime, old_mtime))
+                # Second tick on same unchanged output skips coverage_by_release; active rel2 stays out of skip_details_for.
+                publish.snapshot(out)
+                self.assertEqual(mock_by_rel.call_count, 1)
+                self.assertEqual(target.stat().st_mtime, old_mtime)
+                # Active rel2 advancing skips clean rel1 (not rel2).
+                queue_payload["coverage"]["releases"][0] = {"release": "rel2", "runs": 2}
+                publish.snapshot(out)
+                self.assertEqual(mock_by_rel.call_count, 2)
+                self.assertEqual(seen_skips[-1], frozenset({"rel1"}))
+                # Separate output directory out2 is not fooled by out1's cached metadata.
+                publish.snapshot(out2)
+                self.assertEqual(json.loads((cov_dir2 / "rel2.json").read_text())["scope"]["build"], "rel2")
+                # Missing-release fallback: clean rel1 gets a late run while rel1.json still exists,
+                # so initial pass skips rel1 and fallback opens a second session skipping only clean rel2.
+                queue_payload["coverage"]["releases"][1] = {"release": "rel1", "runs": 5}
+                publish.snapshot(out)
+                self.assertEqual(seen_skips[-2:], [frozenset({"rel1"}), frozenset({"rel2"})])
+                self.assertEqual(json.loads((cov_dir / "rel1.json").read_text())["scope"]["build"], "rel1")
+                # Failed write_json(if_changed=True) must not poison _COV_DIGESTS on retry.
+                retry_target = cov_dir / "retry.json"
+                with mock.patch.object(Path, "replace", side_effect=OSError("disk full")):
+                    with self.assertRaises(OSError):
+                        publish.write_json(retry_target, rel_payload, if_changed=True)
+                self.assertNotIn(str(retry_target), publish._COV_DIGESTS)
+                publish.write_json(retry_target, rel_payload, if_changed=True)
+                self.assertEqual(json.loads(retry_target.read_text())["scope"]["build"], "rel2")
+
 
 class RegressSuitesTest(unittest.TestCase):
     """A --regress session runs its character's frozen suites in turn and
@@ -707,6 +775,90 @@ class CoverageEvidenceTest(unittest.TestCase):
             self.assertEqual(got["items_by_id"]["113"]["attempted"], 0)
             self.assertEqual(got["foreign_catalogs"], {"different-catalog": 1})
 
+    def test_coverage_groups_bot_rebuilds_by_release_and_excludes_legacy_per_release(self) -> None:
+        import os
+        from unittest import mock
+        with tempfile.TemporaryDirectory() as tmp:
+            home = Path(tmp)
+            sig = dashboard.knowledge.item_catalog_signature()
+            rows = [
+                {"id": "r0", "queue": "balrog", "platform": "c64", "character": "human-mage",
+                 "build": "", "started": 50.0, "ended": 60.0},
+                {"id": "r1", "queue": "build", "platform": "c64", "character": "human-mage",
+                 "build": "rel1abc-bot-1111", "commit": "rel1abc000000", "started": 100.0, "ended": 110.0,
+                 "features": {"casts": {"Magic Missile": {"cast": 1, "effect": 1}}}},
+                {"id": "r2", "queue": "balrog", "platform": "c64", "character": "human-mage",
+                 "build": "rel2def-bot-aaaa", "commit": "rel2def000000", "started": 200.0, "ended": 210.0,
+                 "features": {"casts_scope": "run", "casts": {"Magic Missile": {"cast": 1, "effect": 1}}}},
+                {"id": "r3", "queue": "balrog", "platform": "cpm", "character": "human-ranger",
+                 "build": "rel2def-bot-bbbb", "commit": "rel2def000000", "started": 220.0, "ended": 230.0,
+                 "features": {"casts_scope": "run", "casts": {"Identify": {"cast": 1, "effect": 1}}}},
+            ]
+            (home / "runs.jsonl").write_text("".join(json.dumps(r) + "\n" for r in rows))
+            for run_id, monster in (("r1", "Kobold"), ("r2", "Kobold"), ("r3", "Balrog")):
+                d = home / "runs" / run_id
+                d.mkdir(parents=True)
+                (d / "events.jsonl").write_text(json.dumps({"kind": "met", "name": monster}) + "\n")
+            (home / "runs/r2/item-coverage.json").write_text(json.dumps({
+                "version": 1, "queue": "balrog", "platform": "c64", "character": "human-mage",
+                "build": "rel2def-bot-aaaa", "catalog": sig, "ended": 210.0,
+                "items": {"113": {"attempted": 1, "effect_verified": 1}},
+            }))
+            scen = home / "scenarios/s1"
+            scen.mkdir(parents=True)
+            res_path = scen / "result.json"
+            res_path.write_text(json.dumps({
+                "id": "s1", "queue": "scenario", "platform": "c64", "character": "human-mage",
+                "build": "rel1abc-bot-2222", "passed": True, "ended": None,
+                "features": {"casts_scope": "run", "casts": {"Detect Evil": {"cast": 1, "effect": 1}}},
+            }))
+            os.utime(res_path, (999999.0, 999999.0))
+            spells_map = {
+                "mage": {"Magic Missile": 1, "Detect Evil": 2},
+                "ranger": {"Identify": 5},
+            }
+            with (mock.patch.object(dashboard.knowledge, "spells", side_effect=lambda c: spells_map.get(c, {})),
+                  mock.patch.object(dashboard, "coverage_creatures", return_value=["Kobold", "Balrog", "Balrog"]),
+                  mock.patch.object(dashboard, "commit_tags", side_effect=lambda c: ["v2.1.0-rc6"] if c.startswith("rel2def") else []),
+                  mock.patch.object(dashboard, "commit_subject", return_value="release note")):
+                self.assertEqual(dashboard.release_id("rel2def-bot-aaaa"), "rel2def")
+                all_cov = dashboard.coverage(home)
+                self.assertEqual(all_cov["runs"], 4)
+                self.assertEqual(all_cov["default_release"], "rel2def")
+                rels = all_cov["releases"]
+                self.assertEqual([r["release"] for r in rels], ["rel2def", "rel1abc"])
+                r2, r1 = rels
+                self.assertEqual(r2["tags"], ["v2.1.0-rc6"])
+                self.assertEqual(r2["builds"], ["rel2def-bot-aaaa", "rel2def-bot-bbbb"])
+                self.assertEqual((r2["spells_done"], r2["spells_total"]), (2, 3))
+                self.assertEqual(r2["items_done"], 1)
+                # Duplicate creature name is deduplicated so light & full modes stay in parity (2/2).
+                self.assertEqual((r2["monsters_done"], r2["monsters_total"]), (2, 2))
+                self.assertEqual((r1["spells_done"], r1["spells_total"]), (1, 3))
+                self.assertEqual(r1["scenarios"], 1)
+                by_rel = dashboard.coverage_by_release(home)
+                self.assertEqual(dashboard.coverage(home, build="rel2def"), by_rel["rel2def"])
+                with dashboard.coverage_session(skip_details_for={"rel1abc"}) as sess:
+                    direct_rel = dashboard.coverage_by_release(home)
+                    self.assertEqual(set(direct_rel), {"rel2def"})
+                    sess_cov = dashboard.coverage(home)
+                    self.assertEqual(sess_cov["releases"], rels)
+                    self.assertEqual(set(sess["by_rel"]), {"rel2def"})
+                dashboard._http_cov_cache = None
+                with mock.patch.object(dashboard, "coverage", wraps=dashboard.coverage) as spy_cov:
+                    h_all = dashboard._http_coverage(home)
+                    h_rel = dashboard._http_coverage(home, build="rel2def")
+                    h_empty = dashboard._http_coverage(home, build="nonexistent")
+                    self.assertEqual(spy_cov.call_count, 1)
+                    self.assertEqual(h_all["releases"], rels)
+                    self.assertEqual(h_rel, by_rel["rel2def"])
+                    self.assertEqual(h_empty["runs"], 0)
+                    self.assertEqual(h_empty["scope"]["build"], "nonexistent")
+                self.assertIsNotNone(dashboard._resolve_catalog(home, "../escape"))
+                exact = dashboard.coverage(home, build="rel2def-bot-aaaa")
+                self.assertEqual(exact["spells"]["Identify"]["effect"], 0)
+                self.assertEqual(exact["spells"]["Magic Missile"]["effect"], 1)
+
 
 class CoverageCacheTest(unittest.TestCase):
     def test_a_new_file_does_not_scan_every_other_cached_file(self) -> None:
@@ -1334,6 +1486,44 @@ console.log(JSON.stringify({{
                 "Kobold": {"slain": {"build": 5}, "met": {"build": 8}, "killed": {"build": 1}},
                 "Grid Bug": {"slain": {"build": 3}, "met": {"build": 4}, "killed": {}},
             }, "runs": 10, "since": "20261201"},
+            "coverage": {
+                "default_release": "rel2def",
+                "releases": [
+                    {"release": "rel2def", "commit": "rel2def000", "tags": ["v2.1.0-rc6"],
+                     "subject": "latest rel", "spells_done": 1, "spells_total": 1,
+                     "items_done": 1, "items_total": 1, "monsters_done": 1, "monsters_total": 1,
+                     "runs": 5, "scenarios": 1},
+                    {"release": "rel1abc", "commit": "rel1abc000", "tags": [],
+                     "subject": "older rel", "spells_done": 0, "spells_total": 1,
+                     "items_done": 0, "items_total": 1, "monsters_done": 0, "monsters_total": 1,
+                     "runs": 3, "scenarios": 0},
+                ],
+                "spells": {"Detect Evil": {
+                    "classes": {"mage": 2},
+                    "by_class": {"mage": {"run_cast": 0, "run_effect": 0, "scenario_cast": 0, "scenario_effect": 0, "legacy_effect": 1}},
+                }},
+                "items_by_id": {"83": {"name": "Scroll of Test", "category": "scroll", "attempted": 1,
+                                       "consumed": 1, "charge_spent": 0, "effect_verified": 1,
+                                       "natural": {"effect_verified": 1}, "controlled": {"effect_verified": 0}, "egos": {}}},
+                "monsters": {"Kobold": {"met": 2, "slain": 1}},
+                "runs_with_item_outcomes": 2,
+                "controlled_scenarios": 1,
+                "foreign_catalogs": {},
+            },
+        }
+        rel2_detail = {
+            "scope": {"platform": "", "build": "rel2def", "class": ""},
+            "spells": {"Detect Evil": {
+                "classes": {"mage": 2},
+                "by_class": {"mage": {"run_cast": 1, "run_effect": 1, "scenario_cast": 0, "scenario_effect": 0, "legacy_effect": 0}},
+            }},
+            "items_by_id": {"83": {"name": "Scroll of Test", "category": "scroll", "attempted": 1,
+                                   "consumed": 1, "charge_spent": 0, "effect_verified": 1,
+                                   "natural": {"effect_verified": 1}, "controlled": {"effect_verified": 0}, "egos": {}}},
+            "monsters": {"Kobold": {"met": 1, "slain": 1}},
+            "runs_with_item_outcomes": 1,
+            "controlled_scenarios": 1,
+            "foreign_catalogs": {},
         }
         harness = """
 const elems = {};
@@ -1342,7 +1532,7 @@ const cls = () => {
   return {toggle(k, f){ if (f === undefined) f = !s.has(k); f ? s.add(k) : s.delete(k); },
           remove(k){ s.delete(k); }, add(k){ s.add(k); }, contains(k){ return s.has(k); }};
 };
-const el = id => (elems[id] ||= {id, innerHTML: "", textContent: "", title: "", hidden: false, style: {}, classList: cls(), addEventListener(){}, closest(){return {classList: cls()};}, querySelector(){return null;}, querySelectorAll(){return [];}, options: []});
+const el = id => (elems[id] ||= {id, innerHTML: "", textContent: "", title: "", value: "", hidden: false, style: {}, classList: cls(), addEventListener(){}, closest(){return {classList: cls()};}, querySelector(){return null;}, querySelectorAll(){return [];}, options: []});
 globalThis.window = {innerWidth: 1200};
 globalThis.location = {hash: ""};
 globalThis.setInterval = () => 0;
@@ -1355,26 +1545,70 @@ globalThis.document = {
   body: {},
 };
 globalThis.history = {replaceState(){}};
-globalThis.fetch = async () => ({ok: false, status: 500, json: async () => ({})});
+const relDetail = """ + json.dumps(rel2_detail) + """;
+let fetchCalls = 0;
+globalThis.fetch = async url => {
+  if (String(url).includes("build=rel2def")) {
+    fetchCalls += 1;
+    return {ok: true, status: 200, json: async () => relDetail};
+  }
+  return {ok: false, status: 500, json: async () => ({})};
+};
 """ + script + f"""
-qdata = {json.dumps(payload)};
-renderQueue();
-setView("balrog", {{updateHash: false}});
-const afterBalrogOn = elems["view-balrog"].classList.contains("on");
-const afterOverviewOn = elems["view-overview"].classList.contains("on");
-monQuery = "kobold";
-renderMonsters(qdata);
-console.log(JSON.stringify({{
-  alerts: elems["ov-alerts"].innerHTML,
-  kpis: elems["ov-kpis"].innerHTML,
-  spotlight: elems["ov-spotlight"].innerHTML,
-  contenders: elems["ov-contenders"].innerHTML,
-  wins: elems["ov-wins"].innerHTML,
-  ports: elems["ov-ports"].innerHTML,
-  afterBalrogOn,
-  afterOverviewOn,
-  montable: elems["montable"].innerHTML,
-}}));
+(async () => {{
+  qdata = {json.dumps(payload)};
+  renderQueue();
+  // Second poll before initial fetch resolves must reuse the in-flight request cleanly.
+  renderCoverage(JSON.parse(JSON.stringify(qdata)));
+  // Switching to All builds and back while rel2def is still in flight must show loading state without re-fetching.
+  loadCoverageRelease("");
+  loadCoverageRelease("rel2def");
+  const midSwitchCov = elems["coverage"].innerHTML;
+  const midSwitchCount = elems["covcount"].textContent;
+  await new Promise(r => setTimeout(r, 0));
+  const rel2Cov = elems["coverage"].innerHTML;
+  const rel2Head = elems["cov-releases"].innerHTML;
+  const rel2Sel = elems["cov-release-filter"].value;
+  // Polling with a new object reference and unchanged counts must reuse cache without re-fetching.
+  qdata = JSON.parse(JSON.stringify(qdata));
+  renderCoverage(qdata);
+  const pollFetchCalls = fetchCalls;
+  loadCoverageRelease("");
+  const allCov = elems["coverage"].innerHTML;
+  const allCount = elems["covcount"].textContent;
+  // Fetch failure while switching to an uncached release must clear the Loading indicator.
+  global.fetch = () => Promise.resolve({{ok: false}});
+  loadCoverageRelease("rel1abc");
+  await new Promise(r => setTimeout(r, 0));
+  const errCov = elems["coverage"].innerHTML;
+  const errCount = elems["covcount"].textContent;
+  setView("balrog", {{updateHash: false}});
+  const afterBalrogOn = elems["view-balrog"].classList.contains("on");
+  const afterOverviewOn = elems["view-overview"].classList.contains("on");
+  monQuery = "kobold";
+  renderMonsters(qdata);
+  console.log(JSON.stringify({{
+    alerts: elems["ov-alerts"].innerHTML,
+    kpis: elems["ov-kpis"].innerHTML,
+    spotlight: elems["ov-spotlight"].innerHTML,
+    contenders: elems["ov-contenders"].innerHTML,
+    wins: elems["ov-wins"].innerHTML,
+    ports: elems["ov-ports"].innerHTML,
+    afterBalrogOn,
+    afterOverviewOn,
+    montable: elems["montable"].innerHTML,
+    midSwitchCov,
+    midSwitchCount,
+    rel2Cov,
+    rel2Head,
+    rel2Sel,
+    pollFetchCalls,
+    allCov,
+    allCount,
+    errCov,
+    errCount,
+  }}));
+}})();
 """
         proc = subprocess.run([node], input=harness, capture_output=True, text=True)
         self.assertEqual(proc.returncode, 0, proc.stderr)
@@ -1394,3 +1628,14 @@ console.log(JSON.stringify({{
         self.assertFalse(out["afterOverviewOn"])
         self.assertIn("Kobold", out["montable"])
         self.assertNotIn("Grid Bug", out["montable"])
+        self.assertIn("Loading release coverage", out["midSwitchCov"])
+        self.assertIn("Loading", out["midSwitchCount"])
+        self.assertEqual(out["rel2Sel"], "rel2def")
+        self.assertEqual(out["pollFetchCalls"], 1)
+        self.assertIn("v2.1.0-rc6", out["rel2Head"])
+        self.assertIn("All builds", out["rel2Head"])
+        self.assertIn("1 of 1", out["rel2Cov"])
+        self.assertIn("1 of 1", out["allCov"])
+        self.assertIn("All builds", out["allCount"])
+        self.assertIn("Failed to load", out["errCov"])
+        self.assertIn("Load failed", out["errCount"])

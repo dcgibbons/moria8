@@ -621,7 +621,7 @@ class ItemKind:
         return self.category == "ICAT_WEAPON" and self.missile_type == 0 and self.dice > 0
 
 
-@lru_cache(maxsize=16)
+@lru_cache(maxsize=128)
 def item_catalog(path: Path | None = None) -> dict[int, ItemKind]:
     """Every catalog ID, including distinct entries that share a display name."""
     spec = json.loads((path or ITEM_CATALOG_SPEC).read_text())
@@ -630,7 +630,7 @@ def item_catalog(path: Path | None = None) -> dict[int, ItemKind]:
             for item in spec["items"]}
 
 
-@lru_cache(maxsize=16)
+@lru_cache(maxsize=128)
 def item_catalog_signature(path: Path | None = None) -> str | None:
     source = path or ITEM_CATALOG_SPEC
     return hashlib.sha256(source.read_bytes()).hexdigest() if source.exists() else None

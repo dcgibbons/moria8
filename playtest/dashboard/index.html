@@ -169,6 +169,9 @@
   .contender-row { cursor: pointer; }
   .contender-row.top td { background: rgba(255, 217, 61, 0.05); }
   .contender-row:hover td { background: rgba(255, 217, 61, 0.09); }
+  .cov-rel-row { cursor: pointer; }
+  .cov-rel-row.sel td { background: rgba(255, 217, 61, 0.08); }
+  .cov-rel-row:hover td { background: rgba(255, 217, 61, 0.12); }
   .mini-hp { display: inline-block; width: 46px; height: 6px; background: var(--track); border-radius: 2px; vertical-align: middle; margin-left: 5px; overflow: hidden; }
   .mini-hp i { display: block; height: 100%; }
 
@@ -521,8 +524,13 @@
       <div class="view" id="view-coverage">
         <section id="covsec" hidden>
           <h2><span>Coverage</span><small id="covcount"></small></h2>
+          <div id="cov-releases" class="tablewrap" style="margin-bottom:10px"></div>
+          <div class="filter-bar">
+            <label class="dim" for="cov-release-filter">Build release</label>
+            <select id="cov-release-filter"></select>
+          </div>
           <div id="coverage"></div>
-          <div class="mlegend"><span class="dim">Historical build and Balrog evidence. Spell rows separate classes, per-run observations and inherited checkpoint ledgers. Item IDs and egos preserve identity: selection, consumption or charge use does not by itself verify an effect. Monster names show encounters and kills, not complete behavior coverage; distinct catalog creatures can share a name. Red means no recorded evidence in that table, not proof a feature was never exercised. The local /api/coverage endpoint accepts platform, build and class filters.</span></div>
+          <div class="mlegend"><span class="dim">Historical build and Balrog evidence grouped by game release commit (bot-only rebuilds merged). Per-release spell counts reflect per-run and controlled scenario observations only; inherited checkpoint ledgers count only under All builds. Item IDs and egos preserve identity: selection, consumption or charge use does not by itself verify an effect. Monster names show encounters and kills, not complete behavior coverage; distinct catalog creatures can share a name. Red means no recorded evidence in that table, not proof a feature was never exercised. The local /api/coverage endpoint accepts platform, build and class filters.</span></div>
         </section>
       </div>
 
@@ -669,6 +677,8 @@ let qdata = null, activeView = "overview", useFullQueueFallback = false, spotlig
 const loadedSlices = new Set();
 let liveQueueFilter = "all", livePortFilter = "all", liveBotFilter = "all";
 let balrogStatusFilter = "all", balrogPortFilter = "all";
+let covReleaseFilter = null, covByRelease = {}, covFetchSeq = 0, covInFlight = null;
+let renderedCovRel = null, renderedCovSig = "", lastCovHeaderHtml = "", lastCovFilterHtml = "";
 let monQuery = "", monSort = {key: "default", dir: -1};
 
 const PORT_NAMES = {
@@ -693,6 +703,7 @@ const URLS = STATIC ? {
   builds: () => `data/queue-builds.json${bust()}`,
   balrog: () => `data/queue-balrog.json${bust()}`,
   coverage: () => `data/queue-coverage.json${bust()}`,
+  coverageRelease: rel => rel ? `data/coverage/${encodeURIComponent(rel)}.json${bust()}` : `data/queue-coverage.json${bust()}`,
   monsters: () => `data/queue-monsters.json${bust()}`,
   history: () => `data/queue-history.json${bust()}`,
   queueRun: id => `data/workers/queue--${encodeURIComponent(id)}.json${bust()}`,
@@ -708,6 +719,7 @@ const URLS = STATIC ? {
   builds: () => "/api/queue_builds",
   balrog: () => "/api/queue_balrog",
   coverage: () => "/api/queue_coverage",
+  coverageRelease: rel => rel ? `/api/coverage?build=${encodeURIComponent(rel)}` : "/api/coverage",
   monsters: () => "/api/queue_monsters",
   history: () => "/api/queue_history",
   queueRun: id => `/api/queue_run?id=${encodeURIComponent(id)}`,
@@ -1504,10 +1516,30 @@ function renderBalrog(q) {
 }
 
 // -- 6. Coverage --
-function renderCoverage(q) {
-  const cov = q.coverage;
-  if ($("covsec")) $("covsec").hidden = !cov;
-  if (!cov) return;
+function covFractionCell(done, total) {
+  const cls = total > 0 && done >= total ? "ok" : done > 0 ? "" : "dim";
+  return `<span class="${cls}">${Number(done || 0).toLocaleString()} / ${Number(total || 0).toLocaleString()}</span>`;
+}
+
+function covRelSig(rel, cov) {
+  if (!cov) return "";
+  if (!rel) return `all:${cov.runs || 0}:${cov.controlled_scenarios || 0}:${cov.runs_with_item_outcomes || 0}:${(cov.releases || []).length}`;
+  const r = (cov.releases || []).find(x => x.release === rel);
+  return r ? `${r.runs || 0}:${r.scenarios || 0}:${r.spells_done || 0}:${r.items_done || 0}:${r.monsters_done || 0}:${r.latest || 0}` : "missing";
+}
+
+function renderCoverageTables(cov, isSingleRelease, sig = "") {
+  if (!cov) {
+    if ($("covcount")) $("covcount").textContent = covReleaseFilter ? `${covReleaseFilter.slice(0, 12)} · Loading…` : "";
+    if ($("coverage")) $("coverage").innerHTML = `<div class="muted">Loading release coverage…</div>`;
+    renderedCovRel = null;
+    renderedCovSig = "";
+    return;
+  }
+  const targetRel = isSingleRelease ? (covReleaseFilter || "") : "";
+  if (renderedCovRel === targetRel && renderedCovSig === sig && sig) return;
+  renderedCovRel = targetRel;
+  renderedCovSig = sig;
   const block = (title, rows, gapOf, head, cells) => {
     const gaps = rows.filter(gapOf);
     const done = rows.length - gaps.length;
@@ -1525,20 +1557,145 @@ function renderCoverage(q) {
   const monsters = Object.entries(cov.monsters || {}).map(([name, m]) => ({name, ...m}));
   const itemIDs = Object.entries(cov.items_by_id || {}).map(([id, it]) => ({id: Number(id), ...it}))
     .sort((a, b) => a.category.localeCompare(b.category) || a.id - b.id);
+  const spellGap = isSingleRelease
+    ? (r => !r.run_effect && !r.scenario_effect)
+    : (r => !r.run_effect && !r.legacy_effect && !r.scenario_effect);
   if ($("covcount")) $("covcount").textContent =
+    (isSingleRelease ? `${((cov.scope && cov.scope.build) || "").slice(0, 12)} · ` : "All builds · ") +
     `${(cov.runs_with_item_outcomes || 0).toLocaleString()} item-outcome logs · ` +
     `${cov.controlled_scenarios || 0} controlled scenarios · ` +
     `${Object.values(cov.foreign_catalogs || {}).reduce((a, b) => a + b, 0)} incompatible catalog logs excluded`;
-  if ($("coverage")) $("coverage").innerHTML =
-    block("Spells and prayers by class", spells, r => !r.run_effect && !r.legacy_effect && !r.scenario_effect,
-          ["spell or prayer", "level", "per-run casts (records)", "per-run effects (records)", "controlled casts / effects (records)", "inherited effect evidence (records)"],
-          r => [esc(r.name), num(r.first), num(r.run_cast), num(r.run_effect), `${num(r.scenario_cast)} / ${num(r.scenario_effect)}`, num(r.legacy_effect)]) +
-    block("Item effects by catalog ID", itemIDs, r => !r.effect_verified,
-          ["ID", "item", "kind", "attempted", "consumed / charge spent", "natural / controlled effect verified", "ego IDs"],
-          r => [r.id, esc(r.name), esc(r.category), num(r.attempted), `${num(r.consumed)} / ${num(r.charge_spent)}`,
-                `${num(r.natural && r.natural.effect_verified)} / ${num(r.controlled && r.controlled.effect_verified)}`, esc(Object.keys(r.egos || {}).join(", "))]) +
-    block("Monsters", monsters, r => !r.met && !r.slain, ["creature", "met (runs)", "slain (runs)"],
-          r => [esc(r.name), num(r.met), num(r.slain)]);
+  const covEl = $("coverage");
+  if (covEl) {
+    const openSet = new Set(Array.from((covEl.querySelectorAll && covEl.querySelectorAll("details")) || [])
+      .filter(d => d.open)
+      .map(d => { const b = d.querySelector && d.querySelector("summary > b"); return b ? b.textContent : ""; })
+      .filter(Boolean));
+    covEl.innerHTML =
+      block("Spells and prayers by class", spells, spellGap,
+            ["spell or prayer", "level", "per-run casts (records)", "per-run effects (records)", "controlled casts / effects (records)", "inherited effect evidence (records)"],
+            r => [esc(r.name), num(r.first), num(r.run_cast), num(r.run_effect), `${num(r.scenario_cast)} / ${num(r.scenario_effect)}`, num(r.legacy_effect)]) +
+      block("Item effects by catalog ID", itemIDs, r => !r.effect_verified,
+            ["ID", "item", "kind", "attempted", "consumed / charge spent", "natural / controlled effect verified", "ego IDs"],
+            r => [r.id, esc(r.name), esc(r.category), num(r.attempted), `${num(r.consumed)} / ${num(r.charge_spent)}`,
+                  `${num(r.natural && r.natural.effect_verified)} / ${num(r.controlled && r.controlled.effect_verified)}`, esc(Object.keys(r.egos || {}).join(", "))]) +
+      block("Monsters", monsters, r => !r.met && !r.slain, ["creature", "met (runs)", "slain (runs)"],
+            r => [esc(r.name), num(r.met), num(r.slain)]);
+    if (openSet.size && covEl.querySelectorAll) {
+      covEl.querySelectorAll("details").forEach(d => {
+        const b = d.querySelector && d.querySelector("summary > b");
+        if (b && openSet.has(b.textContent)) d.open = true;
+      });
+    }
+  }
+}
+
+function renderCoverageHeader(cov) {
+  const releases = cov.releases || [];
+  if ($("cov-releases")) {
+    let headerHtml = "";
+    if (releases.length) {
+      const allSpells = Object.values(cov.spells || {}).flatMap(s => Object.values(s.by_class || {}));
+      const allSpellsDone = allSpells.filter(c => c.run_effect || c.legacy_effect || c.scenario_effect).length;
+      const allItems = Object.values(cov.items_by_id || {});
+      const allItemsDone = allItems.filter(it => it.effect_verified).length;
+      const allMon = Object.values(cov.monsters || {});
+      const allMonDone = allMon.filter(m => m.met || m.slain).length;
+      const allRuns = cov.runs != null ? cov.runs : releases.reduce((acc, r) => acc + (r.runs || 0), 0);
+      const allScen = cov.controlled_scenarios != null ? cov.controlled_scenarios : releases.reduce((acc, r) => acc + (r.scenarios || 0), 0);
+      const rowsHtml = releases.map(r => {
+        const sel = covReleaseFilter === r.release ? " sel" : "";
+        const label = esc((r.commit || r.release).slice(0, 7)) + (r.tags || []).map(t => `<span class="vtag">${esc(t)}</span>`).join("");
+        return `<tr class="cov-rel-row${sel}" data-rel="${esc(r.release)}">` +
+          `<td>${label}</td><td class="subj">${esc(r.subject || "")}</td>` +
+          `<td>${covFractionCell(r.spells_done, r.spells_total)}</td>` +
+          `<td>${covFractionCell(r.items_done, r.items_total)}</td>` +
+          `<td>${covFractionCell(r.monsters_done, r.monsters_total)}</td>` +
+          `<td>${(r.runs || 0).toLocaleString()} / ${(r.scenarios || 0).toLocaleString()}</td></tr>`;
+      }).join("") +
+        `<tr class="cov-rel-row${covReleaseFilter === "" ? " sel" : ""}" data-rel="">` +
+        `<td><b>All builds</b></td><td class="subj muted">Combined across ${releases.length} releases (includes legacy spells)</td>` +
+        `<td>${covFractionCell(allSpellsDone, allSpells.length)}</td>` +
+        `<td>${covFractionCell(allItemsDone, allItems.length)}</td>` +
+        `<td>${covFractionCell(allMonDone, allMon.length)}</td>` +
+        `<td>${allRuns.toLocaleString()} / ${allScen.toLocaleString()}</td></tr>`;
+      headerHtml = `<table class="btable"><thead><tr>` +
+        `<th>Release</th><th>Commit</th><th>Spells</th><th>Items</th><th>Monsters</th><th>Runs / Scenarios</th>` +
+        `</tr></thead><tbody>${rowsHtml}</tbody></table>`;
+    }
+    if (headerHtml !== lastCovHeaderHtml) {
+      $("cov-releases").innerHTML = headerHtml;
+      lastCovHeaderHtml = headerHtml;
+    }
+  }
+  if ($("cov-release-filter")) {
+    const opts = releases.map(r => {
+      const tagStr = (r.tags || []).join(", ");
+      const base = tagStr ? `${tagStr} (${r.release.slice(0, 7)})` : r.release.slice(0, 7);
+      const subj = r.subject ? ` — ${r.subject.slice(0, 48)}` : "";
+      return `<option value="${esc(r.release)}">${esc(base + subj)}</option>`;
+    }).join("") + `<option value="">All builds</option>`;
+    if (opts !== lastCovFilterHtml) {
+      $("cov-release-filter").innerHTML = opts;
+      lastCovFilterHtml = opts;
+    }
+    $("cov-release-filter").value = covReleaseFilter || "";
+  }
+}
+
+function loadCoverageRelease(rel) {
+  covReleaseFilter = rel || "";
+  const cov = qdata && qdata.coverage;
+  if (!cov) return;
+  renderCoverageHeader(cov);
+  const sig = covRelSig(covReleaseFilter, cov);
+  if (!covReleaseFilter) {
+    renderCoverageTables(cov, false, sig);
+    return;
+  }
+  const cached = covByRelease[covReleaseFilter];
+  if (cached && cached.sig === sig) {
+    renderCoverageTables(cached.data, true, sig);
+    return;
+  }
+  const targetRel = covReleaseFilter;
+  if (renderedCovRel !== targetRel) renderCoverageTables(null, true);
+  if (covInFlight && covInFlight.rel === targetRel && covInFlight.sig === sig) return;
+  const seq = ++covFetchSeq;
+  if (typeof fetch !== "function") return;
+  const inflight = {rel: targetRel, sig};
+  covInFlight = inflight;
+  fetch(URLS.coverageRelease(targetRel)).then(r => r && r.ok ? r.json() : null).then(detail => {
+    if (covInFlight === inflight) covInFlight = null;
+    if (!detail) {
+      if (seq === covFetchSeq && covReleaseFilter === targetRel && $("coverage") && renderedCovRel !== targetRel) {
+        $("coverage").innerHTML = `<div class="muted">Failed to load release coverage.</div>`;
+        if ($("covcount")) $("covcount").textContent = `${targetRel.slice(0, 12)} · Load failed`;
+      }
+      return;
+    }
+    covByRelease[targetRel] = {sig, data: detail};
+    if (seq === covFetchSeq && covReleaseFilter === targetRel) {
+      renderCoverageTables(detail, true, sig);
+    }
+  }).catch(() => {
+    if (covInFlight === inflight) covInFlight = null;
+    if (seq === covFetchSeq && covReleaseFilter === targetRel && $("coverage") && renderedCovRel !== targetRel) {
+      $("coverage").innerHTML = `<div class="muted">Failed to load release coverage.</div>`;
+      if ($("covcount")) $("covcount").textContent = `${targetRel.slice(0, 12)} · Load failed`;
+    }
+  });
+}
+
+function renderCoverage(q) {
+  const cov = q.coverage;
+  if ($("covsec")) $("covsec").hidden = !cov;
+  if (!cov) return;
+  const releases = cov.releases || [];
+  if (covReleaseFilter === null || (covReleaseFilter !== "" && !releases.some(r => r.release === covReleaseFilter))) {
+    covReleaseFilter = cov.default_release || "";
+  }
+  loadCoverageRelease(covReleaseFilter);
 }
 
 // -- 7. Monsters (searchable & sortable) --
@@ -2261,6 +2418,11 @@ document.querySelectorAll("#balrog-filters button[data-bfilter]").forEach(btn =>
   if (qdata) renderBalrog(qdata);
 });
 if ($("balrog-port-filter")) $("balrog-port-filter").onchange = e => { balrogPortFilter = e.target.value; if (qdata) renderBalrog(qdata); };
+if ($("cov-release-filter")) $("cov-release-filter").onchange = e => loadCoverageRelease(e.target.value);
+if ($("cov-releases")) $("cov-releases").onclick = e => {
+  const row = e.target && e.target.closest && e.target.closest("tr[data-rel]");
+  if (row) loadCoverageRelease(row.dataset.rel || "");
+};
 
 if ($("mon-search")) $("mon-search").oninput = e => { monQuery = e.target.value; if (qdata) renderMonsters(qdata); };
 

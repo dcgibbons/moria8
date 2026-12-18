@@ -39,7 +39,7 @@ import threading
 import time
 import zlib
 from collections import OrderedDict, deque
-from contextlib import closing
+from contextlib import closing, contextmanager
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
@@ -290,34 +290,140 @@ COVERAGE_PORT = "c64"                     # the Balrog queue's port: its catalog
 NOT_USED = ("ICAT_GOLD", "ICAT_JUNK")     # picked up, never used
 
 
+_creatures_lock = threading.Lock()
+_creatures_cache: list[str] | None = None
+
+
 def coverage_creatures() -> list[str]:
-    """The catalog's creatures, by name: COVERAGE_PORT's build, the
+    """The catalog's unique creatures, by name: COVERAGE_PORT's build, the
     process's port restored after."""
-    before = knowledge.uses_catalog()
-    knowledge.use_port(COVERAGE_PORT)
-    names = list(knowledge.catalog_names()) if knowledge.uses_catalog() else list(knowledge.creature_names())
-    if not before:
-        knowledge.use_port("")
-    return names
+    global _creatures_cache
+    with _creatures_lock:
+        if _creatures_cache is None:
+            before = knowledge.uses_catalog()
+            knowledge.use_port(COVERAGE_PORT)
+            raw = list(knowledge.catalog_names()) if knowledge.uses_catalog() else list(knowledge.creature_names())
+            if not before:
+                knowledge.use_port("")
+            _creatures_cache = list(dict.fromkeys(raw))
+        return list(_creatures_cache)
 
 
-def coverage(home: Path, *, platform: str = "", build: str = "", klass: str = "") -> dict[str, Any]:
-    """Build/Balrog evidence, optionally scoped to an exact build, port and class."""
-    from .item_coverage import COUNTERS
-    def selected(record: dict[str, Any]) -> bool:
-        return (record.get("queue") in (*COVERAGE_QUEUES, "scenario")
-                and (not platform or record.get("platform") == platform)
-                and (not build or record.get("build") == build)
-                and (not klass or record.get("character", "").rsplit("-", 1)[-1] == klass))
-    runs = [r for r in cached(home / "runs.jsonl", queue_records) or [] if selected(r)]
-    scenarios = [r for path in home.glob("scenarios/*/result.json")
-                 if (r := cached(path, read_json)) and selected(r)]
-    run_ids = {r["id"] for r in runs}
-    catalog_path = home / "builds" / build / "platforms/shared/item_catalog/item_catalog_spec.json" if build else None
-    if catalog_path is not None and not catalog_path.exists():
-        catalog_path = None
-    catalog = knowledge.item_catalog(catalog_path)
-    catalog_signature = knowledge.item_catalog_signature(catalog_path)
+def release_id(build: str) -> str:
+    """Return the game-commit release prefix for ``build``, stripping any ``-bot-<hash>`` suffix."""
+    return build.split("-bot-", 1)[0] if build else ""
+
+
+def _build_matches(record_build: str, target: str) -> bool:
+    if not target:
+        return True
+    if "-bot-" in target:
+        return record_build == target
+    return record_build == target or release_id(record_build) == target
+
+
+def _safe_path_part(value: str) -> bool:
+    return bool(value) and "/" not in value and "\\" not in value and ".." not in value
+
+
+def _safe_ts(val: Any, fallback: float = 0.0) -> float:
+    if isinstance(val, (int, float)) and not isinstance(val, bool):
+        return float(val)
+    if isinstance(val, str):
+        try:
+            return float(val)
+        except ValueError:
+            return fallback
+    return fallback
+
+
+def _safe_mtime(path: Path) -> float:
+    try:
+        return path.stat().st_mtime
+    except OSError:
+        return 0.0
+
+
+_cov_session_local = threading.local()
+
+
+@contextmanager
+def coverage_session(skip_details_for: set[str] | frozenset[str] = frozenset()):
+    """Reuse one split-release pass between ``coverage()`` and ``coverage_by_release()``."""
+    prev = getattr(_cov_session_local, "bundle", None)
+    slot: dict[str, Any] = {"skip": frozenset(skip_details_for)}
+    _cov_session_local.bundle = slot
+    try:
+        yield slot
+    finally:
+        _cov_session_local.bundle = prev
+
+
+def _index_build_specs(home: Path) -> dict[str, Path]:
+    specs: dict[str, Path] = {}
+    builds_dir = home / "builds"
+    if not builds_dir.is_dir():
+        return specs
+    try:
+        children = sorted(builds_dir.iterdir())
+    except OSError:
+        return specs
+    for child in children:
+        spec = child / "platforms/shared/item_catalog/item_catalog_spec.json"
+        if spec.is_file():
+            specs.setdefault(child.name, spec)
+            specs.setdefault(release_id(child.name), spec)
+    return specs
+
+
+def _resolve_catalog(
+    home: Path,
+    build: str = "",
+    cache: dict[str, tuple[dict[int, Any], str, set[str]]] | None = None,
+    build_specs: dict[str, Path] | None = None,
+) -> tuple[dict[int, Any], str, set[str]]:
+    rel = release_id(build)
+    spec: Path | None = None
+    if build_specs is not None:
+        for candidate in (build, rel):
+            if _safe_path_part(candidate) and candidate in build_specs:
+                spec = build_specs[candidate]
+                break
+    else:
+        for candidate in (build, rel):
+            if not _safe_path_part(candidate):
+                continue
+            p = home / "builds" / candidate / "platforms/shared/item_catalog/item_catalog_spec.json"
+            if p.exists():
+                spec = p
+                break
+        if spec is None and _safe_path_part(rel):
+            builds_dir = home / "builds"
+            if builds_dir.is_dir():
+                for child in sorted(builds_dir.glob(f"{rel}-bot-*")):
+                    p = child / "platforms/shared/item_catalog/item_catalog_spec.json"
+                    if p.exists():
+                        spec = p
+                        break
+    key = str(spec) if spec is not None else ""
+    if cache is not None and key in cache:
+        return cache[key]
+    cat = knowledge.item_catalog(spec)
+    sig = knowledge.item_catalog_signature(spec)
+    usable_ids = {str(item.id) for item in cat.values() if item.category not in NOT_USED}
+    val = (cat, sig, usable_ids)
+    if cache is not None:
+        cache[key] = val
+    return val
+
+
+def _new_cov_bucket(
+    klass: str,
+    catalog: dict[int, Any],
+    catalog_sig: str,
+    monsters_list: list[str],
+    counters: tuple[str, ...],
+) -> dict[str, Any]:
     spells: dict[str, dict[str, Any]] = {}
     for caster in CLASSES:
         if klass and caster != klass:
@@ -330,87 +436,396 @@ def coverage(home: Path, *, platform: str = "", build: str = "", klass: str = ""
             entry["by_class"][caster] = {"cast": 0, "effect": 0, "run_cast": 0, "run_effect": 0,
                                          "legacy_cast": 0, "legacy_effect": 0,
                                          "scenario_cast": 0, "scenario_effect": 0}
-    dimensions: dict[tuple[str, str, str], int] = {}
-    for record in (*runs, *scenarios):
-        caster = record.get("character", "").rsplit("-", 1)[-1]
-        dimension = (record.get("platform") or "", record.get("build") or "", caster)
-        dimensions[dimension] = dimensions.get(dimension, 0) + 1
-        legacy = (record.get("features") or {}).get("casts_scope") != "run"
-        for name, cast in ((record.get("features") or {}).get("casts") or {}).items():
-            if name not in spells:
-                continue
-            entry = spells[name]
-            cell = entry["by_class"].get(caster)
-            for key in ("cast", "effect"):
-                value = int(bool(cast.get(key, 0)))
-                if record.get("queue") == "scenario":
-                    if key == "effect" and not record.get("passed"):
-                        value = 0
-                    entry["scenario_" + key] += value
-                    if cell is not None:
-                        cell["scenario_" + key] += value
-                    continue
-                if legacy:
-                    entry["legacy_" + key] += value
-                    if cell is not None:
-                        cell["legacy_" + key] += value
-                else:
-                    entry["run_" + key] += value
-                    if cell is not None:
-                        cell["run_" + key] += value
-                if not legacy or not build:
-                    entry[key] += value
-                    if cell is not None:
-                        cell[key] += value
     items_by_id = {str(item.id): {"name": item.name, "category": item.category[5:].lower(),
-                    **dict.fromkeys(COUNTERS, 0), "egos": {}, "verbs": {},
-                    "natural": dict.fromkeys(COUNTERS, 0), "controlled": dict.fromkeys(COUNTERS, 0)}
+                    **dict.fromkeys(counters, 0), "egos": {}, "verbs": {},
+                    "natural": dict.fromkeys(counters, 0), "controlled": dict.fromkeys(counters, 0)}
                    for item in catalog.values() if item.category not in NOT_USED}
-    unidentified_ids: dict[str, Any] = {}
-    foreign_catalogs: dict[str, int] = {}
-    outcome_logs = 0
+    return {
+        "light": False, "spells": spells, "items_by_id": items_by_id, "catalog_sig": catalog_sig,
+        "unidentified_ids": {}, "foreign_catalogs": {}, "outcome_logs": 0,
+        "scenario_count": 0, "run_count": 0, "dimensions": {},
+        "monster_stats": {}, "monsters_list": monsters_list,
+        "builds": set(), "commit": "", "latest": 0.0, "run_latest": 0.0,
+    }
+
+
+def _new_light_bucket(
+    catalog_sig: str,
+    usable_ids: set[str],
+    spells_total: int,
+    monsters_total: int,
+    known_spell_cells: set[tuple[str, str]],
+    known_monsters: set[str],
+) -> dict[str, Any]:
+    return {
+        "light": True, "catalog_sig": catalog_sig, "usable_ids": usable_ids,
+        "known_spell_cells": known_spell_cells, "known_monsters": known_monsters,
+        "spells_done": set(), "spells_total": spells_total,
+        "items_done": set(), "items_total": len(usable_ids),
+        "monsters_done": set(), "monsters_total": monsters_total,
+        "scenario_count": 0, "run_count": 0,
+        "builds": set(), "commit": "", "latest": 0.0, "run_latest": 0.0,
+    }
+
+
+def _note_release_meta(bucket: dict[str, Any], record: dict[str, Any], ts: float, *, is_run: bool = False) -> None:
+    rec_build = record.get("build") or ""
+    if rec_build:
+        bucket["builds"].add(rec_build)
+    commit = record.get("commit") or ""
+    if len(commit) > len(bucket["commit"]):
+        bucket["commit"] = commit
+    if ts > bucket["latest"]:
+        bucket["latest"] = ts
+    if is_run and ts > bucket["run_latest"]:
+        bucket["run_latest"] = ts
+
+
+def _add_spell_record(
+    bucket: dict[str, Any], record: dict[str, Any], *, include_legacy_in_effect: bool, ts: float = 0.0
+) -> None:
+    is_scenario = record.get("queue") == "scenario"
+    _note_release_meta(bucket, record, ts, is_run=not is_scenario)
+    if is_scenario:
+        bucket["scenario_count"] += 1
+    else:
+        bucket["run_count"] += 1
+    caster = record.get("character", "").rsplit("-", 1)[-1]
+    casts = (record.get("features") or {}).get("casts") or {}
+    if bucket["light"]:
+        legacy = (record.get("features") or {}).get("casts_scope") != "run"
+        if is_scenario and not record.get("passed"):
+            return
+        if not is_scenario and legacy and not include_legacy_in_effect:
+            return
+        for name, cast in casts.items():
+            cell = (name, caster)
+            if cell in bucket["known_spell_cells"] and cast.get("effect"):
+                bucket["spells_done"].add(cell)
+        return
+    dimension = (record.get("platform") or "", record.get("build") or "", caster)
+    bucket["dimensions"][dimension] = bucket["dimensions"].get(dimension, 0) + 1
+    legacy = (record.get("features") or {}).get("casts_scope") != "run"
+    spells = bucket["spells"]
+    for name, cast in casts.items():
+        if name not in spells:
+            continue
+        entry = spells[name]
+        cell = entry["by_class"].get(caster)
+        for key in ("cast", "effect"):
+            value = int(bool(cast.get(key, 0)))
+            if is_scenario:
+                if key == "effect" and not record.get("passed"):
+                    value = 0
+                entry["scenario_" + key] += value
+                if cell is not None:
+                    cell["scenario_" + key] += value
+                continue
+            if legacy:
+                entry["legacy_" + key] += value
+                if cell is not None:
+                    cell["legacy_" + key] += value
+            else:
+                entry["run_" + key] += value
+                if cell is not None:
+                    cell["run_" + key] += value
+            if not legacy or include_legacy_in_effect:
+                entry[key] += value
+                if cell is not None:
+                    cell[key] += value
+
+
+def _add_item_evidence(
+    bucket: dict[str, Any], evidence: dict[str, Any], counters: tuple[str, ...], ts: float = 0.0
+) -> None:
+    is_scenario = evidence.get("queue") == "scenario"
+    _note_release_meta(bucket, evidence, ts, is_run=not is_scenario)
+    if evidence.get("catalog") != bucket["catalog_sig"]:
+        if not bucket["light"]:
+            bucket["outcome_logs"] += 1
+            signature = evidence.get("catalog") or "unknown"
+            bucket["foreign_catalogs"][signature] = bucket["foreign_catalogs"].get(signature, 0) + 1
+        return
+    if bucket["light"]:
+        if is_scenario and not evidence.get("passed"):
+            return
+        usable = bucket["usable_ids"]
+        for item_id, counts in evidence.get("items", {}).items():
+            if item_id in usable and counts.get("effect_verified", 0):
+                bucket["items_done"].add(item_id)
+        return
+    bucket["outcome_logs"] += 1
+    items_by_id = bucket["items_by_id"]
+    for item_id, counts in evidence.get("items", {}).items():
+        if item_id not in items_by_id:
+            bucket["unidentified_ids"][item_id] = counts
+            continue
+        entry = items_by_id[item_id]
+        source = "controlled" if is_scenario else "natural"
+        for key in counters:
+            count = counts.get(key, 0)
+            if source == "controlled" and key == "effect_verified" and not evidence.get("passed"):
+                count = 0
+            entry[key] += count
+            entry[source][key] += count
+        for key in ("egos", "verbs"):
+            for name, count in counts.get(key, {}).items():
+                entry[key][name] = entry[key].get(name, 0) + count
+
+
+def _add_monster_events(bucket: dict[str, Any], slain: dict[str, int], met: list[str]) -> None:
+    if bucket["light"]:
+        known = bucket["known_monsters"]
+        done = bucket["monsters_done"]
+        for name in slain:
+            if name in known:
+                done.add(name)
+        for name in met:
+            if name in known:
+                done.add(name)
+        return
+    stats = bucket["monster_stats"]
+    for field, names in (("slain", slain), ("met", met)):
+        for name in names:
+            entry = stats.setdefault(name, {"met": 0, "slain": 0})
+            entry[field] += 1
+
+
+def _cov_counts(bucket: dict[str, Any], *, include_legacy: bool) -> dict[str, int]:
+    if bucket["light"]:
+        return {
+            "spells_done": len(bucket["spells_done"]), "spells_total": bucket["spells_total"],
+            "items_done": len(bucket["items_done"]), "items_total": bucket["items_total"],
+            "monsters_done": len(bucket["monsters_done"]), "monsters_total": bucket["monsters_total"],
+        }
+    spells_total = 0
+    spells_done = 0
+    for s in bucket["spells"].values():
+        for cell in s["by_class"].values():
+            spells_total += 1
+            if cell["run_effect"] or cell["scenario_effect"] or (include_legacy and cell["legacy_effect"]):
+                spells_done += 1
+    items_total = len(bucket["items_by_id"])
+    items_done = sum(1 for it in bucket["items_by_id"].values() if it["effect_verified"])
+    monsters_total = len(bucket["monsters_list"])
+    stats = bucket["monster_stats"]
+    monsters_done = sum(1 for m in bucket["monsters_list"]
+                        if (stats.get(m) or {}).get("met") or (stats.get(m) or {}).get("slain"))
+    return {
+        "spells_done": spells_done, "spells_total": spells_total,
+        "items_done": items_done, "items_total": items_total,
+        "monsters_done": monsters_done, "monsters_total": monsters_total,
+    }
+
+
+def _finalize_cov_bucket(
+    bucket: dict[str, Any], *, platform: str, build: str, klass: str
+) -> dict[str, Any]:
+    stats = bucket["monster_stats"]
+    monsters = {name: {"met": stats.get(name, {}).get("met", 0),
+                       "slain": stats.get(name, {}).get("slain", 0)}
+                for name in bucket["monsters_list"]}
+    return {
+        "spells": bucket["spells"], "items_by_id": bucket["items_by_id"],
+        "unidentified_ids": bucket["unidentified_ids"],
+        "catalog": bucket["catalog_sig"], "foreign_catalogs": bucket["foreign_catalogs"],
+        "monsters": monsters,
+        "runs": bucket["run_count"],
+        "runs_with_item_outcomes": bucket["outcome_logs"],
+        "controlled_scenarios": bucket["scenario_count"],
+        "queues": list(COVERAGE_QUEUES),
+        "scope": {"platform": platform, "build": build, "class": klass},
+        "scopes": [{"platform": p, "build": b, "class": c, "records": n}
+                   for (p, b, c), n in sorted(bucket["dimensions"].items())],
+    }
+
+
+def _collect_coverage(
+    home: Path,
+    *,
+    platform: str = "",
+    build: str = "",
+    klass: str = "",
+    split_releases: bool = False,
+    light_releases: bool = False,
+    skip_details_for: frozenset[str] = frozenset(),
+) -> tuple[dict[str, Any], dict[str, dict[str, Any]]]:
+    from .item_coverage import COUNTERS
+
+    def selected(record: dict[str, Any]) -> bool:
+        return (record.get("queue") in (*COVERAGE_QUEUES, "scenario")
+                and (not platform or record.get("platform") == platform)
+                and _build_matches(record.get("build") or "", build)
+                and (not klass or record.get("character", "").rsplit("-", 1)[-1] == klass))
+
+    runs = [r for r in cached(home / "runs.jsonl", queue_records) or [] if selected(r)]
+    scenario_items: list[tuple[Path, dict[str, Any]]] = []
+    for path in home.glob("scenarios/*/result.json"):
+        if (r := cached(path, read_json)) and selected(r):
+            scenario_items.append((path, r))
+    cat_cache: dict[str, tuple[dict[int, Any], str, set[str]]] = {}
+    build_specs = _index_build_specs(home)
+    monsters_list = list(dict.fromkeys(coverage_creatures()))
+    catalog, catalog_signature, _ = _resolve_catalog(home, build, cat_cache, build_specs)
+    overall = _new_cov_bucket(klass, catalog, catalog_signature, monsters_list, COUNTERS)
+    known_spell_cells = {
+        (name, caster) for name, entry in overall["spells"].items() for caster in entry["by_class"]
+    }
+    known_monsters = set(monsters_list)
+    by_rel: dict[str, dict[str, Any]] = {}
+
+    def rel_bucket(record: dict[str, Any]) -> dict[str, Any] | None:
+        if not split_releases:
+            return None
+        rel = release_id(record.get("build") or "")
+        if not rel:
+            return None
+        if rel not in by_rel:
+            rcat, rsig, r_usable = _resolve_catalog(home, rel, cat_cache, build_specs)
+            if light_releases or rel in skip_details_for:
+                by_rel[rel] = _new_light_bucket(
+                    rsig, r_usable, len(known_spell_cells), len(monsters_list),
+                    known_spell_cells, known_monsters,
+                )
+            else:
+                by_rel[rel] = _new_cov_bucket(klass, rcat, rsig, monsters_list, COUNTERS)
+        return by_rel[rel]
+
+    include_legacy = not build
+    seen_runs: dict[str, str] = {}
+    for r in runs:
+        ts = _safe_ts(r.get("ended"), _safe_ts(r.get("started"), 0.0))
+        _add_spell_record(overall, r, include_legacy_in_effect=include_legacy, ts=ts)
+        rel = release_id(r.get("build") or "")
+        if (rb := rel_bucket(r)) is not None:
+            _add_spell_record(rb, r, include_legacy_in_effect=False, ts=ts)
+        seen_runs[r["id"]] = rel
+    for path, r in scenario_items:
+        ts = _safe_ts(r.get("ended"), _safe_ts(r.get("started"), 0.0))
+        if not ts and split_releases:
+            ts = _safe_mtime(path)
+        _add_spell_record(overall, r, include_legacy_in_effect=include_legacy, ts=ts)
+        if (rb := rel_bucket(r)) is not None:
+            _add_spell_record(rb, r, include_legacy_in_effect=False, ts=ts)
     for path in (*home.glob("runs/*/item-coverage.json"), *home.glob("scenarios/*/item-coverage.json")):
         evidence = cached(path, read_json) or {}
         if not selected(evidence):
             continue
-        outcome_logs += 1
-        if evidence.get("catalog") != catalog_signature:
-            signature = evidence.get("catalog") or "unknown"
-            foreign_catalogs[signature] = foreign_catalogs.get(signature, 0) + 1
-            continue
-        for item_id, counts in evidence.get("items", {}).items():
-            if item_id not in items_by_id:
-                unidentified_ids[item_id] = counts
-                continue
-            entry = items_by_id[item_id]
-            source = "controlled" if evidence.get("queue") == "scenario" else "natural"
-            for key in COUNTERS:
-                count = counts.get(key, 0)
-                if source == "controlled" and key == "effect_verified" and not evidence.get("passed"):
-                    count = 0
-                entry[key] += count
-                entry[source][key] += count
-            for key in ("egos", "verbs"):
-                for name, count in counts.get(key, {}).items():
-                    entry[key][name] = entry[key].get(name, 0) + count
-    stats: dict[str, dict[str, int]] = {}
-    for run_id in run_ids:
+        ts = _safe_ts(evidence.get("ended"), _safe_ts(evidence.get("started"), 0.0))
+        if not ts and split_releases and evidence.get("queue") == "scenario":
+            ts = _safe_mtime(path)
+        _add_item_evidence(overall, evidence, COUNTERS, ts=ts)
+        if (rb := rel_bucket(evidence)) is not None:
+            _add_item_evidence(rb, evidence, COUNTERS, ts=ts)
+    for run_id, rel in seen_runs.items():
         events = home / "runs" / run_id / "events.jsonl"
-        for field, names in (("slain", cached(events, kill_counts) or {}), ("met", cached(events, met_names) or [])):
-            for name in names:
-                entry = stats.setdefault(name, {"met": 0, "slain": 0})
-                entry[field] += 1
-    monsters = {name: {"met": stats.get(name, {}).get("met", 0),
-                       "slain": stats.get(name, {}).get("slain", 0)}
-                for name in coverage_creatures()}
-    return {"spells": spells, "items_by_id": items_by_id, "unidentified_ids": unidentified_ids,
-            "catalog": catalog_signature, "foreign_catalogs": foreign_catalogs,
-            "monsters": monsters,
-            "runs_with_item_outcomes": outcome_logs,
-            "controlled_scenarios": len(scenarios),
-            "queues": list(COVERAGE_QUEUES), "scope": {"platform": platform, "build": build, "class": klass},
-            "scopes": [{"platform": p, "build": b, "class": c, "records": n}
-                       for (p, b, c), n in sorted(dimensions.items())]}
+        slain = cached(events, kill_counts) or {}
+        met = cached(events, met_names) or []
+        _add_monster_events(overall, slain, met)
+        if split_releases and rel in by_rel:
+            _add_monster_events(by_rel[rel], slain, met)
+    return overall, by_rel
+
+
+def coverage(home: Path, *, platform: str = "", build: str = "", klass: str = "") -> dict[str, Any]:
+    """Build/Balrog evidence, optionally scoped to an exact build or release, port and class."""
+    split_releases = not build
+    sess = getattr(_cov_session_local, "bundle", None)
+    use_full_session = split_releases and sess is not None and not platform and not klass
+    skip_rels = sess.get("skip", frozenset()) if use_full_session else frozenset()
+    overall, by_rel = _collect_coverage(
+        home, platform=platform, build=build, klass=klass,
+        split_releases=split_releases, light_releases=not use_full_session,
+        skip_details_for=skip_rels,
+    )
+    out = _finalize_cov_bucket(overall, platform=platform, build=build, klass=klass)
+    if split_releases:
+        releases: list[dict[str, Any]] = []
+        for rel, bucket in sorted(
+            by_rel.items(),
+            key=lambda kv: (1 if kv[1]["run_latest"] > 0 else 0, kv[1]["run_latest"] or kv[1]["latest"], kv[0]),
+            reverse=True,
+        ):
+            commit = bucket["commit"] or rel
+            counts = _cov_counts(bucket, include_legacy=False)
+            releases.append({
+                "release": rel, "commit": commit, "tags": commit_tags(commit),
+                "subject": commit_subject(commit), "builds": sorted(bucket["builds"]),
+                "latest": bucket["run_latest"] or bucket["latest"], "runs": bucket["run_count"],
+                "scenarios": bucket["scenario_count"], **counts,
+            })
+        out["releases"] = releases
+        out["default_release"] = releases[0]["release"] if releases else ""
+        if use_full_session:
+            sess["by_rel"] = {
+                rel: _finalize_cov_bucket(bucket, platform="", build=rel, klass="")
+                for rel, bucket in by_rel.items()
+                if not bucket["light"]
+            }
+            sess["home"] = str(home)
+    return out
+
+
+def coverage_by_release(home: Path) -> dict[str, dict[str, Any]]:
+    """Return finalized coverage dicts keyed by game-commit release ID."""
+    sess = getattr(_cov_session_local, "bundle", None)
+    if sess is not None and sess.get("home") == str(home) and "by_rel" in sess:
+        return sess["by_rel"]
+    skip = sess.get("skip", frozenset()) if sess is not None else frozenset()
+    _, by_rel = _collect_coverage(home, split_releases=True, light_releases=False, skip_details_for=skip)
+    return {rel: _finalize_cov_bucket(bucket, platform="", build=rel, klass="")
+            for rel, bucket in by_rel.items()
+            if not bucket["light"]}
+
+
+_HTTP_COV_TTL = 10.0
+_http_cov_lock = threading.Lock()
+_http_cov_cache: tuple[str, tuple[int, int, int], float, dict[str, Any], dict[str, dict[str, Any]]] | None = None
+
+
+def _home_cov_stamp(home: Path) -> tuple[int, int, int]:
+    try:
+        rs = (home / "runs.jsonl").stat()
+        r_stamp = (rs.st_mtime_ns, rs.st_size)
+    except OSError:
+        r_stamp = (0, 0)
+    try:
+        s_stamp = (home / "scenarios").stat().st_mtime_ns
+    except OSError:
+        s_stamp = 0
+    return (r_stamp[0], r_stamp[1], s_stamp)
+
+
+def _empty_coverage(home: Path, *, platform: str = "", build: str = "", klass: str = "") -> dict[str, Any]:
+    from .item_coverage import COUNTERS
+    monsters_list = list(dict.fromkeys(coverage_creatures()))
+    cat, sig, _ = _resolve_catalog(home, build)
+    bucket = _new_cov_bucket(klass, cat, sig, monsters_list, COUNTERS)
+    return _finalize_cov_bucket(bucket, platform=platform, build=build, klass=klass)
+
+
+def _http_coverage(home: Path, *, platform: str = "", build: str = "", klass: str = "") -> dict[str, Any]:
+    """Serve live HTTP coverage routes from a stamp-validated single-pass bundle cache."""
+    global _http_cov_cache
+    if platform or klass or "-bot-" in build:
+        return coverage(home, platform=platform, build=build, klass=klass)
+    key = str(home)
+    stamp = _home_cov_stamp(home)
+    now = time.monotonic()
+    with _http_cov_lock:
+        entry = _http_cov_cache
+        if entry is not None and entry[0] == key and entry[1] == stamp and now - entry[2] < _HTTP_COV_TTL:
+            all_cov, by_rel = entry[3], entry[4]
+        else:
+            with coverage_session():
+                all_cov = coverage(home)
+                by_rel = coverage_by_release(home)
+            _http_cov_cache = (key, _home_cov_stamp(home), time.monotonic(), all_cov, by_rel)
+    if not build:
+        return all_cov
+    if build in by_rel:
+        return by_rel[build]
+    return _empty_coverage(home, platform=platform, build=build, klass=klass)
 
 
 def balrog_kills(home: Path, since: str = "") -> dict[str, Any]:
@@ -1695,7 +2110,7 @@ def queue_section(section: str) -> dict[str, Any]:
     from . import queue as q
     home = q.HOME
     if section == "coverage":
-        return {"now": time.time(), "coverage": coverage(home)}
+        return {"now": time.time(), "coverage": _http_coverage(home)}
     if section == "monsters":
         since = q.load_config().get("stats_since", "")
         return {"now": time.time(), "monsters": monster_stats(home, since)}
@@ -1819,8 +2234,8 @@ def make_handler() -> type[BaseHTTPRequestHandler]:
                 kind = "application/json"
             elif url.path == "/api/coverage":
                 from .queue import HOME
-                body = json.dumps(coverage(HOME, platform=query.get("platform", ""), build=query.get("build", ""),
-                                           klass=query.get("class", "")), default=str).encode()
+                body = json.dumps(_http_coverage(HOME, platform=query.get("platform", ""), build=query.get("build", ""),
+                                                 klass=query.get("class", "")), default=str).encode()
                 kind = "application/json"
             elif url.path == "/api/queue_run":
                 body = json.dumps(queue_run(query.get("id", "")), default=str).encode()
