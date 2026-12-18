@@ -4,6 +4,7 @@ Status: revision 8, 2026-10-22. M0, M1, and M2 are implemented and their exit
 criteria are met (§8.1–§8.3), re-verified after the F-M2 game fixes. M3 meets
 its exit criterion at the 16/20 bar (§14.9); the game defects it found are in
 §14.10.
+
 - Revision 2 folds in an adversarial review by three reviewers: a staff
   engineer, an engineering manager, and a 6502 performance specialist.
 - Maintainer decisions are in §13.
@@ -106,11 +107,11 @@ reinforcement learning a non-goal. The learning loop lives in development
 7. **Build only what the current goal needs.** A component enters Part I only
    when one of the three goals requires it.
 
-# Part I — Binding scope: M0–M2
+## Part I — Binding scope: M0–M2
 
 ## 5. Shape, location, dependencies
 
-```
+```text
  goal (Python fn) ─► session loop ─► brain v0 ─► one key
                         ▲                         │
           fair-play view│                         ▼
@@ -180,7 +181,7 @@ reinforcement learning a non-goal. The learning loop lives in development
 
 **Launch.** Every resource is pinned:
 
-```
+```sh
 x64sc -default -config /dev/null +saveres -console +sound -sounddev dummy
       -warp -pal -seed 1 -reu -reusize 512 -drive8type 1541 -drive8truedrive
       -binarymonitor -binarymonitoraddress 127.0.0.1:<port>
@@ -560,7 +561,7 @@ original v0 description follows.
   `goals.py` through `/api/milestone` (`dashboard.legend`), so it cannot
   drift from the bars it explains.
 
-#### Publishing (`make playtest-publish`, https://playtest.moria8.org)
+#### Publishing (`make playtest-publish`, <https://playtest.moria8.org>)
 
 The dashboard is public (maintainer, 2026-10-27). `playtest/moria_playtest/publish.py`
 writes it as static files every 30 s under `build/playtest/publish/`: the page
@@ -1040,7 +1041,7 @@ Throughput for planning (steps/s, cycles per game turn) is taken from items
   Only the active tier is resident (`core/tier_manager.s`). Part I reads only
   the resident records it needs.
 
-# Part II — Vision (non-binding)
+## Part II — Vision (non-binding)
 
 Part II is re-planned each time a goal starts working. Nothing in it is
 authorized until it moves into Part I.
@@ -1959,7 +1960,6 @@ Harness support: `--character` on every session mode
 (`make playtest-qualify CHARACTER=human-warrior`); the names are in
 `playtest/moria_playtest/goals.py` (`CHARACTERS`).
 
-
 Weak-by-design combinations (maintainer decision 2026-10-24, during M5a
 round 9: "it might be fair to consider that halfling and gnome are just not
 appropriate for warriors"; chose "freeze at their level"): Halfling and
@@ -2321,7 +2321,6 @@ an `unknown_prompt` finding, since `expects_item_prompt` ignored the drop the
 bot had asked for. Detect Monsters, which M5e had expected to need, was not
 needed for the bar.
 
-
 ## 20. M5f: every other race (from 2026-10-26)
 
 Started by the maintainer on 2026-10-26 (`/goal M5f make it so`): the 17
@@ -2386,7 +2385,7 @@ Priests 5 of 40 worse) and a stairs tether for fragile casters (35 against
 ### 20.4 Tooling
 
 The traces record the status line and the bot's potions and oil; the
-dashboard became one page and is published to https://playtest.moria8.org
+dashboard became one page and is published to <https://playtest.moria8.org>
 (§6.9); VICE can run JiffyDOS or any other ROM pair (§6.1).
 
 ### 20.5 Freeze (2026-10-27)
@@ -2477,7 +2476,6 @@ deeper goals are clvl 25 and DL 30; the Balrog is M8.
   confusion before reading a scroll.
 - **The Balrog:** the deep ladder (§12.4), the danger model and readiness
   checklists (§12.3), and the assisted track (§12.1), on the C64.
-
 
 ### 21.6 The port layer (from 2026-10-27)
 
@@ -3449,6 +3447,7 @@ by name, a town 'p' named "Grey Mushroom patch" turned the squares it walked
 into still hazards and walled the replayed Paladin off the stairs.
 
 **Phase 5 lore and item audit (2026-11-16).**
+
 - *Lore by kind.* A creature the view names is judged by its own kind:
   `Brain.slow`, `outpaced`, `fragile` and `avoided`, through
   `knowledge.fragile_names` and `outpaced_names`. A nameless creature is

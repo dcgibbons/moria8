@@ -3,7 +3,7 @@
 ## Save Format Compatibility
 
 Current builds use **Save Format V3** (`SAVE_VERSION = $23`, `"M8SV"` header
-encoding platform, geometry, and monster table size) across all nine active
+encoding platform, geometry, and monster table size) across all ten active
 platforms, and seamlessly upgrade **Save Format V2** (`$22`) files on load.
 
 - **`Unsupported save.`:** Older saves prior to V2 (`< $22`, including Save
@@ -16,12 +16,11 @@ platforms, and seamlessly upgrade **Save Format V2** (`$22`) files on load.
   legacy V2 cross-geometry save disk mismatch — see below).
 - **Cross-geometry saves (`80x48` vs. `198x66`) are NOT compatible:** Save Format
   V3 (`$23`) writes the full active map and active monster table (`80x48` / `32`
-  monsters = `7,858` bytes total on **C64, Plus/4, and Atari 8-bit**;
+  monsters = `7,858` bytes total on **C64, Plus/4, VIC-20, and Atari 8-bit**;
   `198x66` / `48` monsters = `17,356` bytes total on **C128, Apple IIe,
   Commander X16, BBC Master 128, CP/M 2.2 Z80, and CP/M 2.2 Intel 8080**; legacy
-  V2 was `17,164` bytes). **Never share save disks between 40-column (`80x48`)
-  and 80-column
-  (`198x66`) machines:**
+  V2 was `17,164` bytes). **Never share save disks between `80x48` and
+  `198x66` machines:**
   - Save V3 (`"M8SV"`) encodes platform, layout, and `MAX_MONSTERS` in its
     header, so cross-platform/cross-geometry V3 saves are rejected up front with
     **`Unsupported save.`**.
@@ -41,21 +40,37 @@ platforms, and seamlessly upgrade **Save Format V2** (`$22`) files on load.
 
 ## Cartridge Media & Saves
 
-The five cartridge releases (`moria8-c64.crt`, `moria8-c128.crt`,
-`moria8-plus4.crt`, `moria8-cx16.crt`, `moria8-atari8.car`) load resident code,
-overlays, and monster/item catalogs directly from read-only cartridge ROM, so
-no program disk swaps are needed during play. However, saves and high scores
-still require writable storage configured in **`D)isk Setup`** on the title
-screen:
+The six cartridge releases (`moria8-c64.crt`, `moria8-c128.crt`,
+`moria8-plus4.crt`, `moria8-vic20.crt`, `moria8-cx16.crt`, `moria8-atari8.car`)
+load resident code, overlays, and monster/item catalogs directly from read-only
+cartridge ROM, so no program disk swaps are needed during play. VIC-20 UltiMem
+also provides built-in writable Flash save slots; the other cartridges (and
+optional VIC-20 disk saves) require writable storage configured in **`D)isk Setup`**
+on the title screen:
 
 - **C64 / C128 / Plus/4 cartridges:** Attach a separate writable `.d64`/`.d71`/
   `.d81` disk (devices 8–11) and initialize it with `D)isk Setup`.
+- **VIC-20 UltiMem `.crt`:** Save directly to built-in UltiMem Flash slots, or
+  switch to an attached writable `.d64` drive (`8`–`11`) in `D)isk Setup`.
 - **Atari 8-bit AtariMax `.car`:** `D)isk Setup` shows `Program: Cartridge`
   and `1) Use D1: for saves` (or `2) Pick save drive` for `D1:`–`D4:`). Attach
   a writable DOS 2.5 `.atr` save disk (do not leave a Program Disk containing
   `TITLE.DAT` in the save drive).
 - **Commander X16 `.crt`:** Attach an SD card or pass `-fsroot <dir>` in
   `x16emu` for writable save storage on device 8–11.
+
+## Commodore VIC-20 (UltiMem & Penultimate+3dcr)
+
+- **UltiMem 8 MB (`moria8-vic20.crt`, `moria8-vic20.zip`):** Boots directly into
+  hybrid `24×24` color gameplay / `40×24` bitmap menus without a disk drive.
+  Saves default to UltiMem writable Flash slots (`1`–`4`); if using optional
+  IEC `.d64` saves via `D)isk Setup`, attach a separate formatted disk on
+  devices `8`–`11`.
+- **Penultimate+3dcr 280K (`moria8-vic20-p3.d64`, `moria8-vic20-p3.zip`):**
+  Requires a Penultimate+3dcr (or compatible `280 KB` banked RAM expansion at
+  `$9806`) and streams bank bundles (`M8B0`–`M8B6`) from SD2IEC or 1541. Do not
+  attempt to save onto the program disk; attach a separate save disk (or switch
+  to a writable `.d64` in `D)isk Setup`).
 
 ## Apple IIe Storage Errors
 

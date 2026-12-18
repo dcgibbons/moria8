@@ -41,7 +41,7 @@ in particular) have been developed with 8-bit constraints, so surely Moria with
 its simpler terminal UI (TUI) could be made to work? And of course, it could
 be, but not using the original source as is.
 
-[BASIC][basic] isn't a great option for a full port - it is much too slow and 
+[BASIC][basic] isn't a great option for a full port - it is much too slow and
 the memory isn't ample enough on most platforms. The Commodore 128 BASIC would
 work, but even there the combination of code + data would be difficult to
 manage in the available address space without a lot of overlays.

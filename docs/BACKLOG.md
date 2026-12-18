@@ -116,6 +116,28 @@ Acceptance target:
 - Each is applied only when a feature needs the room, with its cost measured
   (cycles on the hot path, or the disk loads added) and accepted.
 
+### VIC-20 Penultimate+3dcr parity & hardening polish (2026-12-18)
+
+Follow-ups from the `v2.1.0` port-parity audit (non-blocking for release; zero
+gameplay impact):
+
+- **Add `< 64` bounds clamp on `+3dcr` bounce-buffer prints:**
+  `hal_msg_print_indirect_aux` (`platforms/commodore/vic20/main.s:1518-1529`)
+  copies via `iny/bne` into the `64`-byte `VIC_BOUNCE_BUF_BASE` (`$0FC0`,
+  `platforms/commodore/vic20/memory.s:86`). Current `VicRuntime` strings are all
+  `<= 40` bytes, but an explicit `< 64` guard prevents overrunning `$1000` if a
+  longer string is routed through it later.
+- **Metadata & build/checker hygiene:** Update
+  `platforms/commodore/vic20/hal/manifest.json` (`"color_ram": null` and `+3dcr`
+  description), remove the unused `$(OUTVIC20_P3)/item.cat` rule in
+  `platforms/commodore/Makefile:1059-1073`, and extend
+  `tools/check_item_catalog_ports.py` to validate `+3dcr` `item_cat_p3.s`
+  directly (currently covered separately by `make_vic20_p3.py --selftest`).
+- **Minor `+3dcr` SysInfo/Storage cleanup:** Hide UltiMem Flash labels on
+  `+3dcr` in `platforms/commodore/vic20/legal_sysinfo.s:41-59`, and clean up the
+  asymmetric raw `$00` edge comparison in
+  `platforms/commodore/vic20/storage.s:438-458`.
+
 ## Apple IIe
 
 ### Investigate AppleSqueezer accelerator incompatibility
@@ -168,6 +190,28 @@ Acceptance target:
 - On real hardware: SHIFT+Q, then Y pressed while Q is still down and Q let
   go first, leaves "Do you really want to quit? Y/N" waiting (Atari and X16);
   pressing STOP and then opening help shows no 0.25 s pause (X16).
+
+## CP/M Ports
+
+### CP/M Intel 8080 parity & polish (2026-12-18)
+
+Follow-ups from the `v2.1.0` port-parity audit (non-blocking for release; zero
+gameplay impact):
+
+- **Add missing `v` System Info telemetry rows on `cpm8080`:**
+  `platforms/8080/cpm/ovl_legal.asm:471` omits the 4 live session telemetry
+  rows (`Session`, `Active`, `Mode`/`Flags`, `RNG`) shown by Z80
+  `platforms/z80/cpm/ovl_legal.asm:494-601`.
+- **Align ANSI `/V` tile colors for `%` and `^`:** `core/8080/viewport.asm:810`
+  renders Magma `%` in `COL_LGREY` and Trap `^` in `COL_LRED` instead of
+  `COL_RED` (`core/z80/viewport.asm:801`, `core/6502/color.s:25,27`).
+- **Remove dead Huffman call on Disk Setup:**
+  `platforms/8080/cpm/ovl_title.asm:119-122` calls `huff_decode_string` into
+  `line_buf` without reading the result.
+- **Static check for resident-return overlay cache rule:** Enforce in
+  `platforms/8080/cpm/check_memory_contract.py` that overlays cannot call a
+  resident helper that itself switches overlays while `trampolines.asm:209-219`
+  leaves `OVL_NONE` (`0`) on stack.
 
 ## Testing Infrastructure
 
@@ -280,4 +324,3 @@ Acceptance target:
     `5x+20` criticals stacked with `2x-4x` slay multipliers (`~260-300 -> 255`),
     while `ego_items.s` lives in tight banks (`Plus4 4.bank` `4 B`, `ATARI.BNK`
     `14 B`, `64.bank` `32 B`).
-

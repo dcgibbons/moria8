@@ -35,11 +35,14 @@ Switching `cache_survival_smoke` to the product disk image also eliminated the d
 ## 2. Explicit Non-Test Exclusions & Zero-`core/` Runner Defines
 
 ### Non-Test HAL / Architecture Symbols Excluded from the `55` Count
+
 - `HAL_PLATFORM_GAME_LOOP_PLAYER_MOVE_DIAG_LABELS` (`15` lines in `core/game_loop.s` and `core/player_move.s`): Enforced HAL lifecycle export flag (`tools/check_hal_lifecycle_exports.py`, `platforms/commodore/c128/hal/lifecycle_policy.s:89`) rather than a test variant build switch.
 - Architecture / segment-ownership flags (not test hooks): `DOOR_STATE_IN_DEFAULT_IMAGE`, `BYPASS_SLOT_PROMPT`, `CATALOG_REU`, `CMD_JAM_WRAPPER_CUSTOM`, `FULL_DETECT_EVIL_EFFECT`, `ITEM_ACTIONS_EARTHQUAKE_OWNER`, `ITEM_ACTIONS_MAP_AREA_OWNER`, `ITEM_SPAWN_IN_GEN_OVERLAY`, `MSG_HISTORY_IN_AUX`, `PICKER_IN_CHEST_OVERLAY`, `SCORE_IO_PLATFORM_CHANNEL_OUT`, `SCROLL_P3_EXISTING_OWNER`, `SCROLL_P3_NEW_OWNER`, `SPELL_EFFECTS_INCLUDE_IDENTIFY`, `STORAGE_STATUS_HELPER`.
 
 ### Tight Platform-Only Runner Defines (`0` `#if`/`#elif` lines in `core/`)
+
 Several tight smoke variants do not appear in `core/` `#if` lines because their conditional hooks live solely in `platforms/`:
+
 - **Plus/4 (`47 B` free below `$C800`, TIGHT `< 64 B`):** `PLUS4_TEST_SCRIPTED_WAND_SELECTOR_PRODUCT` (`platforms/commodore/plus4/run_testsplus4.sh:1241`, `run_wand_selector_product_smoke`) — 0 lines in `core/`, tight #2 variant on Plus/4.
 - **C64 (`+76 B` `.prg` delta vs `moria8.prg`):** `C64_TEST_SCRIPTED_ELEMENT_DIVISOR_PRODUCT` (`platforms/commodore/c64/run_tests.sh:1409`, `run_scripted_element_divisor_smoke`) — 0 lines in `core/`, largest `.prg` growth among un-symboled C64 smokes.
 - **Other `0`-`core/` runner defines:** `C128_CACHE_TEST_SKIP_OVERLAY` (`title:230 B` `skipovl2`), `C128_TEST_OVERLAY_TRANSITION_DIAG` (`overlaydiag`), `C128_TEST_REAL_BOOT_DIAG` (`realdiag`), `C128_TEST_TITLE_ART_CONTENT` (`titleart`, `172 B` free `< $6000`), `C128_TEST_SCRIPTED_CHANGE_SAVE_DRIVE_PRODUCT`, `C128_TEST_SCRIPTED_DISK_SETUP_SINGLE_DRIVE_RETURN_PRODUCT`, `C128_TEST_SCRIPTED_LOAD_THEN_SAVE_NEW_EMPTY_PRODUCT`, `C128_TEST_SCRIPTED_SINGLE_DRIVE_*` (fresh/corrupt/return), `C64_TEST_SCRIPTED_{CHANGE_SAVE_DRIVE,DISK_SETUP*,DUNGEON_ASCENT,GAME_OVER,LOAD_MISSING_SAVE,LOAD_THEN_SAVE_NEW_EMPTY,RETIREMENT,SINGLE_DRIVE_FRESH*,SINGLE_DRIVE_LOAD_CORRUPT,WIZARD_REVEAL}_PRODUCT`, and `PLUS4_TEST_SCRIPTED_{CHANGE_SAVE_DRIVE,DEATH_RETURN,DISARM,DISK_SETUP*,DUNGEON_ASCENT,DUNGEON_ENTRY,LOAD_MISSING_SAVE,LOAD_THEN_SAVE_NEW_EMPTY,LOAD_WRONG_MEDIA,NEW_GAME,OVERLAY_LOAD,RETIREMENT,SAVE_MEDIA_FAIL,SINGLE_DRIVE_FRESH*,SINGLE_DRIVE_LOAD_CORRUPT,SINGLE_DRIVE_LOAD_RETURN,SINGLE_DRIVE_SAVE_RETURN}_PRODUCT`.

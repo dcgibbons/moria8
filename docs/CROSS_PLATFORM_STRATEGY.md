@@ -24,7 +24,7 @@ ensure native performance and idiomatic hardware utilization.
 │   │   ├── c64/           # VIC-II, SID, D64 Serial Bus
 │   │   ├── c128/          # VDC, MMU, 2MHz mode
 │   │   ├── plus4/         # TED chip, 64KB RAM
-│   │   ├── vic20/         # VIC-I 160x192 40-col bitmap, UltiMem 512 KB
+│   │   ├── vic20/         # VIC-I hybrid 24x24 color / 40x24 bitmap, UltiMem 8 MB & Penultimate+3dcr 280K
 │   │   └── common/        # Shared KERNAL/VIC-II/SID/TED logic
 │   ├── z80/               # Zilog Z80 machines
 │   │   ├── cpm/           # CP/M 2.2 Z80 (52 KB TPA, ADM-3A/ANSI terminal, BDOS 6/33/34)
@@ -45,7 +45,7 @@ ensure native performance and idiomatic hardware utilization.
 
 ## 2. The Assembler & ISA (Instruction Set Architecture)
 
-* **The 6502 Track:** All active 6502/65C02 ports (C64, C128, Plus/4, Apple IIe,
+* **The 6502 Track:** All active 6502/65C02 ports (C64, C128, Plus/4, VIC-20, Apple IIe,
   Commander X16, Atari 8-bit, BBC Master 128) retain Kick Assembler per in-tree
   precedent; the earlier `ca65` migration note is superseded. Platform-specific
   configurations and segmenting are handled with Kick Assembler segment
@@ -363,8 +363,8 @@ The CP/M 2.2 Z80 port is the **8th active port** (`core/z80/` +
      image built and round-trip verified via pinned `cformat` + `ctools`.
 * **Testing & Playtest:** Verified completely offline without sockets via
   `platforms/z80/cpm/check_memory_contract.py` (`--milestone m5`), the custom C
-  Z80/BDOS/ANSI emulator **`tools/cpm_runner`** (`harness_smoke.py` `27` scenarios
-  + `RunCPM` boot parity), and the `cpm` AI playtest backend
+  Z80/BDOS/ANSI emulator **`tools/cpm_runner`** (`harness_smoke.py` `27` scenarios +
+  `RunCPM` boot parity), and the `cpm` AI playtest backend
   (`playtest/moria_playtest/ports.py` / `cpm.py`).
 
 ### 10.2 CP/M 2.2 Intel 8080 (`cpm8080`)
@@ -392,13 +392,14 @@ systems (IMSAI 8080, MITS Altair 8800, S-100) while leaving `cpm` Z80 untouched:
   (`28/28` `harness_smoke.py` scenarios), and authentic CP/M 2.2 boot parity in
   **`z80pack` `cpmsim -8`** (`tools/ensure_z80pack.sh`).
 
-## 11. Commodore VIC-20 (`UltiMem 512 KB`) Track
+## 11. Commodore VIC-20 (`UltiMem 8 MB` & `Penultimate+3dcr 280K`) Track
 
-The Commodore VIC-20 port lives under `platforms/commodore/vic20/` (`docs/VIC20_PORT_PLAN.md`, `docs/VIC20_MEMORY_CONTRACT.md`), targeting a stock unexpanded **Commodore VIC-20** (`MOS 6502`, NTSC `6560` / PAL `6561` VIC-I) equipped with an **UltiMem 512 KB** (`cartconv -t um`, `xvic -cartcrt`) cartridge:
+The Commodore VIC-20 port lives under `platforms/commodore/vic20/` (`docs/VIC20_PORT_PLAN.md`, `docs/VIC20_MEMORY_CONTRACT.md`), targeting a stock unexpanded **Commodore VIC-20** (`MOS 6502`, NTSC `6560` / PAL `6561` VIC-I) in two memory-expansion editions:
 
-* **Display (`160×192` VIC-I Bitmap, `40×24` Everywhere):** Uses `$9005=$CC`, `$9002=$14`, `$9003=$19` (`20×12` `8×16` cells) with fixed Screen Matrix `$1000–$10EF` (`$10..$FF`) and disjoint bitmap `$1100–$1FFF` (`3,840` B), rendering `40×24` text via a pre-shifted 128-glyph C64-screen-code-ordered `3×7`-in-`4×8` roguelike font (`font_4x8_left`/`right`). The `38×18` dungeon viewport (`Rows 2–19`) aligns cleanly to `8×16` Color RAM cell rows (`Cell Rows 1–9`), using priority-arbitrated `2×2` cell colors plus a runtime Monochrome toggle (`=` / Title `M`).
-* **UltiMem Memory & Banking (`$9FF0–$9FFF`):** `RAM123` (`$0400–$0FFF`) and `BLK1..3` (`$2000–$7FFF`) permanently map `27 KB` of UltiMem SRAM (`MAP_BASE` `80×48` at `$2000–$2EFF`, `VicResident` at `$3300–$7FFF`). `BLK5` (`$A000–$BFFF`) banks across `512 KB` Flash (`Banks 0..23` read-only game ROM: boot/fonts, resident cold-copy payload, `VicPlaySlot` Bank 4, `VicRuntime` Bank 5, 13 in-place overlays Banks 6..18, `LEGALUI` + `MONSTER.EXT` Bank 19, `VicAuxData` Bank 20, `VicHuffData` Bank 21, `MONSTER.CAT` Bank 22, `ITEM.CAT` Bank 23; and `Sectors 3–7` Banks `24, 32, 40, 48, 56` for 4 Save V3 slots + `HALL.OF.FAME`) and SRAM (`VIC_SRAM_AUX` Bank 4 for `recall[279]`/`store_*`/`ovl_vars`, `VIC_SRAM_SAVEBUF` Bank 5 for save staging).
-* **Audio & Dual Persistence:** Synthesizes all 10 `SFX_*` IDs across the 4-voice VIC-I (`$900A–$900E` + `$9004` raster pacing), and ships diskless out of the box with on-cartridge UltiMem Flash saves + optional Commodore IEC `1541`/SD2IEC `.d64` saves via Disk Setup (`D`).
+* **Hybrid Video Mode (`$9005=$C2` Native Color Gameplay <-> `$9005=$CC` 40×24 Bitmap Modals):** Shared identically across both UltiMem and Penultimate+3dcr. Boot, Title, Disk Setup, `GENERATING...`, Save Slots, and Town/Dungeon gameplay run in full-color `24×24` native character mode (`$1000-$123F` matrix + `$9400-$963F` Color RAM, `22×18` dungeon viewport + 3-row color HUD), while Chargen, Stores, Home, Inventory/Equipment/Character Sheet, Help, Recall, and Legal (`A`) switch to `40×24` monochrome `160×192` bitmap mode (`$1000-$10EF` matrix + `$1100-$1FFF` bitmap using `font_4x8_left`/`right`).
+* **UltiMem 8 MB (`moria8-vic20.crt`, `moria8-vic20.zip`):** `RAM123` (`$0400–$0FFF`) and `BLK1..2` (`$2000–$5FFF`) permanently map `19 KB` of UltiMem SRAM (`VicLowTramp`, `VicResident`); `BLK3` (`$6000–$7FFF`) switches `VicBlk3Main` (`3`), `VicBlk3Monster` (`4`), and `VicBlk3Aux` (`18`); and `BLK5` (`$A000–$BFFF`) banks across Flash Sectors `0..2` (`Banks 0..23` game ROM: `VicRuntime` `5`, 13 overlays `6..17` incl. split Bank 16 `Home`+`Title`, `LEGALUI`+`MONSTER.EXT` `19`, `MAP_BASE` `80×48` + `VicAuxData` `20`, `VicHuffData` `21`, `MONSTER.CAT` `22`, `ITEM.CAT` `23`), writable Flash Sectors `3..7` (`Banks 24, 32, 40, 48, 56` for 4 Save V3 slots + `VC.HALL.FAME`), and `1 MB` SRAM shadow banks (`4..21`, `24` recall, `25` save staging). Optional IEC `1541`/SD2IEC `.d64` saves are also available via Disk Setup (`D`).
+* **Penultimate+3dcr 280K (`moria8-vic20-p3.d64`, `moria8-vic20-p3.zip`):** Targets `$9806` all-or-nothing `8 × 35 KB` bank switching with `14–18`-cycle hardware settle stubs in internal RAM, four zero-copy native bank engines (`P3Bank1Code`, `P3Bank2Code`, `P3Bank3Code`, `P3Bank5Code`), SD2IEC auto-ready persistence, and `MORIA8.PRG` + `M8B0..6.PRG` packaging.
+* **Audio:** Both variants synthesize all 10 `SFX_*` IDs across the 4-voice VIC-I (`$900A–$900E` + `$9004` raster pacing).
 
 ## 12. Current Codebase Assessment & Next Steps
 

@@ -1,17 +1,17 @@
 # Moria8 Manual
 
-Moria8 is an assembly adaptation of the classic Moria roguelike for nine 8-bit
-platforms: **Commodore 64**, **Commodore 128**, **Commodore Plus/4**, **Apple
-IIe** (128K), **Commander X16**, **Atari 8-bit** (`800XL`/`65XE`/`130XE`),
-**Acorn BBC Master 128**, **CP/M 2.2 (Z80)**, and **CP/M 2.2 (Intel 8080)**.
-You create one adventurer, prepare in town, descend through the dungeon, grow
-stronger, and try to defeat the Balrog.
+Moria8 is an assembly adaptation of the classic Moria roguelike for ten 8-bit
+platforms: **Commodore 64**, **Commodore 128**, **Commodore Plus/4**,
+**Commodore VIC-20**, **Apple IIe** (128K), **Commander X16**, **Atari 8-bit**
+(`800XL`/`65XE`/`130XE`), **Acorn BBC Master 128**, **CP/M 2.2 (Z80)**, and
+**CP/M 2.2 (Intel 8080)**. You create one adventurer, prepare in town, descend
+through the dungeon, grow stronger, and try to defeat the Balrog.
 
-This manual covers all nine current platforms. Moria8 follows VMS Moria and Umoria closely in spirit, with two
+This manual covers all ten current platforms. Moria8 follows VMS Moria and Umoria closely in spirit, with two
 hardware-scaled map geometries sharing the same core rules:
 
-- **40-column ports (`80x48` active map):** Commodore 64, Commodore Plus/4, and
-  Atari 8-bit.
+- **Compact map ports (`80x48` active map):** Commodore 64, Commodore Plus/4,
+  Commodore VIC-20, and Atari 8-bit.
 - **80-column ports (`198x66` active map):** Commodore 128, Apple IIe, Commander
   X16, Acorn BBC Master 128, CP/M 2.2 (Z80), and CP/M 2.2 (Intel 8080).
 
@@ -28,6 +28,10 @@ Choose the cartridge or disk/archive release for your machine:
   64 KB VDC upgrades and 256 KB MMU RAM for expanded asset/overlay caching).
 - **Commodore Plus/4:** `moria8-plus4.crt` (Magic Cart cartridge) or
   `moria8-plus4.d64` (1541-compatible disk).
+- **Commodore VIC-20:** `moria8-vic20.crt` / `moria8-vic20.zip` (UltiMem 8 MB
+  cartridge with built-in writable Flash saves) or `moria8-vic20-p3.d64` /
+  `moria8-vic20-p3.zip` (Penultimate+3dcr 280K banked RAM + SD2IEC/1541 disk).
+  Uses a hybrid 24-column color dungeon view and 40-column bitmap menus/modals.
 - **Apple IIe (128K, ProDOS):** `moria8-apple2.po` (also runs on Apple IIc and
   Apple IIgs; caches hot overlays and catalogs in auxiliary / Language Card RAM
   and streams cold overlays from ProDOS on demand).
@@ -68,12 +72,14 @@ On the title screen, choose:
 
 ### Save Media, Save Format V3 (`$23`), And Compatibility
 
-On the floppy-swap 6502 ports (Commodore, Apple IIe, Atari 8-bit, BBC Master
-128), program media and save media are deliberately separated and Moria8 refuses
-to write saves or markers onto a program disk; on HostFS/SD and CP/M targets,
-saves can share the launch drive or target another mounted drive. All five
-cartridge editions load game code, overlays, and catalogs directly from
-read-only ROM with zero program disk swaps, but still require writable save
+On the floppy-swap 6502 ports (Commodore 64/128/Plus/4, VIC-20 Penultimate+3dcr,
+Apple IIe, Atari 8-bit, BBC Master 128), program media and save media are
+deliberately separated and Moria8 refuses to write saves or markers onto a
+program disk; on HostFS/SD and CP/M targets, saves can share the launch drive or
+target another mounted drive. All six cartridge editions load game code,
+overlays, and catalogs directly from read-only ROM with zero program disk swaps;
+VIC-20 UltiMem additionally offers built-in writable Flash save slots alongside
+optional IEC `.d64` saves, while the other five cartridges require writable save
 storage configured through `D)isk Setup`:
 
 - **Commodore / Commander X16:** Supports IEC/HostFS devices `8`–`11`. Moria8
@@ -93,12 +99,12 @@ storage configured through `D)isk Setup`:
   rename.
 
 Current builds use **Save Format V3** (`SAVE_VERSION = $23`, `"M8SV"` header
-encoding platform, geometry, and active monster cap) across all nine active
+encoding platform, geometry, and active monster cap) across all ten active
 platforms:
 
 - **Automatic Save V2 (`$22`) upgrade on load:** Existing Save Format V2
   (`$22`, `"MORIA01"` / Plus/4 `"MORIA+4"`) files load seamlessly across all
-  nine ports (expanding `198x66` monster tables from `32` to `48` slots and
+  ten ports (expanding `198x66` monster tables from `32` to `48` slots and
   migrating legacy speed timers) and rewrite as Save Format V3 (`$23`) the next
   time you save. Older saves (`< $22`) and incompatible future versions
   (`> $23`) are rejected cleanly with `Unsupported save.` without modifying your
@@ -107,8 +113,8 @@ platforms:
   example, saves created on `moria8-c64.d64` load on `moria8-c64.crt` (and vice
   versa); the same applies to C128, Plus/4, Commander X16, and Atari 8-bit.
 - **Cross-geometry and cross-platform saves (`80x48` vs. `198x66`) are incompatible:**
-  Save Format V3 writes `7,858` bytes (`32` active monsters) on 40-column
-  `80x48` ports (**C64, Plus/4, Atari 8-bit**) and `17,356` bytes (`48` active
+  Save Format V3 writes `7,858` bytes (`32` active monsters) on compact
+  `80x48` ports (**C64, Plus/4, VIC-20, Atari 8-bit**) and `17,356` bytes (`48` active
   monsters; `136` CP/M 128 B records) on 80-column `198x66` ports (**C128,
   Apple IIe, Commander X16, BBC Master 128, CP/M 2.2 Z80, CP/M 2.2 Intel
   8080**). Save V3 (`"M8SV"`) checks platform, geometry, and monster-slot capacity
@@ -117,7 +123,7 @@ platforms:
   disks only, C64 and C128 shared the `"MORIA01"` V2 header and Commodore
   filenames, so loading a legacy V2 C64 save on a C128 — or vice versa —
   passes the header check and fails mid-stream with `Save file corrupt!`.) Always
-  keep separate save disks for 40-column and 80-column machines.
+  keep separate save disks for `80x48` and `198x66` machines.
 
 On first start, create a character by choosing race, class, sex, and rolled
 stats. The game then generates a social background, starting gold, hit points,
@@ -147,14 +153,14 @@ maximum. Different races and classes advance at different rates; powerful
 combinations usually require more experience.
 
 Several non-human races have infravision. Infravision can show nearby warm
-monsters while you are in darkness across all eight ports. It does not reveal
+monsters while you are in darkness across all ten ports. It does not reveal
 terrain, items, traps, doors, or cold creatures, and blindness blocks it.
 Dwarves have the longest natural infravision; potions and helms of infravision
 temporarily or permanently add to the effective range.
 
 ## Main Commands
 
-Moria8 uses a unified keymap across all eight platforms. The in-game help screen
+Moria8 uses a unified keymap across all ten platforms. The in-game help screen
 is the authoritative quick reference: press `?` (and `L` inside Help to view the
 License and Source Offer).
 
@@ -275,10 +281,11 @@ Important dungeon habits:
 - Use run carefully; attacks, hazards, and interruptions stop a run.
 
 40-column ports (C64, Plus/4, Atari 8-bit) use `80x48` maps with `38x19`
-viewports. 80-column ports (C128, Apple IIe, Commander X16, BBC Master 128,
-CP/M 2.2 Z80, CP/M 2.2 Intel 8080) use full `198x66` maps (`78x19` viewport on
-C128; `78x18` on Apple IIe, Commander X16, BBC Master 128, and both CP/M 2.2
-ports), matching classic terminal
+viewports, and Commodore VIC-20 uses `80x48` maps with a `22x18` native color
+dungeon viewport (plus `40x24` bitmap menus/modals). 80-column ports (C128,
+Apple IIe, Commander X16, BBC Master 128, CP/M 2.2 Z80, CP/M 2.2 Intel 8080) use
+full `198x66` maps (`78x19` viewport on C128; `78x18` on Apple IIe, Commander
+X16, BBC Master 128, and both CP/M 2.2 ports), matching classic terminal
 Moria geometry while sharing the same core rules.
 
 ### Chests
@@ -336,7 +343,7 @@ Some weapons and stat combinations give more than one melee blow in a single
 attack command. When a melee message ends with a count such as `(2/3)`, the
 first number is successful hits and the second number is total blows attempted.
 
-Moria8 ships all **279 classic monsters** across all nine platforms with
+Moria8 ships all **279 classic monsters** across all ten platforms with
 **persistent Monster Recall** (`/` followed by a monster symbol), saved across
 sessions in Save Format V3. See [MONSTERS.md](MONSTERS.md) for the full
 279-species roster and threat notes.
@@ -354,9 +361,10 @@ chance, drains mana to zero, can knock you unconscious, and can damage CON. See
 [SPELLS.md](SPELLS.md) for levels, mana costs, fail rates, book placement, and
 effect notes.
 
-*(Audio note: all seven 6502 platforms synthesize all 10 game sound effects —
-including raster-paced TED audio on Commodore Plus/4 — and CP/M 2.2 Z80 / 8080
-emit terminal ASCII `BEL` (`0x07`) alerts on key events.)*
+*(Audio note: all eight 6502 platforms synthesize all 10 game sound effects —
+including 4-voice VIC-I audio on Commodore VIC-20 and raster-paced TED audio on
+Commodore Plus/4 — and CP/M 2.2 Z80 / 8080 emit terminal ASCII `BEL` (`0x07`)
+alerts on key events.)*
 
 ## Winning And Death
 

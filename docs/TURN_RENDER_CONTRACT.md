@@ -148,10 +148,10 @@ work16 behavior review; this ledger is their durable approval provenance.
 | C128 physical scroll-delta rendering | `platforms/commodore/c128/tests/test_vdc_scroll_delta128.s` | `TEST_FILTER='vdc_scroll_delta128' make test128` |
 | Plus/4 production visibility/render path | `platforms/commodore/plus4/tests/test_visibility_renderplus4.s` | `TEST_FILTER='visibility_renderplus4' make testplus4` |
 | C64 modal return keeps physical color RAM visible | Wizard-item product smoke generates chest ID 128 and inspects `$01` plus physical `$D800-$DBE7` after redraw | `TEST_FILTER='wizard_item_product_smoke' make test64` |
-| Chest-loot placement requests same-command scene redraw | Focused chest-loot latch test plus C64/Plus4 product smokes through real Open dispatch | `TEST_FILTER='chest_loot|chest_open_product_smoke' make test64`; `TEST_FILTER='chest_open_product_plus4' make testplus4` |
+| Chest-loot placement requests same-command scene redraw | Focused chest-loot latch test plus C64/Plus4 product smokes through real Open dispatch | `TEST_FILTER='chest_loot\|chest_open_product_smoke' make test64`; `TEST_FILTER='chest_open_product_plus4' make testplus4` |
 | Auto-rest & auto-run unified `zp_disturb` (`$69`) stop policy, render-only `turn_scene_dirty` decoupling, stale-entry discard, `PLF_RESTING` / Row 21 `"Rest*"` lifecycle, and silent dangerous transitions (TRN-014) | C64 `test_main_loop.s` t27, t34-t35, t37, t45-t46, t57-t59 (59/59); `test_turn.s` t30-t39 (39/39); `test_monster_ai2.s` t16-t23 (24/24); `test_monster_attack.s` t55 (55/55); `test_chest_disarm.s` t7 (8/8); `test_ui_views.s` t25 (25/25); C128 `test_main_loop128.s` t30, t39-t41 (41/41) through production `cmd_autorest`, `auto_rest_should_stop`, `run_step`, `turn_tick_effects`, `muvo_apply_visible`, `monster_ai_tick`, `monster_attack_player`, `eff_teleport_apply_target`, `chest_search_reveal`, `game_new_start`, `load_resume_game`, `status_draw` | `TEST_FILTER='^(main_loop\|turn\|monster_ai2\|monster_attack\|chest_disarm\|ui_views)$' make test64`; `TEST_FILTER='^main_loop128$' make test128-fast`; all 7 ports + 5 cartridges compile the identical shared producers and consumers |
 | Deferred level-up magic recalc (TRN-008): flag set by `combat_apply_levelup`, run and cleared at the top of `main_loop` with `status_draw`; no stranded overlay code | C64 static contracts `levelup_magic_deferred_contract`, `levelup_magic_main_loop_contract`; playtest smoke on the C64 product build: throw through the `?` list, then wizard level-up and one more turn (fails on the pre-change build) | `TEST_FILTER='levelup_magic' make test64`; `make playtest-smoke`. No runtime test asserts the mana value after the deferred recalc |
-| HP regeneration formula, rate selection, cap and fraction clear (TRN-009); regen runs first; resting rate follows the real auto-rest flag | C64 `test_effects.s` 1-5, 32-38 exercise production `turn_tick_regen` with hand-computed upstream values; `test_turn.s` t1 asserts the `turn_post_action` order; `test_main_loop.s` t47 records `turn_resting` through real `cmd_autorest`/`cmd_rest` dispatch | `TEST_FILTER='effects|turn|main_loop' make test64`; other platforms compile the identical shared routine. No runtime test covers save/load of the fraction |
+| HP regeneration formula, rate selection, cap and fraction clear (TRN-009); regen runs first; resting rate follows the real auto-rest flag | C64 `test_effects.s` 1-5, 32-38 exercise production `turn_tick_regen` with hand-computed upstream values; `test_turn.s` t1 asserts the `turn_post_action` order; `test_main_loop.s` t47 records `turn_resting` through real `cmd_autorest`/`cmd_rest` dispatch | `TEST_FILTER='effects\|turn\|main_loop' make test64`; other platforms compile the identical shared routine. No runtime test covers save/load of the fraction |
 | Poison damage by `con_adj` and turn parity (TRN-010) | C64 `test_effects.s` 39-46 run production `turn_tick_effects` with hand-derived VMS values, including the 16-bit turn counter | `TEST_FILTER='effects' make test64`; other platforms compile the identical shared routine |
 | The last paralyzed turn reads a command before monsters act (TRN-011) | C64 `test_main_loop.s` t48 through the real `main_loop` paralysis branch | `TEST_FILTER='main_loop' make test64`; other platforms compile the identical shared loop |
 | SHIFT+X weapon exchange (`cmd_exchange`, status-only tail): a swap consumes one turn (two in search mode, TRN-002), a refusal none | C64 `test_main_loop.s` t51-t53 and C128 `test_main_loop128.s` tests 35-37 (real key map and dispatch, stub trampoline); product smokes on all 7 ports check the turn counter | `TEST_FILTER='main_loop' make test64`; `TEST_FILTER='main_loop128\|exchange_product_smoke128' make test128` |
@@ -184,7 +184,6 @@ These complete the applicable event-lifetime, modal re-entry and shared-render
 rows. Visibility producers/consumers, repeat and teleport rules are N/A: this
 repair changes the document renderer and its return, not those implementations.
 See `docs/LEGAL_VIEWER.md` for payload ownership and the complete change record.
-
 
 Pass 3 cancellation verification (2026-11-11): `make -j7 -O test` passed.
 On Apple/Atari/BBC, a failed optional legal load returns C=1 on Escape. Help
@@ -736,7 +735,7 @@ Unresolved uncertainty and risk:
 
 ## Numeric Repeat Prefixes (`TRN-020`, 2026-11-30)
 
-```
+```text
 Change: Add '0' (and C128 KEY_KP0) numeric repeat prefixes (1..99) for movement,
   '5', 's', timed CTRL+R, and prompt-once directional actions (o/c/D/^B/+/^D)
   across all 7 6502 ports + 5 cartridges and CP/M 2.2 Z80.
@@ -768,5 +767,3 @@ Verification:
   harness_smoke.py (27/27) + testcpm-memory-contract; check-hal-boundaries;
   check_overlay_calls.py --check-sym (12/12); 8-port playtest-tour & playtest-check-only.
 ```
-
-

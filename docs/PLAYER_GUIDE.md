@@ -50,6 +50,14 @@ want continuous searching.
 Do not run while unsure. `SHIFT` + direction is useful for explored corridors,
 but it is not a substitute for paying attention.
 
+Search adjacent chests (`S`) before opening (`O`), disarm any revealed chest
+traps (`SHIFT+D`), and bash locked chests (`CTRL+B`) only when you are ready for
+any remaining traps.
+
+Use `SHIFT+S` to quick-save in place without leaving the dungeon before risky
+rooms or stairs; use `CTRL+X` when you want to save and return to the title
+menu.
+
 ## Magic Learning
 
 Use `F` to study when eligible. Use `M` for mage spells and `P` for prayers.
@@ -77,6 +85,10 @@ hit with reliably.
 
 Identification is a power curve. Once potions, scrolls, wands, staffs, and
 equipment are known, future finds become much safer and faster to use.
+
+Your 12 equipment slots include a **Cloak**, **two ring slots** (left and right
+hands), and a **secondary weapon** slot (`SHIFT+X`) for quickly swapping between
+your primary weapon and a backup weapon or digging tool.
 
 ## Common Deaths
 
@@ -123,6 +135,11 @@ Train where ordinary kills provide useful experience without consuming your
 emergency resources. A floor full of creatures that award little or no XP is
 a reason to move on, rather than a reason to keep clearing it indefinitely.
 
+Elemental dragon breaths expand as radius-2 area blasts that can break doors
+(fire and acid) and destroy vulnerable floor or unresisted pack items. On
+80-column ports (`198x66`), levels support up to 48 active monsters at once, so
+open rooms and summoners can crowd quickly.
+
 ## Preparing For The Balrog
 
 Build a plan for the whole fight, not just its first breath. The Balrog has
@@ -134,7 +151,9 @@ three. Temporary Resist Heat divides it by three again. Together they can
 reduce a full-strength 1,000-point fire breath to 111 damage. Two permanent
 sources do not multiply protection this way. Keep the temporary effect running:
 the return to equipment alone can turn a manageable fight lethal. Speed also
-matters because the Balrog can take multiple actions before your next turn.
+matters because the Balrog can take multiple actions before your next turn;
+**Haste** and **Slow** timers track independently, so hasting remains effective
+even if a monster tries to slow you.
 
 Allow for more than 3,000 damage from your attacks. Each MP stolen by Drain
 Mana heals the Balrog by six HP. A caster loses both offense and mana needed

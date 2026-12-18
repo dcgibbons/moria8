@@ -53,7 +53,7 @@ PKG_HINTS: dict[str, dict[str, str]] = {
     },
     "vice_roms": {
         "arch": "pacman -S vice  # ensure /usr/share/vice or ~/.local/share/vice has ROMs",
-        "debian": "Copy VICE C64/C128/PLUS4/DRIVES ROMs to ~/.local/share/vice (or /usr/share/vice); see docs/BUILDING.md",
+        "debian": "Copy VICE C64/C128/PLUS4/VIC20/DRIVES ROMs to ~/.local/share/vice (or /usr/share/vice); see docs/BUILDING.md",
         "macos": "brew reinstall vice  # ensure VICE ROMs exist under ~/.local/share/vice or Homebrew share/vice",
     },
     "git": {

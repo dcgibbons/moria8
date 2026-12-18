@@ -701,8 +701,8 @@ Phase 0 implementation status:
   adding `Scale Mail` and `Plate Mail`. This continued the fixed-known body
   armor path without adding randomized unknown descriptors or new item
   behavior. It initially overflowed the C128 resident-items segment by 14
-  bytes; suffix-tokenizing repeated item-name fragments (`Armor`, ` Mail`, and
-  ` Shield`) preserved player-facing names and brought the segment back to the
+  bytes; suffix-tokenizing repeated item-name fragments (`Armor`, `" Mail"`, and
+  `" Shield"`) preserved player-facing names and brought the segment back to the
   `$A7FF` boundary.
 - The third defensive-equipment slice raised `ITEM_TYPE_COUNT` to 88 by adding
   `Cloak`, `Steel Helm`, `Gauntlets`, `Soft Leather Boots`, `Hard Leather
@@ -1286,7 +1286,6 @@ clean tree because the build never generated `platforms/apple2/main.sym`/
 `boot.sym`, which `check_memory_contract.py` requires. The build now generates
 both via `-symbolfile` and `make clean` removes them; the gate passes from a
 clean tree (21/21).
-
 
 ## Final Judgment
 

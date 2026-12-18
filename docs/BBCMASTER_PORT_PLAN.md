@@ -56,6 +56,7 @@ flowchart TB
 ## 3. High-Performance 65C02 Rendering & Banking (`< $3000`)
 
 ### 3.1 Unified `LYNNE` Address Space & Row-Level `ACCCON = $05` Bracketing
+
 1. At startup (`screen_init` in `< $3000`):
    * Issues `VDU 22, 128` (Shadow Mode 0) and `VDU 23, 1, 0; 0; 0; 0;` (disables
      MOS 100 Hz software cursor timer), then redirects `WRCHV` (`$020E-$020F`)
@@ -74,6 +75,7 @@ flowchart TB
      `$4400 + row*640 + col*8` before restoring `LDA #$01 : STA $FE34 : PLP`.
 
 ### 3.2 Fast Two-Way Bank Dispatch, Row Helpers, & Direct `ANDY` Huffman Decode
+
 1. **Direct `ANDY` Huffman Decoding (`HAL_HUFFMAN_LOCK_IRQ_DURING_DECODE = 1`):**
    * `BeebHuffData` is linked at physical `$8000-$8D93` in `ANDY`.
    * `huff_decode_from_ptr` brackets the decode with `ROMSEL = $84` (`ANDY`
@@ -124,6 +126,7 @@ or `SAVE0`..`SAVE3`** (and `tools/make_ssd.py --blank-disk` creates blank 200 KB
 ### 4.2 Consistent Disk Setup & Separate Save Disk Workflow (`disk_setup_beeb.s`)
 
 Matching `platforms/atari8/disk_setup_atari.s` and the Commodore ports:
+
 1. **Default Session State:**
    * `program_device = 8` (DFS Drive `:0`), `save_device = 9` (DFS Drive `:1`),
      `disk_mode = 2` (2-drive mode), `disk_setup_done = 0`.
@@ -131,13 +134,13 @@ Matching `platforms/atari8/disk_setup_atari.s` and the Commodore ports:
    * Displays `Program: :0` and `Save:    :0`..`:3` (`save_device - 8`).
    * `1) Same as program` -> sets `save_device = program_device` (`:0`),
      `disk_mode = 1` (1-drive swap mode), and runs `disk_prepare_selected_save_media`.
-   * `2) Pick save drive` -> prompts `Save drive (0-3): ` (`'0'..'3'` -> HAL
+   * `2) Pick save drive` -> prompts `"Save drive (0-3): "` (`'0'..'3'` -> HAL
      `8..11` = DFS `:0`..`:3`).
    * `3) Done` -> runs `disk_prepare_selected_save_media`.
    * `Q) Back` -> restores original `save_device` and `disk_mode`, returns `SEC`.
 3. **Save Media Validation & Initialization (`disk_prepare_selected_save_media` & `disk_marker_init`):**
-   * In 1-drive mode (`disk_mode == 1`), prompts `"Insert a separate Save Disk"`
-     + `"Press any key"` (`Q`/`ESC` cancels).
+   * In 1-drive mode (`disk_mode == 1`), prompts `"Insert a separate Save Disk"` +
+     `"Press any key"` (`Q`/`ESC` cancels).
    * Probes `save_device`; if absent/not ready, shows `"Drive is not ready."`.
    * Calls `disk_program_media_present` (checks for `$.TITLE` on `save_device`):
      if found, rejects saving onto the Program Disk with

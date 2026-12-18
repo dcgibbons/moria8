@@ -19,6 +19,7 @@ The research subagent audited all 61 commits (`+15,361 / -3,578` lines across 13
 ## 2. Commander X16 Memory & Banking Architecture
 
 Commander X16 is strictly easier than the Apple IIe:
+
 * **38.6 KB Contiguous Unbanked Low RAM (`$0801-$9EFF`):** Even larger than Apple IIe's `$0A00-$9FFF` (`Resident` + `A2PlaySlot` = 37.7 KB combined).
 * **512 KB Banked RAM (`64 × 8 KB` banks at `$A000-$BFFF` via ZP `$00`):** Every overlay (max ~5.4 KB) and monster tier (max ~2.0 KB) fits inside its own dedicated 8 KB RAM bank and **executes directly in-place at `$A000-$BFFF`**.
 * **No RAMRD Instruction-Fetch Hazard:** Unlike the Apple IIe (where switching aux RAM banks out `$0200-$BFFF` code), changing ZP `$00` on CX16 *only* switches `$A000-$BFFF`. Resident helpers in `$0801-$9AFF` can switch `$00`, read/write `($zp_ptr0),y`, and restore `$00` directly without ZP execution thunks.
@@ -88,24 +89,29 @@ flowchart LR
 ## 4. Phased Milestone Plan
 
 ### Milestone 0: Contract & Build Foundation
+
 * Create `docs/CX16_MEMORY_CONTRACT.md` and `platforms/cx16/memory.s`.
 * Create `platforms/cx16/Makefile` and `platforms/cx16/check_memory_contract.py` (with `--selftest`).
 * Wire `buildcx16`, `diskcx16`, `runcx16`, `testcx16`, `testcx16-memory-contract` into root `Makefile`.
 
 ### Milestone 1: Boot, Preloader, VERA 80-Col Screen, & Title (`boot_title`)
+
 * Implement `screen_vera.s`, `palette_consts.s`, `input.s`, `services.s`, `overlay_storage.s`, `storage_kernal.s`.
 * Assemble `platforms/cx16/main.s` with the full `core/` import cascade, `Cx16AuxData` (Bank 3), `Cx16HuffData` (Bank 4), and all 12 overlays (Banks 9–20).
 * Verify `make buildcx16`, `make testcx16-memory-contract`, and `boot_title` in `harness_smoke.py`.
 
 ### Milestone 2: Banked Map (Banks 1–2), AuxData (Bank 3), & Chargen → Town
+
 * Implement `memory_bank.s` and `mmu_macros.s` (`MapRead/Write_ptr0/1_y`, `HuffRead`, `ItemNameRead`, `SpellTblRead`, `AuxRead/Write`).
 * Implement `dungeon_render_vera.s` and `dungeon_scroll_vera.s` with fast VERA `DATA0` row streaming.
 * Verify character creation, town rendering, and all 6 town stores.
 
 ### Milestone 3: Dungeon Generation, Monsters, Combat, Items, Spells, & Save/Load
+
 * Verify monster tier bank switching (`storage_kernal.s` + `PLATFORM_TIER_NAME_POOL_BASE`), dungeon generation (`OVL.GEN`), movement/LOS, combat, inventory/equipment, chests/doors, spells/projectiles, and KERNAL stream save/load (`save_stream.s`).
 
 ### Milestone 4: Full Smoke Suite + Release Artifact + `make test`
+
 * Pass all 20 `harness_smoke.py` scenarios.
 * Build shipping CX16 package (`build/moria8-cx16.zip` containing `MORIA8.PRG`, banked payloads, and `LICENSE` / `SOURCE-OFFER` per `AGENTS.md` Rule 7).
 * Run `make check-hal-boundaries`, `make check-zp`, `make check-6502-lint`, and full regression `make test`.

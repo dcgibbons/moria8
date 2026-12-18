@@ -92,8 +92,8 @@ the 16-color hardware palette:
 * **Dungeon Torch Wall (`#`):** Warm Yellow/Orange flame glow on upper brick
   rows (`rows 0–2`) transitioning to Dark Red/Grey mortar on lower rows
   (`rows 3–7`), while out-of-LOS remembered walls use Dark Blue (`$41`) tiles.
-* **Potions (`!`), Scrolls (`?`), & Chests (`&`):** Cork/Gold top (`rows 0–1`)
-  + Cyan/Magenta/Green liquid body (`rows 2–7`).
+* **Potions (`!`), Scrolls (`?`), & Chests (`&`):** Cork/Gold top (`rows 0–1`) +
+  Cyan/Magenta/Green liquid body (`rows 2–7`).
 
 ---
 

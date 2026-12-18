@@ -2,7 +2,7 @@
 
 ## Purpose and Scope
 
-`build/moria8-c128.crt` packages Moria8 for the **Commodore 128** as a read-only **256 KB `Magic Desk 128`** External Function ROM cartridge (CRT v2.0 `$0200`, `C128 CARTRIDGE  `, Hardware ID `4`, `16 × 16 KB` banks at `$8000-$BFFF`; raw binary `build/c128-cart/moria8-c128.bin` for `x128 -cartmd128`, manifest `build/c128-cart/moria8-c128.json`).
+`build/moria8-c128.crt` packages Moria8 for the **Commodore 128** as a read-only **256 KB `Magic Desk 128`** External Function ROM cartridge (CRT v2.0 `$0200`, `"C128 CARTRIDGE  "`, Hardware ID `4`, `16 × 16 KB` banks at `$8000-$BFFF`; raw binary `build/c128-cart/moria8-c128.bin` for `x128 -cartmd128`, manifest `build/c128-cart/moria8-c128.json`).
 
 - **No flash/cartridge saves**: Save files (`"THE.GAME"`..`"THE.GAME4"`) and `HALL.OF.FAME` remain on IEC 1541/1571/1581 disk images (Devices `8..11`), sharing `hal_storage_save_version = $1B` bidirectionally with `build/moria8-c128.d71`.
 - **Isolated cartridge build**: Building with `-define C128_CARTRIDGE` outputs solely to `build/c128-cart/`, `build/moria8-c128.crt`; all cartridge code and assertions are gated behind `#if C128_CARTRIDGE` so the non-cartridge disk build in `build/c128/` carries zero cartridge overhead. (In this change set, `platforms/shared/save.s` also fixes a pre-existing `save_write_map_banked` label placement bug under `HAL_STORAGE_STREAM_CHUNKED && HAL_STORAGE_MAP_BANKED` so both disk and cartridge C128 saves persist the 13,068-byte Bank 1 map.)

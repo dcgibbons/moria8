@@ -501,31 +501,48 @@ em {
   background-size: 2rem 2rem;
 }
 
-.gameplay-grid {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 1.25rem;
+.platform-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.45rem;
+  margin-bottom: 1.25rem;
 }
 
-.gameplay-card {
-  min-width: 0;
+.platform-tabs button {
+  padding: 0.5rem 0.9rem;
   border: 1px solid var(--line);
   background: var(--panel);
-  box-shadow: 0 1.5rem 4rem rgba(0, 0, 0, 0.24);
+  color: var(--muted);
+  font: inherit;
+  font-size: 0.72rem;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  cursor: pointer;
+  transition: border-color 140ms ease, color 140ms ease, background 140ms ease;
 }
 
-.gameplay-card-featured {
-  grid-column: 1 / -1;
+.platform-tabs button:hover {
+  border-color: var(--gold);
+  color: var(--paper);
+}
+
+.platform-tabs button[aria-selected="true"] {
+  border-color: var(--gold);
+  background: rgba(255, 217, 61, 0.14);
+  color: #ffd93d;
+}
+
+.gameplay-stage {
   display: grid;
   grid-template-columns: minmax(0, 1.35fr) minmax(0, 1fr);
-  grid-template-rows: auto 1fr auto;
-  border-color: var(--gold);
+  min-width: 0;
+  border: 1px solid var(--gold);
+  background: var(--panel);
   box-shadow: inset 0 0 0 0.2rem rgba(255, 217, 61, 0.06), 0 1.5rem 4rem rgba(0, 0, 0, 0.24);
 }
 
-.gameplay-card-featured .media-frame {
-  grid-column: 1;
-  grid-row: 1 / 4;
+.gameplay-stage .media-frame {
   display: flex;
   align-items: center;
   justify-content: center;
@@ -533,25 +550,29 @@ em {
   border-bottom: 0;
 }
 
-.gameplay-card-featured .gameplay-caption {
-  grid-column: 2;
-  grid-row: 1;
+.gameplay-meta {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
 }
 
-.gameplay-card-featured .gameplay-note {
-  grid-column: 2;
-  grid-row: 2;
+.gameplay-stage .gameplay-note {
   margin: 0;
-  padding: 0 1.35rem 1.2rem;
+  padding: 0 1.35rem 1.35rem;
   color: var(--muted);
-  font-size: 0.85rem;
+  font-size: 0.88rem;
+  line-height: 1.55;
 }
 
-.gameplay-card-featured .clip-tabs {
-  grid-column: 2;
-  grid-row: 3;
+.gameplay-stage .clip-tabs {
+  margin-top: auto;
   border-top: 1px solid var(--line);
   border-bottom: 0;
+}
+
+.stage-download {
+  padding: 0.9rem 1.35rem 1.05rem;
+  border-top: 1px solid var(--line);
 }
 
 .media-frame {
@@ -644,6 +665,14 @@ em {
 
 .media-frame-bbcmaster {
   background: #070709;
+}
+
+.media-frame-vic20 {
+  background: #060812;
+}
+
+.media-frame-cpm {
+  background: #060c08;
 }
 
 .media-frame-bbcmaster .media-fallback {
@@ -852,7 +881,8 @@ em {
 }
 
 .download-actions > a:not(.button),
-.format-links a {
+.format-links a,
+.format-group a {
   color: var(--gold);
   font-size: 0.73rem;
   font-weight: 800;
@@ -863,6 +893,21 @@ em {
   display: flex;
   flex-wrap: wrap;
   gap: 0.75rem 1.25rem;
+}
+
+.format-group {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0.45rem 0.9rem;
+}
+
+.format-label {
+  color: var(--muted);
+  font-size: 0.65rem;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
 }
 
 .download-help {
@@ -936,39 +981,85 @@ em {
   border-left: 1px solid var(--line);
 }
 
-.guide-grid > a {
+.guide-card {
   display: flex;
-  min-height: 12rem;
+  min-height: 12.5rem;
   align-items: flex-start;
   flex-direction: column;
   border-right: 1px solid var(--line);
   border-bottom: 1px solid var(--line);
   padding: 1.4rem;
   background: var(--panel);
-  text-decoration: none;
   transition: background-color 140ms ease, color 140ms ease;
 }
 
-.guide-grid > a:hover {
+.guide-card:hover {
   background: var(--panel-light);
-  color: var(--gold);
 }
 
-.guide-grid span {
+.guide-num {
   margin-bottom: auto;
   color: var(--amber);
   font-size: 0.66rem;
 }
 
-.guide-grid strong {
+.guide-card strong {
   font-size: 0.95rem;
   text-transform: uppercase;
 }
 
-.guide-grid small {
+.guide-card strong a {
+  color: inherit;
+  text-decoration: none;
+}
+
+.guide-card:hover strong a,
+.guide-card strong a:hover {
+  color: var(--gold);
+}
+
+.guide-card small {
   margin-top: 0.35rem;
   color: var(--dim);
   font-size: 0.68rem;
+}
+
+.guide-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.55rem 0.9rem;
+  margin-top: 1rem;
+  padding-top: 0.75rem;
+  border-top: 1px solid var(--line);
+  width: 100%;
+}
+
+.guide-actions a {
+  color: var(--muted);
+  font-size: 0.66rem;
+  font-weight: 800;
+  letter-spacing: 0.06em;
+  text-decoration: none;
+  text-transform: uppercase;
+}
+
+.guide-actions a:hover {
+  color: var(--gold);
+}
+
+.guide-actions .guide-pdf {
+  margin-left: auto;
+  border: 1px solid var(--amber-dark);
+  padding: 0.22rem 0.55rem;
+  color: var(--gold);
+  background: rgba(197, 121, 0, 0.08);
+}
+
+.guide-actions .guide-pdf:hover {
+  border-color: var(--gold);
+  background: var(--gold);
+  color: var(--black);
 }
 
 .community-section {
@@ -1088,18 +1179,17 @@ footer {
     display: block;
   }
 
-  .gameplay-card-featured .media-frame {
+  .gameplay-stage {
+    grid-template-columns: 1fr;
+  }
+
+  .gameplay-stage .media-frame {
     border-right: 0;
     border-bottom: 1px solid var(--line);
   }
 
-  .gameplay-card-featured .gameplay-note {
+  .gameplay-stage .gameplay-note {
     padding: 0 1.35rem 1.25rem;
-  }
-
-  .gameplay-card-featured .clip-tabs {
-    border-top: 0;
-    border-bottom: 1px solid var(--line);
   }
 
   .download-card-featured {
@@ -1172,7 +1262,6 @@ footer {
     flex-direction: column;
   }
 
-  .gameplay-grid,
   .download-grid,
   .guide-grid {
     grid-template-columns: 1fr;
@@ -1294,8 +1383,8 @@ footer {
 @media (forced-colors: active) {
   .button,
   .download-card,
-  .gameplay-card,
-  .guide-grid > a {
+  .gameplay-stage,
+  .guide-card {
     clip-path: none;
   }
 }

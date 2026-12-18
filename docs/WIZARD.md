@@ -9,6 +9,7 @@ This file documents the current Wizard Mode controls in this tree.
 - Press `Y` to enable it
 
 Notes:
+
 - Wizard state is tracked with `GAME_FLAG_WIZARD`
 - Wizard runs are marked as non-ranked in score displays
 
@@ -17,6 +18,7 @@ Notes:
 After Wizard Mode is enabled, press `Ctrl+W` again to open the wizard menu.
 
 Commands:
+
 - `L` - jump to dungeon level
 - `A` - reveal the current level
 - `H` - full heal / cure statuses / restore mana
@@ -29,10 +31,12 @@ Commands:
 - `Q` - cancel / exit menu
 
 Prompts:
-- Item generation: `ITEM 0-360: ` (up to 3 digits)
-- Level jump: `DLVL 0-99: `
+
+- Item generation: `ITEM 0-360:` (up to 3 digits)
+- Level jump: `DLVL 0-99:`
 
 Feedback:
+
 - Success: `OK`
 - Failure: `FAIL`
 - Bad numeric input: `BAD`
@@ -44,6 +48,7 @@ Wizard item generation uses item IDs `0-360` (defined in
 `platforms/shared/item_catalog/item_catalog_spec.json` and generated into
 `item_ids.s`, `item_hot_tables.s`, and `ITEM.CAT`) organized in contiguous VMS
 Moria 4.8 category and `object_list` order under Base-255 Paged 9-bit IDs:
+
 - **Page 0 (`0-254`, `item_cur_page = $00`):** Gold (`0-19`), Food (`20-49`),
   Potions (`50-94`), Scrolls (`95-136`), Wands (`137-160`), Staves (`161-185`),
   Books (`186-193`: Mage `186-189`, Priest `190-193`), Light & Oil (`194-196`),
@@ -55,10 +60,11 @@ Moria 4.8 category and `object_list` order under Base-255 Paged 9-bit IDs:
   Amulets (`340-349`), and Junk (`350-360`). `$FF` is empty on both pages.
 
 Behavior:
+
 - Non-gold items try to go into inventory first
 - If inventory is full, they fall back to the floor at the player tile
 - Gold always becomes floor gold
-- Ammunition (Arrow, Bolt, Rock, Iron Shot) comes in a stack of 5-10 (`core/wizard.s`;
+- Ammunition (Arrow, Bolt, Rock, Iron Shot) comes in a stack of 5-10 (`core/6502/wizard.s`;
   dungeon stacks are 7d6 and store stacks 24)
 - Enchantment and ego are rolled as for a floor item at the current dungeon
   level (`roll_enchantment`, `roll_ego_type`): a weapon ego, a resistance
@@ -94,9 +100,10 @@ This reveals the current level layout without requiring detection spells.
 - `Ctrl+W`, `H`
 
 This:
+
 - heals HP to full
 - restores mana
-- clears poison, blindness, confusion, paralysis, fear, recall timer, and speed timer
+- clears poison, blindness, confusion, paralysis, fear, recall timer, and haste/slow timers
 
 ### Test poison cures
 
@@ -502,7 +509,7 @@ or `Neutralize Poison` feedback:
 
 ## Source References
 
-- Wizard command dispatch: `core/wizard.s`
-- Wizard UI menu: `core/ui_wizard.s`
-- Symbolic Item IDs: `platforms/shared/item_catalog/item_ids.s`, `tools/item_ids.py`, `core/item_defs.s`
+- Wizard command dispatch: `core/6502/wizard.s`
+- Wizard UI menu: `core/6502/ui_wizard.s`
+- Symbolic Item IDs: `platforms/shared/item_catalog/item_ids.s`, `tools/item_ids.py`, `core/6502/item_defs.s`
 - Item catalog (full `0-360` VMS spec & generated tables): `platforms/shared/item_catalog/item_catalog_spec.json`, `platforms/shared/item_catalog/item_hot_tables.s`

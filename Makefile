@@ -1,6 +1,6 @@
 .PHONY: all build build64 build128 buildplus4 buildvic20 buildvic20-p3 cartridge64 cartridge128 cartridgeplus4 cartridgevic20 disk disk64 disk128 diskplus4 diskvic20 run run64 run128 run128-cart runplus4 runplus4-cart runvic20 runvic20-pal runvic20-p3 runvic20-p3-pal \
 	test test64-legal test128-legal testplus4-legal test-disk test-disk-static test-disk-debt test64 test64-cartridge test64-cartridge-persistence test128 test128-guards test128-units test128-boot test128-town test128-cache test128-diag test128-fast test128-fast-smoke test128-soak-long test128-cartridge testplus4 testplus4-build testplus4-runtime testplus4-cartridge testplus4-cartridge-assets testplus4-cartridge-persistence testvic20 testvic20-memory-contract testvic20-memory-contract-selftest testvic20-p3 testvic20-p3-selftest clean \
-	check-zp check-6502-lint check-hal-boundaries check-item-docs check-deps report-budgets version-info check-release-clean ensure-kickass kickass tools-ready tools-ready-apple2 tools-ready-cpm-shared tools-ready-cpm tools-ready-cpm8080 \
+	check-zp check-6502-lint check-hal-boundaries check-item-docs check-deps docs-pdf report-budgets version-info check-release-clean ensure-kickass kickass tools-ready tools-ready-apple2 tools-ready-cpm-shared tools-ready-cpm tools-ready-cpm8080 \
 	test-prebuild test-stage-c64 test-stage-c128 test-stage-plus4 test-stage-vic20 test-stage-apple2 test-stage-cx16 test-stage-atari8 test-stage-bbcmaster test-stage-cpm test-stage-cpm8080 FORCE \
 	buildapple2 diskapple2 runapple2 testapple2 testapple2-smoke testapple2-runtime testapple2-memory-contract testapple2-memory-contract-selftest \
 	buildcx16 diskcx16 cartridgecx16 runcx16 runcx16-cart testcx16 testcx16-smoke testcx16-runtime testcx16-cartridge testcx16-memory-contract testcx16-memory-contract-selftest \
@@ -96,7 +96,7 @@ clean:
 	$(MAKE) -C platforms/z80/cpm clean
 	$(MAKE) -C platforms/8080/cpm clean
 
-# `make test` runs one up-front build, then nine isolated stages. They are
+# `make test` runs one up-front build, then ten isolated stages. They are
 # independent (each writes only its own build/test/<platform> scratch), so
 # `make -j8 -O test` runs them in parallel; plain `make test` runs them in
 # order. The C64 and Plus/4 stages run test64 and testplus4; the C128 stage
@@ -115,6 +115,9 @@ check-item-docs:
 
 check-deps:
 	MAKE="$(MAKE)" python3 -B tools/check_deps.py $(if $(MODE),--mode $(MODE))
+
+docs-pdf:
+	python3 -B tools/build_doc_pdfs.py
 
 report-budgets:
 	python3 tools/report_memory_budgets.py
@@ -246,7 +249,7 @@ playtest-tour: $(PLAYTEST_DISK)
 
 # The bot on every port and cartridge from fixed seeds, before a pre-PR/release
 # merge: a game finding or a run error fails it (moria_playtest/gate.py).
-# When TARGETS=... is given, only build those ports' media instead of all 15.
+# When TARGETS=... is given, only build those ports' media instead of all targets.
 PLAYTEST_GATE_COMMA := ,
 PLAYTEST_GATE_ALL_DEPS = disk64 cartridge64 diskplus4 cartridgeplus4 disk128 cartridge128 cartridgevic20 buildvic20-p3 diskapple2 diskatari8 \
 		cartridgeatari8 diskbbcmaster buildcx16 cartridgecx16 diskcpm cpm-runner diskcpm8080 cpm8080-runner
@@ -531,7 +534,7 @@ testcpm8080-memory-contract:
 testcpm8080-memory-contract-selftest:
 	$(MAKE) -C platforms/8080/cpm test-memory-contract-selftest
 
-# ── Release artifacts (all nine ports) ────────────────────
+# ── Release artifacts (all ten ports) ────────────────────
 # Image freshness is owned by the sub-makefiles; these rules always delegate.
 GPG         ?= gpg
 GPG_SIGN_FLAGS ?= --armor --detach-sign
@@ -561,9 +564,11 @@ DISKCPM8080_ZIP_IMAGE = $(BUILD)/moria8-cpm8080.zip
 DISKCPM8080_8INCH_IMAGE = $(BUILD)/moria8-cpm8080-8inch.dsk
 CARTVIC20_IMAGE    = $(BUILD)/moria8-vic20.crt
 ZIPVIC20_IMAGE     = $(BUILD)/moria8-vic20.zip
+DISKVIC20_P3_IMAGE = $(BUILD)/moria8-vic20-p3.d64
+ZIPVIC20_P3_IMAGE  = $(BUILD)/moria8-vic20-p3.zip
 RELEASE_DIR        = $(BUILD)/release
 _RELEASE_VERSION  := $(or $(RELEASE_VERSION),$(shell python3 -B tools/version_info.py --print-release))
-BUILD_ARTIFACTS    = $(DISK64_IMAGE) $(CART64_IMAGE) $(DISK128_D64_IMAGE) $(DISK128_D71_IMAGE) $(DISK128_D81_IMAGE) $(CART128_IMAGE) $(DISKPLUS4_IMAGE) $(CARTPLUS4_IMAGE) $(CARTVIC20_IMAGE) $(ZIPVIC20_IMAGE) $(DISKAPPLE2_IMAGE) $(DISKCX16_IMAGE) $(CARTCX16_IMAGE) $(DISKATARI8_IMAGE) $(CARTATARI8_IMAGE) $(DISKBBCMASTER_IMAGE) $(DISKCPM_ZIP_IMAGE) $(DISKCPM_KAYPRO2_IMAGE) $(DISKCPM_KAYPRO4_IMAGE) $(DISKCPM_C128_IMAGE) $(DISKCPM8080_ZIP_IMAGE) $(DISKCPM8080_8INCH_IMAGE)
+BUILD_ARTIFACTS    = $(DISK64_IMAGE) $(CART64_IMAGE) $(DISK128_D64_IMAGE) $(DISK128_D71_IMAGE) $(DISK128_D81_IMAGE) $(CART128_IMAGE) $(DISKPLUS4_IMAGE) $(CARTPLUS4_IMAGE) $(CARTVIC20_IMAGE) $(ZIPVIC20_IMAGE) $(DISKVIC20_P3_IMAGE) $(ZIPVIC20_P3_IMAGE) $(DISKAPPLE2_IMAGE) $(DISKCX16_IMAGE) $(CARTCX16_IMAGE) $(DISKATARI8_IMAGE) $(CARTATARI8_IMAGE) $(DISKBBCMASTER_IMAGE) $(DISKCPM_ZIP_IMAGE) $(DISKCPM_KAYPRO2_IMAGE) $(DISKCPM_KAYPRO4_IMAGE) $(DISKCPM_C128_IMAGE) $(DISKCPM8080_ZIP_IMAGE) $(DISKCPM8080_8INCH_IMAGE)
 RELEASE_ARTIFACTS  = $(foreach f,$(notdir $(BUILD_ARTIFACTS)),$(RELEASE_DIR)/$(basename $(f))-$(_RELEASE_VERSION)$(suffix $(f)))
 ARTIFACT_MANIFEST  = $(RELEASE_DIR)/SHA256SUMS
 ARTIFACT_SIGNATURES = $(addsuffix .asc,$(RELEASE_ARTIFACTS) $(ARTIFACT_MANIFEST))
@@ -595,6 +600,9 @@ $(CARTPLUS4_IMAGE): FORCE
 
 $(CARTVIC20_IMAGE) $(ZIPVIC20_IMAGE) &: FORCE
 	$(MAKE) -C platforms/commodore cartridgevic20
+
+$(DISKVIC20_P3_IMAGE) $(ZIPVIC20_P3_IMAGE) &: FORCE
+	$(MAKE) -C platforms/commodore buildvic20-p3
 
 $(DISKAPPLE2_IMAGE): FORCE
 	$(MAKE) -C platforms/apple2 disk

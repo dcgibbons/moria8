@@ -782,15 +782,15 @@ Unresolved uncertainty and risk: real-drive timing; the chain walk is slow
 
 Decisions (maintainer, 2026-11-05):
 
-9. **Disk ports:** most species read while a level is generated; a new
-   arrival or summon may read during play on machines without an REU (the
-   C64 uses its REU when present).
-10. **C64 and Plus/4 storage:** plain names in the records; the index and
+9\. **Disk ports:** most species read while a level is generated; a new
+    arrival or summon may read during play on machines without an REU (the
+    C64 uses its REU when present).
+10\. **C64 and Plus/4 storage:** plain names in the records; the index and
     sector table in the spare half of the hidden name pool; the sector table
     written when the disk is built.
-11. **Creature rows:** 40 on every catalog port; raising `MAX_MONSTERS` on
+11\. **Creature rows:** 40 on every catalog port; raising `MAX_MONSTERS` on
     the large-map ports, never above VMS's 100, is backlog.
-12. **Apple IIe, BBC Master and Atari** (2026-11-05): the Apple IIe in aux RAM
+12\. **Apple IIe, BBC Master and Atari** (2026-11-05): the Apple IIe in aux RAM
     with only OVL.TOWN out of the cache (look/recall stays cached; the
     auxiliary language card is a later experiment); the BBC in sideways RAM;
     the Atari as disk records in one contiguous `MONSTER.CAT`, its start
@@ -849,4 +849,3 @@ all **7 shipping ports and 5 native cartridges** (`279 / 279` playable creatures
    name, `LV`, `AC`, `HP`, up to `4` typed/dice attacks (`HIT`, `STR`..`CHG`),
    `Spl`, `Hurt` (`FIR CLD ACD PSN LIT STN`), `Traits` (`INVIS PHASE NO-SLP UNDEAD EVIL`),
    and `K`/`D` counts across all 7 ports + 5 cartridges.
-

@@ -1011,8 +1011,6 @@ Gates: `make build` all four ports (0 failed asserts); focused
 the verification plan the slow serial platform suites are not run per gameplay
 step; they run at the next architectural step and at feature end.
 
-
-
 Step 8 landed as two resident helpers in `core/chest_search.s`
 (`chest_search_reveal`, `chest_mark_found_all`), placed per platform through
 `ChestSearchSegment`/`ChestSearchRestoreSegment` macros. Call sites are

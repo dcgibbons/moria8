@@ -89,17 +89,20 @@ On entry at `0x0100`, `MORIA8.COM` **must** execute the following sequence befor
 ## 4. Critical Intel 8080 & CP/M 2.2 Runtime Invariants
 
 ### 4.1 Strict Intel 8080 ISA Contract (244 Opcodes)
+
 1. **Forbidden Opcodes:** No `.asm`/`.inc` file or built binary (`.COM`/`.ovl`) may emit any of the 12 opcodes absent from the Intel 8080: `0x08` (`EX AF,AF'`), `0x10` (`DJNZ`), `0x18` (`JR`), `0x20` (`JR NZ`), `0x28` (`JR Z`), `0x30` (`JR NC`), `0x38` (`JR C`), `0xCB` (`BIT`/`SET`/`RES`/shifts), `0xD9` (`EXX`), `0xDD` (`IX`), `0xED` (`LDIR`/`SBC HL`/etc.), `0xFD` (`IY`).
 2. **8080 Flag Semantics:** `P` (bit 2) is always even parity (never signed overflow); `DAA` is addition-only; `DAD` modifies only `C`; `INR`/`DCR` preserve `C`; `SUB`/`SBB`/`CMP` follow Intel 8080 borrow/half-carry (`AC`) semantics.
 3. **Static & Dynamic Enforcement:** `platforms/8080/cpm/check_memory_contract.py` scans all `core/8080/` and `platforms/8080/cpm/` sources plus every built `.lst` instruction line, and `tools/cpm_runner --cpu 8080` hard-faults on any non-8080 opcode at runtime.
 
 ### 4.2 BDOS Discipline, `DMA` Reset, & `MORIA8.DAT` Pinning
+
 * `bdos_call` invokes `CALL 0x0005` cleanly (Intel 8080 has no `IX`/`IY` registers to save; `SP` is preserved by BDOS/BIOS).
 * `fcb_dat[0]` (`0xD00C`) is pinned to `abi_program_drive + 1` (`1..16`, never `0`).
 * Canonical BDOS DMA is `cpm_dma_buf` (`0xD080`); `overlay_load` always restores `BDOS 26` (`SETDMA 0xD080`) on both success and error paths.
 * Console input strictly uses `BDOS 6 E=0xFF` (never `0xFE`/`0xFD`).
 
 ### 4.3 Nested Overlay Trampoline Stack Discipline (`0x5600–0x69FF`)
+
 * Resident `tramp_*` stubs use the 6-byte inline descriptor (`CALL overlay_trampoline : DB ovl_id : DW target_addr`) and `overlay_trampoline` preserves `AF`, `BC`, `DE`, and `HL` across dispatch, `overlay_load`, nested `ovl_stack[12]` (`OVL_STACK_MAX = 12`) push/pop, and caller overlay reload.
 * **Resident Caching & Tail-Call Elimination:** Returning from an overlay to resident code (`OVL_NONE`) preserves `(abi_current_overlay)` so consecutive resident calls to the same overlay (such as `OVL_MON_AI` `monster_ai_tick`) hit the same-overlay fast path with zero BDOS reads. Cross-overlay tail-calls (`caller_ret == .after_target`) overwrite the window directly without pushing an extra `ovl_stack` frame or reloading the exiting overlay.
 * **M5 Complete Layout (`26` overlays, `32/32` populated `MORIA8.DAT` slots `0..31`):**
@@ -135,11 +138,13 @@ On entry at `0x0100`, `MORIA8.COM` **must** execute the following sequence befor
 | `OVL_ITEM_MGT_B` (`26`) | `31` | `ovl_item_mgt_b.ovl` | `3,003` B | Split from `OVL_ITEM_MGT` (fire, throw, roll_enchant) |
 
   Fixed non-overlay `MORIA8.DAT` slots: `DAT_ID_MONSTER_CAT` (`14`, `17,920` B), `DAT_ID_ITEM_CAT` (`15`, `7,478` B), `DAT_ID_HUFF_STREAM` (`16`, `3,211` B), `DAT_ID_TITLE_ART` (`17`, `622` B), `DAT_ID_LICENSE` (`18`, `359` B), `DAT_ID_SRCOFFR` (`19`, `521` B).
+
 * **Distribution Media (`make diskcpm8080`):**
   * `build/moria8-cpm8080.zip` (`88,672` B: `MORIA8.COM`, `MORIA8.DAT`, CRLF `LICENSE`, `SOURCE-OFFER`, `README.TXT`).
   * `build/moria8-cpm8080-8inch.dsk` (`256,256` B, IBM 8″ SSSD 77×26×128, `109/243` free blocks = `111,616` B free for saves & hiscores).
 
 ### 4.4 `OVL_GEN` Dual-Use & `cpm_color_shadow` Policies
+
 * `cpm_char_shadow` (`0x8E00–0x957F`) and `cpm_color_shadow` (`0x9580–0x9CFF`) follow the same logical palette, dirty-bit (`0x80` checked via `LD A, (HL) : OR A : JP P, ...`), VT100 `col == 79` cursor invalidation, and `ESC[0m` + `ESC[2J` clear rules as the CP/M Z80 port.
 
 ---

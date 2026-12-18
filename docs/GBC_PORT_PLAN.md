@@ -201,5 +201,5 @@ RGB555 colors + universal dark/black background:
    * **Gate:** `save_load_roundtrip` and `death_hiscore` pass in MAME.
 6. **Milestone 5 — Chromatic Palette Tuning, Controller UX Scenarios, & Release Bundle:**
    * Verify `test_controller_menu`, `test_name_entry`, and `test_haggle` via
-     `$FF00` joypad emulation and package `build/moria8-gbc.zip` (`moria8-gbc.gbc`
-     + `LICENSE` + `SOURCE-OFFER`, Rule 7).
+     `$FF00` joypad emulation and package `build/moria8-gbc.zip` (`moria8-gbc.gbc` +
+     `LICENSE` + `SOURCE-OFFER`, Rule 7).

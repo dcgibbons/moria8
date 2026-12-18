@@ -308,5 +308,3 @@ Phase 5 full VMS Moria 4.8 monster parity is complete across all 7 ports + 5 car
   - **Apple IIe:** `MainLowScratch` (`1 B`), `MainZPSave (zp_save_buf)` (`2 B`), `cache.ovl.ui (Aux)` (`21 B`), `A2Catalog (Aux)` (`29 B`), `ovl.items` / `cache.ovl.items (Aux)` (`35 B`), `ovl.death` (`40 B`), `Default (moria8a2)` (`53 B`).
   - **BBC Master 128:** `cache.ovl.ui (Bank 6)` (`21 B`), `cache.ovl.items (Bank 7)` (`31 B`), `ANDY (beeb.huffdata)` (`35 B`), `BeebLynneAux (LYNNE)` (`36 B`), `BeebAuxData (Bank 6)` (`40 B`), `cache.ovl.spell (Bank 7)` (`40 B`), `cache.ovl.gen (Bank 7)` (`46 B`).
   - **CX16:** None `< 64 B` (tightest is `ITEM.CAT (Bank 6)` with `619 B` free).
-
-

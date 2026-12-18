@@ -1,0 +1,11 @@
+{
+  "default": true,
+  // Tables, URLs, and technical reference prose intentionally exceed 80 columns.
+  "MD013": false,
+  // Multi-line table cells use inline <br> tags (e.g. docs/FEATURE_MAP.md).
+  "MD033": false,
+  // Allow both spaced and compact pipe styles in Markdown tables.
+  "MD060": false,
+  // Allow identical subsection headings (e.g. Change Record) under different sections.
+  "MD024": { "siblings_only": true }
+}

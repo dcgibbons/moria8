@@ -62,7 +62,6 @@ with local fake-transport tests, then run PAL/NTSC cartridge gates and the exact
 failed full gate, make -j7 -O test. No unresolved product ownership or behavior
 questions apply to this harness-only repair.
 
-
 ## Harness evidence and startup behavior
 
 Each CLI invocation creates a fresh UTC-named run directory below its supplied
@@ -137,7 +136,6 @@ run-specific crash metadata remains in build/.
   saves, alternate KERNAL initialization and other cartridge ports.
 - Unresolved: none affecting the selected ownership or behavior. Physical
   drive timing and EF/EF3/Ultimate hardware acceptance remain external.
-
 
 ## Review repair record (2026-11-09, before implementation)
 
@@ -246,7 +244,6 @@ Ultimate testing is performed by the maintainer after VICE verification.
 Build commands, measured layout and verification results are recorded below as
 the experiment is completed.
 
-
 ## Build and hardware handoff
 
 Run from the repository root:
@@ -345,6 +342,7 @@ enabled during the external-cartridge test.
 
 [Ultimate's cartridge documentation](https://1541u-documentation.readthedocs.io/en/master/howto/cartridges.html)
 describes subtype 0's conflicts with REU/UCI mappings and a REU-aware subtype
+
 1. A [developer's hardware investigation](https://github.com/c64uploader/c64uploader/blob/main/docs/architecture-c64client.md#easyflash--tfcrt-build-target)
 reports different banking/UCI behavior for subtype 1 on C64 Ultimate firmware
 1.1.0, including problems with normal 8/16 KiB map modes. This is that

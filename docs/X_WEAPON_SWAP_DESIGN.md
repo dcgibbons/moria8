@@ -138,7 +138,7 @@ why SHIFT+X is the natural Moria8 key.
 
 ### 3.1 Constants (`core/item_defs.s:24-43`)
 
-```
+```asm
 .const EQUIP_AMULET       = 30                 // unchanged
 .const EQUIP_CLOAK        = 31                 // RESERVED: always empty until the cloak slot lands
 .const EQUIP_SECONDARY    = 32                 // VMS inventory[34]
@@ -242,7 +242,7 @@ variant 42 → 21 B). This is a C128 ownership change. It needs the
 
 ### 4.1 Command flow
 
-```
+```asm
 key $D8 (SHIFT+X) → petscii_to_command → CMD_EXCHANGE ($1d, was the unused CMD_MAP)
   → command_dispatch_lo/hi[$1d - CMD_STAIRS_DN] → cmd_exchange (core/game_loop.s)
 cmd_exchange:                               // 9 B, after cmd_refuel (:2286-2289)
@@ -261,7 +261,7 @@ It is imported per port into the overlay segment, **not** from
 `core/item_actions_overlay.s`, so the 88 C64 unit tests that pull in that
 file through `core/player_items.s:450-452` do not grow (§8.4).
 
-```
+```asm
 .assert "Inventory arrays contiguous, stream order", <all 7 offsets>, true
 .assert "Swap walk wraps once after 8 arrays", 7*TOTAL_INV_SLOTS < 256 && 8*TOTAL_INV_SLOTS >= 256, true
 item_exchange:                              // carry set = turn consumed
@@ -364,8 +364,8 @@ Notes:
 | --- | --- | --- | --- | --- |
 | Neither slot holds a weapon (or the secondary is corrupt) | `No weapons to exchange.` | 23 | +24 (overlay) | yes, complete |
 | Cursed refusal, both X and `w` (§4.4) | `You cannot remove it, it is cursed!` (existing `HSTR_PIW_CURSED`, `data/huffman_strings.txt:130`, already used by take-off) | 35 | **0** | yes, complete |
-| After a swap, if the primary is occupied | `Primary: ` + description | 9 + n | +10 | complete when n ≤ 32 |
-| After a swap, if the secondary is occupied | `Secondary: ` + description | 11 + n | +12 | complete when n ≤ 30 |
+| After a swap, if the primary is occupied | `"Primary: "` + description | 9 + n | +10 | complete when n ≤ 32 |
+| After a swap, if the secondary is occupied | `"Secondary: "` + description | 11 + n | +12 | complete when n ≤ 30 |
 
 - VMS's `"The <name> you are wielding appears to be cursed."` loses "be
   cursed" on 4 ports. It is replaced by the existing take-off refusal, which
@@ -375,7 +375,7 @@ Notes:
   alternative (§14 Q2). `w` keeps the shared string either way, because it
   also refuses cursed armour.
 - The Primary/Secondary lines are shorter than the existing
-  `You are wielding a ` prefix (19). Long ego names clip on 40-column ports
+  `"You are wielding a "` prefix (19). Long ego names clip on 40-column ports
   (41), C128 (53) and Apple/BBC (63) by the same rule as the existing wield
   message. No article (decision 7).
 - The two lines fill message rows 0 and 1 without a `-MORE-`
@@ -389,7 +389,7 @@ Notes:
 `core/player_item_commands.s`, `item_wear`, right after
 `sta piw_equip` (`:31`):
 
-```
+```asm
     // VMS wear (moria.inc:539-552): a cursed item in the target slot stays on.
     tax                                     // A = piw_equip
     lda inv_flags,x
@@ -562,7 +562,7 @@ only. Atari's loader is therefore 5 B smaller than the other ports' (Atari
   16-bit count.
 - **Load.** Read `SAVE_BLOCK_PRE_INVENTORY_COUNT - 1` entries (`:991`), then:
 
-```
+```asm
 load_inv_slots: .byte 0                     // dedicated scratch (no longer borrows save_block_lo)
 load_read_inventory_state:
     jsr item_init_inventory
@@ -986,7 +986,6 @@ Unresolved: section 14.
 Plus/4's +2 B resident cost (exchange stays in its Items overlay): yes;
 (4) the `PERF_P1` failure goes to docs/BACKLOG.md: done. The questions below
 are kept for the record.
-
 
 1. **C128 `128.item`.** Approve moving `slain_str` (21 B) to the
    always-resident `128.diskio` (§3.5)? Without that move, or another

@@ -2,7 +2,7 @@
 
 ## Purpose and Scope
 
-`build/moria8-plus4.crt` packages Moria8 for the **Commodore Plus/4** as a read-only **256 KB `c264 magic cart`** cartridge (CRT v2.0 `$0200`, `PLUS4 CARTRIDGE `, Hardware ID `1`, `16 × 16 KB` C1LO ROM banks at `$8000-$BFFF`; raw binary `build/plus4-cart/moria8-plus4.bin` for `xplus4 -cartmagic`, manifest `build/plus4-cart/moria8-plus4.json`, diagnostic driver `build/plus4-cart/catalog-test.prg`).
+`build/moria8-plus4.crt` packages Moria8 for the **Commodore Plus/4** as a read-only **256 KB `c264 magic cart`** cartridge (CRT v2.0 `$0200`, `"PLUS4 CARTRIDGE "`, Hardware ID `1`, `16 × 16 KB` C1LO ROM banks at `$8000-$BFFF`; raw binary `build/plus4-cart/moria8-plus4.bin` for `xplus4 -cartmagic`, manifest `build/plus4-cart/moria8-plus4.json`, diagnostic driver `build/plus4-cart/catalog-test.prg`).
 
 - **No flash/cartridge saves**: Save files, loads, and high scores remain on IEC 1541 disk images (Devices `8..11`), sharing `SAVE_VERSION = $22` (Save Format V2) bidirectionally with `build/moria8-plus4.d64`.
 - **Zero disk-build impact**: Building with `-define PLUS4_CARTRIDGE` outputs to isolated `build/plus4-cart/`; `build/plus4/moria4.prg` and `build/moria8-plus4.d64` remain 100% byte-identical.

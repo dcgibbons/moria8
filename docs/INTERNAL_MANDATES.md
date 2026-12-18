@@ -171,7 +171,7 @@ Help `L`):
 
 | Shipping Target | Embedded Names / Assets | Format / EOL |
 | --- | --- | --- |
-| Commodore disk (`c64`, `c128`, `plus4`) | SEQ files `license,s`, `source-offer,s` | `LF -> CR` |
+| Commodore disk (`c64`, `c128`, `plus4`, `vic20-p3`) | SEQ files `license,s`, `source-offer,s` | `LF -> CR` |
 | Apple IIe disk | ProDOS TXT files `LICENSE`, `SOURCE.OFFER` | `LF -> CR` |
 | Commander X16 `.zip` | `LICENSE`, `SOURCE-OFFER` | `LF -> CR` |
 | Atari 8-bit `.atr` | DOS 2.5 files `LICENSE.TXT`, `SRCOFFER.TXT` | `LF -> $9B` (ATASCII) |
@@ -179,7 +179,7 @@ Help `L`):
 | CP/M `.zip` (`build/moria8-cpm.zip`, `build/moria8-cpm8080.zip`) | `LICENSE`, `SOURCE-OFFER`, `README.TXT` | `LF -> CRLF` |
 | CP/M `.dsk`/`.d71` (`kaypro2`, `kaypro4`, `c128`, `moria8-cpm8080-8inch.dsk`) | `LICENSE.TXT`, `SRCOFFR.TXT` | `LF -> CRLF` + `0x1A` EOF, 128 B padded |
 | CP/M `MORIA8.DAT` (`'M8CP'`) | `DAT_ID_LICENSE`, `DAT_ID_SRCOFFR` | Embedded in container |
-| Cartridges (`c64`, `c128`, `plus4`, `vic20`, `cx16`, `atari8`) | Embedded ROM assets (`vic20` `.zip` also includes `LICENSE`, `SOURCE-OFFER`) | Raw / NUL-padded ROM |
+| Cartridges (`c64`, `c128`, `plus4`, `vic20`, `vic20-p3`, `cx16`, `atari8`) | Embedded ROM / bank assets (`vic20` & `vic20-p3` `.zip` also include `LICENSE`, `SOURCE-OFFER`, `README.TXT`) | Raw / NUL-padded ROM |
 
 ## Platform Harnesses & External Toolchains
 
@@ -189,9 +189,9 @@ Help `L`):
   direct `make -C platforms/...` or harness runs with `tools/isolated.sh` when
   other agents may be testing.
 - **Toolchains (`tools/` defaults):** Kick Assembler installs into
-  `tools/kickass/` unless `KICKASS` is set; `sjasmplus`, `RunCPM`, and
+  `tools/kickass/` unless `KICKASS` is set; `sjasmplus`, `RunCPM`, `z80pack`, and
   `ctools`/`cformat` install/build into `tools/` unless `SJASMPLUS`, `RUNCPM`,
-  `CTOOLS`, and `CFORMAT` are supplied. Initial downloads need network outside
+  `Z80PACK_CPMSIM`, `Z80PACK_BOOT_DISK`, `CTOOLS`, and `CFORMAT` are supplied. Initial downloads need network outside
   sandboxed execution when absent from `tools/`.
 - **Commodore runtime tests:** A new C64 test hang after a layout change is
   usually a memory overlap—inspect the assembler map and asserts first. Tests

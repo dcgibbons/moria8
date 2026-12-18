@@ -4,7 +4,7 @@
 
 | Path | Purpose |
 | --- | --- |
-| `Makefile` | Root build, disk, cartridge, run, and test wrapper across all nine platform ports |
+| `Makefile` | Root build, disk, cartridge, run, and test wrapper across all ten platform ports |
 | `core/6502/` | Platform-agnostic 6502/65C02 gameplay, UI, data, and utility modules |
 | `core/z80/` | Platform-agnostic Z80 gameplay, UI, and catalog logic (parallel core for CP/M 2.2 Z80) |
 | `core/8080/` | Platform-agnostic strict Intel 8080 gameplay, UI, and catalog logic (parallel core for CP/M 2.2 8080) |
@@ -12,8 +12,9 @@
 | `platforms/commodore/c64/` | C64 entry, platform code, cartridge builder glue, tests, and harness scripts |
 | `platforms/commodore/c128/` | C128 boot, VDC/MMU, dual-bank runtime, cartridge builder glue, tests, and harness scripts |
 | `platforms/commodore/plus4/` | Plus/4 entry, TED platform code, cartridge builder glue, tests, and harness scripts |
+| `platforms/commodore/vic20/` | VIC-20 UltiMem 8 MB & Penultimate+3dcr 280K entry, hybrid 24×24/40×24 video, Flash/SD2IEC HAL, tests, and memory-contract checker |
 | `platforms/commodore/common/` | Shared Commodore KERNAL, disk, overlay, catalog, REU, and compatibility modules |
-| `platforms/shared/` | Cross-architecture modules shared by the seven 6502 ports (`save.s`, `save_slot_menu.s`, `legal_disk_stream.s`, `legal_entry.s`, shared catalog/item generators) |
+| `platforms/shared/` | Cross-architecture modules shared by the eight 6502 ports (`save.s`, `save_slot_menu.s`, `legal_disk_stream.s`, `legal_entry.s`, shared catalog/item generators) |
 | `platforms/apple2/` | Apple IIe entry, ProDOS/aux/LC platform code, MAME harness, and memory-contract checker |
 | `platforms/cx16/` | Commander X16 entry, VERA/banked-RAM platform code, cartridge loader, `x16emu` TestBench harness, and memory-contract checker |
 | `platforms/atari8/` | Atari 8-bit (800XL/65XE/130XE) entry, ANTIC/POKEY/SIO/130XE platform code, cartridge loader, MAME harness, and memory-contract checker |
@@ -28,6 +29,7 @@
 Primary entry points are `platforms/commodore/c64/main.s`,
 `platforms/commodore/c128/main.s`,
 `platforms/commodore/plus4/main.s`,
+`platforms/commodore/vic20/main.s`,
 `platforms/apple2/main.s`,
 `platforms/cx16/main.s`,
 `platforms/atari8/main.s`,
@@ -64,6 +66,8 @@ exclusive overlays.
 | C64 | 53,743 bytes | 24,288 bytes | 49,369 bytes (13) | 4,058 bytes | 103,112 B (100.7 KiB) / 127,400 B (124.4 KiB) |
 | C128 | 57,077 bytes | 18,949 bytes | 43,388 bytes (12) | 4,076 bytes | 100,465 B (98.1 KiB) / 119,414 B (116.6 KiB) |
 | Plus/4 | 50,724 bytes | 24,288 bytes | 50,986 bytes (13) | 4,088 bytes | 101,710 B (99.3 KiB) / 125,998 B (123.0 KiB) |
+| VIC-20 (UltiMem 8 MB) | 52,712 bytes | 15,686 bytes | 52,623 bytes (13) | 6,856 bytes | 105,335 B (102.9 KiB) / 121,021 B (118.2 KiB) |
+| VIC-20 (+3dcr 280K) | 51,714 bytes | 15,569 bytes | 51,510 bytes (13) | 6,856 bytes | 103,224 B (100.8 KiB) / 118,793 B (116.0 KiB) |
 | Apple IIe | 50,663 bytes | 15,569 bytes | 56,834 bytes (13) | 5,632 bytes | 107,497 B (105.0 KiB) / 123,066 B (120.2 KiB) |
 | Commander X16 | 48,791 bytes | 15,686 bytes | 55,648 bytes (13) | 7,142 bytes | 104,439 B (102.0 KiB) / 120,125 B (117.3 KiB) |
 | Atari 8-bit | 50,409 bytes | 23,381 bytes | 49,872 bytes (13) | 4,071 bytes | 100,281 B (97.9 KiB) / 123,662 B (120.8 KiB) |
@@ -76,6 +80,11 @@ Notes on the disk payload sums:
 - **C64 / Plus/4**: `moria8.prg` (`49,685` B) and `moria4.prg` (`47,709` B)
   include init-only startup tails past `MAP_BASE` (`InitTail` ends at `$CA15`
   and `$CA5D`, respectively) that are overwritten once the first map generates.
+- **VIC-20 (UltiMem / +3dcr)**: Resident + banked sum covers `moria8.res.prg`,
+  `vic.lowtramp`, `vic.bank` (`VicRuntime`), `vic.blk3{main,mon,aux}`,
+  `vic.auxdata`, and `vic.huffdata` (plus `+3dcr` `p3.bank{1,2,3,5}` and
+  `p3.fixed{a,b}` internal stubs); `13` overlays include co-resident Bank 16
+  split `ovl.home` + `ovl.title`.
 - **C128**: `57,077` B sums `moria128.prg`, common runtime payloads
   (`128.proj`, `128.input`, `128.fdisk`, `128.runtime`), `128.bank`, `128.play`,
   and Bank 1 Huffman (`128.huff`, `128.hvec`); `128.persist` (`4,488` B) shares
@@ -173,8 +182,8 @@ Current disk product payloads (`build/c64/`):
 - `C64HiddenAux` drops `zp_save_buf` and disk pickup caching (`1,578` B used /
   `2,048` B cap); `13` overlays, `MONSTER.CAT`, `MONSTER.EXT`, `ITEM.CAT`,
   `legalui` (`2,148` B), `LICENSE`, and `SOURCE-OFFER` stream directly from ROML
-  banks without disk swaps or REU overhead. Character saves (`MORIA01`) still
-  target IEC drives `8–11`.
+  banks without disk swaps or REU overhead. Character saves (Save Format V3
+  `"M8SV"`, `$23`; upgrades V2) still target IEC drives `8–11`.
 
 ## Plus/4 Runtime Model
 
@@ -226,7 +235,36 @@ Current disk product payloads (`build/plus4/`):
   and legal docs directly from `$8000-$BFFF` ROM. Eliminates disk
   catalog/pickup caches (`Default` `$1001-$C0EC` `45,292` B, `InitTail`
   `45,991` B, `4.bank` `$F000-$FAF9` `2,810` B, `Plus4HighBss` `0` B used),
-  while saves (`MORIA+4`) use IEC drives `8–11`.
+  while saves (Save Format V3 `"M8SV"`, `$23`; upgrades V2) use IEC drives `8–11`.
+
+## Commodore VIC-20 Runtime Model
+
+The Commodore VIC-20 port runs on an unexpanded VIC-20 (`MOS 6502` NTSC/PAL,
+4-voice VIC-I audio `$900A-$900E`, hybrid `24×24` color native character
+gameplay `$9005=$C2` ↔ `40×24` monochrome `160×192` bitmap modals `$9005=$CC`)
+in two expansion targets documented in `docs/VIC20_MEMORY_CONTRACT.md`:
+
+- **UltiMem 8 MB (`moria8-vic20.crt`, `moria8-vic20.zip`):** Permanently maps
+  `27 KB` of UltiMem SRAM across `RAM123` (`$0400-$0FFF`: `FLOOR_ITEM_BASE`,
+  `CREATURE_BASE`, `vic_char_shadow`, `VicLowTramp`, `vic_bounce_buf`) and
+  `BLK1..2` (`$2000-$5FFF`: `PLATFORM_TIER_NAME_POOL_BASE` + `VicResident`),
+  switches `BLK3` (`$6000-$7FFF`) across `VicBlk3Main` (Bank 3),
+  `VicBlk3Monster` (Bank 4), and `VicBlk3Aux` (Bank 18), and maps `BLK5`
+  (`$A000-$BFFF`) across Flash Sectors `0..2` (`Banks 0..23` game ROM:
+  boot/fonts/`TITLE`/`LICENSE`/`SOURCE-OFFER`, `VicRuntime` Bank 5, 13 overlays
+  in Banks `6..17` with split Bank 16 `Home`+`Title`, `LEGALUI`+`MONSTER.EXT`
+  Bank 19, `MAP_BASE`+`VicAuxData` Bank 20, `VicHuffData` Bank 21, `MONSTER.CAT`
+  Bank 22, `ITEM.CAT` Bank 23), Flash Sectors `3..7` (`Banks 24, 32, 40, 48, 56`
+  for 4 writable Save V3 slots + `VC.HALL.FAME`), and `1 MB` SRAM shadow banks
+  (`4..21`, `24` recall, `25` save staging). Optional IEC `.d64` saves are
+  also selectable in `D)isk Setup`.
+- **Penultimate+3dcr 280K (`moria8-vic20-p3.d64`, `moria8-vic20-p3.zip`):**
+  Targets `$9806` all-or-nothing `8 × 35 KB` bank switching with `14–18`-cycle
+  hardware settle stubs (`P3FixedA` `$0334-$03CD`, `P3FixedB` `$0293-$02FE`) in
+  unbanked internal RAM, four zero-copy native bank engines (`P3Bank1Code` font
+  blitter, `P3Bank2Code` recall/map, `P3Bank3Code` Huffman, `P3Bank5Code`
+  uncompressed `ITEM.CAT`), SD2IEC auto-ready persistence (`disk_setup_done=2`),
+  and `MORIA8.PRG` + `M8B0..6.PRG` bank bundles.
 
 ## Apple IIe Runtime Model
 
@@ -299,7 +337,7 @@ output behind HAL. Authoritative constants and overlap asserts live in
 | `$1000-$19F2` | `128.runtime` low runtime payload (`2,547` B `<= FLOOR_ITEM_BASE`) |
 | `$1A00-$1AFF` | Floor-item table |
 | `$1B00-$1BFF` | Creature scratch |
-| `$1C01-$AEB8` | Consolidated `moria128.prg` resident image (`37,560` B, asserted `<= $AF00`; includes boot/loaders/world/item/store/catalog glue) |
+| `$1C01-$AEB8` | Consolidated `moria128.prg` resident image (`37,560` B, asserted `<= $AF00`; includes `112 B` `c128_huff_tree_mirror` `C128M-022` and boot/loaders/world/item/store/catalog glue) |
 | `$AF00-$C087` | `128.persist` save/modal payload when loaded (`4,488` B) |
 | `$AF00-$CF96` | `128.play` gameplay payload when loaded (`8,343` B, mutually exclusive with `128.persist`, `< $D000`) |
 | `$D000-$DFFF` | I/O hole; forbidden to Bank 0 runtime payloads |
@@ -333,9 +371,14 @@ title overlay). On 16 KB VDC systems, because Bank 1 has no spare slot for
 `$1100-$1FFF` holds bytes `0..3839` and `$2008-$3C6D` packs bytes `3840..7477`
 into the unused upper 8 bytes (`+$08..+$0F`) of each 16-byte `$2000-$3FFF` VDC
 font slot, leaving display/attribute RAM intact on both 16 KB and 64 KB VDCs.
-When a **64 KB VDC upgrade** is auto-detected at boot (`vdc_detect_64k`,
-`C128M-022`), `item.cat` maps linearly into `$4000+` and VDC `$4000-$F3FF`
-also caches cold overlays and `128.play`/`128.persist` when 256 KB Bank 2 RAM is
+When a **256 KB MMU RAM expansion** is auto-detected at boot
+(`c128_detect_256k`, `C128M-018`, `MMU_RAM_BANK2 = $BE`), disk builds preload all
+remaining cold overlays (`128.start`, `128.chest`, `128.home`, `128.storage`,
+`128.modal`), `LEGALUI`, `128.play`, and `128.persist` into Bank 2
+(`$1000-$A3FF`), eliminating Program Disk swaps across gameplay, `Shift+V`,
+Disk Setup, Save, Load, and Game Over. When a **64 KB VDC upgrade** is
+auto-detected (`vdc_detect_64k`, `C128M-022`), `item.cat` maps linearly into
+`$4000+` and VDC `$4000-$F3FF` caches those cold payloads whenever Bank 2 RAM is
 absent.
 
 Current disk product payloads (`build/c128/`):
@@ -365,7 +408,8 @@ Current disk product payloads (`build/c128/`):
   `title`), overlays, and `legalui` (`2,025` B).
 - `hal_item_cat_cart_read_byte` reads `'ITM2'` `ITEM.CAT` directly byte-by-byte
   from MD128 ROM (`$3A`), eliminating VDC `item.cat` staging and freeing Bank 0
-  resident bytes while keeping disk saves (`MORIA01`) on IEC drives `8–11`.
+  resident bytes while keeping disk saves (Save Format V3 `"M8SV"`, `$23`;
+  upgrades V2) on IEC drives `8–11`.
 
 ## C128 MMU Rules
 
@@ -505,8 +549,8 @@ in `OVL.ITM` [`3,575` B, `521` B free `< $F000`], leaves `OVL.HOM` at `3,936` B
   unmap the cartridge (`RD5=0`) before touching Main RAM.
 - Compiles out 130XE extended-RAM caching; streams all `13` overlays, `TITLE.DAT`,
   uncompressed `57 B/rec` `MONSTER.CAT`, `ITEM.CAT`, `legalui` (`1,981` B),
-  `LICENSE`, and `SOURCE-OFFER` on demand from ROM banks while saves (`D:MORIA.SAV`)
-  use `SIOV`.
+  `LICENSE`, and `SOURCE-OFFER` on demand from ROM banks while saves
+  (`SAVE0..3.SAV`) use `SIOV`.
 
 ## Acorn BBC Master 128 Runtime Model
 
@@ -598,11 +642,14 @@ Current product payloads:
 ## Test Harnesses
 
 Runtime tests assemble target-specific binaries and execute under VICE headless
-(`x64sc`, `x128`, `xplus4`), MAME headless (`apple2ee`, `a800xl`, `a130xe`,
-`bbcm`), `x16emu -testbench`, and CP/M `tools/cpm_runner` / `RunCPM`. The
-non-Commodore ports each pair a static memory-contract checker with a headless
+(`x64sc`, `x128`, `xplus4`, `xvic`), MAME headless (`apple2ee`, `a800xl`, `a130xe`,
+`bbcm`), `x16emu -testbench`, and CP/M `tools/cpm_runner` / `RunCPM` / `z80pack`. The
+non-Commodore and VIC-20 ports each pair a static memory-contract checker with a headless
 runtime scenario harness:
 
+- Commodore VIC-20: `platforms/commodore/vic20/harness_smoke.py` (UltiMem Flash &
+  IEC roundtrips under `xvic`) + `make testvic20-memory-contract` + `make testvic20-p3`
+  (optional patched `VICEVIC20_P3` tour + `make testvic20-p3-selftest`)
 - Apple IIe: `platforms/apple2/harness_smoke.py` (27 scenarios under `apple2ee`,
   requires `A2ROMS`) + `make testapple2-memory-contract` (verifies `moria8-apple2.po`)
 - Commander X16: `platforms/cx16/harness_smoke.py` (28 scenarios under
@@ -617,12 +664,12 @@ runtime scenario harness:
   `tools/cpm_runner` and `RunCPM` over stdio with zero sockets) +
   `make testcpm-memory-contract` + `make diskcpm`
 - CP/M 2.2 (Intel 8080): `platforms/8080/cpm/harness_smoke.py` (`28` scenarios
-  under `tools/cpm_runner --cpu 8080` and `z80pack` CP/M 2.2 hardware emulation)
-  + `make testcpm8080-memory-contract` + `make diskcpm8080`
+  under `tools/cpm_runner --cpu 8080` and `z80pack` CP/M 2.2 hardware emulation) +
+  `make testcpm8080-memory-contract` + `make diskcpm8080`
 - Playtester & unit suite: `make playtest-check` (`1,000+` Python unit tests in
-  `playtest/tests/`), `make playtest-gate` (automated bot across all 9 ports
-  + 5 cartridges), plus Commodore VICE suites (`make test64`, `make testplus4`,
-  `make test128` + `-cartridge` / `-cartridge-persistence` targets).
+  `playtest/tests/`), `make playtest-gate` (automated bot across all 10 ports +
+  6 cartridges), `make webplay-selftest`, plus Commodore VICE suites
+  (`make test64`, `make testplus4`, `make testvic20`, `make test128` + `-cartridge` / `-cartridge-persistence` targets).
 
 Useful gates:
 
@@ -631,9 +678,11 @@ make check-item-docs
 make check-hal-boundaries
 make check-zp && make check-6502-lint
 make report-budgets
-make -j8 -O test               # default regression + cart + CP/M suites (set REQUIRE_ALL_ROMS=1 in release gates)
+make webplay-selftest
+make -j8 -O test               # default regression + cart + VIC-20 + CP/M suites (set REQUIRE_ALL_ROMS=1 in release gates)
 make test64 test64-cartridge
 make testplus4 testplus4-cartridge
+make testvic20 testvic20-p3
 make test128-fast test128-fast-smoke test128 test128-cartridge
 make testapple2 testapple2-runtime
 make testcx16 testcx16-cartridge

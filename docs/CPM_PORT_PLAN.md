@@ -109,12 +109,12 @@ Because CP/M serial consoles often operate at `2400–19200` baud, emitting full
   * When `0x1B` is received, polls up to `ESC_CSI_POLL_ITERS = 255` times (safe
     down to 2400 baud on 4–8 MHz Z80; `cpm_runner` sets default `run_idle`
     threshold to `512 > 255`):
-    - Timeout -> returns `KEY_ESC` (`0x1B`).
-    - `'['` -> parses CSI parameters up to final byte `0x40..0x7E`, mapping
+    * Timeout -> returns `KEY_ESC` (`0x1B`).
+    * `'['` -> parses CSI parameters up to final byte `0x40..0x7E`, mapping
       arrows (`A/B/C/D`), Home/End (`H/F`, `1~/4~/7~/8~`), PgUp/PgDn (`5~/6~`),
       and Del (`3~`), discarding unrecognized CSI sequences cleanly.
-    - `'O'` -> parses VT100 SS3 arrows (`O A..D`).
-    - Any other byte `b` -> saves `b` into `abi_esc_pending` and returns `KEY_ESC`.
+    * `'O'` -> parses VT100 SS3 arrows (`O A..D`).
+    * Any other byte `b` -> saves `b` into `abi_esc_pending` and returns `KEY_ESC`.
 
 ### 3.3 `MORIA8.DAT` Random-Access Asset & Overlay Streaming (`dat_loader.asm`)
 
@@ -225,5 +225,5 @@ legal texts (`data/LICENSE` and `data/SOURCE-OFFER` with CR+LF line endings):
 6. **M5 — Disk Images, Root Integration, & Full Cross-Platform Regression:**
    * Build `.zip`, Kaypro II `.dsk`, Kaypro 4 `.dsk`, and C128 CP/M `.d71`
      packagers, wire `platforms/z80/cpm` targets into root `Makefile`, update
-     `docs/FEATURE_MAP.md` & `docs/CROSS_PLATFORM_STRATEGY.md`, and run `RunCPM`
-     + `cpm_runner` parity, playtest, and full `make test` regression gates.
+     `docs/FEATURE_MAP.md` & `docs/CROSS_PLATFORM_STRATEGY.md`, and run `RunCPM` +
+     `cpm_runner` parity, playtest, and full `make test` regression gates.

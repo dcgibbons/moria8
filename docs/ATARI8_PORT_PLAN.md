@@ -168,6 +168,7 @@ $039D: $41, $80, $03        ; JVB (Jump and Wait for Vertical Blank) to $0380
 ```
 
 In `atari_nmi_handler` (`< $4000`):
+
 * Saves `A`, `X`, and `Y` (`PHA/TXA/PHA/TYA/PHA`) and inspects `NMIST` (`$D40F`,
   which does not auto-clear on read): if bit 5 (`$20`, `SYSTEM RESET`) is set,
   jumps to `exit_trampoline`.
@@ -498,29 +499,35 @@ the dungeon/overlay engine cleanly separated from the sector-write save engine,
 execution is divided into 6 isolated milestones:
 
 ### Milestone 0: Contract, HAL Checker Registration, Skeleton Stubs, & ATR Builder (Static Gate)
+
 * Create `platforms/atari8/memory.s` (with named ZP labels in `$0092-$00AF` and `$0090` reserved for `zp_kernal_status`), `platforms/atari8/config.s` (including `AssetLoad()` macro), `platforms/atari8/hal/*` (including `manifest.json` and `entropy_consts.s`), `platforms/atari8/compat/hal_storage_tier_test_stub.s`, contract-stub skeletons for `screen.s`, `input.s`, `sound.s`, `storage.s` (including the `TRANSACTION_BODIES` tokens `xe_cache_fetch`, `EnterSio`, `ExitSio`, `hal_storage_title_name`, `hal_asset_load_prg_header`), `save_stream.s`, `disk_setup_atari.s`, `platforms/atari8/Makefile` (with `-symbolfiledir` in `KA_FLAGS`), `.gitignore` additions (`*.atr` and MAME dirs), and `platforms/atari8/check_memory_contract.py` (with `--selftest`).
 * Register `atari8` / `ATARI8` across all 10 cross-platform `tools/check_hal_*.py` scripts, `tools/check_hal_boundaries.py` (`TARGET_CONDITIONAL_RE`), `tools/check_zp_usage.py`, and `tools/check_6502_lint.py`. Wire only `clean` and `testatari8-memory-contract-selftest` in the root `Makefile` (deferring root `all`/`build` to M1 and `RELEASE_ARTIFACTS`/`disk`/`test` to M5).
 * Create pure-Python DOS 2.5 Enhanced Density ATR image builder `tools/make_atr.py` with `--selftest` asserting: image size `133,136` B, all file sectors `< 1024`, canonical 3-byte DOS 2.5 sector trailers (`$7D` byte count, `$7E` `(file_index << 2) | link_hi`, `$7F` `link_lo`), contiguous 56-sector `SAVE0..3.SAV` slots with empty marker (`sector0[$7D] == 0`), and `LICENSE.TXT` / `SRCOFFER.TXT` parity (`LF -> $9B` ATASCII EOL).
 * **M0 Exit Gate:** `make testatari8-memory-contract-selftest`, `python3 tools/make_atr.py --selftest`, `make check-hal-boundaries`, `make check-zp`, and `make check-6502-lint` all exit `0`.
 
 ### Milestone 1: Full Product Link, Boot (`$0800` -> `entry_main`), 40×25 ANTIC Screen, RAM Font, DLI, & Title (`boot_title`)
+
 * Implement `boot.s` (loading at `$0800` and streaming `MORIA8.RES` into `$0C00-$C0FF` before jumping to `entry_main` in `< $4000`), `screen.s` (40×25 Display List, C64-ordered 1 KB RAM font permuter `atari_font_init` in `< $4000`, self-healing VBI->DLI zone color chain with `STA NMIRES` and `NMIST` bit 5 `SYSTEM RESET` check), `input.s` (active-low POKEY `IRQST` handler + 128B `KBCODE` table + `SKSTAT` + `CONSOL` `START`=`'N'`/`SELECT`=`'L'`/`OPTION`=`'D'`), `sound.s` (`hal_sound_init/play/stop/update`), `platforms/atari8/title_data.s` (`.pc = $C100`), and `storage.s` (`EnterSio`/`ExitSio` with `DTIMLO = $07`, `STA NMIRES`, and `DSTAT` Carry return, `hal_asset_load_prg_header`, ROM `SIOV` `$E459` loader, and 130XE `xe_detect`/`xe_cache_*` helpers in `< $4000` with `NMIEN = $00` + `SEI`).
 * Assemble `platforms/atari8/main.s` with all real `core/` modules, all 10 overlays (`$E000-$EFFF`), `RuntimeBanked` (`$F000-$FFF9`), and 4 monster tiers (`creature_data/tier1..4_prg.s`). Wire `buildatari8` into root `Makefile` `all:` and `build:`.
 * **M1 Exit Gate:** `make buildatari8`, `make testatari8-memory-contract` (proving `low_helpers_end <= $4000`, `program_end <= $C100`, `banked_code_end <= $FFFA`), and `boot_title` in `platforms/atari8/harness_smoke.py` under both MAME `a800xl` and `a130xe` (using `-seconds_to_run 120` emulated time and `subprocess.run(timeout=30)` host wall-clock cap, asserting `RuntimeBanked` at `$F000` and `TITLE.DAT` at `$C100` match their linked bytes under `PORTB = $FE`).
 
 ### Milestone 2: Character Creation, Town Rendering, & Town Stores
+
 * Implement `dungeon_render.s` (cycle-optimized 40×25 viewport renderer with cached `rv_player_vx`, hoisted `rv_row_dy`/`rv_player_row`, 16-bit `zp_map_ptr` row addition, `ldy zp_render_x` reload after entity helper calls, scroll deadband, monochrome LOS `.` vs ` `, and bit-7 inverse-video player/cursor highlighting).
 * **M2 Exit Gate:** Pass `chargen_to_town` and `town_stores` MAME scenarios on `a800xl` and `town_to_dungeon_130xe` on `a130xe` (proving DLI/IRQ stability across repeated `SIOV` and 130XE bank swaps).
 
 ### Milestone 3: Dungeon Engine, All 10 Overlays, 4 Monster Tiers, Spells, & 130XE Write-Allocate Cache
+
 * Verify full dungeon gameplay across all 10 overlays (`OVL.STA`..`OVL.GEN`) and 4 monster tiers (`MONSTER.DB1`..`MONSTER.DB4`) on both 64 KB `a800xl` (disk streaming) and 128 KB `a130xe` (hot preload + cold write-allocate into `xe_slot_populated`).
 * **M3 Exit Gate:** Pass dungeon generation, monster tier transitions, combat, inventory/equipment, doors/chests (`OVL.CHS`), spells/prayers (`OVL.SPL`/`OVL.MDL`), help (`OVL.HLP`), and game-over tombstone (`OVL.DTH`) under both `a800xl` and `a130xe`.
 
 ### Milestone 4: Storage Write Engine, 56-Sector Save/Load, & High-Score Persistence
+
 * Implement `save_stream.s` over `SIOV` contiguous pre-allocated sector writes (`56` sectors/slot), stamping canonical DOS 2.5 3-byte sector trailers (`$7D` byte count, `$7E` `(atari_file_idx << 2) | link_hi`, `$7F` `link_lo`), empty-slot `sector0[$7D] == 0` detection, and channel 15 (`"S0:"`) scratch no-op for `HISCORE.DAT`.
 * **M4 Exit Gate:** Pass `load_missing_save`, `save_slot_tracking` (writing full `6,616`-byte saves to `SAVE0.SAV` and `SAVE1.SAV` back-to-back and verifying zero cross-slot or directory corruption), and `HISCORE.DAT` persistence.
 
 ### Milestone 5: Full MAME Smoke Suite (`a800xl` + `a130xe`), Governance Registration, & Release Gate
+
 * Pass all 15 behavioral MAME scenarios on `a800xl` (64 KB disk path) + all 3 130XE cache/SIO coexistence scenarios on `a130xe` via `make testatari8-runtime` (plus fast iteration target `make testatari8-fast-smoke`).
 * Wire `$(BUILD)/moria8-atari8.atr` into root `Makefile` `RELEASE_ARTIFACTS`, `disk`, and `test`, and register `docs/ATARI8_MEMORY_CONTRACT.md`, `LICENSE.TXT`/`SRCOFFER.TXT` Rule 7 compliance, and `make testatari8*` in `AGENTS.md`, `docs/BEHAVIOR_CHANGE_PROTOCOL.md`, and `docs/INTERNAL_MANDATES.md`.
 * **M5 Exit Gate:** `make check-hal-boundaries`, `make check-zp`, `make check-6502-lint`, `make testatari8`, `make test`, `make test128`, `make disk`, and `make artifact-checksums` all exit `0`.

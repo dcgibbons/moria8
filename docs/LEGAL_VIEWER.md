@@ -185,7 +185,6 @@ assignment was introduced; the C128 reader uses the established entry/exit path.
 The final diff contains only the repair, its tests, and ownership/verification
 documentation. No generated PRG/symbol/snapshot artifacts remain in source.
 
-
 ## Second review repair (2026-11-11)
 
 Success criterion: no failed READST byte or failed refill reaches rendering;
@@ -219,7 +218,6 @@ re-entry and platform loader/header/bank/span rows apply. RNG, representation,
 monster state, visibility production, repeat commands and physical VDC layout
 are N/A: those implementations are unchanged. No unresolved ownership choice;
 real JiffyDOS/CBDOS timing remains a hardware test limitation.
-
 
 Second-pass verification completed: build, HAL audit and all seven disk runtime
 suites passed (C64 209/209, C128 139/139, Plus/4 44/44; Apple 25, X16 25,
@@ -258,7 +256,6 @@ The reviewed diff contains only the requested repairs, tests and contract
 records. Generated outputs and runtime evidence remain under build/; no
 generated PRG, symbol, monitor or bytecode artifacts remain in source trees.
 Changes are uncommitted.
-
 
 ## Cold-overlay cancellation repair (Pass 3)
 
@@ -301,7 +298,6 @@ PHONY entries already existed. Multi-emulator Make targets retain independent
 Unresolved questions: none. Physical display-layout, monster, generation,
 visibility-production and repeat contracts are N/A: their code is unchanged.
 
-
 Pass 3 focused evidence: Apple IIe and both Atari configurations pass the new
 save-disk cancellation, failed/successful retry and final-ZP-write observer
 checks. The BBC fixture must wait for WD1770 motor-off (status $FE28 bit 7)
@@ -314,7 +310,6 @@ wait. Register mapping and status masks follow the
 [MAME Master driver](https://github.com/mamedev/mame/blob/master/src/mame/acorn/bbcm.cpp)
 and [WD1770 controller implementation](https://github.com/mamedev/mame/blob/master/src/devices/machine/wd_fdc.h).
 The separate BBC save/load regression also passed after the tap change.
-
 
 Pass 3 verification completed: `make -j7 -O test` exited 0 on 2026-11-11.
 C64 passed 209/209, C128 139/139, Plus/4 44/44; Apple IIe 25 scenarios,
@@ -335,7 +330,6 @@ optional-cancel capability is defined only for Apple/Atari/BBC. No cache,
 map, platform-ZP, save encoding or bank allocation changes were introduced.
 No generated artifacts remain in source directories; the diff is reviewed
 and uncommitted.
-
 
 ## Paging and shortcut repair (2026-11-12)
 
@@ -402,8 +396,8 @@ separate overlay file or consuming cache slots:
   window) serve both `LICENSE` / `SOURCE-OFFER` (streamed via `BDOS 33` from
   `MORIA8.DAT` slots `DAT_ID_LICENSE` / `DAT_ID_SRCOFFR`) and CP/M System Info
   (`3` / `v` / `V`, reporting TPA top, ADM-3A/ANSI terminal mode, drives,
-  `MORIA8.DAT` TOC slots, and session telemetry from `z80_state` / `i8080_state`
-  + BSS). Packaging builds also ship CRLF `LICENSE`/`SOURCE-OFFER` in
+  `MORIA8.DAT` TOC slots, and session telemetry from `z80_state` / `i8080_state` +
+  BSS). Packaging builds also ship CRLF `LICENSE`/`SOURCE-OFFER` in
   `moria8-cpm.zip` / `moria8-cpm8080.zip` and `LICENSE.TXT`/`SRCOFFR.TXT` on the
   `.dsk`/`.d71` images (`make testcpm`, `make testcpm8080`, `make -j8 -O test`).
 - **Resident budget note:** Moving `legal_filename_lo/hi/len` (`6 B`) into

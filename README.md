@@ -2,10 +2,10 @@
 
 Moria8 is a port of the classic roguelike game, Moria, for 8-bit platforms
 written in platform-specific assembly. It targets the Commodore 64, Plus/4,
-128, and VIC-20 (UltiMem 8 MB / Penultimate+3dcr 280K, in progress) systems,
+128, and VIC-20 (UltiMem 8 MB / Penultimate+3dcr 280K) systems,
 the Apple II, the Commander X16, Atari 8-bit systems, the Acorn BBC Master 128,
-CP/M 2.2 Z80 systems (in progress), and CP/M 2.2 Intel 8080 systems
-(Altair 8800 / IMSAI 8080 / `z80pack`, in progress).
+CP/M 2.2 Z80 systems, and CP/M 2.2 Intel 8080 systems
+(Altair 8800 / IMSAI 8080 / `z80pack`).
 
 Visit **[moria8.org](https://moria8.org)** for downloads, guides, the monster
 compendium, and platform gameplay previews.
@@ -16,17 +16,17 @@ compendium, and platform gameplay previews.
 
 | Platform | Status | Download |
 | -------- | ------ | -------- |
-| Commodore 64 (C64) | Released ([notes](docs/release_notes/release_notes-v2.0.0.md)) | [moria8-c64-v2.0.0.crt](https://github.com/dcgibbons/moria8/releases/download/v2.0.0/moria8-c64-v2.0.0.crt) (Cartridge) · [moria8-c64-v2.0.0.d64](https://github.com/dcgibbons/moria8/releases/download/v2.0.0/moria8-c64-v2.0.0.d64) |
-| Commodore 128 (C128) | Released ([notes](docs/release_notes/release_notes-v2.0.0.md)) | [moria8-c128-v2.0.0.crt](https://github.com/dcgibbons/moria8/releases/download/v2.0.0/moria8-c128-v2.0.0.crt) (Cartridge) · [moria8-c128-v2.0.0.d64](https://github.com/dcgibbons/moria8/releases/download/v2.0.0/moria8-c128-v2.0.0.d64) · [moria8-c128-v2.0.0.d71](https://github.com/dcgibbons/moria8/releases/download/v2.0.0/moria8-c128-v2.0.0.d71) · [moria8-c128-v2.0.0.d81](https://github.com/dcgibbons/moria8/releases/download/v2.0.0/moria8-c128-v2.0.0.d81) |
-| Commodore Plus/4 | Released ([notes](docs/release_notes/release_notes-v2.0.0.md)) | [moria8-plus4-v2.0.0.crt](https://github.com/dcgibbons/moria8/releases/download/v2.0.0/moria8-plus4-v2.0.0.crt) (Cartridge) · [moria8-plus4-v2.0.0.d64](https://github.com/dcgibbons/moria8/releases/download/v2.0.0/moria8-plus4-v2.0.0.d64) |
-| Apple II | Released ([notes](docs/release_notes/release_notes-v2.0.0.md)) | [moria8-apple2-v2.0.0.po](https://github.com/dcgibbons/moria8/releases/download/v2.0.0/moria8-apple2-v2.0.0.po) |
-| Commander X16 | Released ([notes](docs/release_notes/release_notes-v2.0.0.md)) | [moria8-cx16-v2.0.0.zip](https://github.com/dcgibbons/moria8/releases/download/v2.0.0/moria8-cx16-v2.0.0.zip) (SD / WebEmu) · [moria8-cx16-v2.0.0.crt](https://github.com/dcgibbons/moria8/releases/download/v2.0.0/moria8-cx16-v2.0.0.crt) (Cartridge) |
-| Atari 8-bit | Released ([notes](docs/release_notes/release_notes-v2.0.0.md)) | [moria8-atari8-v2.0.0.atr](https://github.com/dcgibbons/moria8/releases/download/v2.0.0/moria8-atari8-v2.0.0.atr) · [moria8-atari8-v2.0.0.car](https://github.com/dcgibbons/moria8/releases/download/v2.0.0/moria8-atari8-v2.0.0.car) |
-| Acorn BBC Master 128 | Released ([notes](docs/release_notes/release_notes-v2.0.0.md)) | [moria8-bbcmaster-v2.0.0.ssd](https://github.com/dcgibbons/moria8/releases/download/v2.0.0/moria8-bbcmaster-v2.0.0.ssd) |
+| Commodore 64 (C64) | Released ([notes](docs/release_notes/release_notes-v2.1.0.md)) | [moria8-c64-v2.1.0.crt](https://github.com/dcgibbons/moria8/releases/download/v2.1.0/moria8-c64-v2.1.0.crt) (Cartridge) · [moria8-c64-v2.1.0.d64](https://github.com/dcgibbons/moria8/releases/download/v2.1.0/moria8-c64-v2.1.0.d64) |
+| Commodore 128 (C128) | Released ([notes](docs/release_notes/release_notes-v2.1.0.md)) | [moria8-c128-v2.1.0.crt](https://github.com/dcgibbons/moria8/releases/download/v2.1.0/moria8-c128-v2.1.0.crt) (Cartridge) · [moria8-c128-v2.1.0.d64](https://github.com/dcgibbons/moria8/releases/download/v2.1.0/moria8-c128-v2.1.0.d64) · [moria8-c128-v2.1.0.d71](https://github.com/dcgibbons/moria8/releases/download/v2.1.0/moria8-c128-v2.1.0.d71) · [moria8-c128-v2.1.0.d81](https://github.com/dcgibbons/moria8/releases/download/v2.1.0/moria8-c128-v2.1.0.d81) |
+| Commodore Plus/4 | Released ([notes](docs/release_notes/release_notes-v2.1.0.md)) | [moria8-plus4-v2.1.0.crt](https://github.com/dcgibbons/moria8/releases/download/v2.1.0/moria8-plus4-v2.1.0.crt) (Cartridge) · [moria8-plus4-v2.1.0.d64](https://github.com/dcgibbons/moria8/releases/download/v2.1.0/moria8-plus4-v2.1.0.d64) |
+| Commodore VIC-20 | Released ([notes](docs/release_notes/release_notes-v2.1.0.md)) | [moria8-vic20-v2.1.0.crt](https://github.com/dcgibbons/moria8/releases/download/v2.1.0/moria8-vic20-v2.1.0.crt) (UltiMem Cartridge) · [moria8-vic20-v2.1.0.zip](https://github.com/dcgibbons/moria8/releases/download/v2.1.0/moria8-vic20-v2.1.0.zip) (UltiMem) · [moria8-vic20-p3-v2.1.0.d64](https://github.com/dcgibbons/moria8/releases/download/v2.1.0/moria8-vic20-p3-v2.1.0.d64) (Penultimate+3dcr D64) · [moria8-vic20-p3-v2.1.0.zip](https://github.com/dcgibbons/moria8/releases/download/v2.1.0/moria8-vic20-p3-v2.1.0.zip) (Penultimate+3dcr ZIP) |
+| Apple II | Released ([notes](docs/release_notes/release_notes-v2.1.0.md)) | [moria8-apple2-v2.1.0.po](https://github.com/dcgibbons/moria8/releases/download/v2.1.0/moria8-apple2-v2.1.0.po) |
+| Commander X16 | Released ([notes](docs/release_notes/release_notes-v2.1.0.md)) | [moria8-cx16-v2.1.0.zip](https://github.com/dcgibbons/moria8/releases/download/v2.1.0/moria8-cx16-v2.1.0.zip) (SD / WebEmu) · [moria8-cx16-v2.1.0.crt](https://github.com/dcgibbons/moria8/releases/download/v2.1.0/moria8-cx16-v2.1.0.crt) (Cartridge) |
+| Atari 8-bit | Released ([notes](docs/release_notes/release_notes-v2.1.0.md)) | [moria8-atari8-v2.1.0.atr](https://github.com/dcgibbons/moria8/releases/download/v2.1.0/moria8-atari8-v2.1.0.atr) · [moria8-atari8-v2.1.0.car](https://github.com/dcgibbons/moria8/releases/download/v2.1.0/moria8-atari8-v2.1.0.car) |
+| Acorn BBC Master 128 | Released ([notes](docs/release_notes/release_notes-v2.1.0.md)) | [moria8-bbcmaster-v2.1.0.ssd](https://github.com/dcgibbons/moria8/releases/download/v2.1.0/moria8-bbcmaster-v2.1.0.ssd) |
+| CP/M (Z80) | Released ([notes](docs/release_notes/release_notes-v2.1.0.md)) | [moria8-cpm-v2.1.0.zip](https://github.com/dcgibbons/moria8/releases/download/v2.1.0/moria8-cpm-v2.1.0.zip) (Universal) · [moria8-cpm-kaypro2-v2.1.0.dsk](https://github.com/dcgibbons/moria8/releases/download/v2.1.0/moria8-cpm-kaypro2-v2.1.0.dsk) (Kaypro II) · [moria8-cpm-kaypro4-v2.1.0.dsk](https://github.com/dcgibbons/moria8/releases/download/v2.1.0/moria8-cpm-kaypro4-v2.1.0.dsk) (Kaypro 4) · [moria8-cpm-c128-v2.1.0.d71](https://github.com/dcgibbons/moria8/releases/download/v2.1.0/moria8-cpm-c128-v2.1.0.d71) (C128 CP/M) |
+| CP/M (Intel 8080) | Released ([notes](docs/release_notes/release_notes-v2.1.0.md)) | [moria8-cpm8080-v2.1.0.zip](https://github.com/dcgibbons/moria8/releases/download/v2.1.0/moria8-cpm8080-v2.1.0.zip) (Universal) · [moria8-cpm8080-8inch-v2.1.0.dsk](https://github.com/dcgibbons/moria8/releases/download/v2.1.0/moria8-cpm8080-8inch-v2.1.0.dsk) (8″ SSSD) |
 | Commodore PET | Unlikely | |
-| Commodore VIC-20 | In Progress | |
-| CP/M (Z80) | In Progress | |
-| CP/M (Intel 8080) | In Progress | |
 | MSX | Planned | |
 | Nintendo Entertainment System | Planned | |
 | ZX Spectrum | Planned | |
@@ -92,8 +92,9 @@ make build              # Build binaries and cartridges for all platforms under 
 make disk               # Build all 24 shipping disks, archives, and cartridges under build/
 make run                # Launch the Commodore 64 disk in VICE
 make test               # Run the regression suite (`make -j8 -O test` runs all 10 stages)
-make artifact-checksums # Build all 22 versioned release artifacts and build/release/SHA256SUMS
-make artifacts          # Build, checksum, and GPG-sign all 22 release artifacts
+make artifact-checksums # Build all 24 versioned release artifacts and build/release/SHA256SUMS
+make artifacts          # Build, checksum, and GPG-sign all 24 release artifacts
+make docs-pdf           # Render online Markdown guides to printable PDFs under docs/pdf/
 make clean              # Remove build/ artifacts
 ```
 
@@ -108,21 +109,22 @@ make clean              # Remove build/ artifacts
 | Commander X16 | `make diskcx16` | `make cartridgecx16` | `make runcx16` (`runcx16-cart`) | `make testcx16` (`testcx16-runtime`, `testcx16-cartridge`) | `moria8-cx16.zip`, `moria8-cx16.crt` |
 | Atari 8-bit | `make diskatari8` | `make cartridgeatari8` | `make runatari8` (`runatari8-130xe`, `runatari8-cart`, `runatari8-cart-130xe`) | `make testatari8` (`testatari8-fast-smoke`, `testatari8-cartridge`) | `moria8-atari8.atr`, `moria8-atari8.car` |
 | BBC Master 128 | `make diskbbcmaster` | — | `make runbbcmaster` | `make testbbcmaster` (`testbbcmaster-fast-smoke`, `testbbcmaster-runtime`) | `moria8-bbcmaster.ssd` |
-| Commodore VIC-20 (UltiMem 8 MB) *(in progress)* | `make diskvic20` | `make cartridgevic20` | `make runvic20` (`runvic20-pal`) | `make testvic20` (`testvic20-memory-contract`) | `moria8-vic20.crt`, `moria8-vic20.zip` |
-| Commodore VIC-20 (Penultimate+3dcr 280K) *(in progress)* | `make buildvic20-p3` | — | `make runvic20-p3` (`runvic20-p3-pal`) | `make testvic20-p3` (`testvic20-p3-selftest`) | `moria8-vic20-p3.d64`, `moria8-vic20-p3.zip` |
-| CP/M 2.2 (Z80) *(in progress)* | `make diskcpm` | — | `make runcpm` | `make testcpm` (`testcpm-memory-contract`) | `moria8-cpm.zip`, `moria8-cpm-kaypro2.dsk`, `moria8-cpm-kaypro4.dsk`, `moria8-cpm-c128.d71` |
-| CP/M 2.2 (Intel 8080) *(in progress)* | `make diskcpm8080` | — | `make runcpm8080` | `make testcpm8080` (`testcpm8080-memory-contract`) | `moria8-cpm8080.zip`, `moria8-cpm8080-8inch.dsk` |
+| Commodore VIC-20 (UltiMem 8 MB) | `make diskvic20` | `make cartridgevic20` | `make runvic20` (`runvic20-pal`) | `make testvic20` (`testvic20-memory-contract`) | `moria8-vic20.crt`, `moria8-vic20.zip` |
+| Commodore VIC-20 (Penultimate+3dcr 280K) | `make buildvic20-p3` | — | `make runvic20-p3` (`runvic20-p3-pal`) | `make testvic20-p3` (`testvic20-p3-selftest`) | `moria8-vic20-p3.d64`, `moria8-vic20-p3.zip` |
+| CP/M 2.2 (Z80) | `make diskcpm` | — | `make runcpm` | `make testcpm` (`testcpm-memory-contract`) | `moria8-cpm.zip`, `moria8-cpm-kaypro2.dsk`, `moria8-cpm-kaypro4.dsk`, `moria8-cpm-c128.d71` |
+| CP/M 2.2 (Intel 8080) | `make diskcpm8080` | — | `make runcpm8080` | `make testcpm8080` (`testcpm8080-memory-contract`) | `moria8-cpm8080.zip`, `moria8-cpm8080-8inch.dsk` |
 
 ## Documentation
 
-- [Player Manual](docs/MANUAL.md)
-- [Monster Reference](docs/MONSTERS.md)
-- [Spell And Prayer Reference](docs/SPELLS.md)
-- [Player Guide](docs/PLAYER_GUIDE.md)
-- [Troubleshooting Guide](docs/TROUBLESHOOTING.md)
-- [Development Process](docs/DEVELOPMENT_PROCESS.md) - the story of Moria8,
+- [Player Manual](docs/MANUAL.md) ([PDF](docs/pdf/moria8-manual.pdf))
+- [Monster Reference](docs/MONSTERS.md) ([PDF](docs/pdf/moria8-monsters.pdf))
+- [Spell And Prayer Reference](docs/SPELLS.md) ([PDF](docs/pdf/moria8-spells.pdf))
+- [Player Guide](docs/PLAYER_GUIDE.md) ([PDF](docs/pdf/moria8-player-guide.pdf))
+- [Troubleshooting Guide](docs/TROUBLESHOOTING.md) ([PDF](docs/pdf/moria8-troubleshooting.pdf))
+- [Release Notes (v2.1.0)](docs/release_notes/release_notes-v2.1.0.md) ([PDF](docs/pdf/moria8-release-notes.pdf))
+- [Development Process](docs/DEVELOPMENT_PROCESS.md) ([PDF](docs/pdf/moria8-development-process.pdf)) - the story of Moria8,
   including how it was built with modern tooling.
-- [Architecture Reference](docs/ARCHITECTURE.md) - source layout, memory
+- [Architecture Reference](docs/ARCHITECTURE.md) ([PDF](docs/pdf/moria8-architecture.pdf)) - source layout, memory
   models, footprint tables.
 - [Architecture Map](docs/architecture-map.json) - structural map of the
   codebase, with a viewable HTML companion at

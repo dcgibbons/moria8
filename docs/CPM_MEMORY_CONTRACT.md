@@ -245,6 +245,7 @@ Therefore, **all BDOS access must follow this contract**:
 1. **Wrapper Isolation & `IX`/`IY` Preservation:**
    Every BDOS wrapper (`bdos_call`, `bdos_rawio_poll`, `bdos_rawio_putc`,
    `bdos_file_op`) saves `IX` and `IY` around `CALL 0x0005`:
+
    ```z80
    ; Input: C = BDOS function, DE = argument
    ; Output: A/HL = BDOS return; IX, IY preserved
@@ -256,6 +257,7 @@ Therefore, **all BDOS access must follow this contract**:
        POP  IX
        RET
    ```
+
    No game module in `core/z80/` or overlays may issue a bare `CALL 0x0005`
    without going through the platform BDOS HAL wrapper (except the startup TPA
    check prior to BSS/stack setup).
@@ -380,12 +382,14 @@ Mandatory trampoline and overlay-calling discipline:
 2. **6-Byte Inline-Descriptor Resident Trampoline Protocol (`tramp_*` -> `overlay_trampoline`):**
    Every cross-overlay call enters a compact **6-byte** resident `tramp_*` stub
    (`0x0100–0x55FF`; `534` B total for `89` stubs vs `~1.9 KB` on 6502):
+
    ```z80
    tramp_town_enter:
        CALL overlay_trampoline
        DB   OVL_TOWN
        DW   ovl_town_entry
    ```
+
    `overlay_trampoline` pops the inline 3-byte descriptor address off the stack
    (leaving the caller's original return address on `(SP)`), reads `(ovl_id,
    target_addr)`, and preserves `AF`, `BC`, `DE`, `HL`, `IX`, and `IY` across
@@ -439,13 +443,13 @@ navigation sequences (`ESC [ A`, `ESC O A`, etc.) share the `0x1B` prefix:
    * **Next byte `b == '['` (CSI):** Read follow-up bytes (with bounded poll):
      accumulate optional numeric parameter digits (`'0'..'9'`) and `';'` until
      a final byte in `0x40..0x7E` arrives (or timeout). Map:
-     - `'A'` -> `KEY_UP`
-     - `'B'` -> `KEY_DOWN`
-     - `'C'` -> `KEY_RIGHT`
-     - `'D'` -> `KEY_LEFT`
-     - `'H'` -> `KEY_HOME` / `'F'` -> `KEY_END`
-     - `'~'` with param `1`/`7` -> `KEY_HOME`, `4`/`8` -> `KEY_END`, `5` -> `KEY_PGUP`, `6` -> `KEY_PGDN`, `3` -> `KEY_DEL`
-     - Unknown CSI final byte -> discard sequence cleanly and continue waiting
+     * `'A'` -> `KEY_UP`
+     * `'B'` -> `KEY_DOWN`
+     * `'C'` -> `KEY_RIGHT`
+     * `'D'` -> `KEY_LEFT`
+     * `'H'` -> `KEY_HOME` / `'F'` -> `KEY_END`
+     * `'~'` with param `1`/`7` -> `KEY_HOME`, `4`/`8` -> `KEY_END`, `5` -> `KEY_PGUP`, `6` -> `KEY_PGDN`, `3` -> `KEY_DEL`
+     * Unknown CSI final byte -> discard sequence cleanly and continue waiting
        (never leak `'['` or parameter digits as gameplay commands!).
    * **Next byte `b == 'O'` (SS3 VT100 application mode):** Poll next byte; map
      `'A'..'D'` to `KEY_UP..KEY_LEFT`; ignore unknown SS3 codes.

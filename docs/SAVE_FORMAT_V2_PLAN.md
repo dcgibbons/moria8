@@ -117,6 +117,7 @@ Measured directly from C64 `build/c64/main.sym` (`$a068..$a935`) and `platforms/
 Save Format V2 changes stream shape, memory layout, playtest inspection, and save-test fixtures simultaneously; all items below must land together in Phase 4:
 
 ### 5.1 `core/` (Wave 4.2 `core-items-p4`)
+
 - [x] `core/item_defs.s`: expand `TOTAL_INV_SLOTS` `33 -> 34` (`EQUIP_CLOAK = 32`, `EQUIP_SECONDARY = 33`), set `ID_KNOWN_BYTES = 47` (`(370 + 7) >> 3`), expand `EGO_TYPE_COUNT` (`55` egos, `EGO_ID_MASK = $3F`), enforce Base-255 paging (`ITEM_PAGE_SIZE = 255`, `ITEM_PAGE_BIT = $40`, `#255` vs `FI_EMPTY` invariant), and keep `FLOOR_ITEM_BASE` (`252 B`) unchanged with `fi_meta_hi[42]` placed outside it.
 - [x] `core/item.s`, `core/store_inventory_data.s`: size `inv_*` to `34`, pack `ITEM_PAGE_BIT` into `inv_ego` (`0` new inventory array), add `si_meta_hi[128]` + `fi_meta_hi[42]` sidecars, and store unshifted `IF_*` flag bits `0..3` in `si_meta`/`fi_meta` (`FI_META_FLAGS_MASK = $0F`).
 - [x] `core/item_identification.s`: resize `id_known_bits` to `47 B`, shuffle tables to contiguous `FLAVOUR_COUNT = 174 B` (`potion_shuffle..staff_shuffle`), and provide resident `item_refresh_fixed_known`.
@@ -125,6 +126,7 @@ Save Format V2 changes stream shape, memory layout, playtest inspection, and sav
 - [x] `core/monster_acid.s` & equipment/weight/pseudo-ID loops: include Cloak slot (`EQUIP_CLOAK`).
 
 ### 5.2 `platforms/` & `tools/` (Wave 4.2 `save-playtest-p4` + Wave 4.3 port updates)
+
 - [x] `platforms/shared/save.s`:
   - Set `OLDEST_SAVE_VERSION = hal_storage_save_v1_version` (`$20`).
   - Delete V1..V19 migration constants, blocks, and helpers (`SAVE_KNOWN96_VERSION`..`HAL_STORAGE_LEGACY_STORE12_MIGRATION`, `SAVE_FLOOR42_VERSION`, `save_version_uses_legacy_floor_layout`, `load_read_floor_block_table`, `load_floor_item_count`, `load_inv_slots`, `load_read_inventory_state`, `load_stats_migrated`).
@@ -140,12 +142,14 @@ Save Format V2 changes stream shape, memory layout, playtest inspection, and sav
   - Update `tools/make_atr.py` `run_selftest()` (`add_preallocated_empty_slot` `56 -> 68`).
 
 ### 5.3 `playtest/` (Wave 4.2 `save-playtest-p4`)
+
 - [x] `playtest/moria_playtest/knowledge.py`: update `item_kinds()` to load `platforms/shared/item_catalog/item_catalog_spec.json` (`370` items, 16-bit weight, `missile_type == 0` melee check).
 - [x] `playtest/moria_playtest/brain.py`: add `Cloak` (`ICAT_CLOAK`) to `EQUIP_LINE`, `EQUIP_SLOTS`, and `ARMOUR_SLOTS` (preserving optional absence in equipment fixtures), and strip positive `EGO_ARMOUR` suffixes in `gear_pick`.
 - [x] `playtest/moria_playtest/disk.py`: set `SAVE_VERSION = 0x20`, `TOTAL_INV_SLOTS = 34`, and add `decode_paged_item(slot_lo, ego)` for Base-255 9-bit paged IDs and 6-bit egos (`0..55`).
 - [x] Verify `playtest/moria_playtest/queue.py` (`save_versions()` / `start_loads()`) resets pre-V2 checkpoints cleanly to DL1; run `playtest` unit suite (`playtest/tests/`).
 
 ### 5.4 `test_save` & Cross-Port Save Smoke Suites (Wave 4.3)
+
 - [x] `platforms/commodore/c64/tests/test_save.s` and `platforms/commodore/c64/run_tests.sh:4954-4955` (`save_split_item_stats_contract`):
   - Drop `#define HAL_STORAGE_LEGACY_STORE12_MIGRATION`, update `test_save.s` for `$20`, `TOTAL_INV_SLOTS = 34`, Base-255 paged IDs, `55` egos, `si_meta_hi`/`fi_meta_hi`, `47 B` `id_known_bits`, `174 B` shuffles, `1,116 B` recall, retire V1..V19 migration tests (replacing with `SAVE_VERSION - 1` / `SAVE_VERSION + 1` rejection), and sync `save_split_item_stats_contract` needles in `run_tests.sh` after removal of `load_inv_slots`, `load_read_inventory_state`, `load_floor_item_count`, and `load_read_floor_block_table`.
 - [x] Save-fixture generators (sync headers, `SAVE_VERSION = $20`, `TOTAL_INV_SLOTS = 34`, `ID_KNOWN_BYTES = 47`, `174 B` shuffles, `si_meta_hi`/`fi_meta_hi` sidecars, `RECALL_DATA_SIZE = 1116`, and map size):

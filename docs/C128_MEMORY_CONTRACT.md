@@ -203,7 +203,7 @@ C128 memory contract.
 | Bank 1 ownership, `< $af00` consolidated resident bound, `< $8000` cartridge/legal-stream bounds, and overlay bounds | `.assert` blocks in `memory128.s`, `main.s`, `cartridge_copy.s`, and `legal.s` | `make build128`, `make cartridge128` |
 | Built payloads: each standalone PRG at its segment's start and within its max, `moria128.prg` inside `$1c01..$aeff`, resident Bank 0 windows and emitted bytes pairwise disjoint, `Bank1DB` (`recall[279]` + `zp_save_buf`) inside `$7400..$7a5f` before the catalog name pool | `tools/check_c128_payloads.py` (actual emitted bytes, not end labels) | `make check128-payloads`; runs before `make test128` and `make test128-fast-smoke` |
 | Overlay/cache runtime behavior and partial preload fallback | `cache_survival_smoke`, `hot_path_zero_disk_smoke`, `overlay_partial_failure_smoke`, `overlay_data_transition_smoke` (`preload_partial_failure_smoke` retired under `C128M-007`) | `TEST_FILTER='cache' make test128`, then authoritative `make test128` for broad changes |
-| VDC copy/scroll and VDC `ITEM.CAT` non-overlap physical behavior | `platforms/commodore/c128/tests/test_vdc_scroll_delta128.s`, `platforms/commodore/c128/tests/test_item_desc128.s`, `hot_path_zero_disk_smoke` | `TEST_FILTER='vdc_scroll_delta128|item_desc128|hot_path_zero_disk_smoke' make test128` |
+| VDC copy/scroll and VDC `ITEM.CAT` non-overlap physical behavior | `platforms/commodore/c128/tests/test_vdc_scroll_delta128.s`, `platforms/commodore/c128/tests/test_item_desc128.s`, `hot_path_zero_disk_smoke` | `TEST_FILTER='vdc_scroll_delta128\|item_desc128\|hot_path_zero_disk_smoke' make test128` |
 | Complete normal/no-I/O MMU and KERNAL transition matrix | none | `NOT IMPLEMENTED` |
 
 ## Decision Ledger

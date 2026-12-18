@@ -242,11 +242,11 @@ replaced by the Apple II HAL budget line.
 | player_magic*.s cluster (display, state_ops, magic, levelup, learn_op, tail) | 1,481 | partial → OVL class (L7, −1,200); state ops stay ALWAYS |
 | player_recalc_equipment.s, player_item_commands.s | 1,154 | ALWAYS (first M1 remediation byte-source) |
 
-### 128.persist.prg (3,079) → OVL.STORAGE (slot-hosted); 128.play.prg (8,430) → PLAY slot (verbatim).
+### 128.persist.prg (3,079) → OVL.STORAGE (slot-hosted); 128.play.prg (8,430) → PLAY slot (verbatim)
 
 ## Closure Equation (all levers mandatory)
 
-```
+```text
 C128 gameplay-concurrent (measured)                      53,401
 − commodore-only code (reu, vdc, disk_swap/setup, KERNAL
   glue, trampolines, turbo detect)                      −10,400
@@ -263,7 +263,7 @@ C128 gameplay-concurrent (measured)                      53,401
 Wait — the sum above is stated conservatively; with the platform budget
 held at 5,500 the figure is 39,171. Region check:
 
-```
+```text
 ALWAYS  = 39,171 − 8,430 (play) = 30,741  vs  29,184 region   → short 1,557
 ```
 
@@ -453,7 +453,6 @@ bounds, header/load/execution ownership, missing-file cleanup and production
 modal-return rows are complete; see `docs/LEGAL_VIEWER.md` for linked spans and
 coverage. Existing banking configurations and persistent cache owners remain;
 physical display-layout changes are N/A.
-
 
 Pass 3 verification (2026-11-11): `make -j7 -O test` passed. The added
 save-disk fixtures verify cold Title cancellation to its resident menu,
@@ -735,9 +734,6 @@ Unresolved uncertainty and risk: Default has 53 B free (< $7C00), A2Catalog 29 B
 | Aux RAM, `ui_recall.s` in `ovl.death`, & Aux LC Bank 2 `A2.CATEXT` (`$D000-$D8B7`) | PASS | `A2AuxData` `5,120 B` (**244 B free**), `A2Catalog` `5,859 B` (**29 B free**), `cache.ovl.ui` **21 B free**, `cache.ovl.items` **35 B free**, `cache.ovl.spell` **76 B free**, `cache.ovl.modal` **619 B free**, `ovl.death` `$A400-$B9D8` (**40 B free**), Aux LC `10,921 / 16,378 B` (**5,457 B free**, incl. `A2.CATEXT` `2,232 B` in Bank 2) |
 | PackBits `MORIA8.PAK` (`22/42`) & ProDOS `.po` (`279/280` blocks) + `LICENSE`/`SOURCE.OFFER` | PASS | `MORIA8.PAK` `22/42` entries (`119,228 B`), `.po` `279/280` blocks (`1` block = `512 B` free), standalone `LICENSE` & `SOURCE.OFFER` verified |
 | MAME `apple2ee` runtime suite & `playtest-gate` | PASS | `make testapple2-runtime` (`26/26` PASS, unmodified `30.0s` emulated boot poll) + `make playtest-gate` (`apple2` seed + tour, `0` findings) |
-
-
-
 
 ## Ambient Spawning Placement (MON-039, 2026-11-20)
 

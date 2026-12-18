@@ -287,7 +287,6 @@ modal-return rows are complete; see `docs/LEGAL_VIEWER.md` for linked spans and
 coverage. Existing banking configurations and persistent cache owners remain;
 physical display-layout changes are N/A.
 
-
 Pass 3 verification (2026-11-11): `make -j7 -O test` passed. The added
 save-disk fixtures verify cold Title cancellation to its resident menu,
 Help cancellation to gameplay without a cold reload, failed/successful retry
@@ -474,13 +473,12 @@ Unresolved uncertainty and risk:
 
 ## Phase 4 `'ITM2'` `ITEMCAT`, SWR Bank 6/7 Rebalance, & `LYNNE` `recall[279]` (2026-11-15)
 
-- **Main Resident & `BeebPlaySlot`:** `LowHelpers` `$0E00-$2353` (`5,459 / 8,704 B`, **`3,245 B` free** `< $3000`); `Default` (`moria8.res`) `$0E00-$7FDC` (`29,148 / 29,184 B`, **`36 B` free** `< $8000`); `BeebPlaySlot` (`beeb.play`) `$8000-$A3FA` (`9,210 / 9,216 B`, **`6 B` free** `< $A400`).
-- **`LYNNE` (`$3F80-$43FF`) & `ANDY` (`$8000-$8FFF`):** `BeebLynneAux` hosts full 279-species `recall[279]` (`1,116 / 1,152 B` at `$3F80-$43DB`, **`36 B` free**); `ANDY` `beeb.huffdata` (`$8000-$8EDD`, `3,805 / 3,840 B`, **`35 B` free**) and `zp_save_buf` (`$8F00-$8FAE`, `174 / 256 B`, **`82 B` free**) are unchanged.
-- **SWR Banks 6 & 7 (`256/256` Pages Across Banks 4–7):**
-  - **Bank 6 (`64/64p`):** `BeebAuxData` (`19p` `$8000-$92FF`, `4,824 / 4,864 B`, **`40 B` free**), `BEEB_ICAT_B6` (`2p` `$9300-$94FF`, `512 B` preloaded `ITEMCAT` header/index), `BeebCatalog` (`37p` `$9500-$B9FF`, `9,239 / 9,472 B`, **`233 B` free**), and `cache.ovl.ui` (`6p` `$BA00-$BFFF`, `1,467 / 1,536 B`, **`69 B` free**).
-  - **Bank 7 (`64/64p`):** `cache.ovl.spell` (`21p` `$8000-$94FF`, `5,270 / 5,376 B`, **`106 B` free**), `cache.ovl.items` (`23p` `$9500-$ABFF`, `5,721 / 5,888 B`, **`167 B` free**), `cache.ovl.gen` (`16p` `$AC00-$BBFF`, `3,922 / 4,096 B`, **`174 B` free**), and `BEEB_ICAT_CACHE` (`4p` `$BC00-$BFFF`, `1,024 B` 4-sector LRU cache for `ITEMCAT`).
-- **Shipping `.ssd` (`build/moria8-bbcmaster.ssd`):** `16 / 31` DFS catalog entries (adds `ITEMCAT` `7,478 B` in current 361-item catalog; `7,573 B` at Phase 4), `467 / 800` sectors used (**`333` free**). Save Disk slots use `68` sectors (`17,408 B` capacity) for the `17,164 B` V2 save stream (`SAVE_VERSION = $22`; `17,161 B` / `$20` at Phase 4).
-
+* **Main Resident & `BeebPlaySlot`:** `LowHelpers` `$0E00-$2353` (`5,459 / 8,704 B`, **`3,245 B` free** `< $3000`); `Default` (`moria8.res`) `$0E00-$7FDC` (`29,148 / 29,184 B`, **`36 B` free** `< $8000`); `BeebPlaySlot` (`beeb.play`) `$8000-$A3FA` (`9,210 / 9,216 B`, **`6 B` free** `< $A400`).
+* **`LYNNE` (`$3F80-$43FF`) & `ANDY` (`$8000-$8FFF`):** `BeebLynneAux` hosts full 279-species `recall[279]` (`1,116 / 1,152 B` at `$3F80-$43DB`, **`36 B` free**); `ANDY` `beeb.huffdata` (`$8000-$8EDD`, `3,805 / 3,840 B`, **`35 B` free**) and `zp_save_buf` (`$8F00-$8FAE`, `174 / 256 B`, **`82 B` free**) are unchanged.
+* **SWR Banks 6 & 7 (`256/256` Pages Across Banks 4–7):**
+  * **Bank 6 (`64/64p`):** `BeebAuxData` (`19p` `$8000-$92FF`, `4,824 / 4,864 B`, **`40 B` free**), `BEEB_ICAT_B6` (`2p` `$9300-$94FF`, `512 B` preloaded `ITEMCAT` header/index), `BeebCatalog` (`37p` `$9500-$B9FF`, `9,239 / 9,472 B`, **`233 B` free**), and `cache.ovl.ui` (`6p` `$BA00-$BFFF`, `1,467 / 1,536 B`, **`69 B` free**).
+  * **Bank 7 (`64/64p`):** `cache.ovl.spell` (`21p` `$8000-$94FF`, `5,270 / 5,376 B`, **`106 B` free**), `cache.ovl.items` (`23p` `$9500-$ABFF`, `5,721 / 5,888 B`, **`167 B` free**), `cache.ovl.gen` (`16p` `$AC00-$BBFF`, `3,922 / 4,096 B`, **`174 B` free**), and `BEEB_ICAT_CACHE` (`4p` `$BC00-$BFFF`, `1,024 B` 4-sector LRU cache for `ITEMCAT`).
+* **Shipping `.ssd` (`build/moria8-bbcmaster.ssd`):** `16 / 31` DFS catalog entries (adds `ITEMCAT` `7,478 B` in current 361-item catalog; `7,573 B` at Phase 4), `467 / 800` sectors used (**`333` free**). Save Disk slots use `68` sectors (`17,408 B` capacity) for the `17,164 B` V2 save stream (`SAVE_VERSION = $22`; `17,161 B` / `$20` at Phase 4).
 
 ## Overlay Cache Leaves `zp_temp0`/`zp_temp1` to the Caller (2026-11-16)
 
@@ -555,13 +553,13 @@ Unresolved uncertainty and risk:
 
 ### 1. Summary of Phase 5 Memory & DFS Layout
 
-- **DFS `MONEXT` (`2,232 B`, `9` DFS Sectors) On-Demand `8 B/species` Streamer (`< $3000`):**
-  - Because Sideways RAM Banks 4–7 are `256/256` pages allocated (`0` free pages), the `279 × 8 B` Phase 5 extended species rows (`bin/MON.EXT` -> DFS `MONEXT`, `2,232 B`) live on the program `.ssd` and stream `8 B/species` on demand via `catalog_fetch_ext` in `platforms/bbcmaster/memory_bank.s` (`< $3000` `LowHelpers`).
-  - `catalog_fetch_ext` enters MOS (`EnterMos`, saving `$02-$AF` to `ANDY` `$8F00`), opens `MONEXT` once into persistent handle `beeb_mext_handle` (`beeb_open_prog_asset`), seeks and reads `8 B` at file offset `id * 8` directly into `< $3000` `cat_ext_record[0..7]` via `OSGBPB A=$03`, and exits via `ExitMos` (`ROMSEL = $04`, `restore_zp`). `beeb_close_icat_in_mos` closes `beeb_mext_handle` automatically alongside `beeb_icat_handle` before any `OSFILE`/`OSFIND`/`OSWORD $7F` stream or disk-swap prompt so open DFS handles stay strictly `<= 3` of `5`. If `MONEXT` is missing because the Save Disk is inserted, `catalog_fetch_ext` prompts for the Program Disk via `asset_load_ask_for_disk` and retries cleanly.
-- **`ui_recall.s` in `DeathOverlay` & Play-Phase Relocations to `BeebPlaySlot`:**
-  - `core/ui_recall.s` (including 80-col read-only recall labels/tags, `0 B` in `Default`) moves from `ModalMiscOverlay` (`cache.ovl.modal` in Bank 5 `$B400-$BFFF`, `2,453 / 3,072 B`, **`619 B` free**) into cold `DeathOverlay` (`ovl.death` `$A800-$BC90`, `5,264 / 6,144 B`, **`880 B` free**).
-  - Play-only helpers `core/look_flash_target.s`, `core/player_heal_feedback.s`, and `core/projectile.s` move from `Default` (`< $8000`) to the upper region of `BeebPlaySlot` (`$9000-$A34B < $A400` in Bank 4, above `ANDY`'s `$8000-$8FFF` Huffman window so Huffman decodes inside `projectile.s` never unmap `projectile.s`'s own instructions!), combined with Wave 5.2 cold evictions (`player_chargen_cold.s` -> `ovl.start`, `trap_trigger_cold.s`/`trap_damage_cold.s` -> `ovl.chest`, `door_open_close_cold.s`/`item_drop_cold.s`/`ui_help_cmd_cold.s`/`mae_cold_body` -> `ovl.help`, `starting_kit_cold.s` -> `ovl.title`, `player_bg_draw_cold.s` -> `ovl.ui`, `load_resume_reset_cold.s` -> `ovl.storage`) and `48c7904`'s `zp_temp0/1`-preserving `beeb_overlay_try_cache`.
-  - Measured headroom (`42f8f7e7`): `LowHelpers` `$0E00-$23F1` (`5,617 / 8,704 B`, **`3,087 B` free** `< $3000`); `Default` (`moria8.res`) `$0E00-$7F5F` (`29,023 / 29,184 B`, **`161 B` free** `< $8000`); `BeebPlaySlot` (`beeb.play`) `$8000-$A34B` (`9,035 / 9,216 B`, **`181 B` free** `< $A400`); SWR hot caches: `cache.ovl.ui` `21 B` free, `cache.ovl.items` `31 B` free, `BeebAuxData` `40 B` free, `cache.ovl.spell` `40 B` free, `cache.ovl.gen` `46 B` free, `BeebCatalog` `233 B` free, `cache.ovl.modal` `619 B` free; `.ssd` (`build/moria8-bbcmaster.ssd`): `17 / 31` DFS entries, `488 / 800` sectors used (**`312` sectors free**).
+* **DFS `MONEXT` (`2,232 B`, `9` DFS Sectors) On-Demand `8 B/species` Streamer (`< $3000`):**
+  * Because Sideways RAM Banks 4–7 are `256/256` pages allocated (`0` free pages), the `279 × 8 B` Phase 5 extended species rows (`bin/MON.EXT` -> DFS `MONEXT`, `2,232 B`) live on the program `.ssd` and stream `8 B/species` on demand via `catalog_fetch_ext` in `platforms/bbcmaster/memory_bank.s` (`< $3000` `LowHelpers`).
+  * `catalog_fetch_ext` enters MOS (`EnterMos`, saving `$02-$AF` to `ANDY` `$8F00`), opens `MONEXT` once into persistent handle `beeb_mext_handle` (`beeb_open_prog_asset`), seeks and reads `8 B` at file offset `id * 8` directly into `< $3000` `cat_ext_record[0..7]` via `OSGBPB A=$03`, and exits via `ExitMos` (`ROMSEL = $04`, `restore_zp`). `beeb_close_icat_in_mos` closes `beeb_mext_handle` automatically alongside `beeb_icat_handle` before any `OSFILE`/`OSFIND`/`OSWORD $7F` stream or disk-swap prompt so open DFS handles stay strictly `<= 3` of `5`. If `MONEXT` is missing because the Save Disk is inserted, `catalog_fetch_ext` prompts for the Program Disk via `asset_load_ask_for_disk` and retries cleanly.
+* **`ui_recall.s` in `DeathOverlay` & Play-Phase Relocations to `BeebPlaySlot`:**
+  * `core/ui_recall.s` (including 80-col read-only recall labels/tags, `0 B` in `Default`) moves from `ModalMiscOverlay` (`cache.ovl.modal` in Bank 5 `$B400-$BFFF`, `2,453 / 3,072 B`, **`619 B` free**) into cold `DeathOverlay` (`ovl.death` `$A800-$BC90`, `5,264 / 6,144 B`, **`880 B` free**).
+  * Play-only helpers `core/look_flash_target.s`, `core/player_heal_feedback.s`, and `core/projectile.s` move from `Default` (`< $8000`) to the upper region of `BeebPlaySlot` (`$9000-$A34B < $A400` in Bank 4, above `ANDY`'s `$8000-$8FFF` Huffman window so Huffman decodes inside `projectile.s` never unmap `projectile.s`'s own instructions!), combined with Wave 5.2 cold evictions (`player_chargen_cold.s` -> `ovl.start`, `trap_trigger_cold.s`/`trap_damage_cold.s` -> `ovl.chest`, `door_open_close_cold.s`/`item_drop_cold.s`/`ui_help_cmd_cold.s`/`mae_cold_body` -> `ovl.help`, `starting_kit_cold.s` -> `ovl.title`, `player_bg_draw_cold.s` -> `ovl.ui`, `load_resume_reset_cold.s` -> `ovl.storage`) and `48c7904`'s `zp_temp0/1`-preserving `beeb_overlay_try_cache`.
+  * Measured headroom (`42f8f7e7`): `LowHelpers` `$0E00-$23F1` (`5,617 / 8,704 B`, **`3,087 B` free** `< $3000`); `Default` (`moria8.res`) `$0E00-$7F5F` (`29,023 / 29,184 B`, **`161 B` free** `< $8000`); `BeebPlaySlot` (`beeb.play`) `$8000-$A34B` (`9,035 / 9,216 B`, **`181 B` free** `< $A400`); SWR hot caches: `cache.ovl.ui` `21 B` free, `cache.ovl.items` `31 B` free, `BeebAuxData` `40 B` free, `cache.ovl.spell` `40 B` free, `cache.ovl.gen` `46 B` free, `BeebCatalog` `233 B` free, `cache.ovl.modal` `619 B` free; `.ssd` (`build/moria8-bbcmaster.ssd`): `17 / 31` DFS entries, `488 / 800` sectors used (**`312` sectors free**).
 
 ### 2. Change Record (`BEHAVIOR_CHANGE_PROTOCOL.md`)
 
@@ -645,22 +643,21 @@ Unresolved uncertainty and risk:
 
 To fit expanded `ui_character.s` (Character Sheet), Burden / per-item weight UI (`ui_inventory.s`, `ui_equipment.s`), and store restocking (`store_restock_overlay.s`) inside `256/256` Sideways Bank pages without slowing `start_new_game` or `item_actions` past the 30s MAME runtime gate:
 
-- **SWR Cache & Overlay Rebalance (`platforms/bbcmaster/{cache_layout.s,overlay_storage.s,boot.s,Makefile,main.s,check_memory_contract.py}`, `tools/trampoline_manifest.py`):**
-  - Bank 5 hosts `MAP_BASE` (`52`p), `OVL.MODAL` (`$B400-$BDFF`, `10`p = `2,560` B, `2,439` B used, `121` B free), and `OVL.TITLE` (`$BE00-$BFFF`, `2`p = `512` B, `378` B used, `134` B free).
-  - Bank 6 hosts `BeebAuxData` (`19`p), `BEEB_ICAT_B6` (`2`p), `BEEB.CATALOG` (`37`p), and `OVL.UI` (`$BA00-$BFFF`, `6`p = `1,536` B, holding `store_restock_overlay.s`, `1,502` B used, `34` B free).
-  - `ui_character.s` + `player_bg_draw_cold.s` co-locate inside `OVL.START` (`5,691` B <= `6,144` B); `ui_inventory.s` + `ui_equipment.s` swap into Bank-7-cached `OVL.ITEMS` (`5,545` B <= `5,888` B); `bash.s` + `tunnel.s` + `calc_dig_cold.s` move into `OVL.CHEST` (`5,822` B <= `6,144` B); `OVL.TOWN` stays `4,263` B; `MORIA8.PAK` streams `11` entries (`75,764` B); `.ssd` uses `498/800` sectors (`16/31` files).
-- **Verification:** `make -C platforms/bbcmaster disk test-memory-contract`, `make check-hal-boundaries`, `python3 -B tools/check_overlay_calls.py`, `make test-stage-bbcmaster` (`20/20` MAME scenarios PASS + `playtest-check`), and `GATE_ALLOW_SKIP=1 make playtest-gate` (`bbcmaster-tour` + 4 bot runs PASS) all **Verified PASS** (`Default` `54` B free `< $8000`).
+* **SWR Cache & Overlay Rebalance (`platforms/bbcmaster/{cache_layout.s,overlay_storage.s,boot.s,Makefile,main.s,check_memory_contract.py}`, `tools/trampoline_manifest.py`):**
+  * Bank 5 hosts `MAP_BASE` (`52`p), `OVL.MODAL` (`$B400-$BDFF`, `10`p = `2,560` B, `2,439` B used, `121` B free), and `OVL.TITLE` (`$BE00-$BFFF`, `2`p = `512` B, `378` B used, `134` B free).
+  * Bank 6 hosts `BeebAuxData` (`19`p), `BEEB_ICAT_B6` (`2`p), `BEEB.CATALOG` (`37`p), and `OVL.UI` (`$BA00-$BFFF`, `6`p = `1,536` B, holding `store_restock_overlay.s`, `1,502` B used, `34` B free).
+  * `ui_character.s` + `player_bg_draw_cold.s` co-locate inside `OVL.START` (`5,691` B <= `6,144` B); `ui_inventory.s` + `ui_equipment.s` swap into Bank-7-cached `OVL.ITEMS` (`5,545` B <= `5,888` B); `bash.s` + `tunnel.s` + `calc_dig_cold.s` move into `OVL.CHEST` (`5,822` B <= `6,144` B); `OVL.TOWN` stays `4,263` B; `MORIA8.PAK` streams `11` entries (`75,764` B); `.ssd` uses `498/800` sectors (`16/31` files).
+* **Verification:** `make -C platforms/bbcmaster disk test-memory-contract`, `make check-hal-boundaries`, `python3 -B tools/check_overlay_calls.py`, `make test-stage-bbcmaster` (`20/20` MAME scenarios PASS + `playtest-check`), and `GATE_ALLOW_SKIP=1 make playtest-gate` (`bbcmaster-tour` + 4 bot runs PASS) all **Verified PASS** (`Default` `54` B free `< $8000`).
 
 ---
 
 ## Save V3 (`$23`) & `MAX_MONSTERS = 48` Fit (`2026-11-28`, `MON-046`)
 
-- **`Default` & `DeathOverlay` Relocation (`platforms/bbcmaster/main.s`, `hal/layout.s`, `hal/storage_policy.s`):**
-  - `hal_layout_max_monsters = 48` expands `monster_table` (`+192 B`), `monster_offset_lo/hi` (`+32 B`), and `monster_init_table` (`+3 B`) in `Default`.
-  - Enabled `CATALOG_RECALL_SEGMENT_CUSTOM` to relocate `crl_field_idx` + `catalog_recall_match_and_fill` (`368 B`) from `Default` into cold `DeathOverlay` (`ovl.death` `$A800-$BE10`, **496 B free** `< $C000`), co-located with its sole caller `recall_view_body` (zero new trampolines).
-  - `Default` (`moria8.res`) finishes at `$0E00-$7F31` (**207 B free** `< $8000`); `BeebPlaySlot` stays unchanged (`163 B free`); Save Format V3 (`$23`, `17,356 B` stream, `"M8SV\x07\x02\x30\x23"`) fits inside `ovl.storage` (`$A800-$B6F7`, **2,313 B free**).
-- **Verification:** `make buildbbcmaster diskbbcmaster testbbcmaster-memory-contract`, `check_overlay_calls.py --check-sym`, `report_memory_budgets.py --port bbcmaster`.
-
+* **`Default` & `DeathOverlay` Relocation (`platforms/bbcmaster/main.s`, `hal/layout.s`, `hal/storage_policy.s`):**
+  * `hal_layout_max_monsters = 48` expands `monster_table` (`+192 B`), `monster_offset_lo/hi` (`+32 B`), and `monster_init_table` (`+3 B`) in `Default`.
+  * Enabled `CATALOG_RECALL_SEGMENT_CUSTOM` to relocate `crl_field_idx` + `catalog_recall_match_and_fill` (`368 B`) from `Default` into cold `DeathOverlay` (`ovl.death` `$A800-$BE10`, **496 B free** `< $C000`), co-located with its sole caller `recall_view_body` (zero new trampolines).
+  * `Default` (`moria8.res`) finishes at `$0E00-$7F31` (**207 B free** `< $8000`); `BeebPlaySlot` stays unchanged (`163 B free`); Save Format V3 (`$23`, `17,356 B` stream, `"M8SV\x07\x02\x30\x23"`) fits inside `ovl.storage` (`$A800-$B6F7`, **2,313 B free**).
+* **Verification:** `make buildbbcmaster diskbbcmaster testbbcmaster-memory-contract`, `check_overlay_calls.py --check-sym`, `report_memory_budgets.py --port bbcmaster`.
 
 ## Change Record — Breath Overlay Return Safety (2026-12-02)
 

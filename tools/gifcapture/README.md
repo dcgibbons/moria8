@@ -7,10 +7,12 @@ the animated GIFs used on the website (`docs/assets/moria8-<platform>-gameplay-<
 tools/isolated.sh python3 tools/gifcapture/record.py c64        # boot art + chargen (clip 1), Balrog Gnome Warrior DL7-9 (clips 2-4)
 tools/isolated.sh python3 tools/gifcapture/record.py plus4      # Balrog Half-Troll Warrior DL9-11 (clips 1-4)
 tools/isolated.sh python3 tools/gifcapture/record.py c128       # Balrog Half-Elf Mage DL26, 80-col VDC (clips 1-4)
+tools/isolated.sh python3 tools/gifcapture/record.py vic20      # VIC-20 UltiMem 24x24 color + 40x24 bitmap modals (clips 1-2)
 tools/isolated.sh python3 tools/gifcapture/record.py cx16       # Balrog Halfling Rogue DL12-13 (clips 1-4)
 tools/isolated.sh python3 tools/gifcapture/record.py apple2     # Balrog Dwarf Priest DL26-27 (clips 1-4)
 tools/isolated.sh python3 tools/gifcapture/record.py atari8     # Balrog Human Ranger DL23-24 (clips 1-4)
 tools/isolated.sh python3 tools/gifcapture/record.py bbcmaster  # Balrog Elf Rogue DL38 (clips 1-4)
+python3 tools/gifcapture/record.py cpm                          # CP/M 2.2 Z80 ANSI 16-Color + ADM-3A Green (clips 1-2, zero sockets)
 ```
 
 Run from the repository root inside `tools/isolated.sh` with unsandboxed emulator
@@ -58,10 +60,12 @@ Frame dumps and emulator scratch files go to `build/gifcapture/`
 
 | File | Role |
 | --- | --- |
-| `record.py` | unified CLI dispatcher across all 7 platforms |
+| `record.py` | unified CLI dispatcher across all 9 visual platforms |
 | `balrog_save.py` | Balrog Save V2 (`$22`) extractor, 80x48/198x66 splicer, disk packager |
 | `record_cbm.py` | non-wizard C64, Plus/4, and C128 capture pipeline |
+| `record_vic20.py` | non-wizard VIC-20 UltiMem `24x24` color + `40x24` bitmap capture (`xvic`) |
 | `record_cx16.py` | non-wizard Commander X16 capture pipeline (`x16emu -testbench`) |
 | `record_mame.py`, `mame_snap_bridge.lua` | non-wizard Apple IIe, Atari 8-bit, and BBC Master capture pipeline |
+| `record_cpm.py` | non-wizard CP/M 2.2 Z80 capture pipeline (ANSI 16-Color + ADM-3A Green via `cpm_runner`) |
 | `rec.py`, `vcap.py` | VICE monitor wrapper (with dynamic `cia_scan_petscii`) and GIF encoder |
 | `paths.py` | shared repo/build/asset path definitions |

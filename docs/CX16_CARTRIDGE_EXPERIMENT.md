@@ -67,6 +67,7 @@ Bank 32 `$C100-$C19F` holds 20 x 8-byte descriptors (`bank`, `rom_lo`, `rom_hi`,
 | 19 | `SOURCE-OFFER` | Bank 38 `$C8B0` | `None` (`$FF`) | `$0000` | `499` |
 
 Notes from implementation:
+
 - Overlay IDs in `platforms/commodore/common/overlay.s` (`OVL_STARTUP=1..OVL_CHEST=10`)
   and `platforms/cx16/main.s` (`OVL_STORAGE=11`, `OVL_TITLE=12`) map to RAM Banks
   `9..20` in `CX16_OVERLAY_TABLE_COUNT` order (`platforms/cx16/storage_kernal.s`).
@@ -85,6 +86,7 @@ In `x16emu -testbench`, VERA VBLANK interrupts do not advance `RDTIM`, so
 `x16-rom`'s 60-jiffy `boot_cartridge` wait stalls before `RDY` when `$C000..$C003`
 contains `"CX16"`. `platforms/cx16/test_cartridge.py` therefore splits
 verification into:
+
 1. Unmodified autonomous `-cart` and `-cartbin` cold-boot tests without
    `-testbench`, verifying title banner and menu pixels via `-gif` capture under an
    empty `-fsroot`.

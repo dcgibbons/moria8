@@ -1,6 +1,6 @@
 # Building & Testing Moria8 from Source
 
-Moria8 builds binaries, disks, cartridges, and test suites across all 9 platforms on Linux (Arch / CachyOS, Debian / Ubuntu) and macOS.
+Moria8 builds binaries, disks, cartridges, and test suites across all 10 platforms on Linux (Arch / CachyOS, Debian / Ubuntu) and macOS.
 
 Run `make check-deps` (`gmake check-deps` or `python3 -B tools/check_deps.py` on macOS) first to inspect your host toolchain before running a long build or test gate:
 
@@ -20,7 +20,7 @@ make check-deps MODE=test    # Require all emulators (VICE, MAME, x16emu) too
 | Python 3 | `3.10+` | Asset builders, contracts, smoke harnesses, playtester |
 | **Pillow** (`PIL`) | `9.0+` | **Required on Linux** by `tools/png_to_ppm.py` for C64/C128 boot art (macOS can fall back to built-in `/usr/bin/sips`) |
 | Java (JDK/JRE) | `11+` (`21+` recommended) | Kick Assembler (`KickAss.jar`) |
-| VICE | `3.8+` (`3.10+` recommended) | `c1541` (required for `make disk`); `cartconv` & `x64sc`/`x128`/`xplus4` for runtime/cartridge tests |
+| VICE | `3.8+` (`3.10+` recommended) | `c1541` (required for `make disk`); `cartconv` & `x64sc`/`x128`/`xplus4`/`xvic` for runtime/cartridge tests (`VICEVIC20_P3` for patched Penultimate+3dcr `xvic`) |
 | C11 / C++17 compilers | `gcc` & `g++` (or `CC=clang CXX=clang++`) | Builds native `tools/cpm_runner`, `RunCPM`, `sjasmplus`, `ctools` |
 | `curl`, `unzip`, `zip`, `sha256sum` (`shasum` on macOS) | Any current | Auto-downloads pinned toolchains and builds `moria8-cx16.zip`, `moria8-cpm.zip`, and `moria8-cpm8080.zip` |
 | `git` | Any current | `playtest-check` queue unit tests inside `make test` |
@@ -48,7 +48,7 @@ Build or install Commander X16 `x16emu` separately and place it on `PATH` or pas
 
 - **Supported releases:** Debian 13 (`trixie`) and Ubuntu 26.04 LTS provide VICE 3.9 and MAME 0.276/0.285 out of the box. Ubuntu 24.04 LTS ships VICE 3.7.1 (`< 3.8` minimum); upgrade or build VICE 3.8+ if running runtime tests on Ubuntu 24.04.
 - **Debian `contrib` component:** Debian packages `vice` in `contrib` (not enabled by default on minimal installs). Enable `contrib` in `/etc/apt/sources.list.d/debian.sources` (`Components: main contrib`) before `apt update`.
-- **VICE system ROMs (`+dfsg`):** Debian and Ubuntu's `vice` package omits Commodore ROM `.bin` files. Copy the `C64`, `C128`, `PLUS4`, `DRIVES`, and `PRINTER` ROM directories from an upstream VICE release tarball into `~/.local/share/vice/` (user-local) or `/usr/share/vice/` (system-wide), then verify with `make check-deps`.
+- **VICE system ROMs (`+dfsg`):** Debian and Ubuntu's `vice` package omits Commodore ROM `.bin` files. Copy the `C64`, `C128`, `PLUS4`, `VIC20`, `DRIVES`, and `PRINTER` ROM directories from an upstream VICE release tarball into `~/.local/share/vice/` (user-local) or `/usr/share/vice/` (system-wide), then verify with `make check-deps`.
 - **`/usr/games/mame`:** Debian and Ubuntu install `mame` at `/usr/games/mame`. `make check-deps` and the MAME Makefiles auto-detect `/usr/games/mame` even if `/usr/games` is not in `PATH`.
 
 ### macOS (Homebrew + Xcode CLT)
@@ -89,9 +89,9 @@ All Make targets default these environment variables to empty (`?=`). Set them w
 ## Building & Running Tests
 
 ```sh
-make -j8 build         # Build binaries & cartridges for all 9 platforms
-make -j8 disk          # Build all 20 shipping disks, archives, and cartridges
-make -j8 -O test       # Run static checks + all 9 platform test stages in parallel
+make -j8 build         # Build binaries & cartridges for all 10 platforms
+make -j8 disk          # Build all 24 shipping disks, archives, and cartridges
+make -j8 -O test       # Run static checks + all 10 platform test stages in parallel
 ```
 
-All Commodore (`x64sc`, `x128`, `xplus4`), MAME, `x16emu`, and CP/M test suites run headless (no X11, Wayland, or `xvfb` display server is required).
+All Commodore (`x64sc`, `x128`, `xplus4`, `xvic`), MAME, `x16emu`, and CP/M test suites run headless (no X11, Wayland, or `xvfb` display server is required).

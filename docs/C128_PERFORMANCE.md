@@ -244,5 +244,5 @@ VDC change record (Physical VDC Contract):
     unchanged; empty-span guard skips zero/inverted intervals safely.
 - production runtime test:
   - `test_vdc_scroll_delta128.s` (`test_p7_screen_clear_after_copy_mode`,
-    `test_p7_screen_clear_row_after_copy_mode`, `test_p9_render_local_area_burst`)
-    + full `make test128`.
+    `test_p7_screen_clear_row_after_copy_mode`, `test_p9_render_local_area_burst`) +
+    full `make test128`.

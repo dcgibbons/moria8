@@ -11,8 +11,7 @@ doc wins.
 **Gate satisfied: work16 merged as PR #47 (`f7d322d`); the merged tree
 is byte-identical to the work16 tip (`git diff work16 origin/main` is
 empty).** M0 measurement ran against that tree and produced
-`docs/APPLE2_MEMORY_POLICY.md`. (Branch `work15` merged earlier as PR
-#46.)
+`docs/APPLE2_MEMORY_POLICY.md`. (Branch `work15` merged earlier as PR #46.)
 
 Open hardware/tooling verification items (formerly the pre-merge list):
 
@@ -169,7 +168,7 @@ overlay classes and platform-budget tightening; R5 and the Language
 Card held in reserve), landing at 1,608 B aggregate margin on
 estimates. M1 gate zero converts every estimate into a hard assert.
 
-```
+```text
 always_resident <= 29,184;  play/modal slot = 8,704;  reserve >= 1,500
 every overlay payload <= 4,090 (measured); tier payload <= 2,062
     window code region 4,608; tier mode may use the full 6,144 window
@@ -260,7 +259,7 @@ continues to gate core.
 | `hal/layout.s` | 80x24: message rows 0-1, viewport 1,2,78x18, input row 20, status rows 21-23, map 198x66; the Apple layout must not synthesize a C128-only row 24 because its address aliases text-page screen holes and row 1 |
 | `hal/entropy_consts.s` | Four labels pointing at platform RAM counters (ticked in the input wait loop; seeded from keypress timing + optional `$C019` sample) |
 | `hal/lifecycle_policy.s`, `hal/manifest.json` | Policy consts; manifest as documentation (c64 templates) |
-| `screen_a2.s` | All 12 `hal_screen_*`: interleaved row addressing (base = `$400 + (row&7)*$80 + (row>>3)*$28`), even-column-aux via 80STORE+PAGE2, 256-byte C64-screen-code-to-Apple-char table (`sc<$20 -> (sc+$40)|$80`; `$20-$3F -> sc|$80`; inverse = drop `$80`, ALTCHARSET on), colorless policy: `set_color` records logical color, inverse reserved for reverse-space title attr; blank/unblank and begin/end_bulk are correct minimal implementations |
+| `screen_a2.s` | All 12 `hal_screen_*`: interleaved row addressing (base = `$400 + (row&7)*$80 + (row>>3)*$28`), even-column-aux via 80STORE+PAGE2, 256-byte C64-screen-code-to-Apple-char table (`sc<$20 -> (sc+$40)\|$80`; `$20-$3F -> sc\|$80`; inverse = drop `$80`, ALTCHARSET on), colorless policy: `set_color` records logical color, inverse reserved for reverse-space title attr; blank/unblank and begin/end_bulk are correct minimal implementations |
 | `input.s` | All `hal_input_*`: `$C000`/`$C010` polling, ASCII-to-normalized-PETSCII table feeding `core/input_tables.s` (arrows `$08/$15/$0B/$0A` -> `$9D/$1D/$91/$11`; ESC = run-cancel/modal escape; shifted ASCII -> `$Cx` codes); `any_key_held` = read `$C010` bit 7 (IIe AKD — HIGH confidence IIe, verify IIc); entropy counters ticked here |
 | `storage_mli.s` | The full ~100-export `hal_storage_*` surface: MLI adapters (OPEN/READ/WRITE/CLOSE/GET_FILE_INFO/SET_MARK/CREATE/DESTROY), ProDOS-error-to-`HAL_STATUS` map (`$46` NOT_FOUND, `$2B` WRITE_PROTECTED, `$48` DISK_FULL, `$27` ERR_UNKNOWN/IO, ...), phase + diag bytes, all filename labels (`OVL.*`, `MONSTER.DB.1-4`, `TITLE`, save/marker/score), blanket ZP save/restore + thunk reinstall |
 | `save_stream.s` | Buffered byte-stream implementations of the KERNAL-shaped primitives (CHRIN/CHROUT/CHKIN/CHKOUT/SETNAM/SETLFS/OPEN/CLOSE/CLRCHN/READST) over MLI READ/WRITE + MARK — the permanent storage backend for `save.s` |
@@ -404,7 +403,7 @@ table. Gate: the closure equation closes per-module with >= 1,500 B
 reserve; every measured byte assigned. **Met, with the R1-R4 caveat
 above.**
 
-### M1 — Full build: complete HAL, complete cascade, everything links and fits.
+### M1 — Full build: complete HAL, complete cascade, everything links and fits
 
 The entire file inventory in final form; all HAL adapters real;
 `main.s` with the complete import cascade covering all overlay classes
@@ -418,7 +417,7 @@ its declared bounds; `testapple2-memory-contract` +
 `check_zp_usage.py` + `check_6502_lint.py` green; `diskapple2` emits
 the `.po`.
 
-### M2 — Boot chain, first light.
+### M2 — Boot chain, first light
 
 `MORIA8.SYSTEM` boots the full binary to the rendered title on MAME.
 
@@ -438,7 +437,7 @@ silently truncated four outgrown overlays (TOWN/ITEMS/SPELL/MODAL), and
 `title_menu_str` lived in the unloaded play slot (moved
 `runtime_ui_strings.s` back to resident per its own contract).
 
-### M3 — Bring-up in dependency order, on the full build.
+### M3 — Bring-up in dependency order, on the full build
 
 Fix real defects in final code; harness scenarios accrue cumulatively
 against the same binary: input (key map, modal/escape, `$C010` AKD) ->
@@ -451,7 +450,7 @@ permanent regression coverage.
 
 Gate: full suite green end-to-end on one binary.
 
-### M4 — Polish, performance, release.
+### M4 — Polish, performance, release
 
 Aux cache tuning within the M0 manifest (pure perf; correctness never
 depended on it), speaker-click patterns across all 42 sound call sites,
@@ -1692,6 +1691,7 @@ One-drive swap setup ends with an "Insert program disk" restore prompt so
 title/play payloads are always loadable afterward.
 
 Required production-path tests (all on the shipping binary):
+
 - `disk_setup_two_drive` (9 asserts): menu, volume summary, ON_LINE pick
   list with slot/drive display, save-volume selection, marker init prompt;
   host-side AppleCommander check proves `MORIA8.ID` landed on the SAVE1

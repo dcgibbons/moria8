@@ -22,9 +22,11 @@ This document preserves five UI and QoL features that were built opportunistical
 ## 1. Race Selection Bonus Reference Table
 
 ### User-Facing Behavior
+
 During character creation (`Choose your race`), display each race's six stat modifiers (`ST IN WI DX CO CH`), Hit Die (`HD`), Experience Penalty (`XP%`), and Infravision (`Infra`, `race_infra * 10 ft` or `-`) alongside `a) Human` .. `h) Half-Troll`.
 
 ### Z80 Reference Implementation (captured from `platforms/z80/cpm/ovl_start.asm`)
+
 ```z80
     ; Header line at (row 1, col 22):
 ovl_start_str_race_hdr:     DB "ST IN WI DX CO CH  HD XP%  Infra", 0
@@ -133,6 +135,7 @@ ovl_start_format_race_info:
 ```
 
 ### Cross-Platform Considerations
+
 - **80-col ports (`C128`, `Apple IIe`, `CX16`, `BBC Master`, `CPM`)**: Fits natively at cols 22–53 beside the 32-char left column.
 - **40-col ports (`C64`, `Plus/4`, `Atari 8-bit`)**: Columns `a) Half-Troll` reach col 16, leaving only 23 cols (`17..39`) — cannot fit `ST IN WI DX CO CH HD XP% Infra` horizontally without either abbreviating to a cursor-selected bottom detail box (`rows 14–18`, updating as the user highlights a race or presses a key/info toggle) or keeping two compact rows per race.
 - **Overlay Budget**: Runs inside `StartupOverlay` (`core/6502/player_create.s` + `core/6502/race_data.s`, where `race_stat_adj`, `race_hd`, `race_xp`, `race_infra` already exist!). Check `$E000-$EFFF` free slack on C64/Plus4/C128/Atari8 (`StartupOverlay` is currently near ~3.6–4.0 KB).
@@ -142,6 +145,7 @@ ovl_start_format_race_info:
 ## 2. Age / Height / Weight Generation & Expanded Character Sheet
 
 ### User-Facing Behavior
+
 1. During character generation (`ovl_start_bake_and_vitals`), roll `PL_AGE` and assign base `PL_HEIGHT` / `PL_WEIGHT` per race.
 2. Expand the Character Sheet (`'C'` and post-chargen summary) to a full-screen 80-col layout showing:
    - `Sex`, `Title` (class × 8 tier from `PL_LEVEL`), `Age`, `Height`, `Weight`, `SC`, `Level`, `Exp`, `Max Dlvl`, `Gold`, `Burden` (`current / limit lb`)
@@ -149,11 +153,13 @@ ovl_start_format_race_info:
    - `HP`, `MP`, `AC`, `Blows` (`/rnd`), `ToHit`, `ToDam`, `Hunger`, `Depth`, active status `Flags` (`Poison`, `Blind`, `Confuse`, `Paralyze`, `Afraid`, `Speed`, `Protect`, `Bless`, `Hero`, `Invis`, `Infra`, `Resist`, `ResCold`, `SeeInv`, `Invuln`, `Search`, `Rest`), and the 4×40 `Character Background`.
 
 ### Gameplay Parity Warning (`PL_WEIGHT` -> `player_weight_limit`)
+
 - `core/6502/inv_add.s:90` (`adc player_data + PL_WEIGHT`) and `core/z80/player_core.asm:241` (`LD A, (player_data + PL_WEIGHT)`) **both already add `PL_WEIGHT` to `PL_STR_CUR * 130` (tenths of a lb) in `player_weight_limit`**!
 - Currently all 6502 ports initialize `PL_AGE = PL_HEIGHT = PL_WEIGHT = 0` (`core/6502/player.s:78-80` notes `"aesthetic"`), so rolling `PL_WEIGHT` (`60..250`, i.e., `6.0..25.0 lb` extra capacity, capped at `PLAYER_WEIGHT_CAP = 3000` tenths = `300.0 lb`) changes actual gameplay encumberance capacity and save snapshots.
 - **Decision required before implementation:** either roll `PL_WEIGHT` identically across all 8 ports (updating playtest expectations in `playtest/moria_playtest/abi.py` / `brain.py` / `docs/FEATURE_MAP.md` §2.1) or display `PL_WEIGHT` aesthetically while keeping `player_weight_limit` formula unchanged.
 
 ### Z80 Reference Implementation (captured from `ovl_start.asm` & `ovl_ui.asm`)
+
 ```z80
     ; From ovl_start.asm::ovl_start_bake_and_vitals:
     LD   A, (player_data + PL_RACE)
@@ -182,9 +188,11 @@ ovl_start_race_age_var:  DB   6, 16, 75, 12, 40, 15,  4, 10
 ovl_start_race_height:   DB  72, 66, 60, 36, 42, 48, 66, 96
 ovl_start_race_weight:   DB 180,130,100, 60, 90,150,150,250
 ```
+
 See `ovl_ui.asm` (`ovl_ui_character`, `ovl_ui_draw_status_flags`, `ovl_ui_char_labels`, `ovl_ui_char_fields`, `ovl_ui_flag_table`) preserved in git history (`platforms/z80/cpm/ovl_ui.asm` prior to the parity revert) for the 3-column 80×24 label layout and 17-entry status flag word wrapper.
 
 ### Cross-Platform Considerations
+
 - **40-col ports**: Cannot fit 3 columns on rows 2–6; either paginate the character sheet (`Page 1`: identity/vitals/stats, `Page 2`: combat/flags/background — matching VMS Moria's `character` view toggle) or keep compact 2-col layout (`ToHit`/`ToDam`/`Blows` + `Flags` on rows 11–12).
 - **80-col ports**: Fits cleanly on rows 0–20 with `hall_layout_character_*`.
 - **Overlay Budget**: Notice C64/C128 `UiOverlay` (`4,096 B`) is near capacity; `ovl_ui_titles` (48 class titles) + flag strings require BPE/Huffman compression or moving titles/strings to cold data.
@@ -194,10 +202,12 @@ See `ovl_ui.asm` (`ovl_ui_character`, `ovl_ui_draw_status_flags`, `ovl_ui_char_l
 ## 3. Inventory, Equipment, & Home Weight/Burden Displays
 
 ### User-Facing Behavior
+
 - **Inventory (`i`) & Equipment (`e`)**: Print `Burden: XXX.X/YYY.Y lb` on Row 0 beside the `Inventory` / `Equipment` title, and print right-aligned per-slot total weight `NNN.N lb` (accounting for quantity and `EGO_GREAT_MASS` 2× weight) at col 69 for each non-empty slot.
 - **Home (`8`)**: Print `Wt: XXX.X/YYY.Y lb` on Row 19 (`col 44`) beside the menu and `Gold: N`.
 
 ### Z80 Reference Implementation (captured from `ovl_ui.asm` & `ovl_home.asm`)
+
 ```z80
     ; From ovl_ui.asm:
 ovl_ui_draw_hdr_burden:
@@ -314,6 +324,7 @@ ovl_ui_fmt_slot_wt_buf:
 ```
 
 ### Cross-Platform Considerations
+
 - **Playtest Compatibility**: `playtest/moria_playtest/brain.py` already handles optional `NNN.N lb` suffixes (`CPM_WEIGHT_TAIL`).
 - **40-col vs 80-col**:
   - Total `Burden: XXX.X/YYY.Y lb` fits easily in Row 0 on 80-col ports and in Row 1 (`col 20+`) or Row 19 on 40-col ports.
@@ -324,9 +335,11 @@ ovl_ui_fmt_slot_wt_buf:
 ## 4. `Ctrl+P` Message History Viewer
 
 ### User-Facing Behavior
+
 Pressing `Ctrl+P` (`$10`) in gameplay opens a non-turn-consuming modal listing the last `<= 8` recorded messages chronologically (`msg_history` ring buffer, oldest to newest) with `[Press any key to continue]`, then redraws the dungeon screen cleanly.
 
 ### Z80 Reference Implementation (captured from `core/z80/messages.asm` & `game_loop.asm`)
+
 ```z80
     ; In game_loop.asm _gl_ui_tbl:
     DB   KEY_CTRL_P : DW msg_show_history
@@ -398,6 +411,7 @@ msg_show_history:
 ```
 
 ### Cross-Platform Considerations
+
 - **Data Already Present Everywhere**: All 7 6502 ports already write every message into `msg_history` (`8 × SCREEN_COLS` bytes, `core/6502/ui_messages.s:30-38`). Note `core/6502/ui_messages.s` fills unused `msg_history` slots with `$20` (spaces) and tracks `msg_hist_idx` (needs a `msg_hist_count` or non-blank check to skip empty slots cleanly).
 - **Banking / Aux RAM**: On `C128`, `Apple IIe`, `CX16`, and `BBC Master`, `MSG_HISTORY_IN_AUX = 1` keeps `msg_history` in Bank 1 / Aux / HiRAM / Shadow RAM (`mmu_safe_map_read*` / Aux copy helper required to display lines).
 - **Zero Resident Cost Option**: Dispatch `Ctrl+P` (`$10`) via a trampoline into `UiOverlay` (or `HelpOverlay`) instead of resident `ui_messages.s`, since `MORIA8.COM` and C64/Atari8 resident banks are tight (`< 100 B`).
@@ -407,9 +421,11 @@ msg_show_history:
 ## 5. Help Map Terrain & Item/Creature Symbol Legend Page
 
 ### User-Facing Behavior
+
 Include a dedicated Help page showing all map terrain glyphs (`@`, `.`, `#`, `%`, `:`, `+`, `'`, `<`, `>`, `^`, `1-8`) and item/creature categories (`$ / &`, `! / ?`, `= / "`, `- / _`, `/ / |`, `\ / ,`, `* / ~`, `( / [`, `] / )`, `{ / }`, `a-z/A-Z`).
 
 ### Z80 Reference Implementation (captured from `platforms/z80/cpm/ovl_help.asm`)
+
 ```z80
 ovl_help_hdr_p2: DB " Map Legend & Notes (Page 2/2) ", 0
 
@@ -436,5 +452,6 @@ ovl_help_page2_data:
 ```
 
 ### Cross-Platform Considerations
+
 - **Keep Existing 2-Page Command Reference Intact**: Add the Map & Symbol Legend as **Page 3/3** across both 40-col (`ui_help_data.s` + `ui_help_page2_data.s`) and 80-col (`ui_help_data_80.s` + CP/M `ovl_help.asm`), splitting Terrain (rows 1–12) and Items/Creatures (rows 13–22) into a single column on 40-col ports and keeping 2 columns on 80-col ports.
 - **Glyph Variations**: Check per-port glyphs where they diverge (e.g. solid block `#` / trap symbol `·` on PETSCII vs `#` / `^` on ASCII/CP/M; Apple IIe `a2_map_char` ASCII equivalents).

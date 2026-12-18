@@ -322,19 +322,29 @@ def build_p3_bundle(
     if out_d64 is not None and shutil.which(c1541):
         out_d64.parent.mkdir(parents=True, exist_ok=True)
         out_d64.unlink(missing_ok=True)
-        args = [
-            c1541,
-            "-format", "moria8 p3,m8", "d64", str(out_d64),
-            "-attach", str(out_d64),
-            "-write", str(sd_dir / "MORIA8.PRG"), "moria8",
-        ]
-        for pkg_name, p_path in pkg_files:
-            args.extend(["-write", str(p_path), pkg_name.lower()])
-        res = subprocess.run(args, capture_output=True)
-        if res.returncode != 0:
-            out = res.stdout.decode("latin1", errors="replace")
-            err = res.stderr.decode("latin1", errors="replace")
-            raise RuntimeError(f"c1541 failed ({res.returncode}): {out}{err}")
+        with tempfile.TemporaryDirectory(prefix="vic20_p3_seq_") as seq_tmp:
+            seq_dir = Path(seq_tmp)
+            lic_seq = seq_dir / "license.seq"
+            src_seq = seq_dir / "source-offer.seq"
+            lic_seq.write_bytes((data_dir / "LICENSE").read_bytes().replace(b"\r\n", b"\n").replace(b"\n", b"\r"))
+            src_seq.write_bytes((data_dir / "SOURCE-OFFER").read_bytes().replace(b"\r\n", b"\n").replace(b"\n", b"\r"))
+            args = [
+                c1541,
+                "-format", "moria8 p3,m8", "d64", str(out_d64),
+                "-attach", str(out_d64),
+                "-write", str(sd_dir / "MORIA8.PRG"), "moria8",
+            ]
+            for pkg_name, p_path in pkg_files:
+                args.extend(["-write", str(p_path), pkg_name.lower()])
+            args.extend([
+                "-write", str(lic_seq), "license,s",
+                "-write", str(src_seq), "source-offer,s",
+            ])
+            res = subprocess.run(args, capture_output=True)
+            if res.returncode != 0:
+                out = res.stdout.decode("latin1", errors="replace")
+                err = res.stderr.decode("latin1", errors="replace")
+                raise RuntimeError(f"c1541 failed ({res.returncode}): {out}{err}")
         d64_written = True
 
     if out_zip is not None:
@@ -431,7 +441,8 @@ class _SelfTest(unittest.TestCase):
             (bdir / "p3.bank5").write_bytes(_make_prg(0x6000, b"\x60" * 300))
 
             out_zip = root / "p3.zip"
-            stats = build_p3_bundle(bdir, ddir, sddir, out_d64=None, out_zip=out_zip)
+            out_d64 = (root / "p3.d64") if shutil.which("c1541") else None
+            stats = build_p3_bundle(bdir, ddir, sddir, out_d64=out_d64, out_zip=out_zip)
             # Verify all 590 uncompressed Bank-5 item/ego/flavour string pointers round-trip
             hi_blob, lo_blob = build_p3_uncompressed_item_cat(icat_blob)
             off_blk_idx, expected_strs = decode_itm2_strings(icat_blob)
@@ -454,7 +465,15 @@ class _SelfTest(unittest.TestCase):
             self.assertEqual((bk, dst_addr, ln), (0, 0x0293, 70))
             self.assertEqual(m8b0[2 + src_off : 2 + src_off + 4], b"\x60" * 4)
             with zipfile.ZipFile(out_zip) as zf:
-                self.assertTrue({"MORIA8.PRG", "M8B0.PRG", "M8B6.PRG", "LICENSE", "SOURCE-OFFER", "README.TXT"} <= set(zf.namelist()))
+                expected_zip = {"MORIA8.PRG", "M8B0.PRG", "M8B6.PRG", "LICENSE", "SOURCE-OFFER", "README.TXT"}
+                if out_d64 is not None:
+                    expected_zip.add("p3.d64")
+                self.assertTrue(expected_zip <= set(zf.namelist()))
+            if out_d64 is not None:
+                res = subprocess.run(["c1541", "-attach", str(out_d64), "-list"], capture_output=True, text=True)
+                self.assertEqual(res.returncode, 0, res.stderr)
+                self.assertIn('"license"', res.stdout)
+                self.assertIn('"source-offer"', res.stdout)
 
     def test_rejects_overlap_and_overflow(self) -> None:
         with self.assertRaises(ValueError):
