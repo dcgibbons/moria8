@@ -522,7 +522,7 @@
         <section id="covsec" hidden>
           <h2><span>Coverage</span><small id="covcount"></small></h2>
           <div id="coverage"></div>
-          <div class="mlegend"><span class="dim">Historical build and Balrog evidence. Spell rows separate classes, per-run observations and inherited checkpoint ledgers. Item IDs and egos preserve identity: selection, consumption or charge use does not by itself verify an effect. Legacy name selections remain separate. Monster names show encounters and kills, not complete behavior coverage; distinct catalog creatures can share a name. Red means no recorded evidence in that table, not proof a feature was never exercised. The local /api/coverage endpoint accepts platform, build and class filters.</span></div>
+          <div class="mlegend"><span class="dim">Historical build and Balrog evidence. Spell rows separate classes, per-run observations and inherited checkpoint ledgers. Item IDs and egos preserve identity: selection, consumption or charge use does not by itself verify an effect. Monster names show encounters and kills, not complete behavior coverage; distinct catalog creatures can share a name. Red means no recorded evidence in that table, not proof a feature was never exercised. The local /api/coverage endpoint accepts platform, build and class filters.</span></div>
         </section>
       </div>
 
@@ -1522,12 +1522,10 @@ function renderCoverage(q) {
   const spells = Object.entries(cov.spells || {}).flatMap(([name, s]) => Object.entries(s.classes || {}).map(([caster, level]) => ({
     name: `${name} (${caster})`, caster, first: level, ...(s.by_class && s.by_class[caster] || {})
   }))).sort((a, b) => a.caster.localeCompare(b.caster) || a.first - b.first || a.name.localeCompare(b.name));
-  const items = Object.entries(cov.items || {}).map(([name, it]) => ({name, ...it,
-    total: Object.values(it.uses || {}).reduce((a, b) => a + b, 0)})).sort((a, b) => a.category.localeCompare(b.category) || a.name.localeCompare(b.name));
   const monsters = Object.entries(cov.monsters || {}).map(([name, m]) => ({name, ...m}));
   const itemIDs = Object.entries(cov.items_by_id || {}).map(([id, it]) => ({id: Number(id), ...it}))
     .sort((a, b) => a.category.localeCompare(b.category) || a.id - b.id);
-  if ($("covcount")) $("covcount").textContent = `${(cov.runs_with_uses || 0).toLocaleString()} selection logs · ` +
+  if ($("covcount")) $("covcount").textContent =
     `${(cov.runs_with_item_outcomes || 0).toLocaleString()} item-outcome logs · ` +
     `${cov.controlled_scenarios || 0} controlled scenarios · ` +
     `${Object.values(cov.foreign_catalogs || {}).reduce((a, b) => a + b, 0)} incompatible catalog logs excluded`;
@@ -1539,8 +1537,6 @@ function renderCoverage(q) {
           ["ID", "item", "kind", "attempted", "consumed / charge spent", "natural / controlled effect verified", "ego IDs"],
           r => [r.id, esc(r.name), esc(r.category), num(r.attempted), `${num(r.consumed)} / ${num(r.charge_spent)}`,
                 `${num(r.natural && r.natural.effect_verified)} / ${num(r.controlled && r.controlled.effect_verified)}`, esc(Object.keys(r.egos || {}).join(", "))]) +
-    block("Legacy item selections by name", items, r => !r.total, ["item", "kind", "selections", "by verb"],
-          r => [esc(r.name), esc(r.category), num(r.total), esc(Object.entries(r.uses || {}).map(([v, n]) => `${v.toLowerCase()} ${n}`).join(", "))]) +
     block("Monsters", monsters, r => !r.met && !r.slain, ["creature", "met (runs)", "slain (runs)"],
           r => [esc(r.name), num(r.met), num(r.slain)]);
 }

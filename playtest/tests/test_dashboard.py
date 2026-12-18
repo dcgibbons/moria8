@@ -668,7 +668,7 @@ class CoverageEvidenceTest(unittest.TestCase):
                 self.assertEqual(old["spells"]["Shared"]["effect"], 0)
                 self.assertEqual(old["spells"]["Shared"]["legacy_effect"], 1)
 
-    def test_duplicate_names_keep_distinct_catalog_ids_and_legacy_attempts(self) -> None:
+    def test_duplicate_names_keep_distinct_catalog_ids(self) -> None:
         from unittest import mock
         with tempfile.TemporaryDirectory() as tmp:
             home = Path(tmp)
@@ -676,7 +676,6 @@ class CoverageEvidenceTest(unittest.TestCase):
             run.mkdir(parents=True)
             row = {"id": run.name, "queue": "balrog", "platform": "cpm", "character": "human-ranger", "build": "b2"}
             (home / "runs.jsonl").write_text(json.dumps(row) + "\n")
-            (run / "uses.json").write_text(json.dumps({"Scroll of Door/Stair Location": {"Read": 20}}))
             (run / "item-coverage.json").write_text(json.dumps({"version": 1, **row,
                 "catalog": dashboard.knowledge.item_catalog_signature(), "items": {
                 "113": {"attempted": 1, "consumed": 1, "effect_verified": 0, "egos": {"0": 1}, "verbs": {"Read": 1}},
@@ -689,7 +688,8 @@ class CoverageEvidenceTest(unittest.TestCase):
                 self.assertEqual(got["items_by_id"]["114"]["attempted"], 2)
                 self.assertEqual(got["items_by_id"]["113"]["effect_verified"], 0)
                 self.assertEqual(got["items_by_id"]["114"]["effect_verified"], 1)
-                self.assertEqual(got["items"]["Scroll of Door/Stair Location"]["uses"]["Read"], 20)
+                self.assertNotIn("items", got)
+                self.assertNotIn("runs_with_uses", got)
                 other = dashboard.coverage(home, build="b1")
                 self.assertEqual(other["items_by_id"]["114"]["attempted"], 0)
 
@@ -1240,7 +1240,7 @@ console.log(JSON.stringify({{
             "balrog_qualification": {}, "balrog_kills": {"total": {"Balrog": 1}, "runs": 1},
             "balrog_findings": [], "balrog_findings_summary": {"blocking": 0, "cleared": 0, "stalls": 0},
             "monsters": {"creatures": {"Kobold": {"slain": {"build": 2}, "met": {"build": 3}, "killed": {}}}, "runs": 2},
-            "coverage": {"spells": {}, "items": {}, "monsters": {}, "runs_with_uses": 1},
+            "coverage": {"spells": {}, "items_by_id": {}, "monsters": {}},
             "build_queue": {"platforms": {"c64": {"build": "g1-bot-b1", "next": 1, "items": {"human-warrior": {}}}}},
             "builds": [{"build": "g1-bot-b1", "ordinal": 0, "commit": "g1", "tags": [], "subject": "fix",
                         "start": 900.0, "end": None, "games": 2, "reached": 1, "lo": 0.1, "hi": 0.9,

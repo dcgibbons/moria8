@@ -1082,7 +1082,6 @@ def run_one(run_dir: Path) -> int:
                                 "missiles": character.brain.missiles if character else {},
                                 "kit": kit(character.brain) if character else {}},
                    "ended": now()})
-    write_json(run_dir / "uses.json", record["features"].get("uses") or {})   # the coverage panel's items
     if result.outcome == "died" and traces:
         detail = death(traces[0])
         record["death"] = {k: detail.get(k) for k in ("cause", "killer", "clw", "oil", "mp", "mmp", "last")}

@@ -302,13 +302,8 @@ def coverage_creatures() -> list[str]:
 
 
 def coverage(home: Path, *, platform: str = "", build: str = "", klass: str = "") -> dict[str, Any]:
-    """Build/Balrog evidence, optionally scoped to an exact build, port and class.
-
-    Legacy spell ledgers and name-only item selections remain explicit.
-    They cannot fill a current-build spell cell or a catalog-ID effect cell.
-    """
+    """Build/Balrog evidence, optionally scoped to an exact build, port and class."""
     from .item_coverage import COUNTERS
-    scoped = bool(platform or build or klass)
     def selected(record: dict[str, Any]) -> bool:
         return (record.get("queue") in (*COVERAGE_QUEUES, "scenario")
                 and (not platform or record.get("platform") == platform)
@@ -367,28 +362,6 @@ def coverage(home: Path, *, platform: str = "", build: str = "", klass: str = ""
                     entry[key] += value
                     if cell is not None:
                         cell[key] += value
-    named = {item.name: item for item in reversed(list(catalog.values()))}
-    kinds = [k for k in named.values() if k.category not in NOT_USED]
-    longest = sorted((k.name for k in kinds), key=len, reverse=True)
-    items = {k.name: {"category": k.category[5:].lower(), "uses": {}} for k in kinds}
-    unknown: dict[str, int] = {}
-    matched: dict[str, str | None] = {}
-    runs_with_uses = 0
-    for path in home.glob("runs/*/uses.json"):
-        if ((scoped and path.parent.name not in run_ids)
-                or (not scoped and not any(f"-{name}-" in path.parent.name for name in COVERAGE_QUEUES))):
-            continue
-        runs_with_uses += 1
-        for used, verbs in (cached(path, read_json) or {}).items():
-            if used not in matched:
-                matched[used] = next((n for n in longest if used == n or used.startswith(n + " ")), None)
-            name = matched[used]
-            if name is None:
-                unknown[used] = unknown.get(used, 0) + sum(verbs.values())
-                continue
-            counts = items[name]["uses"]
-            for verb, n in verbs.items():
-                counts[verb] = counts.get(verb, 0) + n
     items_by_id = {str(item.id): {"name": item.name, "category": item.category[5:].lower(),
                     **dict.fromkeys(COUNTERS, 0), "egos": {}, "verbs": {},
                     "natural": dict.fromkeys(COUNTERS, 0), "controlled": dict.fromkeys(COUNTERS, 0)}
@@ -430,9 +403,9 @@ def coverage(home: Path, *, platform: str = "", build: str = "", klass: str = ""
     monsters = {name: {"met": stats.get(name, {}).get("met", 0),
                        "slain": stats.get(name, {}).get("slain", 0)}
                 for name in coverage_creatures()}
-    return {"spells": spells, "items": items, "items_by_id": items_by_id, "unidentified_ids": unidentified_ids,
+    return {"spells": spells, "items_by_id": items_by_id, "unidentified_ids": unidentified_ids,
             "catalog": catalog_signature, "foreign_catalogs": foreign_catalogs,
-            "unidentified": unknown, "monsters": monsters, "runs_with_uses": runs_with_uses,
+            "monsters": monsters,
             "runs_with_item_outcomes": outcome_logs,
             "controlled_scenarios": len(scenarios),
             "queues": list(COVERAGE_QUEUES), "scope": {"platform": platform, "build": build, "class": klass},
