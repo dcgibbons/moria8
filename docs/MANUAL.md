@@ -28,10 +28,21 @@ Choose the cartridge or disk/archive release for your machine:
   64 KB VDC upgrades and 256 KB MMU RAM for expanded asset/overlay caching).
 - **Commodore Plus/4:** `moria8-plus4.crt` (Magic Cart cartridge) or
   `moria8-plus4.d64` (1541-compatible disk).
-- **Commodore VIC-20:** `moria8-vic20.crt` / `moria8-vic20.zip` (UltiMem 8 MB
-  cartridge with built-in writable Flash saves) or `moria8-vic20-p3.d64` /
-  `moria8-vic20-p3.zip` (Penultimate+3dcr 280K banked RAM + SD2IEC/1541 disk).
-  Uses a hybrid 24-column color dungeon view and 40-column bitmap menus/modals.
+- **Commodore VIC-20:** Uses a hybrid 24-column color dungeon view and 40-column
+  bitmap menus/modals on an unexpanded NTSC or PAL VIC-20 with one of two
+  expansions:
+  - **UltiMem 8 MB (`moria8-vic20.crt` / `moria8-vic20.zip`):** Instant-boot
+    cartridge with built-in writable Flash save slots (and optional IEC `.d64`
+    saves via `D` on the Title screen). In VICE, pass
+    `xvic -cartcrt moria8-vic20.crt -umwriteback` so Flash saves persist back
+    to the `.crt` file.
+  - **Penultimate+3dcr 280K (`moria8-vic20-p3.d64` / `moria8-vic20-p3.zip`):**
+    Copy `MORIA8.PRG` and `M8B0.PRG`–`M8B6.PRG` into an SD card folder (or
+    mount `moria8-vic20-p3.d64`), press **`R`** in the Penultimate+3dcr menu
+    to cycle RAM to **`280K BASIC`**, enter the folder (`@CD:MORIA8` or
+    `@CD:MORIA8-VIC20-P3.D64`), and run `LOAD"MORIA8",8` (or `/MORIA8`) then
+    `RUN`. Uses a separate writable `.d64`/SD2IEC volume on devices `8`–`11`
+    for saves.
 - **Apple IIe (128K, ProDOS):** `moria8-apple2.po` (also runs on Apple IIc and
   Apple IIgs; caches hot overlays and catalogs in auxiliary / Language Card RAM
   and streams cold overlays from ProDOS on demand).

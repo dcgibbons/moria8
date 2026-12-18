@@ -66,12 +66,20 @@ on the title screen:
   hybrid `24×24` color gameplay / `40×24` bitmap menus without a disk drive.
   Saves default to UltiMem writable Flash slots (`1`–`4`); if using optional
   IEC `.d64` saves via `D)isk Setup`, attach a separate formatted disk on
-  devices `8`–`11`.
+  devices `8`–`11`. Under VICE `xvic`, pass `-umwriteback` so Flash saves and
+  Hall of Fame updates are written back to your `.crt` file on exit.
 - **Penultimate+3dcr 280K (`moria8-vic20-p3.d64`, `moria8-vic20-p3.zip`):**
   Requires a Penultimate+3dcr (or compatible `280 KB` banked RAM expansion at
-  `$9806`) and streams bank bundles (`M8B0`–`M8B6`) from SD2IEC or 1541. Do not
-  attempt to save onto the program disk; attach a separate save disk (or switch
-  to a writable `.d64` in `D)isk Setup`).
+  `$9806`) and streams bank bundles (`M8B0`–`M8B6`) from SD2IEC or 1541:
+  1. Copy `MORIA8.PRG` and `M8B0.PRG`–`M8B6.PRG` into an SD folder (or mount
+     `moria8-vic20-p3.d64`).
+  2. In the Penultimate+3dcr boot menu, press **`R`** until RAM is set to
+     **`280K BASIC`** — booting in stock or `35K` RAM mode instead of
+     `280K BASIC` will fail to load the `M8B0`–`M8B6` banks.
+  3. Enter the folder (`@CD:MORIA8` or `@CD:MORIA8-VIC20-P3.D64`) and run
+     `LOAD"MORIA8",8` (or `/MORIA8`), then `RUN`.
+  4. Do not attempt to save onto the program disk; attach a separate writable
+     save disk or `.d64` on devices `8`–`11` and configure it in `D)isk Setup`.
 
 ## Apple IIe Storage Errors
 
