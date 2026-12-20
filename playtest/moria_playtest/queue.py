@@ -2111,15 +2111,16 @@ class Service:
             return
         self.last_fetch = time.time()
         remote, branch = self.config["remote"], self.config["branch"]
-        upstream = f"{remote}/{branch}"
+        upstream = f"{remote}/{branch}" if remote else branch
         state: dict[str, Any] = {"checked": now(), "upstream": upstream}
-        try:
-            # A URL fetches without the user's SSH agent (a systemd unit has none)
-            # into the same remote-tracking branch.
-            source = self.config["fetch_url"] or remote
-            git("fetch", "--quiet", source, f"+refs/heads/{branch}:refs/remotes/{upstream}", timeout=300)
-        except (RuntimeError, subprocess.TimeoutExpired) as exc:
-            state["fetch_error"] = str(exc)
+        # Paused while qualifying v2.1.0; uncomment to resume auto-fetching origin/main.
+        # try:
+        #     # A URL fetches without the user's SSH agent (a systemd unit has none)
+        #     # into the same remote-tracking branch.
+        #     source = self.config["fetch_url"] or remote
+        #     git("fetch", "--quiet", source, f"+refs/heads/{branch}:refs/remotes/{upstream}", timeout=300)
+        # except (RuntimeError, subprocess.TimeoutExpired) as exc:
+        #     state["fetch_error"] = str(exc)
         if self.config.get("qualification_enabled"):
             # Committed upstream code is built separately; the working branch
             # may contain uncommitted bot tuning and is never fast-forwarded.
@@ -2194,8 +2195,9 @@ class Service:
         self.last_ci = time.time()
         state: dict[str, Any] = {"checked": now()}
         try:
-            head = git("rev-parse", f"{self.config['remote']}/{self.config['branch']}"
-                       if self.config.get("qualification_enabled") else "HEAD")
+            remote, branch = self.config["remote"], self.config["branch"]
+            upstream = f"{remote}/{branch}" if remote else branch
+            head = git("rev-parse", upstream if self.config.get("qualification_enabled") else "HEAD")
             def snapshot() -> str:
                 if self.config.get("qualification_enabled"):
                     return snapshot_build(platforms, "commit", self.home, commit=head)

@@ -305,6 +305,21 @@ class CampaignServiceTest(CampaignFixture, unittest.TestCase):
         fast_forward.assert_not_called()
         self.assertEqual(service.build_state["head"], "merge")
 
+    def test_paused_fetch_resolves_local_branch_or_tag_without_fetching(self):
+        service = self.service()
+        service.config.update(remote="", branch="v2.1.0^{commit}", fetch_every_s=0)
+        service.ci_build = self.build("old")
+        self.build("v210")
+        with (mock.patch.object(queue, "git", return_value="v210") as git,
+              mock.patch.object(queue, "snapshot_build", return_value="v210") as snapshot,
+              mock.patch.object(queue, "with_bot", side_effect=lambda b, h: b)):
+            service.refresh_build(force=True)
+            service.refresh_ci()
+        self.assertFalse(any(call.args and call.args[0] == "fetch" for call in git.call_args_list))
+        git.assert_called_with("rev-parse", "v2.1.0^{commit}")
+        snapshot.assert_called_once_with(self.ports, "commit", self.home, commit="v210")
+        self.assertEqual(service.build_state["head"], "v210")
+
     def test_retention_keeps_pinned_games_and_completed_campaign_winning_runs(self):
         self.refresh("one")
         active = self.campaigns.balrog()
