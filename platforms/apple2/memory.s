@@ -126,7 +126,7 @@
 .const A2_LC_CATEXT_BASE  = $d000   // Aux LC Bank 2: preloaded A2.CATEXT ($D000-$D8B7)
 .const A2_CATEXT_RECORD_SIZE = 8
 .const A2_CATEXT_SIZE     = 279 * A2_CATEXT_RECORD_SIZE
-.const A2_LC_ITEM_CAT_BASE = $e000  // Aux LC High RAM: preloaded ITEM.CAT ($E000-$FD94)
+.const A2_LC_ITEM_CAT_BASE = $e000  // Aux LC High RAM: preloaded ITEM.CAT ($E000-$FD35)
 
 // Claimed Main $0301-$033B resident scratch (strictly > $0300, strictly < $033C).
 // Cleared on startup/session reset by a2_reset_session_state (main.s).

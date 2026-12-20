@@ -5,55 +5,19 @@ unreleased for release notes.
 
 ## Commodore Ports
 
-### Physically plausible chest contents — closed / wontfix (2026-12-01)
-
-VMS Moria has no size filter on chest contents (`summon_object`, `moria.inc`),
-and Moria8 deliberately follows it (`docs/CHEST_DESIGN.md`): any chest type can
-contain any object, including another larger chest. Even Umoria only applies
-`itemBiggerThanChest` to `CM_SMALL_OBJ` monster droppers, not chest drops.
-Adding a physical-size filter is unnecessary and **not wanted**, so the current
-VMS-faithful unfiltered chest loot remains the intended behavior.
-
-### Exact Umoria per-blow melee messages — closed / wontfix (2026-12-01)
-
-Moria8 calculates melee blow counts from the Umoria-style STR/DEX/weapon weight
-buckets (including exceptional stats, too-heavy weapons, bare hands, and
-launcher/ammo-as-melee handling) and intentionally prints one round summary
-appending `(hits/blows)` when an attack has multiple blows (for example,
-`You hit the skeleton kobold (2/3).`). Byte-faithful Umoria per-blow message
-timing (`You hit...` / `You miss...` per swing) is **not wanted** to avoid
-`-more-` message spam on 40-column targets; the current `(hits/blows)` summary
-remains the intended Moria8 behavior.
-
-### Raise `MAX_MONSTERS` on the large-map ports, up to VMS's limit
-
-**Maintainer, 2026-11-05 (expanded to `48`); closed / wontfix past `48` (2026-12-01).**
-Raised from `32` (`384 B`) to **`48`** (`576 B`, `MON-046`) across all five
-`198x66` ports (C128, Apple IIe, CX16, BBC Master 128, and CP/M 2.2 Z80) while
-keeping `CAT_SLOTS = 32` (`40` species slots total: `32` dungeon + `8` town) and
-retaining `32` (`384 B`) on the `80x48` ports (C64, Plus/4, Atari 8-bit).
-
-Further expansion toward VMS Moria's `100` (`max_malloc = 100 + 1`) is
-intentionally **not wanted**: level generation spawns `17–32` base monsters
-(capped at `42` with `6` reserved for breeders/summons), so `48` already covers
-normal play, whereas going higher (`+728 B` on 6502 / `+624 B` on CP/M) would
-force banked/aux `monster_table` relocation with bank-switch thunks on 4 of the 5
-large-map ports, a Save Format V4 bump, and slower per-turn scans for rare
-breeder/summoner swarms.
-
 ### Optional: drop the SHIFT+Q quit confirmation to recover memory
 
 `SHIFT+Q` asks "Do you really want to quit? Y/N" (added 2026-10-30 so the
 game matches `docs/FEATURE_MAP.md`; any key but Y clears the question, no
 turn passes). It costs about 43 bytes on every port: 22 in the Huffman table
-(20 data, 2 index) and 21 of code in `core/game_loop.s`. If a port needs the room, it
+(20 data, 2 index) and 21 of code in `core/6502/game_loop.s`. If a port needs the room, it
 can go.
 
 Removing it:
 
-- `core/game_loop.s`: the quit path back to a single `jmp !quit+`.
+- `core/6502/game_loop.s`: the quit path back to a single `jmp !quit+`.
 - `data/huffman_strings.txt`: drop `@QUIT_CONFIRM`; regenerate
-  `core/huffman_data.s` and the C64 `test_subsystems.s` recall-bank
+  `core/6502/huffman_data.s` and the C64 `test_subsystems.s` recall-bank
   fixture (its comment says how).
 - Test harnesses: the quit answer (`test_quit_answer` in C64
   `test_main_loop.s`) and the type-ahead flush in both `test_input_wait_release`
@@ -98,7 +62,7 @@ measured.
 
 - **Phase-3 potion handlers into an overlay (~190 B resident on C64, Plus/4,
   Atari).** The eight special potions' handlers
-  (`core/player_item_commands.s`, `!piq_*`, ~210 B) would run from
+  (`core/6502/player_item_commands.s`, `!piq_*`, ~210 B) would run from
   `ItemActionsOverlay` or `ChestOverlay`, as on BBC, Apple and CX16. On ports
   without a cache, drinking one of them would then load an overlay from disk.
   A load-once home (Atari's `RuntimeBanked`, where the gain-stat effect went)
@@ -296,31 +260,7 @@ Acceptance target:
 
 ## Data Width
 
-### Audit byte-clamped rolls that could use the 16-bit helpers
-
-**Audited & resolved 2026-12-01 (`MON-050`):**
-
-- **Converted to 16-bit (`math_multiply` + `rng_range_word` / `_mc_rng_range_16`):**
-  - Gold spawns: `tunnel_spawn_gold` and `spawn_nest_gold`.
-  - Throw 75% to-hit fix: `throw_calc_tohit` (`core/6502/throw.s`) and `_im_throw`
-    (`platforms/z80/cpm/ovl_item_mgt.asm`), fixing `min(255, tohit * 3) >> 2`
-    which silently capped all throws (`tohit >= 86`) at `63`.
-  - Player & monster to-hit (`combat_calc_tohit_common`, `combat_roll_tohit` via
-    shared `core/6502/tohit_roll.s`, `bash_monster`, `rf_calc_tohit`,
-    `mon_atk_calc_tohit`, `mon_atk_roll_tohit`, and Z80 `ovl_{modal,item_mgt,actions,mon_ext}.asm`),
-    fixing endgame player BTH `> 255` and Balrog (`cr_level = 100`) `ATK_NORMAL`
-    (`360`) / `ATK_FIRE` (`310`) / `ATK_EAT_CHARGES` (`315`) saturation.
-- **Audited and intentionally kept 8-bit:**
-  - `monster_initial_sleep` (`MON-004`): `cr_sleep` stores `min(255, sleep // 10)`
-    and `MX_SLEEP_CUR` is a 1-byte field in `monster_table` and M8SV saves.
-    Across all 279 creatures, **zero dungeon monsters** exceed `sleep_byte = 99`
-    (max initial roll `124 < 255`); only two town NPCs (`Mean Looking Mercenary`,
-    `Battle Scarred Veteran`, `25000 -> 255`) can saturate, while C128 `128.runtime`
-    has only `9 B` free.
-  - ZP status-effect timers (`$50-$5E`): clean 8-bit saturation (`255`, or `127`
-    for haste/slow); widening needs `+15 B` ZP (safe zone `$02-$8F` is full) and
-    an M8SV V4 save-schema bump.
-  - `cmb_damage` single-blow damage cap (`255`): deferred — triggered only by rare
-    `5x+20` criticals stacked with `2x-4x` slay multipliers (`~260-300 -> 255`),
-    while `ego_items.s` lives in tight banks (`Plus4 4.bank` `4 B`, `ATARI.BNK`
-    `14 B`, `64.bank` `32 B`).
+- **`cmb_damage` single-blow damage cap (`255`):** Deferred from `MON-050`
+  (2026-12-01) — triggered only by rare `5x+20` criticals stacked with `2x-4x`
+  slay multipliers (`~260-300 -> 255`), while `ego_items.s` lives in tight banks
+  (`Plus4 4.bank` `4 B`, `ATARI.BNK` `14 B`, `64.bank` `32 B`).

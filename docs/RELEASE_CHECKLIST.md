@@ -41,7 +41,9 @@ pass `BUILD_CHANNEL=dev BUILD_NUM=1` for numbered test builds (`[0..n]`).
   notes links in `README.md` and `docs/index.html` match `vX.Y.Z`.
 - Confirm player-facing docs (`docs/MANUAL.md`, `docs/MONSTERS.md`,
   `docs/SPELLS.md`, `docs/TROUBLESHOOTING.md`, `docs/monsters.html`) match the
-  release scope.
+  release scope, run `python3 -B tools/parse_creatures.py --check-web`, and
+  regenerate printable PDFs with `make docs-pdf` (updating `docs/sitemap.xml`
+  and `docs/architecture-map.{json,html}` when URLs or architecture change).
 - Confirm zero hardcoded external paths (`/home/`, `/Users/`, `/tmp/`, `$HOME`,
   `~/`) or non-empty ROM defaults in Makefiles, tools, harnesses, and workflows
   (`AGENTS.md` Rule 9).
@@ -145,7 +147,7 @@ ROM for Title `A` (`About`) and Help `L` on cartridges). Verify before upload:
 
 ```sh
 # Commodore disk images (SEQ files) and archives
-for d in build/moria8-c64.d64 build/moria8-c128.d64 build/moria8-c128.d71 build/moria8-c128.d81 build/moria8-plus4.d64; do
+for d in build/moria8-c64.d64 build/moria8-c128.d64 build/moria8-c128.d71 build/moria8-c128.d81 build/moria8-plus4.d64 build/moria8-vic20-p3.d64; do
   echo "=== $d ==="
   c1541 "$d" -list | grep -E 'license|source-offer'
 done
@@ -219,6 +221,7 @@ suites fail instead of skipping when `REQUIRE_ALL_ROMS=1` is enabled:
 export A2ROMS=/path/to/apple2/roms
 export ATARI8ROMS=/path/to/atari8/roms
 export BBCMROMS=/path/to/bbcmaster/roms
+export VICEVIC20_P3=/path/to/patched/xvic
 export X16EMU=x16emu
 export X16ROM=/path/to/cx16/rom.bin
 
@@ -275,7 +278,7 @@ release gates.
   confirm hybrid `24×24` color gameplay and `40×24` bitmap Title `A` / Help `L`
   screens, UltiMem Flash save/reload (plus optional IEC `.d64`), and VIC-I audio.
 - **Apple IIe (`.po`):** Boot in MAME `apple2ee` (`A2ROMS`) or hardware;
-  confirm `MORIA8  LOADING  n/8` ticks to 8/8, title screen & Title `A` /
+  confirm `MORIA8  LOADING  n/6` ticks to 6/6, title screen & Title `A` /
   Help `L`, town entry, dungeon descent, and 4-slot ProDOS save/reload.
 - **Commander X16 (`.zip`, `.crt`):** Boot `MORIA8.PRG` (`-fsroot`) and
   `moria8-cx16.crt` in `x16emu` or hardware; confirm VERA 80-column display,

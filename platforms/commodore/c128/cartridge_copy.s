@@ -5,7 +5,7 @@
 // Descriptor table at Bank 0 $8100 (CART_DIRECTORY) holds 8-byte entries:
 //   [0] bank (0..15), [1..2] source ($8000-$BFFF), [3..4] dest, [5..6] length, [7] dest_flags
 // All ROM reads and Bank 0 / Bank 1 / $F000-$FFFB RAM writes bounce through
-// bottom-common mmu_common_cart_copy_chunk ($0C06+) so caller/destination code
+// bottom-common mmu_common_cart_copy_chunk ($0FB0+) so caller/destination code
 // in $8000-$FFFF or Bank 1 never disappears mid-transfer.
 
 cart_reader_start:

@@ -25,6 +25,7 @@ ensure native performance and idiomatic hardware utilization.
 │   │   ├── c128/          # VDC, MMU, 2MHz mode
 │   │   ├── plus4/         # TED chip, 64KB RAM
 │   │   ├── vic20/         # VIC-I hybrid 24x24 color / 40x24 bitmap, UltiMem 8 MB & Penultimate+3dcr 280K
+│   │   ├── hal/           # Shared Commodore HAL contracts (hal_*.s)
 │   │   └── common/        # Shared KERNAL/VIC-II/SID/TED logic
 │   ├── z80/               # Zilog Z80 machines
 │   │   ├── cpm/           # CP/M 2.2 Z80 (52 KB TPA, ADM-3A/ANSI terminal, BDOS 6/33/34)
@@ -34,10 +35,10 @@ ensure native performance and idiomatic hardware utilization.
 │   │   └── cpm/           # CP/M 2.2 Intel 8080 (52 KB TPA, strict 244-opcode 8080, 8" SSSD)
 │   ├── cx16/              # Commander X16 (65C02, VERA, FAT32/SD)
 │   ├── apple2/            # Apple IIe/IIc (6502, 128K, Soft-switches, ProDOS)
-│   ├── apple2gs/          # Apple IIgs (65C816, Super Hi-Res, GS/OS)
+│   ├── apple2gs/          # Apple IIgs (future: 65C816, Super Hi-Res, GS/OS)
 │   ├── atari8/            # Atari 8-bit (6502C, ANTIC, POKEY, 64KB XL/XE)
 │   ├── bbcmaster/         # Acorn BBC Master 128 (65C12, Sideways RAM, Mode 0 LYNNE)
-│   └── nes/               # PPU, APU, Mappers
+│   └── nes/               # NES (future: PPU, APU, Mappers)
 ├── data/                  # Shared game assets, strings, levels
 ├── tools/                 # Build tools, asset converters, cpm_runner emulator, packaging scripts
 └── docs/                  # Architectural documentation
@@ -74,7 +75,7 @@ The HAL must provide zero-overhead interfaces for Video, Audio, and I/O.
 
 ### Storage & OS
 
-* **8-bit OS:** KERNAL, ProDOS, Acorn MOS, and TOS.
+* **8-bit OS:** KERNAL, ProDOS, Acorn MOS, and Atari OS / DOS 2.5 (`SIOV`).
 * **CP/M OS:** Standard CP/M 2.2 BDOS calls for disk I/O.
 
 ## 4. Memory Management & Overlays
@@ -204,8 +205,8 @@ C128 and Apple IIe.
 
 ## 8. Atari 8-Bit Release Track
 
-The Atari 8-bit port lives under `platforms/atari8/` (design & execution plan:
-`docs/ATARI8_PORT_PLAN.md`; memory authority: `docs/ATARI8_MEMORY_CONTRACT.md`).
+The Atari 8-bit port lives under `platforms/atari8/` (memory authority:
+`docs/ATARI8_MEMORY_CONTRACT.md`).
 
 * Source lives under `platforms/atari8/` and links the unmodified `core/6502/` and
   `platforms/shared/` modules through the semantic HAL policy contracts with
@@ -213,8 +214,8 @@ The Atari 8-bit port lives under `platforms/atari8/` (design & execution plan:
 * The release target is a stock **64 KB Atari 800XL / 65XE** baseline (PIA
   `PORTB` `$D301` banking RAM under OS ROM at `$C000-$CFFF` and `$D800-$FFFF`)
   with automatic runtime detection of **128 KB Atari 130XE** extended RAM (`4 ×
-  16 KB` banks at `$4000-$7FFF`, `256/256` pages allocated across `18`
-  page-packed slots `0..17`, preloading `12` gameplay overlays and
+  16 KB` banks at `$4000-$7FFF`, `247/256` pages allocated across `17`
+  page-packed slots `0..16`, `9` pages free, preloading `11` gameplay overlays and
   `MONSTER.CAT` [`57 B/rec`] at boot, caching `TITLE.DAT` on first title
   draw, and leaving cold `OVL.TTL` uncached `$FF`).
 * Memory model (authority: `docs/ATARI8_MEMORY_CONTRACT.md`):
@@ -264,9 +265,8 @@ The Atari 8-bit port lives under `platforms/atari8/` (design & execution plan:
 
 ## 9. Acorn BBC Master 128 Release Track
 
-The Acorn BBC Master 128 port lives under `platforms/bbcmaster/` (design &
-execution plan: `docs/BBCMASTER_PORT_PLAN.md`; memory authority:
-`docs/BBCMASTER_MEMORY_CONTRACT.md`).
+The Acorn BBC Master 128 port lives under `platforms/bbcmaster/` (memory
+authority: `docs/BBCMASTER_MEMORY_CONTRACT.md`).
 
 * Source lives under `platforms/bbcmaster/` and links the unmodified `core/6502/`
   and `platforms/shared/` modules with `80×24` gameplay geometry (`198×66` map =
@@ -321,7 +321,7 @@ execution plan: `docs/BBCMASTER_PORT_PLAN.md`; memory authority:
   initializes a separate Save Disk with `MORIAID` (`"M8SAVE"`), `HISCORE`, and 4
   pre-allocated contiguous `68`-sector (`17,408` B) save slots (`SAVE0`..`SAVE3`
   for `SAVE_VERSION = $23` `17,356` B stream, `48` active monsters; V2 `$22` upgrades on load) updated in place via `OSFIND A=$C0`.
-* Testing uses `20` headless MAME (`bbcm`) scenarios driven by
+* Testing uses `21` headless MAME (`bbcm`) scenarios driven by
   `platforms/bbcmaster/harness_smoke.py` + `make testbbcmaster-memory-contract`
   (gated by `BBCMROMS`).
 
@@ -370,7 +370,7 @@ The CP/M 2.2 Z80 port is the **8th active port** (`core/z80/` +
 ### 10.2 CP/M 2.2 Intel 8080 (`cpm8080`)
 
 The CP/M 2.2 Intel 8080 port is the **9th active port** (`core/8080/` +
-`platforms/8080/cpm/`, plan in `docs/CPM8080_PORT_PLAN.md`, memory contract in
+`platforms/8080/cpm/`, memory contract in
 `docs/CPM8080_MEMORY_CONTRACT.md`), targeting real Intel 8080 / 8080A CP/M 2.2
 systems (IMSAI 8080, MITS Altair 8800, S-100) while leaving `cpm` Z80 untouched:
 
@@ -394,9 +394,9 @@ systems (IMSAI 8080, MITS Altair 8800, S-100) while leaving `cpm` Z80 untouched:
 
 ## 11. Commodore VIC-20 (`UltiMem 8 MB` & `Penultimate+3dcr 280K`) Track
 
-The Commodore VIC-20 port lives under `platforms/commodore/vic20/` (`docs/VIC20_PORT_PLAN.md`, `docs/VIC20_MEMORY_CONTRACT.md`), targeting a stock unexpanded **Commodore VIC-20** (`MOS 6502`, NTSC `6560` / PAL `6561` VIC-I) in two memory-expansion editions:
+The Commodore VIC-20 port lives under `platforms/commodore/vic20/` (`docs/VIC20_MEMORY_CONTRACT.md`), targeting a stock unexpanded **Commodore VIC-20** (`MOS 6502`, NTSC `6560` / PAL `6561` VIC-I) in two memory-expansion editions:
 
-* **Hybrid Video Mode (`$9005=$C2` Native Color Gameplay <-> `$9005=$CC` 40×24 Bitmap Modals):** Shared identically across both UltiMem and Penultimate+3dcr. Boot, Title, Disk Setup, `GENERATING...`, Save Slots, and Town/Dungeon gameplay run in full-color `24×24` native character mode (`$1000-$123F` matrix + `$9400-$963F` Color RAM, `22×18` dungeon viewport + 3-row color HUD), while Chargen, Stores, Home, Inventory/Equipment/Character Sheet, Help, Recall, and Legal (`A`) switch to `40×24` monochrome `160×192` bitmap mode (`$1000-$10EF` matrix + `$1100-$1FFF` bitmap using `font_4x8_left`/`right`).
+* **Hybrid Video Mode (`$9005=$C2` Native Color Gameplay <-> `$9005=$CC` 40×24 Bitmap Modals):** Shared identically across both UltiMem and Penultimate+3dcr. Boot, Title, Disk Setup, `GENERATING...`, Save Slots, and Town/Dungeon gameplay run in full-color `24×24` native character mode (`$1000-$123F` matrix + `$9400-$963F` Color RAM, `24×18` dungeon viewport + 3-row color HUD), while Chargen, Stores, Home, Inventory/Equipment/Character Sheet, Help, Recall, and Legal (`A`) switch to `40×24` monochrome `160×192` bitmap mode (`$1000-$10EF` matrix + `$1100-$1FFF` bitmap using `font_4x8_left`/`right`).
 * **UltiMem 8 MB (`moria8-vic20.crt`, `moria8-vic20.zip`):** `RAM123` (`$0400–$0FFF`) and `BLK1..2` (`$2000–$5FFF`) permanently map `19 KB` of UltiMem SRAM (`VicLowTramp`, `VicResident`); `BLK3` (`$6000–$7FFF`) switches `VicBlk3Main` (`3`), `VicBlk3Monster` (`4`), and `VicBlk3Aux` (`18`); and `BLK5` (`$A000–$BFFF`) banks across Flash Sectors `0..2` (`Banks 0..23` game ROM: `VicRuntime` `5`, 13 overlays `6..17` incl. split Bank 16 `Home`+`Title`, `LEGALUI`+`MONSTER.EXT` `19`, `MAP_BASE` `80×48` + `VicAuxData` `20`, `VicHuffData` `21`, `MONSTER.CAT` `22`, `ITEM.CAT` `23`), writable Flash Sectors `3..7` (`Banks 24, 32, 40, 48, 56` for 4 Save V3 slots + `VC.HALL.FAME`), and `1 MB` SRAM shadow banks (`4..21`, `24` recall, `25` save staging). Optional IEC `1541`/SD2IEC `.d64` saves are also available via Disk Setup (`D`).
 * **Penultimate+3dcr 280K (`moria8-vic20-p3.d64`, `moria8-vic20-p3.zip`):** Targets `$9806` all-or-nothing `8 × 35 KB` bank switching with `14–18`-cycle hardware settle stubs in internal RAM, four zero-copy native bank engines (`P3Bank1Code`, `P3Bank2Code`, `P3Bank3Code`, `P3Bank5Code`), SD2IEC auto-ready persistence, and `MORIA8.PRG` + `M8B0..6.PRG` packaging.
 * **Audio:** Both variants synthesize all 10 `SFX_*` IDs across the 4-voice VIC-I (`$900A–$900E` + `$9004` raster pacing).

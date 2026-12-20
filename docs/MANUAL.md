@@ -84,7 +84,7 @@ storage configured through `D)isk Setup`:
 
 - **Commodore / Commander X16:** Supports IEC/HostFS devices `8`–`11`. Moria8
   writes `MORIA8.ID`, `THE.GAME`–`THE.GAME4`, and `HALL.OF.FAME`
-  (`P4.HALL.FAME` on Plus/4). On Commander X16, HostFS/SD defaults to device `8`.
+  (`P4.HALL.FAME` on Plus/4, `VC.HALL.FAME` on VIC-20). On Commander X16, HostFS/SD defaults to device `8`.
 - **Apple IIe:** Supports ProDOS volumes across drives (two-drive or
   single-drive swap), writing `MORIA8.ID`, `THE.GAME`–`THE.GAME4`, and
   `HALL.OF.FAME`.
@@ -111,7 +111,9 @@ platforms:
   session or disk.
 - **Disk and cartridge saves are interchangeable within a platform:** For
   example, saves created on `moria8-c64.d64` load on `moria8-c64.crt` (and vice
-  versa); the same applies to C128, Plus/4, Commander X16, and Atari 8-bit.
+  versa); the same applies to C128, Plus/4, Commander X16, Atari 8-bit, and
+  VIC-20 (UltiMem IEC `.d64` ↔ Penultimate+3dcr `.d64`, which share the same
+  platform ID).
 - **Cross-geometry and cross-platform saves (`80x48` vs. `198x66`) are incompatible:**
   Save Format V3 writes `7,858` bytes (`32` active monsters) on compact
   `80x48` ports (**C64, Plus/4, VIC-20, Atari 8-bit**) and `17,356` bytes (`48` active

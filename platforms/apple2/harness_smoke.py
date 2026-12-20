@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Apple IIe MAME smoke harness for moria8 (docs/APPLE2_PORT.md, Test Harness).
+"""Apple IIe MAME smoke harness for moria8 (docs/APPLE2_MEMORY_POLICY.md).
 
 Drives headless MAME (apple2ee) against build/moria8-apple2.po: generates a
 per-scenario Lua script that polls RAM sentinels and prints ASSERT lines,

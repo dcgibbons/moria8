@@ -1,7 +1,7 @@
 #importonce
 // Plus/4 lifecycle HAL policy constants.
 
-// docs/COMMODORE_HAL_RESTRUCTURE.md slice 28 settles Plus/4 as no-op here
+// Plus/4 is settled as a no-op here
 // (pre-restructure guard was #if C128); the earlier 1 was never in effect
 // because #if cannot see .const values.
 .const hal_platform_reassert_before_message_render = 0

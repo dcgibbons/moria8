@@ -991,7 +991,11 @@ class _KickAssAnalyzer:
                         self.manifest_injected = True
                         self.parse_file(resolved)
                     else:
-                        self._inject_manifest_trampolines(imp_path)
+                        norm_label = (
+                            _norm_posix(Path(rel_path).parent / imp_path.replace("\\", "/"))
+                            or imp_path
+                        )
+                        self._inject_manifest_trampolines(norm_label)
                     continue
                 resolved = self._resolve_import(imp_path, rel_path)
                 if resolved is None:
@@ -1691,15 +1695,22 @@ def find_vic20_bank_violations(
     )
     sr_tramps: Set[str] = set()
     if repo_root is not None:
+        tramp_sources: List[str] = []
+        if "vic20" in PORTS:
+            tramp_sources.append(gen_trampolines.render_port("vic20"))
+        else:
+            inc_path = repo_root / "build" / "trampolines" / "vic20_trampolines.inc"
+            if inc_path.exists():
+                tramp_sources.append(inc_path.read_text(encoding="utf-8"))
         for tramp_path in (
-            repo_root / "build" / "trampolines" / "vic20_trampolines.inc",
             repo_root / "platforms" / "commodore" / "vic20" / "main.s",
             repo_root / "platforms" / "commodore" / "vic20" / "look_trampoline.s",
         ):
-            if not tramp_path.exists():
-                continue
+            if tramp_path.exists():
+                tramp_sources.append(tramp_path.read_text(encoding="utf-8"))
+        for src_text in tramp_sources:
             cur_label: Optional[str] = None
-            for line in tramp_path.read_text(encoding="utf-8").splitlines():
+            for line in src_text.splitlines():
                 m_lbl = re.match(r"^([A-Za-z0-9_]+):", line)
                 if m_lbl:
                     cur_label = m_lbl.group(1)
@@ -2364,6 +2375,49 @@ def run_selftest() -> int:
         ("aux_tbl", "HelpOverlay", "data->banked:lda"),
         ("main_fn", "Default", "vic_bridge:vic_call_blk3_aux"),
     }, v_vic
+
+    # Pre-build synthetic vic20_trampolines.inc import path must normalize to
+    # build/trampolines/vic20_trampolines.inc so allowed_blk3_to_ovl matches.
+    vic_tramp_files = {
+        "platforms/commodore/vic20/main.s": "\n".join([
+            ".segmentdef VicBlk3Main [start=$6000]",
+            ".segmentdef DungeonGenOverlay [start=$a000]",
+            ".segment VicBlk3Main",
+            '#import "../../../build/trampolines/vic20_trampolines.inc"',
+            ".segment DungeonGenOverlay",
+            "assign_special_room: rts",
+        ])
+    }
+    res_vic_tramp = analyze_port(
+        vic_cfg,
+        _make_reader(vic_tramp_files),
+        manifest_entries=PORT_ENTRIES["vic20"],
+    )
+    tramp_files = {
+        r.file for r in res_vic_tramp.refs if r.symbol == "assign_special_room"
+    }
+    assert tramp_files == {"build/trampolines/vic20_trampolines.inc"}, tramp_files
+    vic_tramp_violations = find_vic20_bank_violations(res_vic_tramp, repo_root=None)
+    assert not any(v.ref_kind.startswith("blk3->ovl:") for v in vic_tramp_violations), vic_tramp_violations
+
+    # Verify gen_trampolines.render_port("vic20") SR trampoline detection works
+    # even when build/trampolines/vic20_trampolines.inc is absent (pre-build).
+    import tempfile
+    vic_sr_files = {
+        "platforms/commodore/vic20/main.s": "\n".join([
+            ".segmentdef UiOverlay [start=$a000]",
+            ".segment UiOverlay",
+            "bad_ovl_caller: jsr tramp_store_init_all",
+            "rts",
+        ])
+    }
+    res_vic_sr = analyze_port(vic_cfg, _make_reader(vic_sr_files))
+    with tempfile.TemporaryDirectory() as tmp_dir:
+        sr_violations = find_vic20_bank_violations(res_vic_sr, repo_root=Path(tmp_dir))
+    assert any(
+        v.symbol == "tramp_store_init_all" and v.ref_kind == "ovl->sr_tramp:jsr"
+        for v in sr_violations
+    ), sr_violations
 
     print(
         "check_overlay_calls selftest passed "

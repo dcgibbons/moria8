@@ -335,8 +335,7 @@
           <tr><td class="path">platforms/shared/</td><td>Cross-architecture shared modules (eight 6502 ports): Save Format V3 (<code>$23</code>, upgrading V2 <code>$22</code>), legal stream/entry, generated 279-species monster catalog, and 361-item <code>'ITM2'</code> catalog tables.</td><td class="figs">12 files · 7,072 ln</td></tr>
           <tr><td class="path">data/</td><td>Source data consumed by build-time generators (<code>LICENSE</code>, <code>SOURCE-OFFER</code>, item/monster/title specs, <code>save_schema.json</code>).</td><td class="figs">—</td></tr>
           <tr><td class="path">tools/</td><td>Python/shell build tooling — HAL checkers, overlay/ZP/lint checkers, disk &amp; cartridge builders, catalog/Huffman encoders, <code>cpm_runner</code>, webplay staging/stats, memory budget reporter, and <code>gifcapture/</code>. Third-party tools auto-download/build here at build time.</td><td class="figs">97 scripts</td></tr>
-          <tr><td class="path">docs/</td><td>Architecture, behavioral-contract, player manual, release checklist, website, and compendium documentation.</td><td class="figs">76 files</td></tr>
-          <tr><td class="path">build/</td><td>Generated binaries, disk/cartridge images, checksums, symbols, snapshots — not source of truth.</td><td class="figs">generated</td></tr>
+          <tr><td class="path">docs/</td><td>Architecture, behavioral-contract, player manual, release checklist, website, and compendium documentation.</td><td class="figs">44 top-level (100 total)</td></tr>
           <tr><td class="path">Makefile</td><td>Root wrapper dispatching to the Commodore, Apple IIe, Commander X16, Atari 8-bit, BBC Master 128, CP/M 2.2 Z80, and CP/M 2.2 Intel 8080 sub-makefiles.</td><td class="figs">639 ln</td></tr>
         </tbody>
       </table>
@@ -640,7 +639,7 @@
 </main>
 
 <footer class="wrap">
-  <p>Updated 2026-12-16 by static inspection of the repository tree and product build artifacts (line counts via <code>wc -l</code>; memory ranges transcribed from <code>docs/ARCHITECTURE.md</code>, <code>tools/report_memory_budgets.py</code>, and platform memory contracts across all ten ports and six ROM cartridges). Figures are point-in-time; re-derive from source for authoritative current state. Companion data file: <code>docs/architecture-map.json</code>.</p>
+  <p>Updated 2026-12-19 by static inspection of the repository tree and product build artifacts (line counts via <code>wc -l</code>; memory ranges transcribed from <code>docs/ARCHITECTURE.md</code>, <code>tools/report_memory_budgets.py</code>, and platform memory contracts across all ten ports and six ROM cartridges). Figures are point-in-time; re-derive from source for authoritative current state. Companion data file: <code>docs/architecture-map.json</code>.</p>
 </footer>
 
 <script>
@@ -686,12 +685,12 @@
     },
     {
       id: "c128b0", title: "C128 — Bank 0 — $0000–$FFFF",
-      note: "Consolidated moria128.prg (<=$AF00) merges the former world/item/select/diskio splits. On moria8-c128.crt (MD128 Type 4, 256 KB / 30 assets), cart_reader ($1FBF-$220F under MMU_CR=$3A) and common-RAM chunk copier ($0FB0-$0FF3) populate RAM and stream ITEM.CAT byte-by-byte from ROM.",
+      note: "Consolidated moria128.prg (<=$AF00) merges the former world/item/select/diskio splits. On moria8-c128.crt (MD128 Type 4, 256 KB / 30 assets), cart_reader ($1FBF-$220F under MMU_CR=$3A) and common-RAM chunk copier ($0FB0-$0FF8, 73 B) populate RAM and stream ITEM.CAT byte-by-byte from ROM.",
       regions: [
         { s: "$0000", e: "$03FF", owner: "Zero page, stack, vectors", kind: "zp" },
         { s: "$0400", e: "$07FF", owner: "Scratch / BFS path area; VDC renderer row buffers at $0500-$05ED", kind: "code" },
         { s: "$0A80", e: "$0BFE", owner: "128.proj ($0A80-$0AFC, 124 B) + 128.input ($0B00-$0BFE, 254 B) in common RAM", kind: "code" },
-        { s: "$0C00", e: "$0FD2", owner: "MMU/KERNAL save bytes, MMU helper blob, optional cart chunk copier ($0FB0+), 128.fdisk ($0D60+)", kind: "code" },
+        { s: "$0C00", e: "$0FF8", owner: "MMU/KERNAL save bytes, MMU helper blob, optional cart chunk copier ($0FB0-$0FF8, 73 B), 128.fdisk ($0D60+)", kind: "code" },
         { s: "$1000", e: "$19F3", owner: "128.runtime — low runtime payload (2,547 B <= FLOOR_ITEM_BASE)", kind: "code" },
         { s: "$1A00", e: "$1BFF", owner: "FLOOR_ITEM_BASE ($1A00) + creature scratch ($1B00)", kind: "map" },
         { s: "$1C01", e: "$AEAB", owner: "Consolidated moria128.prg resident image (37,546 B, asserted <= $AF00)", kind: "code" },
@@ -764,7 +763,7 @@
     },
     {
       id: "atari8", title: "Atari 8-bit — $0000–$FFFF (800XL/65XE + 130XE + AtariMax .car)",
-      note: "Verified against platforms/atari8/memory.s and docs/ATARI8_MEMORY_CONTRACT.md. On 130XE disk builds, $4000-$7FFF caches overlays, TITLE.DAT, and MONSTER.CAT across 256/256 pages (Slots 0..17). On moria8-atari8.car (Type 41), $A000-$BFFF ROM disables via $D510 between reads.",
+      note: "Verified against platforms/atari8/memory.s and docs/ATARI8_MEMORY_CONTRACT.md. On 130XE disk builds, $4000-$7FFF caches overlays, TITLE.DAT, and MONSTER.CAT across 247/256 pages (Slots 0..16, 9 pages free). On moria8-atari8.car (Type 41), $A000-$BFFF ROM disables via $D510 between reads.",
       regions: [
         { s: "$0000", e: "$03FF", owner: "Core ZP ($02-$8F), platform ZP ($90-$AF), stack, OS vectors/DCB ($0200-$031A), door-scan ($033C), ATARI_DISPLAY_LIST ($0380)", kind: "zp" },
         { s: "$0400", e: "$07FF", owner: "ATARI_CHARSET_BASE — 1 KB C64-screen-code-ordered RAM font", kind: "map" },
@@ -988,16 +987,16 @@
     ["TURN_RENDER_CONTRACT.md", "Domain contract: turn consumption, visibility lifecycle, dirty flags, redraw"],
     ["C128_MEMORY_CONTRACT.md", "Domain contract: C128 addresses, banks, overlays, runtime code, VDC access"],
     ["VIC20_MEMORY_CONTRACT.md", "Domain contract: VIC-20 UltiMem 8 MB & Penultimate+3dcr 280K banking, hybrid VIC-I modes, Flash/IEC storage"],
-    ["APPLE2_MEMORY_POLICY.md", "Apple IIe memory placement source of truth — wins over APPLE2_PORT.md on conflicts"],
+    ["APPLE2_MEMORY_POLICY.md", "Apple IIe memory placement and banking source of truth"],
     ["CX16_MEMORY_CONTRACT.md", "Commander X16 memory placement, banked RAM ($A000–$BFFF), and VERA access contract"],
     ["ATARI8_MEMORY_CONTRACT.md", "Atari 8-bit memory placement, PORTB/130XE banking, SIOV bounce, and ANTIC/POKEY/GTIA contract"],
     ["BBCMASTER_MEMORY_CONTRACT.md", "Acorn BBC Master 128 memory placement, ROMSEL/ACCCON/LYNNE/ANDY/Sideways RAM, and MOS/DFS contract"],
     ["CPM_MEMORY_CONTRACT.md", "CP/M 2.2 Z80 memory placement, 52 KB TPA map, 0x5600–0x69FF overlay window, BDOS/BIOS rules, ADM-3A/ANSI HAL, and MORIA8.DAT contract"],
     ["CPM8080_MEMORY_CONTRACT.md", "CP/M 2.2 Intel 8080 memory placement, strict 8080 ISA, 52 KB TPA map, 26 overlays, BDOS/BIOS rules, and MORIA8.DAT contract"],
-    ["SAVE_FORMAT_V2_PLAN.md / SAVE_FILE_MIGRATION.md", "Save Format V3 ($23, 'M8SV') + V2 ($22) upgrade layout and cross-version / cross-geometry compatibility rules"],
+    ["../data/save_schema.json", "Authoritative Save Format V3 ($23, 'M8SV') + V2 ($22) upgrade schema across all 10 ports"],
     ["BUILDING.md / WEBPLAY_STATS.md", "Per-OS build & emulator dependency guide and play.moria8.org anonymous stats architecture"],
-    ["COMMODORE_HAL_RESTRUCTURE.md / CROSS_PLATFORM_STRATEGY.md", "HAL split rationale and multi-architecture porting strategy"],
-    ["DESIGN.md / CHEST_DESIGN.md / MONSTER_CATALOG_DESIGN.md / LEGAL_VIEWER.md", "Core gameplay and subsystem designs"],
+    ["CROSS_PLATFORM_STRATEGY.md", "Multi-architecture porting strategy and HAL design overview"],
+    ["CHEST_DESIGN.md / MONSTER_CATALOG_DESIGN.md / LEGAL_VIEWER.md", "Core gameplay and subsystem designs"],
     ["MONSTERS.md / SPELLS.md / MANUAL.md / PLAYER_GUIDE.md / WIZARD.md", "Player-facing and wizard-mode reference"],
     ["RELEASE_CHECKLIST.md / TROUBLESHOOTING.md / release_notes/", "Release process, troubleshooting diagnostics, and release history"],
     ["INTERNAL_MANDATES.md", "Standing project mandates"]

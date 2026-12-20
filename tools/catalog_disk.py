@@ -48,7 +48,7 @@ item-fix D64
 item-selftest
     Run offline self-tests on ITEM.CAT extraction and disk packing shapes.
 
-docs/MONSTER_CATALOG_DESIGN.md, "C64 and Plus/4" and "Atari 8-bit".
+docs/MONSTER_CATALOG_DESIGN.md ("Storage and fetch, per port" & "Phase 5 Completion").
 """
 from __future__ import annotations
 

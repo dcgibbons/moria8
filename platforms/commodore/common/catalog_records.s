@@ -1,6 +1,6 @@
 #importonce
 // catalog_records.s — The monster catalog's disk records on the C64 and
-// Plus/4 (docs/MONSTER_CATALOG_DESIGN.md, "C64 and Plus/4").
+// Plus/4 (docs/MONSTER_CATALOG_DESIGN.md, "Phase 5 Completion").
 //
 // tools/catalog_disk.py reads these constants: keep them single-line.
 //

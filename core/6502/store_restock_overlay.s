@@ -2,8 +2,9 @@
 #import "generation_busy_api.s"
 // store_restock_overlay.s — Store initialization/restocking.
 //
-// Owner: ChestOverlay (OVL_CHEST) on all seven ports (C64, C128, Plus/4,
-// Apple IIe, Commander X16, Atari 8-bit, BBC Master 128).
+// Owner: overlay-hosted across all eight 6502 ports (ChestOverlay on C128,
+// CX16, VIC-20; TitleOverlay on C64, Atari 8-bit; HelpOverlay on Plus/4;
+// StartupOverlay on Apple IIe; UiOverlay on BBC Master 128).
 // Lifetime: one transition call per new game (store_init_all), town re-entry
 // (store_restock_all), or wizard jump to town.
 // Callers: resident tramp_store_init_all / tramp_store_restock_all when no

@@ -1550,6 +1550,33 @@ def parse_cart_image(path: Path, port: str, json_manifest: Path | None = None) -
             note=f"EasyFlash {mode_str} ({len(counted_chips)}/64 banks alloc{romh_note}; non-FF={trimmed:,} B{extra_note})",
         )
 
+    if port == "vic20" and hw_type == 4:
+        if not chips:
+            raise ValueError(f"Empty VIC-20 UltiMem CRT: {path.name}")
+        cap = sum(s for _, _, s, _ in chips)
+        trimmed_lens = [len(d.rstrip(b"\xff")) for _, _, _, d in chips]
+        populated_count = sum(1 for t in trimmed_lens if t > 0)
+        alloc = sum(s for (_, _, s, _), t in zip(chips, trimmed_lens) if t > 0)
+        trimmed = sum(trimmed_lens)
+        free = cap - alloc
+        return MediaBudget(
+            port=port,
+            kind="crt",
+            path="",
+            used_units=alloc,
+            total_units=cap,
+            free_units=free,
+            unit_label="bytes",
+            used_bytes=alloc,
+            capacity_bytes=cap,
+            free_bytes=free,
+            entries_used=asset_count,
+            note=(
+                f"UltiMem ({populated_count}/{len(chips)} banks alloc; "
+                f"trimmed={trimmed:,} B{asset_suffix})"
+            ),
+        )
+
     cap = sum(s for _, _, s, _ in chips)
     concat = b"".join(d for _, _, _, d in sorted(chips, key=lambda x: (x[0], x[1])))
     used = len(concat.rstrip(b"\xff"))
@@ -2519,6 +2546,18 @@ class _BudgetSelfTests(unittest.TestCase):
                 )
             )
             (bdir / "moria8-atari8.car").write_bytes(_build_synthetic_car(110848, 131072))
+            (bdir / "moria8-vic20.crt").write_bytes(
+                _build_synthetic_vice_crt(
+                    b"VIC20 CARTRIDGE ",
+                    4,
+                    [
+                        (0, 0xA000, b"\x01" * 100 + b"\xff" * 8092),
+                        (1, 0xA000, b"\x02" * 200 + b"\xff" * 7992),
+                        (2, 0xA000, b"\xff" * 8192),
+                        (3, 0xA000, b"\xff" * 8192),
+                    ],
+                )
+            )
 
             media = {(m.port, m.kind): m for m in collect_shipping_media(bdir, None)}
             self.assertEqual(media[("c64", "d64")].free_units, 34 * 6)
@@ -2533,6 +2572,14 @@ class _BudgetSelfTests(unittest.TestCase):
             self.assertEqual(media[("c64", "crt")].total_units, 524288)
             self.assertEqual(media[("c64", "crt")].used_units, 16384)
             self.assertEqual(media[("atari8", "car")].free_units, 20224)
+            self.assertEqual(media[("vic20", "crt")].total_units, 32768)
+            self.assertEqual(media[("vic20", "crt")].used_units, 16384)
+            self.assertEqual(media[("vic20", "crt")].free_units, 16384)
+            self.assertIn("2/4 banks alloc; trimmed=300 B", media[("vic20", "crt")].note)
+            empty_ultimem = bdir / "empty-vic20.crt"
+            empty_ultimem.write_bytes(_build_synthetic_vice_crt(b"VIC20 CARTRIDGE ", 4, []))
+            with self.assertRaises(ValueError):
+                parse_cart_image(empty_ultimem, "vic20")
 
     def test_test_scanner_tight_threshold_and_missing_graceful(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

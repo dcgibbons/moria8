@@ -35,8 +35,9 @@ platforms, and seamlessly upgrade **Save Format V2** (`$22`) files on load.
     (`$23`) on your next save.
   - Saves *are* bidirectionally compatible between each platform's own disk and
     cartridge editions (e.g. C64 `.d64` ↔ `.crt`, C128 `.d71`/`.d81`/`.d64` ↔
-    `.crt`, Plus/4 `.d64` ↔ `.crt`, Commander X16 `.zip`/HostFS ↔ `.crt`, and
-    Atari 8-bit `.atr` ↔ `.car`).
+    `.crt`, Plus/4 `.d64` ↔ `.crt`, VIC-20 UltiMem IEC `.d64` ↔
+    Penultimate+3dcr `.d64`, Commander X16 `.zip`/HostFS ↔ `.crt`, and Atari
+    8-bit `.atr` ↔ `.car`).
 
 ## Cartridge Media & Saves
 
@@ -225,9 +226,3 @@ Phase bytes are Moria8 diagnostics, not Commodore DOS status codes.
 | `$b3` | Save file read failed. |
 | `$c1` | High-score load failed. |
 | `$c2` | High-score save failed. |
-
-### Backlog
-
-The next UI improvement is to classify common DOS codes and phase groups into
-short friendly text while keeping the raw code/phase fallback for unmapped
-failures.

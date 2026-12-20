@@ -511,5 +511,6 @@ or `Neutralize Poison` feedback:
 
 - Wizard command dispatch: `core/6502/wizard.s`
 - Wizard UI menu: `core/6502/ui_wizard.s`
+- CP/M 2.2 Wizard implementations: `platforms/z80/cpm/ovl_help.asm`, `platforms/8080/cpm/ovl_help.asm`
 - Symbolic Item IDs: `platforms/shared/item_catalog/item_ids.s`, `tools/item_ids.py`, `core/6502/item_defs.s`
 - Item catalog (full `0-360` VMS spec & generated tables): `platforms/shared/item_catalog/item_catalog_spec.json`, `platforms/shared/item_catalog/item_hot_tables.s`

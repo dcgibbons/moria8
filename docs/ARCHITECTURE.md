@@ -14,6 +14,7 @@
 | `platforms/commodore/plus4/` | Plus/4 entry, TED platform code, cartridge builder glue, tests, and harness scripts |
 | `platforms/commodore/vic20/` | VIC-20 UltiMem 8 MB & Penultimate+3dcr 280K entry, hybrid 24×24/40×24 video, Flash/SD2IEC HAL, tests, and memory-contract checker |
 | `platforms/commodore/common/` | Shared Commodore KERNAL, disk, overlay, catalog, REU, and compatibility modules |
+| `platforms/commodore/hal/` | Commodore HAL contract headers and shared service definitions (`hal_*.s`) |
 | `platforms/shared/` | Cross-architecture modules shared by the eight 6502 ports (`save.s`, `save_slot_menu.s`, `legal_disk_stream.s`, `legal_entry.s`, shared catalog/item generators) |
 | `platforms/apple2/` | Apple IIe entry, ProDOS/aux/LC platform code, MAME harness, and memory-contract checker |
 | `platforms/cx16/` | Commander X16 entry, VERA/banked-RAM platform code, cartridge loader, `x16emu` TestBench harness, and memory-contract checker |
@@ -184,6 +185,14 @@ Current disk product payloads (`build/c64/`):
   `legalui` (`2,148` B), `LICENSE`, and `SOURCE-OFFER` stream directly from ROML
   banks without disk swaps or REU overhead. Character saves (Save Format V3
   `"M8SV"`, `$23`; upgrades V2) still target IEC drives `8–11`.
+- **Hardware & VICE notes:** Launch in VICE with
+  `x64sc +easyflashcrtwrite -cartcrt` so VICE does not rewrite the `.crt` file.
+  The cartridge intentionally uses EasyFlash subtype `0` (without UCI) because
+  subtype `1` exhibits different banking/UCI behavior on C64 Ultimate firmware;
+  avoid mapping ACIA over `$DE00`. Automatic turbo probes `$D031` directly
+  (independent of UCI), saving/restoring the full register around nested bursts
+  when C64U/U64 register-controlled turbo is enabled (reads `$FF` and skips
+  otherwise).
 
 ## Plus/4 Runtime Model
 
@@ -236,6 +245,13 @@ Current disk product payloads (`build/plus4/`):
   catalog/pickup caches (`Default` `$1001-$C0EC` `45,292` B, `InitTail`
   `45,991` B, `4.bank` `$F000-$FAF9` `2,810` B, `Plus4HighBss` `0` B used),
   while saves (Save Format V3 `"M8SV"`, `$23`; upgrades V2) use IEC drives `8–11`.
+- **Hardware banking notes:** `$FDD2` selects external `C1LO` + KERNAL (when
+  `$FF3E` ROM is enabled); `$FDD1` selects the built-in 3-plus-1 Function ROM,
+  **not** external `C1LO`. Plus/4 KERNAL reset (`$FFF6 -> $FC1E`) enters `$8000`
+  at `$FC4E` whenever `$8006 == $01` **before** `IOINIT` (`$FF84`), `RAMTAS`
+  (`$FF87`), `RESTOR` (`$FF8A`), or `CINT` (`$FF81`) have run, so
+  `cartridge_boot.s` calls all four before copying `moria4.prg` and parking the
+  TED cursor off-screen.
 
 ## Commodore VIC-20 Runtime Model
 
@@ -245,9 +261,10 @@ gameplay `$9005=$C2` ↔ `40×24` monochrome `160×192` bitmap modals `$9005=$CC
 in two expansion targets documented in `docs/VIC20_MEMORY_CONTRACT.md`:
 
 - **UltiMem 8 MB (`moria8-vic20.crt`, `moria8-vic20.zip`):** Permanently maps
-  `27 KB` of UltiMem SRAM across `RAM123` (`$0400-$0FFF`: `FLOOR_ITEM_BASE`,
+  `19 KB` of UltiMem SRAM across `RAM123` (`$0400-$0FFF`: `FLOOR_ITEM_BASE`,
   `CREATURE_BASE`, `vic_char_shadow`, `VicLowTramp`, `vic_bounce_buf`) and
   `BLK1..2` (`$2000-$5FFF`: `PLATFORM_TIER_NAME_POOL_BASE` + `VicResident`),
+  plus bank-switched `BLK3` (`$6000-$7FFF`, 8 KB) and `BLK5` (`$A000-$BFFF`),
   switches `BLK3` (`$6000-$7FFF`) across `VicBlk3Main` (Bank 3),
   `VicBlk3Monster` (Bank 4), and `VicBlk3Aux` (Bank 18), and maps `BLK5`
   (`$A000-$BFFF`) across Flash Sectors `0..2` (`Banks 0..23` game ROM:
@@ -494,7 +511,7 @@ The Atari 8-bit port targets the stock 64 KB Atari 800XL / 65XE (40-column
 ANTIC Mode 2 display with DLI color zones and a 1 KB RAM font at `$0400-$07FF`)
 and automatically detects 128 KB Atari 130XE extended RAM (`$4000-$7FFF` via
 `PORTB` `$D301`) to cache overlays, `MONSTER.CAT`, and title artwork across
-`256/256` 256-byte pages (`Slots 0..17`). Full rules live in
+`247/256` 256-byte pages (`Slots 0..16`, `9` pages free). Full rules live in
 `docs/ATARI8_MEMORY_CONTRACT.md`.
 
 - `$0200-$031A` reserves Atari OS vectors, Page 2 display/timer shadows, and the
@@ -658,7 +675,7 @@ runtime scenario harness:
 - Atari 8-bit: `platforms/atari8/harness_smoke.py` (17 `a800xl` + 5 `a130xe` =
   22 scenarios, requires `ATARI8ROMS`) + `make testatari8-memory-contract` +
   `make testatari8-cartridge`
-- Acorn BBC Master 128: `platforms/bbcmaster/harness_smoke.py` (20 `bbcm`
+- Acorn BBC Master 128: `platforms/bbcmaster/harness_smoke.py` (21 `bbcm`
   scenarios, requires `BBCMROMS`) + `make testbbcmaster-memory-contract`
 - CP/M 2.2 (Z80): `platforms/z80/cpm/harness_smoke.py` (`27` scenarios under
   `tools/cpm_runner` and `RunCPM` over stdio with zero sockets) +

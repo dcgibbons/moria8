@@ -29,7 +29,7 @@ cartridge (`8 MB` / `1,024 × 8 KB` banks Flash + `1 MB` SRAM):
    * `$9FFC/$9FFD` (`BLK3_BANK` lo/hi): active `8 KB` bank in `BLK3` (`$6000-$7FFF`: SRAM Bank `3` `VicBlk3Main` default, swapped to SRAM Bank `4` `VicBlk3Monster` or Bank `18` `VicBlk3Aux`).
    * `$9FFE/$9FFF` (`BLK5_BANK` lo/hi): active `8 KB` bank in `BLK5` (`$A000-$BFFF`, `hi = 0` for Flash Banks `0..63` and SRAM Banks `0..127`).
 
-2. **Permanently Mapped `27 KB` Cartridge SRAM + `5 KB` Internal RAM (`32 KB` Fixed Working Space):**
+2. **Permanently Mapped `19 KB` Cartridge SRAM + `8 KB` Banked `BLK3` Window + `5 KB` Internal RAM (`32 KB` Active Working Space):**
    * **`RAM123` (`$0400-$0FFF`, `3,072` B, SRAM Bank `0`):**
      * `$0400-$04FF` (`256` B): `FLOOR_ITEM_BASE` (42 active floor items).
      * `$0500-$05FF` (`256` B): `CREATURE_BASE` (`$0500-$05FF`, shared transient scratch for `DUNGEON_GEN_DOOR_SCAN_BASE` `$0500-$057F`, `PLATFORM_HD_DECODE_BUF_BASE` `$0580-$05BF`, `PLATFORM_COMBAT_MSG_BUF_BASE` `$05C0-$05E9`, `PLATFORM_NF_DIGIT_BUF_BASE` `$05EA-$05F1`, `PLATFORM_MD_QUEUE_BASE` `$05F2-$05FF`).

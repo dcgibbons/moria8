@@ -84,7 +84,10 @@ All Make targets default these environment variables to empty (`?=`). Set them w
 - `A2ROMS`: directory containing MAME `apple2ee.zip`
 - `ATARI8ROMS`: directory containing Atari 800XL / 130XE MAME ROM sets
 - `BBCMROMS`: directory containing Acorn BBC Master 128 MAME ROM sets
+- `VICEVIC20_P3`: path to patched `xvic` supporting `-penultimate280k` (required by `testvic20-p3` when `REQUIRE_ALL_ROMS=1`)
 - `X16ROM`: optional path to custom Commander X16 `rom.bin`
+
+Optional documentation tool: Google Chrome / Chromium is used only by `make docs-pdf` to render `docs/pdf/*.pdf`.
 
 ## Building & Running Tests
 

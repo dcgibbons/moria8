@@ -2,7 +2,7 @@
 // the `w` cursed-target refusal (core/6502/player_item_commands.s item_wear).
 //
 // Oracle: VMS Moria 4.8 moria.inc switch_weapon (:616-648), inven_command
-// 'x' (:699-706) and wear (:539-552); docs/X_WEAPON_SWAP_DESIGN.md §4, §11.
+// 'x' (:699-706) and wear (:539-552).
 // Every expected record, stat and message below is written by hand; the
 // stats derive from a Human Warrior with every stat 10 (no STR/DEX
 // adjustment), so to-hit, to-dam and AC come from the equipment alone.

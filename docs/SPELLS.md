@@ -211,8 +211,9 @@ Key and display notes across platforms:
   (`$AF00-$CFFF`); on the seven remaining 6502 ports (**C64**, **Plus/4**,
   **VIC-20**, **Apple IIe**, **Commander X16**, **Atari 8-bit**, and **BBC Master 128**),
   cold spell selection/execution runs through the shared `OVL_SPELL` overlay
-  window; on **CP/M 2.2 (Z80 & Intel 8080)**, `ovl_spell` and `ovl_spell_eff` execute in the
-  shared `0x5600–0x69FF` overlay window streamed from `MORIA8.DAT`.
+  window; on **CP/M 2.2 (Z80)**, `ovl_spell` and `ovl_spell_eff` (plus
+  `ovl_spell_eff_b` on **Intel 8080**) execute in the shared `0x5600–0x69FF`
+  overlay window streamed from `MORIA8.DAT`.
 - Directional spells and area effects operate identically across both `80x48`
   compact maps (**C64**, **Plus/4**, **VIC-20**, **Atari 8-bit**) and `198x66` 80-column
   maps (**C128**, **Apple IIe**, **Commander X16**, **BBC Master 128**,

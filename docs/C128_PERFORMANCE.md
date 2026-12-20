@@ -1,7 +1,7 @@
 # C128 Performance
 
-Performance audit ledger for the Commodore 128 port. Companion to the
-Apple II audit in `docs/APPLE2_PORT.md` (same investigation, 2026-07-25).
+Performance audit ledger for the Commodore 128 port (companion to the
+parallel Apple IIe audit from the same 2026-07-25 investigation).
 
 ## 2026-07-25 audit — viewport scrolling (VDC)
 
@@ -66,7 +66,7 @@ P7 and P9 implemented 2026-11-29 (see change records below).
 
 ## 2026-07-25 — P1 implemented (glyph + item scan early-outs)
 
-Done with the A2 P2 work (full record in `docs/APPLE2_PORT.md`):
+Done with the parallel Apple IIe P2 work (2026-07-25):
 
 - `rv_populate_row_items` skips the 42-slot floor-item scan when
   `zp_item_count` = 0 (the occupancy row is still zeroed).
@@ -79,8 +79,8 @@ Done with the A2 P2 work (full record in `docs/APPLE2_PORT.md`):
 
 Cross-platform items P1 (item-scan early-out — the 42-slot floor-item
 rescan per row here), P5 (tile-level scene-dirty in core), and the
-shared full-redraw trigger structure are tracked in
-`docs/APPLE2_PORT.md` (2026-07-25 audit).
+shared full-redraw trigger structure are tracked alongside the parallel
+Apple IIe investigation (2026-07-25).
 
 Contract notes: physical VDC access is governed by
 `docs/C128_MEMORY_CONTRACT.md`; any block-copy/fill change needs the
@@ -146,15 +146,15 @@ Root causes and fixes, per maintainer direction:
    activated previously-dead `#if C128_REAL_BOOT_DIAG` instrumentation
    (+102B Play, +46B Startup, +96B Default vs origin/main), pushing the
    diag build past the hard segment bounds. Fixes:
-   - Diag variants now exclude wizard mode (`core/wizard.s`,
-     `core/ui_wizard.s`; stubs for `cmd_wizard_entry`,
+   - Diag variants now exclude wizard mode (`core/6502/wizard.s`,
+     `core/6502/ui_wizard.s`; stubs for `cmd_wizard_entry`,
      `wizard_reset_session_state`, `wizard_wall_walk_active`,
      `ui_wizard_display`). The boot/crash scenarios never enter wizard
      commands; frees ~300B in the Play payload.
    - `tramp_player_create`'s `$33` stack-guard begin had no matching
      check; completed the pair (Default) so it brackets the entire
      `jsr player_create` overlay call. The two chargen pairs in
-     `core/player_create.s` ($71-$74, around plain jsr's to
+     `core/6502/player_create.s` ($71-$74, around plain jsr's to
      always-resident `player_calc_stats`/`player_calc_hp`) were redundant
      subset coverage and were removed (20B in the STARTUP overlay).
 3. **Latent instrumentation bug**: `w_load`'s `$51` guard begin captured

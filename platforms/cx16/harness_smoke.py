@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Commander X16 headless testbench smoke harness for moria8 (docs/CX16_PORT_PLAN.md).
+"""Commander X16 headless testbench smoke harness for moria8 (docs/CX16_MEMORY_CONTRACT.md).
 
 Drives x16emu -testbench -warp against build/cx16/MORIA8.PRG and preloaded bank
 payloads. Uses the testbench yield hook in platforms/cx16/input.s

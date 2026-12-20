@@ -25,7 +25,7 @@
 //
 // Progress display: the text page ($0400-$07FF) is untouched by the whole
 // boot flow (RES lands at $0A00+, staging at $7C00/$A400/$BB00), so a
-// "MORIA8 LOADING n/8" line at row 11 persists from OPEN to the final
+// "MORIA8 LOADING n/6" line at row 11 persists from OPEN to the final
 // CLOSE. 40-col and 80-col (80STORE) displays are both supported; the
 // resident payload reinitializes the screen right after the handoff.
 
