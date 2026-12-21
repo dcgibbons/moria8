@@ -189,12 +189,21 @@ def sha256(path: Path) -> str:
 @lru_cache(maxsize=None)
 def vice_version(exe: str) -> str:
     """The installed VICE's version, as its config files must name it."""
-    try:
-        out = subprocess.run([exe, "--version"], capture_output=True, text=True, timeout=30).stdout
-    except (OSError, subprocess.SubprocessError):
-        return ""
-    match = re.search(r"VICE (\d+(?:\.\d+)+)", out)
-    return match.group(1) if match else ""
+    for cmd in ([exe, "-console", "--version"], [exe, "--version"]):
+        try:
+            res = subprocess.run(
+                cmd,
+                stdin=subprocess.DEVNULL,
+                capture_output=True,
+                text=True,
+                timeout=30,
+            )
+        except (OSError, subprocess.SubprocessError):
+            continue
+        match = re.search(r"VICE (\d+(?:\.\d+)+)", f"{res.stdout}\n{res.stderr}")
+        if match:
+            return match.group(1)
+    return ""
 
 
 _BUSDEVICE_FLAG_RE = re.compile(r"^([+-])busdevice(\d+)$")

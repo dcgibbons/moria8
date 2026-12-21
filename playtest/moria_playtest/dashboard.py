@@ -39,7 +39,7 @@ import threading
 import time
 import zlib
 from collections import OrderedDict, deque
-from contextlib import closing
+from contextlib import closing, contextmanager
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
@@ -290,39 +290,140 @@ COVERAGE_PORT = "c64"                     # the Balrog queue's port: its catalog
 NOT_USED = ("ICAT_GOLD", "ICAT_JUNK")     # picked up, never used
 
 
+_creatures_lock = threading.Lock()
+_creatures_cache: list[str] | None = None
+
+
 def coverage_creatures() -> list[str]:
-    """The catalog's creatures, by name: COVERAGE_PORT's build, the
+    """The catalog's unique creatures, by name: COVERAGE_PORT's build, the
     process's port restored after."""
-    before = knowledge.uses_catalog()
-    knowledge.use_port(COVERAGE_PORT)
-    names = list(knowledge.catalog_names()) if knowledge.uses_catalog() else list(knowledge.creature_names())
-    if not before:
-        knowledge.use_port("")
-    return names
+    global _creatures_cache
+    with _creatures_lock:
+        if _creatures_cache is None:
+            before = knowledge.uses_catalog()
+            knowledge.use_port(COVERAGE_PORT)
+            raw = list(knowledge.catalog_names()) if knowledge.uses_catalog() else list(knowledge.creature_names())
+            if not before:
+                knowledge.use_port("")
+            _creatures_cache = list(dict.fromkeys(raw))
+        return list(_creatures_cache)
 
 
-def coverage(home: Path, *, platform: str = "", build: str = "", klass: str = "") -> dict[str, Any]:
-    """Build/Balrog evidence, optionally scoped to an exact build, port and class.
+def release_id(build: str) -> str:
+    """Return the game-commit release prefix for ``build``, stripping any ``-bot-<hash>`` suffix."""
+    return build.split("-bot-", 1)[0] if build else ""
 
-    Legacy spell ledgers and name-only item selections remain explicit.
-    They cannot fill a current-build spell cell or a catalog-ID effect cell.
-    """
-    from .item_coverage import COUNTERS
-    scoped = bool(platform or build or klass)
-    def selected(record: dict[str, Any]) -> bool:
-        return (record.get("queue") in (*COVERAGE_QUEUES, "scenario")
-                and (not platform or record.get("platform") == platform)
-                and (not build or record.get("build") == build)
-                and (not klass or record.get("character", "").rsplit("-", 1)[-1] == klass))
-    runs = [r for r in cached(home / "runs.jsonl", queue_records) or [] if selected(r)]
-    scenarios = [r for path in home.glob("scenarios/*/result.json")
-                 if (r := cached(path, read_json)) and selected(r)]
-    run_ids = {r["id"] for r in runs}
-    catalog_path = home / "builds" / build / "platforms/shared/item_catalog/item_catalog_spec.json" if build else None
-    if catalog_path is not None and not catalog_path.exists():
-        catalog_path = None
-    catalog = knowledge.item_catalog(catalog_path)
-    catalog_signature = knowledge.item_catalog_signature(catalog_path)
+
+def _build_matches(record_build: str, target: str) -> bool:
+    if not target:
+        return True
+    if "-bot-" in target:
+        return record_build == target
+    return record_build == target or release_id(record_build) == target
+
+
+def _safe_path_part(value: str) -> bool:
+    return bool(value) and "/" not in value and "\\" not in value and ".." not in value
+
+
+def _safe_ts(val: Any, fallback: float = 0.0) -> float:
+    if isinstance(val, (int, float)) and not isinstance(val, bool):
+        return float(val)
+    if isinstance(val, str):
+        try:
+            return float(val)
+        except ValueError:
+            return fallback
+    return fallback
+
+
+def _safe_mtime(path: Path) -> float:
+    try:
+        return path.stat().st_mtime
+    except OSError:
+        return 0.0
+
+
+_cov_session_local = threading.local()
+
+
+@contextmanager
+def coverage_session(skip_details_for: set[str] | frozenset[str] = frozenset()):
+    """Reuse one split-release pass between ``coverage()`` and ``coverage_by_release()``."""
+    prev = getattr(_cov_session_local, "bundle", None)
+    slot: dict[str, Any] = {"skip": frozenset(skip_details_for)}
+    _cov_session_local.bundle = slot
+    try:
+        yield slot
+    finally:
+        _cov_session_local.bundle = prev
+
+
+def _index_build_specs(home: Path) -> dict[str, Path]:
+    specs: dict[str, Path] = {}
+    builds_dir = home / "builds"
+    if not builds_dir.is_dir():
+        return specs
+    try:
+        children = sorted(builds_dir.iterdir())
+    except OSError:
+        return specs
+    for child in children:
+        spec = child / "platforms/shared/item_catalog/item_catalog_spec.json"
+        if spec.is_file():
+            specs.setdefault(child.name, spec)
+            specs.setdefault(release_id(child.name), spec)
+    return specs
+
+
+def _resolve_catalog(
+    home: Path,
+    build: str = "",
+    cache: dict[str, tuple[dict[int, Any], str, set[str]]] | None = None,
+    build_specs: dict[str, Path] | None = None,
+) -> tuple[dict[int, Any], str, set[str]]:
+    rel = release_id(build)
+    spec: Path | None = None
+    if build_specs is not None:
+        for candidate in (build, rel):
+            if _safe_path_part(candidate) and candidate in build_specs:
+                spec = build_specs[candidate]
+                break
+    else:
+        for candidate in (build, rel):
+            if not _safe_path_part(candidate):
+                continue
+            p = home / "builds" / candidate / "platforms/shared/item_catalog/item_catalog_spec.json"
+            if p.exists():
+                spec = p
+                break
+        if spec is None and _safe_path_part(rel):
+            builds_dir = home / "builds"
+            if builds_dir.is_dir():
+                for child in sorted(builds_dir.glob(f"{rel}-bot-*")):
+                    p = child / "platforms/shared/item_catalog/item_catalog_spec.json"
+                    if p.exists():
+                        spec = p
+                        break
+    key = str(spec) if spec is not None else ""
+    if cache is not None and key in cache:
+        return cache[key]
+    cat = knowledge.item_catalog(spec)
+    sig = knowledge.item_catalog_signature(spec)
+    usable_ids = {str(item.id) for item in cat.values() if item.category not in NOT_USED}
+    val = (cat, sig, usable_ids)
+    if cache is not None:
+        cache[key] = val
+    return val
+
+
+def _new_cov_bucket(
+    klass: str,
+    catalog: dict[int, Any],
+    catalog_sig: str,
+    monsters_list: list[str],
+    counters: tuple[str, ...],
+) -> dict[str, Any]:
     spells: dict[str, dict[str, Any]] = {}
     for caster in CLASSES:
         if klass and caster != klass:
@@ -335,109 +436,806 @@ def coverage(home: Path, *, platform: str = "", build: str = "", klass: str = ""
             entry["by_class"][caster] = {"cast": 0, "effect": 0, "run_cast": 0, "run_effect": 0,
                                          "legacy_cast": 0, "legacy_effect": 0,
                                          "scenario_cast": 0, "scenario_effect": 0}
-    dimensions: dict[tuple[str, str, str], int] = {}
-    for record in (*runs, *scenarios):
-        caster = record.get("character", "").rsplit("-", 1)[-1]
-        dimension = (record.get("platform") or "", record.get("build") or "", caster)
-        dimensions[dimension] = dimensions.get(dimension, 0) + 1
-        legacy = (record.get("features") or {}).get("casts_scope") != "run"
-        for name, cast in ((record.get("features") or {}).get("casts") or {}).items():
-            if name not in spells:
-                continue
-            entry = spells[name]
-            cell = entry["by_class"].get(caster)
-            for key in ("cast", "effect"):
-                value = int(bool(cast.get(key, 0)))
-                if record.get("queue") == "scenario":
-                    if key == "effect" and not record.get("passed"):
-                        value = 0
-                    entry["scenario_" + key] += value
-                    if cell is not None:
-                        cell["scenario_" + key] += value
-                    continue
-                if legacy:
-                    entry["legacy_" + key] += value
-                    if cell is not None:
-                        cell["legacy_" + key] += value
-                else:
-                    entry["run_" + key] += value
-                    if cell is not None:
-                        cell["run_" + key] += value
-                if not legacy or not build:
-                    entry[key] += value
-                    if cell is not None:
-                        cell[key] += value
-    named = {item.name: item for item in reversed(list(catalog.values()))}
-    kinds = [k for k in named.values() if k.category not in NOT_USED]
-    longest = sorted((k.name for k in kinds), key=len, reverse=True)
-    items = {k.name: {"category": k.category[5:].lower(), "uses": {}} for k in kinds}
-    unknown: dict[str, int] = {}
-    matched: dict[str, str | None] = {}
-    runs_with_uses = 0
-    for path in home.glob("runs/*/uses.json"):
-        if ((scoped and path.parent.name not in run_ids)
-                or (not scoped and not any(f"-{name}-" in path.parent.name for name in COVERAGE_QUEUES))):
-            continue
-        runs_with_uses += 1
-        for used, verbs in (cached(path, read_json) or {}).items():
-            if used not in matched:
-                matched[used] = next((n for n in longest if used == n or used.startswith(n + " ")), None)
-            name = matched[used]
-            if name is None:
-                unknown[used] = unknown.get(used, 0) + sum(verbs.values())
-                continue
-            counts = items[name]["uses"]
-            for verb, n in verbs.items():
-                counts[verb] = counts.get(verb, 0) + n
     items_by_id = {str(item.id): {"name": item.name, "category": item.category[5:].lower(),
-                    **dict.fromkeys(COUNTERS, 0), "egos": {}, "verbs": {},
-                    "natural": dict.fromkeys(COUNTERS, 0), "controlled": dict.fromkeys(COUNTERS, 0)}
+                    **dict.fromkeys(counters, 0), "egos": {}, "verbs": {},
+                    "natural": dict.fromkeys(counters, 0), "controlled": dict.fromkeys(counters, 0)}
                    for item in catalog.values() if item.category not in NOT_USED}
-    unidentified_ids: dict[str, Any] = {}
-    foreign_catalogs: dict[str, int] = {}
-    outcome_logs = 0
+    return {
+        "light": False, "spells": spells, "items_by_id": items_by_id, "catalog_sig": catalog_sig,
+        "unidentified_ids": {}, "foreign_catalogs": {}, "outcome_logs": 0,
+        "scenario_count": 0, "run_count": 0, "dimensions": {},
+        "monster_stats": {}, "monsters_list": monsters_list,
+        "builds": set(), "commit": "", "latest": 0.0, "run_latest": 0.0,
+    }
+
+
+def _new_light_bucket(
+    catalog_sig: str,
+    usable_ids: set[str],
+    spells_total: int,
+    monsters_total: int,
+    known_spell_cells: set[tuple[str, str]],
+    known_monsters: set[str],
+) -> dict[str, Any]:
+    return {
+        "light": True, "catalog_sig": catalog_sig, "usable_ids": usable_ids,
+        "known_spell_cells": known_spell_cells, "known_monsters": known_monsters,
+        "spells_done": set(), "spells_total": spells_total,
+        "items_done": set(), "items_total": len(usable_ids),
+        "monsters_done": set(), "monsters_total": monsters_total,
+        "scenario_count": 0, "run_count": 0,
+        "builds": set(), "commit": "", "latest": 0.0, "run_latest": 0.0,
+    }
+
+
+def _note_release_meta(bucket: dict[str, Any], record: dict[str, Any], ts: float, *, is_run: bool = False) -> None:
+    rec_build = record.get("build") or ""
+    if rec_build:
+        bucket["builds"].add(rec_build)
+    commit = record.get("commit") or ""
+    if len(commit) > len(bucket["commit"]):
+        bucket["commit"] = commit
+    if ts > bucket["latest"]:
+        bucket["latest"] = ts
+    if is_run and ts > bucket["run_latest"]:
+        bucket["run_latest"] = ts
+
+
+def _add_spell_record(
+    bucket: dict[str, Any], record: dict[str, Any], *, include_legacy_in_effect: bool, ts: float = 0.0
+) -> None:
+    is_scenario = record.get("queue") == "scenario"
+    _note_release_meta(bucket, record, ts, is_run=not is_scenario)
+    if is_scenario:
+        bucket["scenario_count"] += 1
+    else:
+        bucket["run_count"] += 1
+    caster = record.get("character", "").rsplit("-", 1)[-1]
+    casts = (record.get("features") or {}).get("casts") or {}
+    if bucket["light"]:
+        legacy = (record.get("features") or {}).get("casts_scope") != "run"
+        if is_scenario and not record.get("passed"):
+            return
+        if not is_scenario and legacy and not include_legacy_in_effect:
+            return
+        for name, cast in casts.items():
+            cell = (name, caster)
+            if cell in bucket["known_spell_cells"] and cast.get("effect"):
+                bucket["spells_done"].add(cell)
+        return
+    dimension = (record.get("platform") or "", record.get("build") or "", caster)
+    bucket["dimensions"][dimension] = bucket["dimensions"].get(dimension, 0) + 1
+    legacy = (record.get("features") or {}).get("casts_scope") != "run"
+    spells = bucket["spells"]
+    for name, cast in casts.items():
+        if name not in spells:
+            continue
+        entry = spells[name]
+        cell = entry["by_class"].get(caster)
+        for key in ("cast", "effect"):
+            value = int(bool(cast.get(key, 0)))
+            if is_scenario:
+                if key == "effect" and not record.get("passed"):
+                    value = 0
+                entry["scenario_" + key] += value
+                if cell is not None:
+                    cell["scenario_" + key] += value
+                continue
+            if legacy:
+                entry["legacy_" + key] += value
+                if cell is not None:
+                    cell["legacy_" + key] += value
+            else:
+                entry["run_" + key] += value
+                if cell is not None:
+                    cell["run_" + key] += value
+            if not legacy or include_legacy_in_effect:
+                entry[key] += value
+                if cell is not None:
+                    cell[key] += value
+
+
+def _add_item_evidence(
+    bucket: dict[str, Any], evidence: dict[str, Any], counters: tuple[str, ...], ts: float = 0.0
+) -> None:
+    is_scenario = evidence.get("queue") == "scenario"
+    _note_release_meta(bucket, evidence, ts, is_run=not is_scenario)
+    if evidence.get("catalog") != bucket["catalog_sig"]:
+        if not bucket["light"]:
+            bucket["outcome_logs"] += 1
+            signature = evidence.get("catalog") or "unknown"
+            bucket["foreign_catalogs"][signature] = bucket["foreign_catalogs"].get(signature, 0) + 1
+        return
+    if bucket["light"]:
+        if is_scenario and not evidence.get("passed"):
+            return
+        usable = bucket["usable_ids"]
+        for item_id, counts in evidence.get("items", {}).items():
+            if item_id in usable and counts.get("effect_verified", 0):
+                bucket["items_done"].add(item_id)
+        return
+    bucket["outcome_logs"] += 1
+    items_by_id = bucket["items_by_id"]
+    for item_id, counts in evidence.get("items", {}).items():
+        if item_id not in items_by_id:
+            bucket["unidentified_ids"][item_id] = counts
+            continue
+        entry = items_by_id[item_id]
+        source = "controlled" if is_scenario else "natural"
+        for key in counters:
+            count = counts.get(key, 0)
+            if source == "controlled" and key == "effect_verified" and not evidence.get("passed"):
+                count = 0
+            entry[key] += count
+            entry[source][key] += count
+        for key in ("egos", "verbs"):
+            for name, count in counts.get(key, {}).items():
+                entry[key][name] = entry[key].get(name, 0) + count
+
+
+def _add_monster_events(bucket: dict[str, Any], slain: dict[str, int], met: list[str]) -> None:
+    if bucket["light"]:
+        known = bucket["known_monsters"]
+        done = bucket["monsters_done"]
+        for name in slain:
+            if name in known:
+                done.add(name)
+        for name in met:
+            if name in known:
+                done.add(name)
+        return
+    stats = bucket["monster_stats"]
+    for field, names in (("slain", slain), ("met", met)):
+        for name in names:
+            entry = stats.setdefault(name, {"met": 0, "slain": 0})
+            entry[field] += 1
+
+
+def _cov_counts(bucket: dict[str, Any], *, include_legacy: bool) -> dict[str, int]:
+    if bucket["light"]:
+        return {
+            "spells_done": len(bucket["spells_done"]), "spells_total": bucket["spells_total"],
+            "items_done": len(bucket["items_done"]), "items_total": bucket["items_total"],
+            "monsters_done": len(bucket["monsters_done"]), "monsters_total": bucket["monsters_total"],
+        }
+    spells_total = 0
+    spells_done = 0
+    for s in bucket["spells"].values():
+        for cell in s["by_class"].values():
+            spells_total += 1
+            if cell["run_effect"] or cell["scenario_effect"] or (include_legacy and cell["legacy_effect"]):
+                spells_done += 1
+    items_total = len(bucket["items_by_id"])
+    items_done = sum(1 for it in bucket["items_by_id"].values() if it["effect_verified"])
+    monsters_total = len(bucket["monsters_list"])
+    stats = bucket["monster_stats"]
+    monsters_done = sum(1 for m in bucket["monsters_list"]
+                        if (stats.get(m) or {}).get("met") or (stats.get(m) or {}).get("slain"))
+    return {
+        "spells_done": spells_done, "spells_total": spells_total,
+        "items_done": items_done, "items_total": items_total,
+        "monsters_done": monsters_done, "monsters_total": monsters_total,
+    }
+
+
+def _finalize_cov_bucket(
+    bucket: dict[str, Any], *, platform: str, build: str, klass: str
+) -> dict[str, Any]:
+    stats = bucket["monster_stats"]
+    monsters = {name: {"met": stats.get(name, {}).get("met", 0),
+                       "slain": stats.get(name, {}).get("slain", 0)}
+                for name in bucket["monsters_list"]}
+    return {
+        "spells": bucket["spells"], "items_by_id": bucket["items_by_id"],
+        "unidentified_ids": bucket["unidentified_ids"],
+        "catalog": bucket["catalog_sig"], "foreign_catalogs": bucket["foreign_catalogs"],
+        "monsters": monsters,
+        "runs": bucket["run_count"],
+        "runs_with_item_outcomes": bucket["outcome_logs"],
+        "controlled_scenarios": bucket["scenario_count"],
+        "queues": list(COVERAGE_QUEUES),
+        "scope": {"platform": platform, "build": build, "class": klass},
+        "scopes": [{"platform": p, "build": b, "class": c, "records": n}
+                   for (p, b, c), n in sorted(bucket["dimensions"].items())],
+    }
+
+
+def _collect_coverage(
+    home: Path,
+    *,
+    platform: str = "",
+    build: str = "",
+    klass: str = "",
+    split_releases: bool = False,
+    light_releases: bool = False,
+    skip_details_for: frozenset[str] = frozenset(),
+) -> tuple[dict[str, Any], dict[str, dict[str, Any]]]:
+    from .item_coverage import COUNTERS
+
+    def selected(record: dict[str, Any]) -> bool:
+        return (record.get("queue") in (*COVERAGE_QUEUES, "scenario")
+                and (not platform or record.get("platform") == platform)
+                and _build_matches(record.get("build") or "", build)
+                and (not klass or record.get("character", "").rsplit("-", 1)[-1] == klass))
+
+    runs = [r for r in cached(home / "runs.jsonl", queue_records) or [] if selected(r)]
+    scenario_items: list[tuple[Path, dict[str, Any]]] = []
+    for path in home.glob("scenarios/*/result.json"):
+        if (r := cached(path, read_json)) and selected(r):
+            scenario_items.append((path, r))
+    cat_cache: dict[str, tuple[dict[int, Any], str, set[str]]] = {}
+    build_specs = _index_build_specs(home)
+    monsters_list = list(dict.fromkeys(coverage_creatures()))
+    catalog, catalog_signature, _ = _resolve_catalog(home, build, cat_cache, build_specs)
+    overall = _new_cov_bucket(klass, catalog, catalog_signature, monsters_list, COUNTERS)
+    known_spell_cells = {
+        (name, caster) for name, entry in overall["spells"].items() for caster in entry["by_class"]
+    }
+    known_monsters = set(monsters_list)
+    by_rel: dict[str, dict[str, Any]] = {}
+
+    def rel_bucket(record: dict[str, Any]) -> dict[str, Any] | None:
+        if not split_releases:
+            return None
+        rel = release_id(record.get("build") or "")
+        if not rel:
+            return None
+        if rel not in by_rel:
+            rcat, rsig, r_usable = _resolve_catalog(home, rel, cat_cache, build_specs)
+            if light_releases or rel in skip_details_for:
+                by_rel[rel] = _new_light_bucket(
+                    rsig, r_usable, len(known_spell_cells), len(monsters_list),
+                    known_spell_cells, known_monsters,
+                )
+            else:
+                by_rel[rel] = _new_cov_bucket(klass, rcat, rsig, monsters_list, COUNTERS)
+        return by_rel[rel]
+
+    include_legacy = not build
+    seen_runs: dict[str, str] = {}
+    for r in runs:
+        ts = _safe_ts(r.get("ended"), _safe_ts(r.get("started"), 0.0))
+        _add_spell_record(overall, r, include_legacy_in_effect=include_legacy, ts=ts)
+        rel = release_id(r.get("build") or "")
+        if (rb := rel_bucket(r)) is not None:
+            _add_spell_record(rb, r, include_legacy_in_effect=False, ts=ts)
+        seen_runs[r["id"]] = rel
+    for path, r in scenario_items:
+        ts = _safe_ts(r.get("ended"), _safe_ts(r.get("started"), 0.0))
+        if not ts and split_releases:
+            ts = _safe_mtime(path)
+        _add_spell_record(overall, r, include_legacy_in_effect=include_legacy, ts=ts)
+        if (rb := rel_bucket(r)) is not None:
+            _add_spell_record(rb, r, include_legacy_in_effect=False, ts=ts)
     for path in (*home.glob("runs/*/item-coverage.json"), *home.glob("scenarios/*/item-coverage.json")):
         evidence = cached(path, read_json) or {}
         if not selected(evidence):
             continue
-        outcome_logs += 1
-        if evidence.get("catalog") != catalog_signature:
-            signature = evidence.get("catalog") or "unknown"
-            foreign_catalogs[signature] = foreign_catalogs.get(signature, 0) + 1
-            continue
-        for item_id, counts in evidence.get("items", {}).items():
-            if item_id not in items_by_id:
-                unidentified_ids[item_id] = counts
-                continue
-            entry = items_by_id[item_id]
-            source = "controlled" if evidence.get("queue") == "scenario" else "natural"
-            for key in COUNTERS:
-                count = counts.get(key, 0)
-                if source == "controlled" and key == "effect_verified" and not evidence.get("passed"):
-                    count = 0
-                entry[key] += count
-                entry[source][key] += count
-            for key in ("egos", "verbs"):
-                for name, count in counts.get(key, {}).items():
-                    entry[key][name] = entry[key].get(name, 0) + count
-    stats: dict[str, dict[str, int]] = {}
-    for run_id in run_ids:
+        ts = _safe_ts(evidence.get("ended"), _safe_ts(evidence.get("started"), 0.0))
+        if not ts and split_releases and evidence.get("queue") == "scenario":
+            ts = _safe_mtime(path)
+        _add_item_evidence(overall, evidence, COUNTERS, ts=ts)
+        if (rb := rel_bucket(evidence)) is not None:
+            _add_item_evidence(rb, evidence, COUNTERS, ts=ts)
+    for run_id, rel in seen_runs.items():
         events = home / "runs" / run_id / "events.jsonl"
-        for field, names in (("slain", cached(events, kill_counts) or {}), ("met", cached(events, met_names) or [])):
-            for name in names:
-                entry = stats.setdefault(name, {"met": 0, "slain": 0})
-                entry[field] += 1
-    monsters = {name: {"met": stats.get(name, {}).get("met", 0),
-                       "slain": stats.get(name, {}).get("slain", 0)}
-                for name in coverage_creatures()}
-    return {"spells": spells, "items": items, "items_by_id": items_by_id, "unidentified_ids": unidentified_ids,
-            "catalog": catalog_signature, "foreign_catalogs": foreign_catalogs,
-            "unidentified": unknown, "monsters": monsters, "runs_with_uses": runs_with_uses,
-            "runs_with_item_outcomes": outcome_logs,
-            "controlled_scenarios": len(scenarios),
-            "queues": list(COVERAGE_QUEUES), "scope": {"platform": platform, "build": build, "class": klass},
-            "scopes": [{"platform": p, "build": b, "class": c, "records": n}
-                       for (p, b, c), n in sorted(dimensions.items())]}
+        slain = cached(events, kill_counts) or {}
+        met = cached(events, met_names) or []
+        _add_monster_events(overall, slain, met)
+        if split_releases and rel in by_rel:
+            _add_monster_events(by_rel[rel], slain, met)
+    return overall, by_rel
+
+
+def coverage(home: Path, *, platform: str = "", build: str = "", klass: str = "") -> dict[str, Any]:
+    """Build/Balrog evidence, optionally scoped to an exact build or release, port and class."""
+    split_releases = not build
+    sess = getattr(_cov_session_local, "bundle", None)
+    use_full_session = split_releases and sess is not None and not platform and not klass
+    skip_rels = sess.get("skip", frozenset()) if use_full_session else frozenset()
+    overall, by_rel = _collect_coverage(
+        home, platform=platform, build=build, klass=klass,
+        split_releases=split_releases, light_releases=not use_full_session,
+        skip_details_for=skip_rels,
+    )
+    out = _finalize_cov_bucket(overall, platform=platform, build=build, klass=klass)
+    if split_releases:
+        releases: list[dict[str, Any]] = []
+        for rel, bucket in sorted(
+            by_rel.items(),
+            key=lambda kv: (1 if kv[1]["run_latest"] > 0 else 0, kv[1]["run_latest"] or kv[1]["latest"], kv[0]),
+            reverse=True,
+        ):
+            commit = bucket["commit"] or rel
+            counts = _cov_counts(bucket, include_legacy=False)
+            releases.append({
+                "release": rel, "commit": commit, "tags": commit_tags(commit),
+                "subject": commit_subject(commit), "builds": sorted(bucket["builds"]),
+                "latest": bucket["run_latest"] or bucket["latest"], "runs": bucket["run_count"],
+                "scenarios": bucket["scenario_count"], **counts,
+            })
+        out["releases"] = releases
+        out["default_release"] = releases[0]["release"] if releases else ""
+        if use_full_session:
+            sess["by_rel"] = {
+                rel: _finalize_cov_bucket(bucket, platform="", build=rel, klass="")
+                for rel, bucket in by_rel.items()
+                if not bucket["light"]
+            }
+            sess["home"] = str(home)
+    return out
+
+
+def coverage_by_release(home: Path) -> dict[str, dict[str, Any]]:
+    """Return finalized coverage dicts keyed by game-commit release ID."""
+    sess = getattr(_cov_session_local, "bundle", None)
+    if sess is not None and sess.get("home") == str(home) and "by_rel" in sess:
+        return sess["by_rel"]
+    skip = sess.get("skip", frozenset()) if sess is not None else frozenset()
+    _, by_rel = _collect_coverage(home, split_releases=True, light_releases=False, skip_details_for=skip)
+    return {rel: _finalize_cov_bucket(bucket, platform="", build=rel, klass="")
+            for rel, bucket in by_rel.items()
+            if not bucket["light"]}
+
+
+_HTTP_COV_TTL = 10.0
+_http_cov_lock = threading.Lock()
+_http_cov_cache: tuple[str, tuple[int, int, int], float, dict[str, Any], dict[str, dict[str, Any]]] | None = None
+
+
+def _home_cov_stamp(home: Path) -> tuple[int, int, int]:
+    try:
+        rs = (home / "runs.jsonl").stat()
+        r_stamp = (rs.st_mtime_ns, rs.st_size)
+    except OSError:
+        r_stamp = (0, 0)
+    try:
+        s_stamp = (home / "scenarios").stat().st_mtime_ns
+    except OSError:
+        s_stamp = 0
+    return (r_stamp[0], r_stamp[1], s_stamp)
+
+
+def _empty_coverage(home: Path, *, platform: str = "", build: str = "", klass: str = "") -> dict[str, Any]:
+    from .item_coverage import COUNTERS
+    monsters_list = list(dict.fromkeys(coverage_creatures()))
+    cat, sig, _ = _resolve_catalog(home, build)
+    bucket = _new_cov_bucket(klass, cat, sig, monsters_list, COUNTERS)
+    return _finalize_cov_bucket(bucket, platform=platform, build=build, klass=klass)
+
+
+def _http_coverage(home: Path, *, platform: str = "", build: str = "", klass: str = "") -> dict[str, Any]:
+    """Serve live HTTP coverage routes from a stamp-validated single-pass bundle cache."""
+    global _http_cov_cache
+    if platform or klass or "-bot-" in build:
+        return coverage(home, platform=platform, build=build, klass=klass)
+    key = str(home)
+    stamp = _home_cov_stamp(home)
+    now = time.monotonic()
+    with _http_cov_lock:
+        entry = _http_cov_cache
+        if entry is not None and entry[0] == key and entry[1] == stamp and now - entry[2] < _HTTP_COV_TTL:
+            all_cov, by_rel = entry[3], entry[4]
+        else:
+            with coverage_session():
+                all_cov = coverage(home)
+                by_rel = coverage_by_release(home)
+            _http_cov_cache = (key, _home_cov_stamp(home), time.monotonic(), all_cov, by_rel)
+    if not build:
+        return all_cov
+    if build in by_rel:
+        return by_rel[build]
+    return _empty_coverage(home, platform=platform, build=build, klass=klass)
+
+
+BALROG_CLVL_MILESTONES = ("clvl5", "clvl10", "clvl15", "clvl20", "clvl25", "clvl30", "clvl35", "clvl40")
+BALROG_CELL_MILESTONES = ("clvl10", "clvl20", "clvl30", "clvl35", "clvl40")
+BALROG_DLVL_MILESTONES = ("dl5", "dl10", "dl15", "dl20", "dl25", "dl30", "dl35", "dl40", "dl45", "dl50")
+BALROG_ALL_MILESTONES = BALROG_CLVL_MILESTONES + BALROG_DLVL_MILESTONES
+BALROG_BANDS = (
+    ("L1-5", None, "clvl5"),
+    ("L5-10", "clvl5", "clvl10"),
+    ("L10-15", "clvl10", "clvl15"),
+    ("L15-20", "clvl15", "clvl20"),
+    ("L20-25", "clvl20", "clvl25"),
+    ("L25-30", "clvl25", "clvl30"),
+    ("L30-35", "clvl30", "clvl35"),
+    ("L35-40", "clvl35", "clvl40"),
+)
+BALROG_SURVIVAL_LEVELS = (5, 10, 15, 20, 25, 30, 35, 40)
+
+
+def _new_balrog_bucket(is_cell: bool = False) -> dict[str, Any]:
+    b: dict[str, Any] = {
+        "runs": 0, "wins": 0, "deaths": 0, "budgets": 0, "completed": 0,
+        "max_clvl": 0, "max_dlvl": 0, "clvl_sum": 0, "clvl_n": 0,
+        "ms_vals": {},
+        "win_vals": [],
+    }
+    if not is_cell:
+        b["total_steps"] = 0
+        b["total_wall_s"] = 0.0
+        b["band_vals"] = {}
+        b["surv"] = {str(lv): 0 for lv in BALROG_SURVIVAL_LEVELS} | {"won": 0}
+    return b
+
+
+def _finalize_stats_map(vals_map: dict[str, list[float]]) -> dict[str, dict[str, int]]:
+    return {
+        k: {"avg": round(sum(vs) / len(vs)), "p50": round(statistics.median(vs)), "n": len(vs)}
+        for k, vs in vals_map.items()
+        if vs
+    }
+
+
+def _finalize_balrog_bucket(b: dict[str, Any], sps: float | None = None) -> dict[str, Any]:
+    win_vals = b["win_vals"]
+    win_n = len(win_vals)
+    win_avg = round(sum(win_vals) / win_n) if win_n else None
+    win_p50 = round(statistics.median(win_vals)) if win_n else None
+    out: dict[str, Any] = {
+        "runs": b["runs"],
+        "wins": b["wins"],
+        "deaths": b["deaths"],
+        "budgets": b["budgets"],
+        "completed": b["completed"],
+        "max_clvl": b["max_clvl"],
+        "max_dlvl": b["max_dlvl"],
+        "avg_clvl": round(b["clvl_sum"] / b["clvl_n"], 1) if b["clvl_n"] else None,
+        "total_steps": b["total_steps"],
+        "total_wall_s": round(b["total_wall_s"], 1),
+        "win_steps_avg": win_avg,
+        "win_steps_p50": win_p50,
+        "win_steps_min": min(win_vals) if win_n else None,
+        "win_steps_max": max(win_vals) if win_n else None,
+        "win_n": win_n,
+        "est_win_wall_s": round(win_avg / sps, 1) if (win_avg is not None and sps and sps > 0) else None,
+        "est_win_wall_p50_s": round(win_p50 / sps, 1) if (win_p50 is not None and sps and sps > 0) else None,
+        "milestones": _finalize_stats_map(b["ms_vals"]),
+        "bands": _finalize_stats_map(b["band_vals"]),
+        "survival": {k: b["surv"][k] for k in (*(str(lv) for lv in BALROG_SURVIVAL_LEVELS), "won")},
+    }
+    if sps is not None:
+        out["steps_per_sec"] = round(sps, 2) if sps > 0 else None
+    return out
+
+
+def _finalize_balrog_cell(b: dict[str, Any], sps: float | None = None) -> dict[str, Any]:
+    win_vals = b["win_vals"]
+    win_n = len(win_vals)
+    win_avg = round(sum(win_vals) / win_n) if win_n else None
+    win_p50 = round(statistics.median(win_vals)) if win_n else None
+    return {
+        "runs": b["runs"],
+        "wins": b["wins"],
+        "deaths": b["deaths"],
+        "completed": b["completed"],
+        "max_clvl": b["max_clvl"],
+        "max_dlvl": b["max_dlvl"],
+        "avg_clvl": round(b["clvl_sum"] / b["clvl_n"], 1) if b["clvl_n"] else None,
+        "win_steps_avg": win_avg,
+        "win_steps_p50": win_p50,
+        "win_steps_min": min(win_vals) if win_n else None,
+        "win_n": win_n,
+        "est_win_wall_s": round(win_avg / sps, 1) if (win_avg is not None and sps and sps > 0) else None,
+        "est_win_wall_p50_s": round(win_p50 / sps, 1) if (win_p50 is not None and sps and sps > 0) else None,
+        "milestones": _finalize_stats_map({k: v for k, v in b["ms_vals"].items() if k in BALROG_CELL_MILESTONES}),
+    }
+
+
+def _aggregate_balrog_scope(records: list[dict[str, Any]], label: str, campaign_id: str | None) -> dict[str, Any]:
+    """Aggregate Balrog run records into chart-ready summaries."""
+    glob = _new_balrog_bucket()
+    by_port: dict[str, dict[str, Any]] = {}
+    by_char: dict[str, dict[str, Any]] = {}
+    by_class: dict[str, dict[str, Any]] = {}
+    by_race: dict[str, dict[str, Any]] = {}
+    cells: dict[str, dict[str, Any]] = {}
+    port_delta_steps: dict[str, int] = {}
+    port_wall_s: dict[str, float] = {}
+    death_by_clvl: dict[int, int] = {lv: 0 for lv in range(1, 41)}
+    killers: dict[str, dict[str, int]] = {"all": {}, "early": {}, "mid": {}, "endgame": {}}
+    wins_list: list[dict[str, Any]] = []
+    cell_ms_set = frozenset(BALROG_CELL_MILESTONES)
+
+    def add_ms(buckets: tuple[dict[str, Any], ...], key: str, val: float) -> None:
+        for bk in buckets:
+            bk["ms_vals"].setdefault(key, []).append(val)
+
+    def add_band(buckets: tuple[dict[str, Any], ...], key: str, val: float) -> None:
+        for bk in buckets:
+            bk["band_vals"].setdefault(key, []).append(val)
+
+    for r in records:
+        outcome = r.get("outcome")
+        if outcome not in ("reached", "died", "budget"):
+            continue
+        platform = r.get("platform") or ""
+        character = r.get("character") or ""
+        if not platform or not character:
+            continue
+        race, _, klass = character.rpartition("-")
+        cell_key = f"{platform}/{character}"
+        bp = by_port.setdefault(platform, _new_balrog_bucket())
+        bc = by_char.setdefault(character, _new_balrog_bucket())
+        bcl = by_class.setdefault(klass, _new_balrog_bucket())
+        br = by_race.setdefault(race, _new_balrog_bucket())
+        bce = cells.setdefault(cell_key, _new_balrog_bucket(is_cell=True))
+        std_bk = (glob, bp, bc, bcl, br)
+        all_bk = (*std_bk, bce)
+
+        steps = int(r.get("steps") or 0)
+        wall_s = float(r.get("wall_s") or 0.0)
+        resumed = r.get("resumed_from") or None
+        start_step = int((resumed or {}).get("step") or 0)
+        delta_steps = max(0, steps - start_step)
+        if delta_steps > 0 and wall_s > 0:
+            port_delta_steps[platform] = port_delta_steps.get(platform, 0) + delta_steps
+            port_wall_s[platform] = port_wall_s.get(platform, 0.0) + wall_s
+
+        clvl = int(r.get("clvl") or 0)
+        max_dlvl = int(r.get("max_dlvl") or 0)
+        is_completed = outcome in ("died", "reached")
+        for bk in all_bk:
+            bk["runs"] += 1
+            if clvl > bk["max_clvl"]:
+                bk["max_clvl"] = clvl
+            if max_dlvl > bk["max_dlvl"]:
+                bk["max_dlvl"] = max_dlvl
+            if outcome == "reached":
+                bk["wins"] += 1
+            elif outcome == "died":
+                bk["deaths"] += 1
+            elif outcome == "budget":
+                bk["budgets"] += 1
+            if is_completed:
+                bk["completed"] += 1
+                if clvl > 0:
+                    bk["clvl_sum"] += clvl
+                    bk["clvl_n"] += 1
+        for bk in std_bk:
+            bk["total_steps"] += delta_steps
+            bk["total_wall_s"] += max(0.0, wall_s)
+            if is_completed:
+                for lv in BALROG_SURVIVAL_LEVELS:
+                    if clvl >= lv:
+                        bk["surv"][str(lv)] += 1
+                if outcome == "reached":
+                    bk["surv"]["won"] += 1
+
+        ms = r.get("milestones") or {}
+        if isinstance(ms, dict):
+            for m in BALROG_ALL_MILESTONES:
+                mv = ms.get(m)
+                if isinstance(mv, (int, float)) and mv > 0:
+                    add_ms(all_bk if m in cell_ms_set else std_bk, m, float(mv))
+            for band_name, prev_m, cur_m in BALROG_BANDS:
+                cv = ms.get(cur_m)
+                if not (isinstance(cv, (int, float)) and cv > 0):
+                    continue
+                if prev_m is None:
+                    d = float(cv)
+                else:
+                    pv = ms.get(prev_m)
+                    if not (isinstance(pv, (int, float)) and pv > 0):
+                        continue
+                    d = float(cv) - float(pv)
+                if d > 0:
+                    add_band(std_bk, band_name, d)
+            if outcome == "reached":
+                c40 = ms.get("clvl40")
+                if isinstance(c40, (int, float)) and c40 > 0 and steps > c40:
+                    add_band(std_bk, "L40-Win", float(steps) - float(c40))
+
+        if outcome == "reached" and steps > 0:
+            for bk in all_bk:
+                bk["win_vals"].append(steps)
+            wins_list.append({
+                "id": r.get("id") or "",
+                "platform": platform,
+                "character": character,
+                "race": race,
+                "class": klass,
+                "steps": steps,
+                "wall_s": round(wall_s, 1),
+                "resumed": bool(resumed),
+                "restores": int((resumed or {}).get("restores") or 0),
+                "clvl": clvl,
+                "ended": r.get("ended") or 0,
+                "campaign": r.get("campaign") or "",
+            })
+
+        if outcome == "died":
+            if 1 <= clvl <= 40:
+                death_by_clvl[clvl] = death_by_clvl.get(clvl, 0) + 1
+            death = r.get("death") or {}
+            kname = str(death.get("killer") or death.get("cause") or "unknown").strip() or "unknown"
+            killers["all"][kname] = killers["all"].get(kname, 0) + 1
+            tier = "early" if clvl < 15 else ("mid" if clvl < 30 else "endgame")
+            killers[tier][kname] = killers[tier].get(kname, 0) + 1
+
+    port_sps: dict[str, float] = {
+        p: port_delta_steps[p] / port_wall_s[p]
+        for p in port_wall_s
+        if port_wall_s[p] > 0 and port_delta_steps.get(p, 0) > 0
+    }
+    fin_ports = {p: _finalize_balrog_bucket(b, sps=port_sps.get(p, 0.0)) for p, b in sorted(by_port.items())}
+    fin_chars = {c: _finalize_balrog_bucket(b) for c, b in sorted(by_char.items())}
+    fin_classes = {cl: _finalize_balrog_bucket(b) for cl, b in sorted(by_class.items())}
+    fin_races = {ra: _finalize_balrog_bucket(b) for ra, b in sorted(by_race.items())}
+    fin_cells = {
+        k: _finalize_balrog_cell(b, sps=port_sps.get(k.split("/", 1)[0], 0.0))
+        for k, b in sorted(cells.items())
+    }
+    for w in wins_list:
+        sps = port_sps.get(w["platform"], 0.0)
+        w["est_win_wall_s"] = round(w["steps"] / sps, 1) if sps > 0 else None
+    wins_list.sort(key=lambda w: w["ended"] or 0, reverse=True)
+
+    est_wins = [w["est_win_wall_s"] for w in wins_list if w["est_win_wall_s"] is not None]
+    fastest_port = max(port_sps.items(), key=lambda kv: kv[1]) if port_sps else (None, 0.0)
+    deadliest_clvl = max(death_by_clvl.items(), key=lambda kv: kv[1])[0] if any(death_by_clvl.values()) else None
+    top_class = None
+    if fin_classes:
+        best_cl = max(
+            fin_classes.items(),
+            key=lambda kv: (kv[1]["wins"], kv[1]["wins"] / max(1, kv[1]["completed"]), kv[1]["avg_clvl"] or 0),
+        )
+        top_class = {"class": best_cl[0], "wins": best_cl[1]["wins"], "completed": best_cl[1]["completed"]}
+
+    fin_killers = {
+        tier: [{"name": n, "count": cnt} for n, cnt in sorted(d.items(), key=lambda kv: (-kv[1], kv[0]))[:20]]
+        for tier, d in killers.items()
+    }
+    glob_fin = _finalize_balrog_bucket(glob)
+    return {
+        "label": label,
+        "campaign": campaign_id,
+        "totals": {
+            "runs": glob_fin["runs"],
+            "wins": glob_fin["wins"],
+            "deaths": glob_fin["deaths"],
+            "budgets": glob_fin["budgets"],
+            "completed": glob_fin["completed"],
+            "avg_win_steps": glob_fin["win_steps_avg"],
+            "p50_win_steps": glob_fin["win_steps_p50"],
+            "min_win_steps": glob_fin["win_steps_min"],
+            "avg_est_win_wall_s": round(sum(est_wins) / len(est_wins), 1) if est_wins else None,
+            "p50_est_win_wall_s": round(statistics.median(est_wins), 1) if est_wins else None,
+            "fastest_port": fastest_port[0],
+            "fastest_port_sps": round(fastest_port[1], 2) if fastest_port[0] else None,
+            "deadliest_clvl": deadliest_clvl,
+            "top_class": top_class,
+        },
+        "global": {
+            "milestones": glob_fin["milestones"],
+            "bands": glob_fin["bands"],
+            "survival": glob_fin["survival"],
+        },
+        "by_port": fin_ports,
+        "by_character": fin_chars,
+        "by_class": fin_classes,
+        "by_race": fin_races,
+        "cells": fin_cells,
+        "survival": glob_fin["survival"],
+        "death_by_clvl": {str(lv): death_by_clvl[lv] for lv in range(1, 41)},
+        "killers": fin_killers,
+        "wins_list": wins_list,
+        "milestones_order": list(BALROG_CLVL_MILESTONES),
+        "bands_order": [b[0] for b in BALROG_BANDS] + ["L40-Win"],
+    }
+
+
+def _in_campaign(record: dict[str, Any], campaign_id: str | None) -> bool:
+    if not campaign_id:
+        return False
+    if record.get("campaign") == campaign_id:
+        return True
+    build = record.get("build") or ""
+    return build == campaign_id or build.startswith(f"{campaign_id}-")
+
+
+def balrog_analytics(home: Path, active_campaign: str | None = None) -> dict[str, Any]:
+    """Cached Balrog queue analytics across all history and the active campaign."""
+    def build_from_records(records: list[dict[str, Any]]) -> dict[str, Any]:
+        current_recs = [r for r in records if _in_campaign(r, active_campaign)] if active_campaign else []
+        all_scope = _aggregate_balrog_scope(records, "All History", None)
+        cur_scope = _aggregate_balrog_scope(
+            current_recs,
+            f"Campaign {active_campaign}" if active_campaign else "Active Campaign",
+            active_campaign,
+        )
+        default_scope = "current" if cur_scope["totals"]["wins"] >= 5 else "all"
+        return {
+            "default_scope": default_scope,
+            "active_campaign": active_campaign,
+            "scopes": {"all": all_scope, "current": cur_scope},
+        }
+
+    db = run_records.open_ro(home)
+    if db is not None:
+        try:
+            with closing(db):
+                row = db.execute(
+                    "SELECT COUNT(*), COALESCE(MAX(rowid), 0) FROM runs WHERE queue = 'balrog'"
+                ).fetchone()
+                count, max_rowid = int(row[0] or 0), int(row[1] or 0)
+                slot = (str(home), "balrog_analytics")
+                key = (*slot, active_campaign or "", count, max_rowid)
+
+                def _load_db() -> dict[str, Any]:
+                    cur = db.execute(
+                        "SELECT id, platform, character, outcome, build, steps, clvl, max_dlvl, ended, "
+                        "json_extract(record, '$.wall_s'), "
+                        "json_extract(record, '$.campaign'), "
+                        "json_extract(record, '$.milestones'), "
+                        "json_extract(record, '$.resumed_from') IS NOT NULL, "
+                        "json_extract(record, '$.resumed_from.step'), "
+                        "json_extract(record, '$.resumed_from.restores'), "
+                        "json_extract(record, '$.death.killer'), "
+                        "json_extract(record, '$.death.cause') "
+                        "FROM runs "
+                        "WHERE queue = 'balrog' AND outcome IN ('reached', 'died', 'budget')"
+                    )
+                    recs = []
+                    for (
+                        rid, platform, character, outcome, build, steps, clvl, max_dlvl, ended,
+                        wall_s, campaign, ms_raw, is_resumed, r_step, r_restores, d_killer, d_cause,
+                    ) in cur:
+                        ms = None
+                        if ms_raw:
+                            try:
+                                ms = json.loads(ms_raw)
+                            except ValueError:
+                                ms = None
+                        recs.append({
+                            "id": rid,
+                            "platform": platform,
+                            "character": character,
+                            "outcome": outcome,
+                            "build": build,
+                            "steps": steps,
+                            "clvl": clvl,
+                            "max_dlvl": max_dlvl,
+                            "ended": ended,
+                            "wall_s": wall_s,
+                            "campaign": campaign,
+                            "milestones": ms,
+                            "resumed_from": {"step": r_step or 0, "restores": r_restores or 0} if is_resumed else None,
+                            "death": {"killer": d_killer or "", "cause": d_cause or ""},
+                        })
+                    return build_from_records(recs)
+
+                return _cache_get_or_set(slot, key, _load_db)
+        except sqlite3.Error:
+            pass
+
+    log = home / "runs.jsonl"
+    try:
+        st = log.stat()
+    except OSError:
+        return build_from_records([])
+    slot = (str(home), "balrog_analytics_jsonl")
+    key = (*slot, active_campaign or "", st.st_mtime_ns, st.st_size)
+
+    def _load_jsonl() -> dict[str, Any]:
+        recs = []
+        try:
+            with log.open() as fh:
+                for line in fh:
+                    if '"balrog"' not in line:
+                        continue
+                    try:
+                        r = json.loads(line)
+                    except ValueError:
+                        continue
+                    if r.get("queue") == "balrog":
+                        recs.append(r)
+        except OSError:
+            pass
+        return build_from_records(recs)
+
+    return _cache_get_or_set(slot, key, _load_jsonl)
 
 
 def balrog_kills(home: Path, since: str = "") -> dict[str, Any]:
@@ -1576,6 +2374,15 @@ def split_queue(q: dict[str, Any]) -> dict[str, dict[str, Any]]:
             "smoke_findings": smoke_findings,
             "live": slim_live,
         },
+        "queue-balrog-charts": {
+            "now": now,
+            "config": q.get("config") or {},
+            "races": q.get("races") or [],
+            "classes": q.get("classes") or [],
+            "characters": q.get("characters") or [],
+            "qualification_campaign": q.get("qualification_campaign") or {},
+            "balrog_analytics": q.get("balrog_analytics") or {},
+        },
         "queue-coverage": {
             "now": now,
             "coverage": q.get("coverage"),
@@ -1611,6 +2418,7 @@ def _queue_data(
     include_archived: bool = True,
     include_runs: bool = True,
     include_balrog: bool = True,
+    include_balrog_charts: bool = True,
     include_builds: bool = True,
     include_subs: bool = True,
 ) -> dict[str, Any]:
@@ -1628,6 +2436,10 @@ def _queue_data(
     campaign: dict[str, Any] = {}
     active_findings: list[dict[str, Any]] = []
     findings_summary: dict[str, int] = {"blocking": 0, "cleared": 0, "stalls": 0, "groups": 0, "shown_groups": 0}
+    active_campaign_id: str | None = None
+    if config.get("qualification_enabled") and (include_balrog or include_balrog_charts):
+        qual_meta = read_json(home / "qualification.json") or {}
+        active_campaign_id = qual_meta.get("active") or None
     if include_balrog:
         balrog_state = read_json(home / "state-balrog.json") or {"items": {}, "order": []}
         balrog_ports = config.get("balrog_platforms") or sorted({k.split("/", 1)[0] for k in balrog_state["items"]})
@@ -1638,6 +2450,7 @@ def _queue_data(
                         "planned_total": len(config.get("qualification_platforms") or config.get("build_platforms") or []) * len(CHARACTERS)}
             pinned = campaigns.balrog()
             balrog_state = pinned.state if pinned else {"items": {}, "order": []}
+            active_campaign_id = campaign.get("active") or active_campaign_id
         active_findings, findings_summary = balrog_findings_with_summary(
             home,
             campaign.get("active") if campaign else None,
@@ -1696,6 +2509,7 @@ def _queue_data(
         "balrog_findings": active_findings,
         "balrog_findings_summary": findings_summary,
         "balrog_kills": balrog_kills(home, since) if include_balrog else {},
+        "balrog_analytics": balrog_analytics(home, active_campaign_id) if include_balrog_charts else {},
         "monsters": monster_stats(home, since) if include_monsters else {"creatures": {}, "runs": 0, "since": ""},
         "coverage": coverage(home) if include_coverage else None,
         "build_queue": (read_json(home / "state-build.json") or {"platforms": {}}) if include_builds else {"platforms": {}},
@@ -1722,7 +2536,7 @@ def queue_section(section: str) -> dict[str, Any]:
     from . import queue as q
     home = q.HOME
     if section == "coverage":
-        return {"now": time.time(), "coverage": coverage(home)}
+        return {"now": time.time(), "coverage": _http_coverage(home)}
     if section == "monsters":
         since = q.load_config().get("stats_since", "")
         return {"now": time.time(), "monsters": monster_stats(home, since)}
@@ -1734,6 +2548,7 @@ def queue_section(section: str) -> dict[str, Any]:
             include_archived=False,
             include_runs=False,
             include_balrog=False,
+            include_balrog_charts=False,
             include_builds=False,
             include_subs=True,
         )
@@ -1746,6 +2561,7 @@ def queue_section(section: str) -> dict[str, Any]:
             include_archived=False,
             include_runs=True,
             include_balrog=False,
+            include_balrog_charts=False,
             include_builds=True,
             include_subs=False,
         )
@@ -1758,10 +2574,23 @@ def queue_section(section: str) -> dict[str, Any]:
             include_archived=False,
             include_runs=True,
             include_balrog=True,
+            include_balrog_charts=False,
             include_builds=False,
             include_subs=False,
         )
         return split_queue(data)["queue-balrog"]
+    if section == "balrog_charts":
+        config = q.load_config()
+        active_camp = (read_json(home / "qualification.json") or {}).get("active") if config.get("qualification_enabled") else None
+        return {
+            "now": time.time(),
+            "config": config,
+            "races": list(RACE_KEYS),
+            "classes": list(CLASSES),
+            "characters": sorted(CHARACTERS),
+            "qualification_campaign": {"enabled": bool(config.get("qualification_enabled")), "active": active_camp},
+            "balrog_analytics": balrog_analytics(home, active_camp),
+        }
     if section == "history":
         data = _queue_data(
             include_coverage=False,
@@ -1770,6 +2599,7 @@ def queue_section(section: str) -> dict[str, Any]:
             include_archived=True,
             include_runs=True,
             include_balrog=False,
+            include_balrog_charts=False,
             include_builds=False,
             include_subs=False,
         )
@@ -1782,6 +2612,7 @@ def queue_section(section: str) -> dict[str, Any]:
             include_archived=False,
             include_runs=True,
             include_balrog=True,
+            include_balrog_charts=False,
             include_builds=True,
             include_subs=True,
         )
@@ -1839,15 +2670,15 @@ def make_handler() -> type[BaseHTTPRequestHandler]:
                 body = json.dumps(queue(), default=str).encode()
                 kind = "application/json"
             elif url.path.startswith("/api/queue_") and url.path[len("/api/queue_"):] in (
-                "summary", "live", "builds", "balrog", "coverage", "monsters", "history"
+                "summary", "live", "builds", "balrog", "balrog_charts", "coverage", "monsters", "history"
             ):
                 section = url.path[len("/api/queue_"):]
                 body = json.dumps(queue_section(section), default=str).encode()
                 kind = "application/json"
             elif url.path == "/api/coverage":
                 from .queue import HOME
-                body = json.dumps(coverage(HOME, platform=query.get("platform", ""), build=query.get("build", ""),
-                                           klass=query.get("class", "")), default=str).encode()
+                body = json.dumps(_http_coverage(HOME, platform=query.get("platform", ""), build=query.get("build", ""),
+                                                 klass=query.get("class", "")), default=str).encode()
                 kind = "application/json"
             elif url.path == "/api/queue_run":
                 body = json.dumps(queue_run(query.get("id", "")), default=str).encode()

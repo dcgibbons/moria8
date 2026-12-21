@@ -447,6 +447,37 @@ class EmulatorResolutionTest(unittest.TestCase):
         finally:
             launchmod.vice_version.cache_clear()
 
+    def test_vice_version_uses_console_flag_and_falls_back(self) -> None:
+        launchmod.vice_version.cache_clear()
+        try:
+            calls: list[list[str]] = []
+
+            def console_ok(cmd: list[str], **kwargs: object) -> SimpleNamespace:
+                calls.append(cmd)
+                return SimpleNamespace(stdout="xvic (VICE 3.10)\n", stderr="")
+
+            with mock.patch.object(launchmod.subprocess, "run", side_effect=console_ok):
+                self.assertEqual(launchmod.vice_version("headless-xvic"), "3.10")
+            self.assertEqual(calls, [["headless-xvic", "-console", "--version"]])
+
+            launchmod.vice_version.cache_clear()
+            calls.clear()
+
+            def fallback_ok(cmd: list[str], **kwargs: object) -> SimpleNamespace:
+                calls.append(cmd)
+                if "-console" in cmd:
+                    return SimpleNamespace(stdout="", stderr="")
+                return SimpleNamespace(stdout="", stderr="xvic (VICE 3.9)\n")
+
+            with mock.patch.object(launchmod.subprocess, "run", side_effect=fallback_ok):
+                self.assertEqual(launchmod.vice_version("legacy-xvic"), "3.9")
+            self.assertEqual(calls, [
+                ["legacy-xvic", "-console", "--version"],
+                ["legacy-xvic", "--version"],
+            ])
+        finally:
+            launchmod.vice_version.cache_clear()
+
 
 if __name__ == "__main__":
     unittest.main()

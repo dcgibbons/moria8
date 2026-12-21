@@ -121,6 +121,7 @@ DRAIN_RESTART = 0.10   # a Balrog run this far below the checkpoint it started f
 DRAIN_RESTARTS_PER_HOUR = 2   # then it plays on drained: Warriors drained again within 7 minutes restarted 4 times an hour
 FOCUS_WAIT_S = 30           # a focus character waiting this long is short of a slot, not between two of its games
 FOCUS_YIELD_MIN_S = 15 * 60  # a game outside the focus plays this long before it yields for it
+QUALIFICATION_FINISH_CLVL = 35  # in qualification mode, CL35+ contenders finish without yielding
 # The build queue's runs play the default tactics, as the Balrog queue's do
 # (maintainer, 2026-11-16): its goal (clvl10, the pre-commit gate's too)
 # has none, so its success rates measured a bot the Balrog queue never plays.
@@ -1082,7 +1083,6 @@ def run_one(run_dir: Path) -> int:
                                 "missiles": character.brain.missiles if character else {},
                                 "kit": kit(character.brain) if character else {}},
                    "ended": now()})
-    write_json(run_dir / "uses.json", record["features"].get("uses") or {})   # the coverage panel's items
     if result.outcome == "died" and traces:
         detail = death(traces[0])
         record["death"] = {k: detail.get(k) for k in ("cause", "killer", "clw", "oil", "mp", "mmp", "last")}
@@ -1433,7 +1433,7 @@ class Balrog:
 
     def take(self, busy: Collection[str] = (), only: Collection[str] = (),
              exclude: Collection[str] = (), full: Collection[str] = (),
-             platforms: Collection[str] = ()) -> dict[str, Any] | None:
+             platforms: Collection[str] = (), highest_first: bool = False) -> dict[str, Any] | None:
         """The next graduate, the longest waiting first (``rank``), which goes
         to the back; None when there is none. One not playing already
         (``busy``) first: a long game was
@@ -1456,6 +1456,8 @@ class Balrog:
             return None
         self.rank()
         order = eligible()
+        if highest_first:
+            order.sort(key=lambda k: (-self.start_level(k), self.waiting_since(k)))
         key = next((k for k in order if k not in busy), None)
         if key is None and not only:
             key = next((k for k in order if k not in full), None)
@@ -1469,8 +1471,11 @@ class Balrog:
     def start_level(self, key: str) -> int:
         """The character level a combination's next game starts at: its
         start's (an M7 success's is M7_CLVL), else 1."""
-        start = self.state["items"][key].get("start") or {}
-        return int(start.get("clvl") or (M7_CLVL if start else 1))
+        item = self.state["items"][key]
+        start = item.get("start") or {}
+        base = int(start.get("clvl") or (M7_CLVL if start else 1))
+        handover = max((int(h.get("clvl") or 0) for h in (item.get("handover_starts") or ())), default=0)
+        return max(base, handover)
 
     def waiting_since(self, key: str) -> float:
         """When a combination's last counted game ended, else when it joined."""
@@ -2112,15 +2117,16 @@ class Service:
             return
         self.last_fetch = time.time()
         remote, branch = self.config["remote"], self.config["branch"]
-        upstream = f"{remote}/{branch}"
+        upstream = f"{remote}/{branch}" if remote else branch
         state: dict[str, Any] = {"checked": now(), "upstream": upstream}
-        try:
-            # A URL fetches without the user's SSH agent (a systemd unit has none)
-            # into the same remote-tracking branch.
-            source = self.config["fetch_url"] or remote
-            git("fetch", "--quiet", source, f"+refs/heads/{branch}:refs/remotes/{upstream}", timeout=300)
-        except (RuntimeError, subprocess.TimeoutExpired) as exc:
-            state["fetch_error"] = str(exc)
+        # Paused while qualifying v2.1.0; uncomment to resume auto-fetching origin/main.
+        # try:
+        #     # A URL fetches without the user's SSH agent (a systemd unit has none)
+        #     # into the same remote-tracking branch.
+        #     source = self.config["fetch_url"] or remote
+        #     git("fetch", "--quiet", source, f"+refs/heads/{branch}:refs/remotes/{upstream}", timeout=300)
+        # except (RuntimeError, subprocess.TimeoutExpired) as exc:
+        #     state["fetch_error"] = str(exc)
         if self.config.get("qualification_enabled"):
             # Committed upstream code is built separately; the working branch
             # may contain uncommitted bot tuning and is never fast-forwarded.
@@ -2195,8 +2201,9 @@ class Service:
         self.last_ci = time.time()
         state: dict[str, Any] = {"checked": now()}
         try:
-            head = git("rev-parse", f"{self.config['remote']}/{self.config['branch']}"
-                       if self.config.get("qualification_enabled") else "HEAD")
+            remote, branch = self.config["remote"], self.config["branch"]
+            upstream = f"{remote}/{branch}" if remote else branch
+            head = git("rev-parse", upstream if self.config.get("qualification_enabled") else "HEAD")
             def snapshot() -> str:
                 if self.config.get("qualification_enabled"):
                     return snapshot_build(platforms, "commit", self.home, commit=head)
@@ -2541,6 +2548,47 @@ class Service:
             if not can_checkpoint(j["platform"]):
                 (self.home / "runs" / r / YIELD).unlink(missing_ok=True)
         playing = {f"{j['platform']}/{j['character']}" for j in balrog.values()}
+        if self.config.get("qualification_enabled"):
+            def live_clvl(run_id: str, job: dict[str, Any]) -> int:
+                base = int((job.get("resume") or {}).get("clvl") or 1)
+                status = next((read_json(p) for p in sorted((self.home / "runs" / run_id).glob("status-w*.json"))), None)
+                if status and (status.get("updated") or 0) > (job.get("started") or 0) and status.get("clvl"):
+                    return max(base, int(status["clvl"]))
+                return base
+
+            by_platform: dict[str, list[tuple[int, float, str]]] = collections.defaultdict(list)
+            flagged_by_platform: collections.Counter[str] = collections.Counter()
+            for r, j in balrog.items():
+                if not can_checkpoint(j["platform"]):
+                    continue
+                clvl = live_clvl(r, j)
+                yield_path = self.home / "runs" / r / YIELD
+                if clvl >= QUALIFICATION_FINISH_CLVL:
+                    yield_path.unlink(missing_ok=True)
+                    continue
+                if yield_path.exists():
+                    flagged_by_platform[j["platform"]] += 1
+                elif t - j["started"] > FOCUS_YIELD_MIN_S:
+                    by_platform[j["platform"]].append((clvl, j["started"], r))
+            for platform, candidates in by_platform.items():
+                wait_levels = sorted(
+                    (self.balrog.start_level(k) for k in self.balrog.state["order"]
+                     if k not in playing
+                     and self.balrog.state["items"][k]["platform"] == platform
+                     and not self.balrog.state["items"][k].get("won")
+                     and not self.balrog.state["items"][k].get("blocked")),
+                    reverse=True,
+                )
+                wait_levels = wait_levels[flagged_by_platform[platform]:]
+                candidates.sort()
+                for (run_clvl, _, run_id), wait_clvl in zip(candidates, wait_levels):
+                    if wait_clvl <= run_clvl:
+                        break
+                    (self.home / "runs" / run_id).mkdir(parents=True, exist_ok=True)
+                    (self.home / "runs" / run_id / YIELD).touch()
+                    self.log(f"balrog queue: {run_id} (clvl {run_clvl}) yields in town "
+                             f"for waiting clvl {wait_clvl} on {platform}")
+            return
         waiting = [k for k in self.balrog.state["order"] if k not in playing
                    and not self.balrog.state["items"][k].get("won")
                    and not self.balrog.state["items"][k].get("blocked")
@@ -2919,7 +2967,7 @@ class Service:
             target = min(targets, key=lambda p: (per_target[p], min(
                 self.balrog.waiting_since(k) for k, i in self.balrog.state["items"].items()
                 if i["platform"] == p and not i.get("won") and not i.get("blocked")), p))
-            item = self.balrog.take(full, full=full, platforms=[target])
+            item = self.balrog.take(full, full=full, platforms=[target], highest_first=True)
         elif not (focus and share and focused >= share):
             item = self.balrog.take(full, focus, full=full)
         if item is None and focus and share:
