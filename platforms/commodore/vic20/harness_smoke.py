@@ -862,7 +862,9 @@ def scenario_modals_inventory_char_look(args: argparse.Namespace, run_dir: Path,
 
         exp.key_at_input("I")
         exp.until(sym["hal_input_get_key"])
-        assert sc("Inventory") in exp.screen_shadow(), decode_screen(exp.screen_shadow())
+        norm_rows = decode_screen(exp.screen_shadow()).splitlines()
+        assert norm_rows[0].lstrip().startswith("Inventory") and "Burden:" not in norm_rows[0], norm_rows[:4]
+        assert "Burden:" in norm_rows[1] and norm_rows[2].startswith(" a) "), norm_rows[:4]
         exp.key_at_input(" ", wait=False)
         exp.until(sym["main_loop"], blk3_bank=3)
 
@@ -889,7 +891,76 @@ def scenario_modals_inventory_char_look(args: argparse.Namespace, run_dir: Path,
         assert sc("Never mind.") in exp.screen_shadow()[:80], decode_screen(exp.screen_shadow())
 
         assert exp.snapshot_state() == before, "Modals/Look unexpectedly changed game state"
-        exp.pass_check("Inventory, Equipment, Character Info, and Look modals all round-trip cleanly")
+
+        # Issue #107: full 22-item pack (a-v) on 40x24 must compact Title+Burden onto row 0
+        # so rows 1..22 hold a)..v) intact and row 23 holds the footer without overwriting v).
+        inv_arrays = (
+            "inv_item_id",
+            "inv_qty",
+            "inv_p1",
+            "inv_to_hit",
+            "inv_to_dam",
+            "inv_to_ac",
+            "inv_flags",
+            "inv_ego",
+        )
+        orig_wt_lo = exp.memory(sym["inven_weight_lo"], 1)
+        orig_wt_hi = exp.memory(sym["inven_weight_hi"], 1)
+        try:
+            for name in inv_arrays:
+                fill_val = 1 if name == "inv_qty" else before[name][0]
+                exp.write(sym[name], bytes([fill_val]) * 22)
+            # Exercise worst-case uint16 weight ("6553.5/300.0 lb") to catch row-0 right-edge clipping.
+            exp.write(sym["inven_weight_lo"], b"\xff")
+            exp.write(sym["inven_weight_hi"], b"\xff")
+
+            def check_full_pack(expected_footer: str) -> None:
+                rows = decode_screen(exp.screen_shadow()).splitlines()
+                assert rows[0].startswith(" Inventory"), rows[0]
+                assert "Burden:" in rows[0] and "6553.5/" in rows[0], rows[0]
+                assert rows[0].rstrip().endswith(" lb"), rows[0]
+                assert rows[0].index("Burden:") >= len(" Inventory") + 1, rows[0]
+                assert rows[1].startswith(" a) "), rows[1]
+                assert rows[22].startswith(" v) "), rows[22]
+                assert rows[22][4:] == rows[1][4:] and rows[22][4:].strip(), (rows[1], rows[22])
+                assert "Select item" not in rows[22] and "Press any key" not in rows[22], rows[22]
+                assert expected_footer in rows[23] and "v)" not in rows[23], rows[23]
+
+            exp.key_at_input("I")
+            exp.until(sym["hal_input_get_key"])
+            check_full_pack("Press any key")
+            exp.key_at_input(" ", wait=False)
+            exp.until(sym["main_loop"], blk3_bank=3)
+
+            exp.key_at_input("D")
+            exp.key_at_input("?")
+            exp.until(sym["hal_input_get_key"])
+            check_full_pack("Select item")
+            exp.key_at_input("\x1b", wait=False)
+            exp.until(sym["main_loop"], blk3_bank=3)
+
+            # 21-item boundary (slot 21 empty via FI_EMPTY = $FF) must keep the normal non-compact layout.
+            exp.write(sym["inv_item_id"] + 21, b"\xff")
+            exp.write(sym["inv_qty"] + 21, b"\x00")
+            exp.key_at_input("I")
+            exp.until(sym["hal_input_get_key"])
+            b21 = decode_screen(exp.screen_shadow()).splitlines()
+            assert b21[0].lstrip().startswith("Inventory") and "Burden:" not in b21[0], b21[:4]
+            assert "Burden:" in b21[1] and b21[2].startswith(" a) "), b21[:4]
+            assert b21[22].startswith(" u) "), b21[21:24]
+            assert "Press any key" in b21[23], b21[23]
+            exp.key_at_input(" ", wait=False)
+            exp.until(sym["main_loop"], blk3_bank=3)
+        finally:
+            for name in inv_arrays:
+                exp.write(sym[name], before[name][:22])
+            exp.write(sym["inven_weight_lo"], orig_wt_lo)
+            exp.write(sym["inven_weight_hi"], orig_wt_hi)
+
+        assert exp.snapshot_state() == before, "Full-pack test did not restore game state"
+        assert exp.memory(sym["inven_weight_lo"], 1) == orig_wt_lo
+        assert exp.memory(sym["inven_weight_hi"], 1) == orig_wt_hi
+        exp.pass_check("Inventory (normal, 21-item boundary, full 22-item a-v for i and d ? at 6553.5 lb), Equipment, Character Info, and Look modals all round-trip cleanly")
         return exp.checks
     finally:
         exp.close()

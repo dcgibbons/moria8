@@ -49,21 +49,8 @@ ui_inv_display_common:
     sta zp_text_color
     jsr ui_help_clear_all
 
-    // Title
-    lda #0
-    sta zp_cursor_row
-    lda #UINV_TITLE_COL
-    sta zp_cursor_col
-    lda #<uinv_title_str
-    ldy #>uinv_title_str
-    jsr screen_put_string_ay
-
-.if (SCREEN_COLS >= 80 && SCREEN_ROWS < 25) {
-    lda #0
-    ldx #55
-    jsr uwt_shared_draw_burden_header
-
-    // Count matching items; 24-row screens omit the row-1 separator when all 22 rows are used.
+.if (SCREEN_ROWS < 25) {
+    // Count matching items; 24-row screens compact the header when all 22 rows are used.
     lda #0
     sta uinv_slot
     sta uinv_visible
@@ -78,12 +65,44 @@ ui_inv_display_common:
     inc uinv_slot
     bne !uinv_cnt_loop-
 !uinv_cnt_done:
+}
+
+    // Header: Title + Burden + starting row (single-sourced across all port layouts).
+    lda #0
+    sta zp_cursor_row
+.if (SCREEN_COLS < 80 && SCREEN_ROWS < 25) {
+    // 40x24: when all 22 slots are visible, place Title (col 1) and Burden (col 16)
+    // on row 0 so a)-v) occupy rows 1..22 and row 23 stays clear for the footer.
+    ldy #1                      // compact row 1 when all 22 slots are visible
+    ldx #1                      // compact title col 1 (leaves room for Burden at col 16)
+    lda uinv_visible
+    cmp #MAX_INV_SLOTS
+    bcs !uinv_hdr_title+
+    iny                         // normal row 2
+    ldx #UINV_TITLE_COL
+!uinv_hdr_title:
+    sty uinv_row
+    stx zp_cursor_col
+} else {
+    lda #UINV_TITLE_COL
+    sta zp_cursor_col
+}
+    lda #<uinv_title_str
+    ldy #>uinv_title_str
+    jsr screen_put_string_ay
+
+.if (SCREEN_COLS >= 80) {
+    lda #0
+    ldx #55
+    jsr uwt_shared_draw_burden_header
+.if (SCREEN_ROWS < 25) {
     lda uinv_visible
     cmp #MAX_INV_SLOTS
     bcc !uinv_draw_sep+
     lda #1
     bne !uinv_row_set+
 !uinv_draw_sep:
+}
     lda #1
     sta zp_cursor_row
     lda #UINV_TITLE_COL
@@ -95,26 +114,24 @@ ui_inv_display_common:
 !uinv_row_set:
     sta uinv_row
 } else {
-.if (SCREEN_COLS >= 80) {
-    lda #0
-    ldx #55
-    jsr uwt_shared_draw_burden_header
-
-    // Separator
-    lda #1
-    sta zp_cursor_row
-    lda #UINV_TITLE_COL
-    sta zp_cursor_col
-    lda #<uinv_sep_str
-    ldy #>uinv_sep_str
-    jsr screen_put_string_ay
+.if (SCREEN_ROWS < 25) {
+    ldy #0                      // compact Burden at row 0, col 16
+    ldx #16
+    lda uinv_row
+    cmp #1
+    beq !uinv_burden_draw+
+    iny                         // normal Burden at row 1, col 9
+    ldx #9
+!uinv_burden_draw:
+    tya
+    jsr uwt_inv_draw_burden_header
 } else {
     lda #1
     ldx #9
     jsr uwt_inv_draw_burden_header
-}
     lda #2                      // Start at row 2
     sta uinv_row
+}
 }
 
     lda #COL_LGREY
