@@ -828,6 +828,416 @@ def _http_coverage(home: Path, *, platform: str = "", build: str = "", klass: st
     return _empty_coverage(home, platform=platform, build=build, klass=klass)
 
 
+BALROG_CLVL_MILESTONES = ("clvl5", "clvl10", "clvl15", "clvl20", "clvl25", "clvl30", "clvl35", "clvl40")
+BALROG_CELL_MILESTONES = ("clvl10", "clvl20", "clvl30", "clvl35", "clvl40")
+BALROG_DLVL_MILESTONES = ("dl5", "dl10", "dl15", "dl20", "dl25", "dl30", "dl35", "dl40", "dl45", "dl50")
+BALROG_ALL_MILESTONES = BALROG_CLVL_MILESTONES + BALROG_DLVL_MILESTONES
+BALROG_BANDS = (
+    ("L1-5", None, "clvl5"),
+    ("L5-10", "clvl5", "clvl10"),
+    ("L10-15", "clvl10", "clvl15"),
+    ("L15-20", "clvl15", "clvl20"),
+    ("L20-25", "clvl20", "clvl25"),
+    ("L25-30", "clvl25", "clvl30"),
+    ("L30-35", "clvl30", "clvl35"),
+    ("L35-40", "clvl35", "clvl40"),
+)
+BALROG_SURVIVAL_LEVELS = (5, 10, 15, 20, 25, 30, 35, 40)
+
+
+def _new_balrog_bucket(is_cell: bool = False) -> dict[str, Any]:
+    b: dict[str, Any] = {
+        "runs": 0, "wins": 0, "deaths": 0, "budgets": 0, "completed": 0,
+        "max_clvl": 0, "max_dlvl": 0, "clvl_sum": 0, "clvl_n": 0,
+        "ms_vals": {},
+        "win_vals": [],
+    }
+    if not is_cell:
+        b["total_steps"] = 0
+        b["total_wall_s"] = 0.0
+        b["band_vals"] = {}
+        b["surv"] = {str(lv): 0 for lv in BALROG_SURVIVAL_LEVELS} | {"won": 0}
+    return b
+
+
+def _finalize_stats_map(vals_map: dict[str, list[float]]) -> dict[str, dict[str, int]]:
+    return {
+        k: {"avg": round(sum(vs) / len(vs)), "p50": round(statistics.median(vs)), "n": len(vs)}
+        for k, vs in vals_map.items()
+        if vs
+    }
+
+
+def _finalize_balrog_bucket(b: dict[str, Any], sps: float | None = None) -> dict[str, Any]:
+    win_vals = b["win_vals"]
+    win_n = len(win_vals)
+    win_avg = round(sum(win_vals) / win_n) if win_n else None
+    win_p50 = round(statistics.median(win_vals)) if win_n else None
+    out: dict[str, Any] = {
+        "runs": b["runs"],
+        "wins": b["wins"],
+        "deaths": b["deaths"],
+        "budgets": b["budgets"],
+        "completed": b["completed"],
+        "max_clvl": b["max_clvl"],
+        "max_dlvl": b["max_dlvl"],
+        "avg_clvl": round(b["clvl_sum"] / b["clvl_n"], 1) if b["clvl_n"] else None,
+        "total_steps": b["total_steps"],
+        "total_wall_s": round(b["total_wall_s"], 1),
+        "win_steps_avg": win_avg,
+        "win_steps_p50": win_p50,
+        "win_steps_min": min(win_vals) if win_n else None,
+        "win_steps_max": max(win_vals) if win_n else None,
+        "win_n": win_n,
+        "est_win_wall_s": round(win_avg / sps, 1) if (win_avg is not None and sps and sps > 0) else None,
+        "est_win_wall_p50_s": round(win_p50 / sps, 1) if (win_p50 is not None and sps and sps > 0) else None,
+        "milestones": _finalize_stats_map(b["ms_vals"]),
+        "bands": _finalize_stats_map(b["band_vals"]),
+        "survival": {k: b["surv"][k] for k in (*(str(lv) for lv in BALROG_SURVIVAL_LEVELS), "won")},
+    }
+    if sps is not None:
+        out["steps_per_sec"] = round(sps, 2) if sps > 0 else None
+    return out
+
+
+def _finalize_balrog_cell(b: dict[str, Any], sps: float | None = None) -> dict[str, Any]:
+    win_vals = b["win_vals"]
+    win_n = len(win_vals)
+    win_avg = round(sum(win_vals) / win_n) if win_n else None
+    win_p50 = round(statistics.median(win_vals)) if win_n else None
+    return {
+        "runs": b["runs"],
+        "wins": b["wins"],
+        "deaths": b["deaths"],
+        "completed": b["completed"],
+        "max_clvl": b["max_clvl"],
+        "max_dlvl": b["max_dlvl"],
+        "avg_clvl": round(b["clvl_sum"] / b["clvl_n"], 1) if b["clvl_n"] else None,
+        "win_steps_avg": win_avg,
+        "win_steps_p50": win_p50,
+        "win_steps_min": min(win_vals) if win_n else None,
+        "win_n": win_n,
+        "est_win_wall_s": round(win_avg / sps, 1) if (win_avg is not None and sps and sps > 0) else None,
+        "est_win_wall_p50_s": round(win_p50 / sps, 1) if (win_p50 is not None and sps and sps > 0) else None,
+        "milestones": _finalize_stats_map({k: v for k, v in b["ms_vals"].items() if k in BALROG_CELL_MILESTONES}),
+    }
+
+
+def _aggregate_balrog_scope(records: list[dict[str, Any]], label: str, campaign_id: str | None) -> dict[str, Any]:
+    """Aggregate Balrog run records into chart-ready summaries."""
+    glob = _new_balrog_bucket()
+    by_port: dict[str, dict[str, Any]] = {}
+    by_char: dict[str, dict[str, Any]] = {}
+    by_class: dict[str, dict[str, Any]] = {}
+    by_race: dict[str, dict[str, Any]] = {}
+    cells: dict[str, dict[str, Any]] = {}
+    port_delta_steps: dict[str, int] = {}
+    port_wall_s: dict[str, float] = {}
+    death_by_clvl: dict[int, int] = {lv: 0 for lv in range(1, 41)}
+    killers: dict[str, dict[str, int]] = {"all": {}, "early": {}, "mid": {}, "endgame": {}}
+    wins_list: list[dict[str, Any]] = []
+    cell_ms_set = frozenset(BALROG_CELL_MILESTONES)
+
+    def add_ms(buckets: tuple[dict[str, Any], ...], key: str, val: float) -> None:
+        for bk in buckets:
+            bk["ms_vals"].setdefault(key, []).append(val)
+
+    def add_band(buckets: tuple[dict[str, Any], ...], key: str, val: float) -> None:
+        for bk in buckets:
+            bk["band_vals"].setdefault(key, []).append(val)
+
+    for r in records:
+        outcome = r.get("outcome")
+        if outcome not in ("reached", "died", "budget"):
+            continue
+        platform = r.get("platform") or ""
+        character = r.get("character") or ""
+        if not platform or not character:
+            continue
+        race, _, klass = character.rpartition("-")
+        cell_key = f"{platform}/{character}"
+        bp = by_port.setdefault(platform, _new_balrog_bucket())
+        bc = by_char.setdefault(character, _new_balrog_bucket())
+        bcl = by_class.setdefault(klass, _new_balrog_bucket())
+        br = by_race.setdefault(race, _new_balrog_bucket())
+        bce = cells.setdefault(cell_key, _new_balrog_bucket(is_cell=True))
+        std_bk = (glob, bp, bc, bcl, br)
+        all_bk = (*std_bk, bce)
+
+        steps = int(r.get("steps") or 0)
+        wall_s = float(r.get("wall_s") or 0.0)
+        resumed = r.get("resumed_from") or None
+        start_step = int((resumed or {}).get("step") or 0)
+        delta_steps = max(0, steps - start_step)
+        if delta_steps > 0 and wall_s > 0:
+            port_delta_steps[platform] = port_delta_steps.get(platform, 0) + delta_steps
+            port_wall_s[platform] = port_wall_s.get(platform, 0.0) + wall_s
+
+        clvl = int(r.get("clvl") or 0)
+        max_dlvl = int(r.get("max_dlvl") or 0)
+        is_completed = outcome in ("died", "reached")
+        for bk in all_bk:
+            bk["runs"] += 1
+            if clvl > bk["max_clvl"]:
+                bk["max_clvl"] = clvl
+            if max_dlvl > bk["max_dlvl"]:
+                bk["max_dlvl"] = max_dlvl
+            if outcome == "reached":
+                bk["wins"] += 1
+            elif outcome == "died":
+                bk["deaths"] += 1
+            elif outcome == "budget":
+                bk["budgets"] += 1
+            if is_completed:
+                bk["completed"] += 1
+                if clvl > 0:
+                    bk["clvl_sum"] += clvl
+                    bk["clvl_n"] += 1
+        for bk in std_bk:
+            bk["total_steps"] += delta_steps
+            bk["total_wall_s"] += max(0.0, wall_s)
+            if is_completed:
+                for lv in BALROG_SURVIVAL_LEVELS:
+                    if clvl >= lv:
+                        bk["surv"][str(lv)] += 1
+                if outcome == "reached":
+                    bk["surv"]["won"] += 1
+
+        ms = r.get("milestones") or {}
+        if isinstance(ms, dict):
+            for m in BALROG_ALL_MILESTONES:
+                mv = ms.get(m)
+                if isinstance(mv, (int, float)) and mv > 0:
+                    add_ms(all_bk if m in cell_ms_set else std_bk, m, float(mv))
+            for band_name, prev_m, cur_m in BALROG_BANDS:
+                cv = ms.get(cur_m)
+                if not (isinstance(cv, (int, float)) and cv > 0):
+                    continue
+                if prev_m is None:
+                    d = float(cv)
+                else:
+                    pv = ms.get(prev_m)
+                    if not (isinstance(pv, (int, float)) and pv > 0):
+                        continue
+                    d = float(cv) - float(pv)
+                if d > 0:
+                    add_band(std_bk, band_name, d)
+            if outcome == "reached":
+                c40 = ms.get("clvl40")
+                if isinstance(c40, (int, float)) and c40 > 0 and steps > c40:
+                    add_band(std_bk, "L40-Win", float(steps) - float(c40))
+
+        if outcome == "reached" and steps > 0:
+            for bk in all_bk:
+                bk["win_vals"].append(steps)
+            wins_list.append({
+                "id": r.get("id") or "",
+                "platform": platform,
+                "character": character,
+                "race": race,
+                "class": klass,
+                "steps": steps,
+                "wall_s": round(wall_s, 1),
+                "resumed": bool(resumed),
+                "restores": int((resumed or {}).get("restores") or 0),
+                "clvl": clvl,
+                "ended": r.get("ended") or 0,
+                "campaign": r.get("campaign") or "",
+            })
+
+        if outcome == "died":
+            if 1 <= clvl <= 40:
+                death_by_clvl[clvl] = death_by_clvl.get(clvl, 0) + 1
+            death = r.get("death") or {}
+            kname = str(death.get("killer") or death.get("cause") or "unknown").strip() or "unknown"
+            killers["all"][kname] = killers["all"].get(kname, 0) + 1
+            tier = "early" if clvl < 15 else ("mid" if clvl < 30 else "endgame")
+            killers[tier][kname] = killers[tier].get(kname, 0) + 1
+
+    port_sps: dict[str, float] = {
+        p: port_delta_steps[p] / port_wall_s[p]
+        for p in port_wall_s
+        if port_wall_s[p] > 0 and port_delta_steps.get(p, 0) > 0
+    }
+    fin_ports = {p: _finalize_balrog_bucket(b, sps=port_sps.get(p, 0.0)) for p, b in sorted(by_port.items())}
+    fin_chars = {c: _finalize_balrog_bucket(b) for c, b in sorted(by_char.items())}
+    fin_classes = {cl: _finalize_balrog_bucket(b) for cl, b in sorted(by_class.items())}
+    fin_races = {ra: _finalize_balrog_bucket(b) for ra, b in sorted(by_race.items())}
+    fin_cells = {
+        k: _finalize_balrog_cell(b, sps=port_sps.get(k.split("/", 1)[0], 0.0))
+        for k, b in sorted(cells.items())
+    }
+    for w in wins_list:
+        sps = port_sps.get(w["platform"], 0.0)
+        w["est_win_wall_s"] = round(w["steps"] / sps, 1) if sps > 0 else None
+    wins_list.sort(key=lambda w: w["ended"] or 0, reverse=True)
+
+    est_wins = [w["est_win_wall_s"] for w in wins_list if w["est_win_wall_s"] is not None]
+    fastest_port = max(port_sps.items(), key=lambda kv: kv[1]) if port_sps else (None, 0.0)
+    deadliest_clvl = max(death_by_clvl.items(), key=lambda kv: kv[1])[0] if any(death_by_clvl.values()) else None
+    top_class = None
+    if fin_classes:
+        best_cl = max(
+            fin_classes.items(),
+            key=lambda kv: (kv[1]["wins"], kv[1]["wins"] / max(1, kv[1]["completed"]), kv[1]["avg_clvl"] or 0),
+        )
+        top_class = {"class": best_cl[0], "wins": best_cl[1]["wins"], "completed": best_cl[1]["completed"]}
+
+    fin_killers = {
+        tier: [{"name": n, "count": cnt} for n, cnt in sorted(d.items(), key=lambda kv: (-kv[1], kv[0]))[:20]]
+        for tier, d in killers.items()
+    }
+    glob_fin = _finalize_balrog_bucket(glob)
+    return {
+        "label": label,
+        "campaign": campaign_id,
+        "totals": {
+            "runs": glob_fin["runs"],
+            "wins": glob_fin["wins"],
+            "deaths": glob_fin["deaths"],
+            "budgets": glob_fin["budgets"],
+            "completed": glob_fin["completed"],
+            "avg_win_steps": glob_fin["win_steps_avg"],
+            "p50_win_steps": glob_fin["win_steps_p50"],
+            "min_win_steps": glob_fin["win_steps_min"],
+            "avg_est_win_wall_s": round(sum(est_wins) / len(est_wins), 1) if est_wins else None,
+            "p50_est_win_wall_s": round(statistics.median(est_wins), 1) if est_wins else None,
+            "fastest_port": fastest_port[0],
+            "fastest_port_sps": round(fastest_port[1], 2) if fastest_port[0] else None,
+            "deadliest_clvl": deadliest_clvl,
+            "top_class": top_class,
+        },
+        "global": {
+            "milestones": glob_fin["milestones"],
+            "bands": glob_fin["bands"],
+            "survival": glob_fin["survival"],
+        },
+        "by_port": fin_ports,
+        "by_character": fin_chars,
+        "by_class": fin_classes,
+        "by_race": fin_races,
+        "cells": fin_cells,
+        "survival": glob_fin["survival"],
+        "death_by_clvl": {str(lv): death_by_clvl[lv] for lv in range(1, 41)},
+        "killers": fin_killers,
+        "wins_list": wins_list,
+        "milestones_order": list(BALROG_CLVL_MILESTONES),
+        "bands_order": [b[0] for b in BALROG_BANDS] + ["L40-Win"],
+    }
+
+
+def _in_campaign(record: dict[str, Any], campaign_id: str | None) -> bool:
+    if not campaign_id:
+        return False
+    if record.get("campaign") == campaign_id:
+        return True
+    build = record.get("build") or ""
+    return build == campaign_id or build.startswith(f"{campaign_id}-")
+
+
+def balrog_analytics(home: Path, active_campaign: str | None = None) -> dict[str, Any]:
+    """Cached Balrog queue analytics across all history and the active campaign."""
+    def build_from_records(records: list[dict[str, Any]]) -> dict[str, Any]:
+        current_recs = [r for r in records if _in_campaign(r, active_campaign)] if active_campaign else []
+        all_scope = _aggregate_balrog_scope(records, "All History", None)
+        cur_scope = _aggregate_balrog_scope(
+            current_recs,
+            f"Campaign {active_campaign}" if active_campaign else "Active Campaign",
+            active_campaign,
+        )
+        default_scope = "current" if cur_scope["totals"]["wins"] >= 5 else "all"
+        return {
+            "default_scope": default_scope,
+            "active_campaign": active_campaign,
+            "scopes": {"all": all_scope, "current": cur_scope},
+        }
+
+    db = run_records.open_ro(home)
+    if db is not None:
+        try:
+            with closing(db):
+                row = db.execute(
+                    "SELECT COUNT(*), COALESCE(MAX(rowid), 0) FROM runs WHERE queue = 'balrog'"
+                ).fetchone()
+                count, max_rowid = int(row[0] or 0), int(row[1] or 0)
+                slot = (str(home), "balrog_analytics")
+                key = (*slot, active_campaign or "", count, max_rowid)
+
+                def _load_db() -> dict[str, Any]:
+                    cur = db.execute(
+                        "SELECT id, platform, character, outcome, build, steps, clvl, max_dlvl, ended, "
+                        "json_extract(record, '$.wall_s'), "
+                        "json_extract(record, '$.campaign'), "
+                        "json_extract(record, '$.milestones'), "
+                        "json_extract(record, '$.resumed_from') IS NOT NULL, "
+                        "json_extract(record, '$.resumed_from.step'), "
+                        "json_extract(record, '$.resumed_from.restores'), "
+                        "json_extract(record, '$.death.killer'), "
+                        "json_extract(record, '$.death.cause') "
+                        "FROM runs "
+                        "WHERE queue = 'balrog' AND outcome IN ('reached', 'died', 'budget')"
+                    )
+                    recs = []
+                    for (
+                        rid, platform, character, outcome, build, steps, clvl, max_dlvl, ended,
+                        wall_s, campaign, ms_raw, is_resumed, r_step, r_restores, d_killer, d_cause,
+                    ) in cur:
+                        ms = None
+                        if ms_raw:
+                            try:
+                                ms = json.loads(ms_raw)
+                            except ValueError:
+                                ms = None
+                        recs.append({
+                            "id": rid,
+                            "platform": platform,
+                            "character": character,
+                            "outcome": outcome,
+                            "build": build,
+                            "steps": steps,
+                            "clvl": clvl,
+                            "max_dlvl": max_dlvl,
+                            "ended": ended,
+                            "wall_s": wall_s,
+                            "campaign": campaign,
+                            "milestones": ms,
+                            "resumed_from": {"step": r_step or 0, "restores": r_restores or 0} if is_resumed else None,
+                            "death": {"killer": d_killer or "", "cause": d_cause or ""},
+                        })
+                    return build_from_records(recs)
+
+                return _cache_get_or_set(slot, key, _load_db)
+        except sqlite3.Error:
+            pass
+
+    log = home / "runs.jsonl"
+    try:
+        st = log.stat()
+    except OSError:
+        return build_from_records([])
+    slot = (str(home), "balrog_analytics_jsonl")
+    key = (*slot, active_campaign or "", st.st_mtime_ns, st.st_size)
+
+    def _load_jsonl() -> dict[str, Any]:
+        recs = []
+        try:
+            with log.open() as fh:
+                for line in fh:
+                    if '"balrog"' not in line:
+                        continue
+                    try:
+                        r = json.loads(line)
+                    except ValueError:
+                        continue
+                    if r.get("queue") == "balrog":
+                        recs.append(r)
+        except OSError:
+            pass
+        return build_from_records(recs)
+
+    return _cache_get_or_set(slot, key, _load_jsonl)
+
+
 def balrog_kills(home: Path, since: str = "") -> dict[str, Any]:
     """The Balrog queue's kills over every run it kept from ``since`` on:
     what falls, and whether the Balrog, Evil Iggy or an Ancient Multi-Hued
@@ -1964,6 +2374,15 @@ def split_queue(q: dict[str, Any]) -> dict[str, dict[str, Any]]:
             "smoke_findings": smoke_findings,
             "live": slim_live,
         },
+        "queue-balrog-charts": {
+            "now": now,
+            "config": q.get("config") or {},
+            "races": q.get("races") or [],
+            "classes": q.get("classes") or [],
+            "characters": q.get("characters") or [],
+            "qualification_campaign": q.get("qualification_campaign") or {},
+            "balrog_analytics": q.get("balrog_analytics") or {},
+        },
         "queue-coverage": {
             "now": now,
             "coverage": q.get("coverage"),
@@ -1999,6 +2418,7 @@ def _queue_data(
     include_archived: bool = True,
     include_runs: bool = True,
     include_balrog: bool = True,
+    include_balrog_charts: bool = True,
     include_builds: bool = True,
     include_subs: bool = True,
 ) -> dict[str, Any]:
@@ -2016,6 +2436,10 @@ def _queue_data(
     campaign: dict[str, Any] = {}
     active_findings: list[dict[str, Any]] = []
     findings_summary: dict[str, int] = {"blocking": 0, "cleared": 0, "stalls": 0, "groups": 0, "shown_groups": 0}
+    active_campaign_id: str | None = None
+    if config.get("qualification_enabled") and (include_balrog or include_balrog_charts):
+        qual_meta = read_json(home / "qualification.json") or {}
+        active_campaign_id = qual_meta.get("active") or None
     if include_balrog:
         balrog_state = read_json(home / "state-balrog.json") or {"items": {}, "order": []}
         balrog_ports = config.get("balrog_platforms") or sorted({k.split("/", 1)[0] for k in balrog_state["items"]})
@@ -2026,6 +2450,7 @@ def _queue_data(
                         "planned_total": len(config.get("qualification_platforms") or config.get("build_platforms") or []) * len(CHARACTERS)}
             pinned = campaigns.balrog()
             balrog_state = pinned.state if pinned else {"items": {}, "order": []}
+            active_campaign_id = campaign.get("active") or active_campaign_id
         active_findings, findings_summary = balrog_findings_with_summary(
             home,
             campaign.get("active") if campaign else None,
@@ -2084,6 +2509,7 @@ def _queue_data(
         "balrog_findings": active_findings,
         "balrog_findings_summary": findings_summary,
         "balrog_kills": balrog_kills(home, since) if include_balrog else {},
+        "balrog_analytics": balrog_analytics(home, active_campaign_id) if include_balrog_charts else {},
         "monsters": monster_stats(home, since) if include_monsters else {"creatures": {}, "runs": 0, "since": ""},
         "coverage": coverage(home) if include_coverage else None,
         "build_queue": (read_json(home / "state-build.json") or {"platforms": {}}) if include_builds else {"platforms": {}},
@@ -2122,6 +2548,7 @@ def queue_section(section: str) -> dict[str, Any]:
             include_archived=False,
             include_runs=False,
             include_balrog=False,
+            include_balrog_charts=False,
             include_builds=False,
             include_subs=True,
         )
@@ -2134,6 +2561,7 @@ def queue_section(section: str) -> dict[str, Any]:
             include_archived=False,
             include_runs=True,
             include_balrog=False,
+            include_balrog_charts=False,
             include_builds=True,
             include_subs=False,
         )
@@ -2146,10 +2574,23 @@ def queue_section(section: str) -> dict[str, Any]:
             include_archived=False,
             include_runs=True,
             include_balrog=True,
+            include_balrog_charts=False,
             include_builds=False,
             include_subs=False,
         )
         return split_queue(data)["queue-balrog"]
+    if section == "balrog_charts":
+        config = q.load_config()
+        active_camp = (read_json(home / "qualification.json") or {}).get("active") if config.get("qualification_enabled") else None
+        return {
+            "now": time.time(),
+            "config": config,
+            "races": list(RACE_KEYS),
+            "classes": list(CLASSES),
+            "characters": sorted(CHARACTERS),
+            "qualification_campaign": {"enabled": bool(config.get("qualification_enabled")), "active": active_camp},
+            "balrog_analytics": balrog_analytics(home, active_camp),
+        }
     if section == "history":
         data = _queue_data(
             include_coverage=False,
@@ -2158,6 +2599,7 @@ def queue_section(section: str) -> dict[str, Any]:
             include_archived=True,
             include_runs=True,
             include_balrog=False,
+            include_balrog_charts=False,
             include_builds=False,
             include_subs=False,
         )
@@ -2170,6 +2612,7 @@ def queue_section(section: str) -> dict[str, Any]:
             include_archived=False,
             include_runs=True,
             include_balrog=True,
+            include_balrog_charts=False,
             include_builds=True,
             include_subs=True,
         )
@@ -2227,7 +2670,7 @@ def make_handler() -> type[BaseHTTPRequestHandler]:
                 body = json.dumps(queue(), default=str).encode()
                 kind = "application/json"
             elif url.path.startswith("/api/queue_") and url.path[len("/api/queue_"):] in (
-                "summary", "live", "builds", "balrog", "coverage", "monsters", "history"
+                "summary", "live", "builds", "balrog", "balrog_charts", "coverage", "monsters", "history"
             ):
                 section = url.path[len("/api/queue_"):]
                 body = json.dumps(queue_section(section), default=str).encode()

@@ -1403,7 +1403,7 @@ console.log(JSON.stringify({{
         }
         slices = dashboard.split_queue(sample)
         self.assertEqual(set(slices), {"queue-summary", "queue-live", "queue-builds", "queue-balrog",
-                                       "queue-coverage", "queue-monsters", "queue-history"})
+                                       "queue-balrog-charts", "queue-coverage", "queue-monsters", "queue-history"})
         summary = slices["queue-summary"]
         by_id = {r["id"]: r for r in summary["live"]}
         # Only the top-ranked live run retains its screen in queue-summary; others are stripped.
@@ -1424,7 +1424,7 @@ console.log(JSON.stringify({{
 
         # Verify every /api/queue_* route serves its slice via make_handler().
         handler_cls = dashboard.make_handler()
-        for sec in ("summary", "live", "builds", "balrog", "coverage", "monsters", "history"):
+        for sec in ("summary", "live", "builds", "balrog", "balrog_charts", "coverage", "monsters", "history"):
             with mock.patch.object(dashboard, "queue_section", return_value={"section": sec}) as mocked:
                 h = object.__new__(handler_cls)
                 h.path = f"/api/queue_{sec}"
@@ -1639,3 +1639,236 @@ globalThis.fetch = async url => {
         self.assertIn("All builds", out["allCount"])
         self.assertIn("Failed to load", out["errCov"])
         self.assertIn("Load failed", out["errCount"])
+
+    def test_balrog_analytics_aggregates_speed_milestones_bands_cells_and_scopes(self) -> None:
+        from unittest import mock
+        from moria_playtest import queue as q
+        from moria_playtest import records as run_records
+
+        sample_records = [
+            # Campaign game-cur: 2 wins + 2 deaths + 1 budget (with resumed run & outlier clvl5)
+            {
+                "id": "r1-win-shot", "queue": "balrog", "platform": "plus4-cart", "character": "human-paladin",
+                "outcome": "reached", "campaign": "game-cur", "build": "game-cur-bot-1",
+                "steps": 4000000, "wall_s": 25000.0, "clvl": 40, "max_dlvl": 50, "ended": 500.0,
+                "milestones": {"clvl5": 7000, "clvl10": 27000, "clvl20": 150000, "clvl30": 500000, "clvl35": 900000, "clvl40": 3900000, "dl50": 3950000},
+                "features": {"huge_ignored": list(range(500))},
+            },
+            {
+                "id": "r2-win-resumed", "queue": "balrog", "platform": "c128", "character": "elf-mage",
+                "outcome": "reached", "campaign": "game-cur", "build": "game-cur-bot-1",
+                "steps": 4200000, "wall_s": 10000.0, "clvl": 40, "max_dlvl": 50, "ended": 600.0,
+                "resumed_from": {"step": 3200000, "restores": 2},
+                "milestones": {"clvl5": 8000, "clvl10": 28000, "clvl30": 600000, "clvl40": 4100000},
+            },
+            {
+                "id": "r3-die-outlier", "queue": "balrog", "platform": "plus4-cart", "character": "dwarf-warrior",
+                "outcome": "died", "campaign": "game-cur", "build": "game-cur-bot-1",
+                "steps": 220000, "wall_s": 1375.0, "clvl": 5, "max_dlvl": 4, "ended": 400.0,
+                "milestones": {"clvl5": 200000},
+                "death": {"killer": "Cave Orc", "cause": "Cave Orc"},
+            },
+            {
+                "id": "r4-die-endgame", "queue": "balrog", "platform": "c128", "character": "human-paladin",
+                "outcome": "died", "campaign": "game-cur", "build": "game-cur-bot-1",
+                "steps": 800000, "wall_s": 8000.0, "clvl": 32, "max_dlvl": 40, "ended": 450.0,
+                "milestones": {"clvl5": 7000, "clvl10": 25000, "clvl30": 520000},
+                "death": {"killer": "Ancient Red Dragon", "cause": "breath"},
+            },
+            {
+                "id": "r5-budget", "queue": "balrog", "platform": "plus4-cart", "character": "elf-mage",
+                "outcome": "budget", "campaign": "game-cur", "build": "game-cur-bot-1",
+                "steps": 100000, "wall_s": 625.0, "clvl": 18, "max_dlvl": 16, "ended": 460.0,
+                "milestones": {"clvl5": 6000, "clvl10": 21000},
+            },
+            # Older campaign record
+            {
+                "id": "r6-old-die", "queue": "balrog", "platform": "c128", "character": "dwarf-warrior",
+                "outcome": "died", "campaign": "game-old", "build": "game-old-bot-0",
+                "steps": 50000, "wall_s": 500.0, "clvl": 20, "max_dlvl": 18, "ended": 100.0,
+                "milestones": {"clvl5": 7000, "clvl10": 22000},
+                "death": {"killer": "Troll", "cause": "Troll"},
+            },
+            # Non-balrog & finding should be excluded
+            {
+                "id": "r7-smoke", "queue": "build", "platform": "c128", "character": "human-warrior",
+                "outcome": "reached", "campaign": "game-cur", "build": "game-cur-bot-1",
+                "steps": 1000, "wall_s": 10.0, "clvl": 10, "max_dlvl": 5, "ended": 700.0,
+            },
+        ]
+
+        for use_sqlite in (True, False):
+            with self.subTest(use_sqlite=use_sqlite), tempfile.TemporaryDirectory() as tmp:
+                home = Path(tmp)
+                if use_sqlite:
+                    for rec in sample_records:
+                        run_records.insert(rec, home)
+                else:
+                    (home / "runs.jsonl").write_text("".join(json.dumps(r) + "\n" for r in sample_records))
+                with mock.patch.object(dashboard, "_cache", {}):
+                    res = dashboard.balrog_analytics(home, "game-cur")
+
+                self.assertEqual(res["active_campaign"], "game-cur")
+                self.assertEqual(res["default_scope"], "all")  # only 2 wins in current (<5)
+                a = res["scopes"]["all"]
+                c = res["scopes"]["current"]
+                self.assertEqual(a["totals"]["runs"], 6)
+                self.assertEqual(c["totals"]["runs"], 5)
+                self.assertEqual(a["totals"]["wins"], 2)
+                self.assertEqual(a["totals"]["deaths"], 3)
+                self.assertEqual(a["totals"]["budgets"], 1)
+                self.assertEqual(a["totals"]["completed"], 5)
+
+                # Throughput subtracts resumed_from.step on r2-win-resumed: delta=1,000,000 wall=10,000
+                # c128 total delta = 1,000,000 + 800,000 + 50,000 = 1,850,000; wall = 10,000 + 8,000 + 500 = 18,500 => 100.0 steps/s
+                self.assertAlmostEqual(a["by_port"]["plus4-cart"]["steps_per_sec"], 160.0, places=2)
+                self.assertAlmostEqual(a["by_port"]["c128"]["steps_per_sec"], 100.0, places=2)
+                self.assertEqual(a["totals"]["fastest_port"], "plus4-cart")
+
+                # Median (p50) is immune to the 200k clvl5 outlier: sorted [6000, 7000, 7000, 7000, 8000, 200000] => p50=7000, avg=39167
+                l15 = a["global"]["bands"]["L1-5"]
+                self.assertEqual(l15["p50"], 7000)
+                self.assertGreater(l15["avg"], 35000)
+                self.assertEqual(l15["n"], 6)
+                self.assertEqual(a["global"]["bands"]["L5-10"]["p50"], 18000)
+                self.assertEqual(a["global"]["bands"]["L40-Win"]["p50"], 100000)
+
+                # Cells are lean: only BALROG_CELL_MILESTONES, no bands or survival
+                cell = a["cells"]["plus4-cart/human-paladin"]
+                self.assertNotIn("bands", cell)
+                self.assertNotIn("survival", cell)
+                self.assertNotIn("dl50", cell["milestones"])
+                self.assertIn("clvl10", cell["milestones"])
+                self.assertIn("clvl40", cell["milestones"])
+                self.assertEqual(cell["win_steps_p50"], 4000000)
+                self.assertEqual(cell["est_win_wall_p50_s"], 25000.0)
+
+                # Deaths & killer tiers
+                self.assertEqual(a["death_by_clvl"]["5"], 1)
+                self.assertEqual(a["death_by_clvl"]["20"], 1)
+                self.assertEqual(a["death_by_clvl"]["32"], 1)
+                self.assertEqual(a["killers"]["early"][0]["name"], "Cave Orc")
+                self.assertEqual(a["killers"]["mid"][0]["name"], "Troll")
+                self.assertEqual(a["killers"]["endgame"][0]["name"], "Ancient Red Dragon")
+
+                # wins_list includes est_win_wall_s and resumed flag
+                wins_by_id = {w["id"]: w for w in a["wins_list"]}
+                self.assertAlmostEqual(wins_by_id["r1-win-shot"]["est_win_wall_s"], 25000.0, places=1)
+                self.assertFalse(wins_by_id["r1-win-shot"]["resumed"])
+                self.assertTrue(wins_by_id["r2-win-resumed"]["resumed"])
+                self.assertEqual(wins_by_id["r2-win-resumed"]["restores"], 2)
+                self.assertAlmostEqual(wins_by_id["r2-win-resumed"]["est_win_wall_s"], 42000.0, places=1)
+
+        # Verify split_queue and queue_section("balrog_charts") wiring
+        with tempfile.TemporaryDirectory() as tmp:
+            home = Path(tmp)
+            config = self._setup_campaign(home, active="game-cur")
+            for rec in sample_records:
+                run_records.insert(rec, home)
+            with mock.patch.object(dashboard, "_cache", {}), \
+                    mock.patch.object(q, "HOME", home), mock.patch.object(q, "load_config", return_value=config):
+                sec = dashboard.queue_section("balrog_charts")
+                self.assertIn("balrog_analytics", sec)
+                self.assertEqual(sec["balrog_analytics"]["scopes"]["all"]["totals"]["runs"], 6)
+                slices = dashboard.split_queue(dashboard.queue())
+                self.assertIn("queue-balrog-charts", slices)
+                self.assertEqual(slices["queue-balrog-charts"]["balrog_analytics"]["scopes"]["all"]["totals"]["wins"], 2)
+
+    def test_dashboard_html_renders_balrog_charts_view(self) -> None:
+        import shutil
+        import subprocess
+        from unittest import mock
+        from moria_playtest import queue as q
+        from moria_playtest import records as run_records
+
+        node = shutil.which("node")
+        if not node:
+            self.skipTest("node is required to execute dashboard UI script tests")
+
+        with tempfile.TemporaryDirectory() as tmp:
+            home = Path(tmp)
+            config = self._setup_campaign(home, active="game-cur")
+            recs = [
+                {
+                    "id": "w1", "queue": "balrog", "platform": "plus4-cart", "character": "human-paladin",
+                    "outcome": "reached", "campaign": "game-cur", "build": "game-cur-bot-1",
+                    "steps": 4000000, "wall_s": 25000.0, "clvl": 40, "max_dlvl": 50, "ended": 500.0,
+                    "milestones": {"clvl5": 7000, "clvl10": 27000, "clvl20": 150000, "clvl30": 500000, "clvl35": 900000, "clvl40": 3900000},
+                },
+                {
+                    "id": "d1", "queue": "balrog", "platform": "c128", "character": "elf-mage",
+                    "outcome": "died", "campaign": "game-cur", "build": "game-cur-bot-1",
+                    "steps": 550000, "wall_s": 5500.0, "clvl": 30, "max_dlvl": 35, "ended": 400.0,
+                    "milestones": {"clvl5": 6500, "clvl10": 22000, "clvl30": 520000},
+                    "death": {"killer": "Balrog", "cause": "Balrog"},
+                },
+            ]
+            for rec in recs:
+                run_records.insert(rec, home)
+            with mock.patch.object(dashboard, "_cache", {}), \
+                    mock.patch.object(q, "HOME", home), mock.patch.object(q, "load_config", return_value=config):
+                payload = dashboard.queue_section("balrog_charts")
+
+        page = (Path(__file__).resolve().parents[1] / "dashboard" / "index.html").read_text()
+        start = page.index("<script>") + len("<script>")
+        end = page.index("</script>", start)
+        script = page[start:end]
+        harness = """
+const elems = {};
+const cls = () => ({toggle(){}, remove(){}, add(){}});
+const el = id => (elems[id] ||= {id, value: "all", innerHTML: "", textContent: "", title: "", hidden: false, style: {}, dataset: {}, classList: cls(), addEventListener(){}, closest(){return {classList: cls()};}, querySelector(){return null;}, querySelectorAll(){return [];}, options: []});
+globalThis.window = {innerWidth: 1200};
+globalThis.location = {hash: "#balrog-charts"};
+globalThis.setInterval = () => 0;
+globalThis.localStorage = {getItem(){return null;}, setItem(){}};
+globalThis.document = {
+  getElementById: el,
+  querySelector: () => null,
+  querySelectorAll: () => [],
+  addEventListener: () => {},
+  body: {},
+};
+globalThis.history = {replaceState(){}};
+const PAYLOAD = """ + json.dumps(payload) + """;
+globalThis.fetch = async url => {
+  if (String(url).includes("balrog_charts") || String(url).includes("balrog-charts")) {
+    return {ok: true, status: 200, json: async () => PAYLOAD};
+  }
+  return {ok: false, status: 500, json: async () => ({})};
+};
+""" + script + """
+setTimeout(() => {
+  qdata = PAYLOAD;
+  renderBalrogCharts(qdata);
+  // Also switch to time + avg + cum + port to exercise alternate branches
+  bcUnit = "time"; bcStat = "avg"; bcProgMode = "cum"; bcProgGroup = "port";
+  renderBalrogCharts(qdata);
+  console.log(JSON.stringify({
+    kpis: elems["bchart-kpis"].innerHTML,
+    prog: elems["bchart-progression"].innerHTML,
+    hm: elems["bchart-heatmap"].innerHTML,
+    speed: elems["bchart-port-speed"].innerHTML,
+    pace: elems["bchart-port-pace"].innerHTML,
+    chars: elems["bchart-chars"].innerHTML,
+    funnel: elems["bchart-funnel"].innerHTML,
+    deaths: elems["bchart-deaths"].innerHTML,
+    scatter: elems["bchart-scatter"].innerHTML,
+    killers: elems["bchart-killers"].innerHTML,
+  }));
+}, 10);
+"""
+        proc = subprocess.run([node], input=harness, capture_output=True, text=True)
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        out = json.loads(proc.stdout)
+        self.assertIn("Plus/4 Cartridge", out["kpis"])
+        self.assertIn("<svg", out["prog"])
+        self.assertIn("bchart-hm", out["hm"])
+        self.assertIn("Human Paladin", out["hm"])
+        self.assertIn("<svg", out["speed"])
+        self.assertIn("160.0/s", out["speed"])
+        self.assertIn("<svg", out["pace"])
+        self.assertIn("<svg", out["chars"])
+        self.assertIn("CL30", out["funnel"])
+        self.assertIn("<svg", out["deaths"])
+        self.assertIn("<circle", out["scatter"])
+        self.assertIn("Balrog", out["killers"])

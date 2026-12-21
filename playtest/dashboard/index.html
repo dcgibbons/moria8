@@ -338,6 +338,37 @@
   .subq .stat .v { font-size: 13px; }
   .ftable td, .ftable th { font-size: 11px; }
   .log { font-size: 11px; color: var(--muted); white-space: pre-wrap; max-height: 16rem; overflow: auto; margin: 0; }
+
+  /* Balrog Charts deep dive */
+  .bchart-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; margin-bottom: 10px; }
+  .bchart-group { display: inline-flex; align-items: center; gap: 4px; }
+  .bchart-group .dim { font-size: 11px; margin-right: 2px; }
+  .bchart-kpis { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 8px; margin-bottom: 12px; }
+  @media (max-width: 1250px) { .bchart-kpis { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+  @media (max-width: 680px) { .bchart-kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+  .bchart-grid2 { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 12px; }
+  @media (max-width: 1100px) { .bchart-grid2 { grid-template-columns: 1fr; } }
+  .bchart-svg { width: 100%; height: auto; display: block; }
+  .bchart-svg .grid { stroke: #2a2416; }
+  .bchart-svg .base { stroke: #3a3020; }
+  .bchart-svg .hit:hover { opacity: .82; }
+  .bchart-legend { display: flex; flex-wrap: wrap; gap: 4px 12px; margin-top: 6px; font-size: 11px; color: var(--muted); }
+  .bchart-legend i { display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin-right: 4px; vertical-align: -1px; }
+  .bchart-hm-wrap { overflow: auto; max-height: 36rem; border: 1px solid #241e12; border-radius: 3px; }
+  .bchart-hm { border-collapse: collapse; width: 100%; font-size: 10.5px; }
+  .bchart-hm th, .bchart-hm td { border: 1px solid #1e1910; padding: 2px 4px; text-align: right; white-space: nowrap; }
+  .bchart-hm thead th { position: sticky; top: 0; z-index: 2; background: var(--panel-light); color: var(--dim); text-align: center; font-weight: normal; font-size: 9.5px; }
+  .bchart-hm th.sticky-col, .bchart-hm td.sticky-col { position: sticky; left: 0; z-index: 1; background: var(--panel); text-align: left; }
+  .bchart-hm thead th.sticky-col { z-index: 3; background: var(--panel-light); }
+  .bchart-hm td.hm-cell { text-align: center; cursor: default; min-width: 3.1rem; }
+  .bchart-hm td.hm-empty { color: var(--dim); background: var(--black-soft); text-align: center; }
+  .bchart-hm td.hm-sum { color: var(--gold); background: rgba(255, 217, 61, 0.05); text-align: right; font-weight: 600; }
+  .bchart-hm .hm-cls { display: inline-block; width: 6px; height: 6px; border-radius: 1px; margin-right: 4px; vertical-align: 1px; }
+  .bchart-note { font-size: 11px; color: var(--dim); margin-top: 6px; }
+  .bchart-funnel { display: flex; flex-direction: column; gap: 4px; }
+  .bchart-frow { display: grid; grid-template-columns: 3.6rem 1fr 7.5rem; gap: 8px; align-items: center; font-size: 11px; }
+  .bchart-fbar { height: 15px; background: var(--track); border-radius: 2px; overflow: hidden; }
+  .bchart-fbar i { display: block; height: 100%; }
 </style>
 </head>
 <body>
@@ -358,6 +389,7 @@
     <div class="nav-group">
       <div class="nav-label">Deep Dives</div>
       <button class="nav-item" data-view="balrog"><span>Balrog Grid</span><span class="nav-badge" id="badge-balrog">–</span></button>
+      <button class="nav-item" data-view="balrog-charts"><span>Balrog Charts</span></button>
       <button class="nav-item" data-view="coverage"><span>Coverage</span></button>
       <button class="nav-item" data-view="monsters"><span>Monsters</span></button>
     </div>
@@ -499,7 +531,7 @@
       <!-- 5. Balrog Grid -->
       <div class="view" id="view-balrog">
         <section>
-          <h2><span>Balrog qualification</span><small id="bcount"></small></h2>
+          <h2><span>Balrog qualification</span><small id="bcount"></small><a class="jump" href="#balrog-charts" style="margin-left:10px">charts →</a></h2>
           <div class="filter-bar" id="balrog-filters">
             <button type="button" class="chip on" data-bfilter="all">All</button>
             <button type="button" class="chip" data-bfilter="won">Won (★)</button>
@@ -518,6 +550,137 @@
             <span class="dim">each cell: best clvl and depth; where the next game starts (a save, or L1) and runs; now, or the last game's end</span>
           </div>
         </section>
+      </div>
+
+      <!-- 5b. Balrog Charts -->
+      <div class="view" id="view-balrog-charts">
+        <div class="bchart-bar" id="bchart-controls">
+          <div class="bchart-group" id="bchart-scope-bar">
+            <span class="dim">Scope</span>
+            <button type="button" class="chip on" data-bc-scope="all">All History</button>
+            <button type="button" class="chip" data-bc-scope="current">Active Campaign</button>
+          </div>
+          <div class="bchart-group" id="bchart-unit-bar">
+            <span class="dim">Unit</span>
+            <button type="button" class="chip on" data-bc-unit="steps">Game Steps</button>
+            <button type="button" class="chip" data-bc-unit="time">Est. Wall Time</button>
+          </div>
+          <div class="bchart-group" id="bchart-stat-bar">
+            <span class="dim">Stat</span>
+            <button type="button" class="chip on" data-bc-stat="p50">Median (p50)</button>
+            <button type="button" class="chip" data-bc-stat="avg">Mean</button>
+          </div>
+          <select id="bchart-port-filter" aria-label="Filter Balrog charts by port"><option value="all">All ports</option></select>
+          <select id="bchart-class-filter" aria-label="Filter Balrog charts by class"><option value="all">All classes</option></select>
+        </div>
+        <div class="bchart-kpis" id="bchart-kpis"></div>
+        <section>
+          <h2>
+            <span>Level progression &amp; time per level band</span>
+            <small id="bchart-prog-meta"></small>
+          </h2>
+          <div class="bchart-bar">
+            <div class="bchart-group" id="bchart-prog-mode">
+              <button type="button" class="chip on" data-bc-pmode="bands">Per 5-Level Band</button>
+              <button type="button" class="chip" data-bc-pmode="cum">Cumulative</button>
+            </div>
+            <div class="bchart-group" id="bchart-prog-group">
+              <span class="dim">Group</span>
+              <button type="button" class="chip on" data-bc-pgroup="class">By Class</button>
+              <button type="button" class="chip" data-bc-pgroup="port">By Port</button>
+              <button type="button" class="chip" data-bc-pgroup="race">By Race</button>
+            </div>
+          </div>
+          <div id="bchart-progression"><span class="muted">loading…</span></div>
+        </section>
+        <section>
+          <h2>
+            <span>31 × Ports character matrix</span>
+            <small id="bchart-hm-meta"></small>
+          </h2>
+          <div class="bchart-bar">
+            <label class="dim" for="bchart-hm-metric">Metric</label>
+            <select id="bchart-hm-metric">
+              <option value="clvl30" selected>To CL30</option>
+              <option value="win">To Win</option>
+              <option value="clvl35">To CL35</option>
+              <option value="clvl20">To CL20</option>
+              <option value="clvl10">To CL10</option>
+              <option value="max_clvl">Best CL</option>
+              <option value="avg_clvl">Avg End CL</option>
+              <option value="runs">Attempts</option>
+            </select>
+            <label class="dim" for="bchart-hm-sort">Sort</label>
+            <select id="bchart-hm-sort">
+              <option value="class" selected>By Class</option>
+              <option value="race">By Race</option>
+              <option value="value">By Value</option>
+            </select>
+          </div>
+          <div class="bchart-hm-wrap" id="bchart-heatmap"><span class="muted">loading…</span></div>
+          <div class="bchart-note">Green = faster / higher; red = slower / lower. Est. wall time uses each port's observed delta_steps / wall_s throughput.</div>
+        </section>
+        <div class="bchart-grid2">
+          <section>
+            <h2><span>Port speed (steps/sec)</span><small>observed delta_steps / wall_s</small></h2>
+            <div id="bchart-port-speed"><span class="muted">loading…</span></div>
+          </section>
+          <section>
+            <h2>
+              <span>Port pacing</span>
+              <select id="bchart-port-metric" aria-label="Port pacing metric">
+                <option value="clvl30" selected>To CL30</option>
+                <option value="win">To Win</option>
+                <option value="clvl35">To CL35</option>
+                <option value="max_clvl">Best CL</option>
+              </select>
+            </h2>
+            <div id="bchart-port-pace"><span class="muted">loading…</span></div>
+          </section>
+        </div>
+        <section>
+          <h2>
+            <span>All 31 characters ranked</span>
+            <select id="bchart-char-metric" aria-label="Character ranking metric">
+              <option value="clvl30" selected>To CL30</option>
+              <option value="win">To Win</option>
+              <option value="clvl35">To CL35</option>
+              <option value="clvl20">To CL20</option>
+              <option value="surv30">Survival to CL30 %</option>
+              <option value="avg_clvl">Avg End CL</option>
+              <option value="wins">Total Wins</option>
+            </select>
+          </h2>
+          <div id="bchart-chars"><span class="muted">loading…</span></div>
+        </section>
+        <div class="bchart-grid2">
+          <section>
+            <h2><span>Survival funnel</span><small id="bchart-funnel-meta"></small></h2>
+            <div id="bchart-funnel"><span class="muted">loading…</span></div>
+          </section>
+          <section>
+            <h2><span>Deaths by character level</span><small>CL1–CL40</small></h2>
+            <div id="bchart-deaths"><span class="muted">loading…</span></div>
+          </section>
+        </div>
+        <div class="bchart-grid2">
+          <section>
+            <h2><span>Balrog wins scatter</span><small>X = steps · Y = est. wall hours · hollow = resumed</small></h2>
+            <div id="bchart-scatter"><span class="muted">loading…</span></div>
+          </section>
+          <section>
+            <h2>
+              <span>Deadliest killers</span>
+              <span class="bchart-group" id="bchart-killer-tier">
+                <button type="button" class="chip on" data-bc-ktier="all">All</button>
+                <button type="button" class="chip" data-bc-ktier="early">CL1-14</button>
+                <button type="button" class="chip" data-bc-ktier="mid">CL15-29</button>
+                <button type="button" class="chip" data-bc-ktier="endgame">CL30+</button>
+              </span>
+            </h2>
+            <div id="bchart-killers"><span class="muted">loading…</span></div>
+          </section>
+        </div>
       </div>
 
       <!-- 6. Coverage -->
@@ -665,10 +828,10 @@ const PALETTE = ["#000000","#ffffff","#68372b","#70a4b2","#6f3d86","#588d43","#3
                  "#6f4f25","#433900","#9a6759","#444444","#6c6c6c","#9ad284","#6c5eb5","#959595"];
 const LEVEL_BANDS = [[1, 1, "L1"], [2, 2, "L2"], [3, 4, "L3-4"], [5, 7, "L5-7"], [8, 99, "L8+"]];
 const BAND_COLORS = ["#e0603c", "#c57900", "#ffd93d", "#9ad284", "#7779dc"];
-const VIEWS = ["overview", "live", "smoke", "builds", "balrog", "coverage", "monsters", "milestones", "history", "legend"];
+const VIEWS = ["overview", "live", "smoke", "builds", "balrog", "balrog-charts", "coverage", "monsters", "milestones", "history", "legend"];
 const VIEW_TITLES = {
   overview: "Overview", live: "Live Fleet", smoke: "Smoke Queue", builds: "Build History",
-  balrog: "Balrog Grid", coverage: "Coverage", monsters: "Monsters",
+  balrog: "Balrog Grid", "balrog-charts": "Balrog Charts", coverage: "Coverage", monsters: "Monsters",
   milestones: "Milestones & Disk", history: "History & Rounds", legend: "Legend",
 };
 
@@ -677,6 +840,9 @@ let qdata = null, activeView = "overview", useFullQueueFallback = false, spotlig
 const loadedSlices = new Set();
 let liveQueueFilter = "all", livePortFilter = "all", liveBotFilter = "all";
 let balrogStatusFilter = "all", balrogPortFilter = "all";
+let bcScope = null, bcScopeUserSet = false, bcUnit = "steps", bcStat = "p50";
+let bcPort = "all", bcClass = "all", bcProgMode = "bands", bcProgGroup = "class";
+let bcHmMetric = "clvl30", bcHmSort = "class", bcPortMetric = "clvl30", bcCharMetric = "clvl30", bcKillerTier = "all";
 let covReleaseFilter = null, covByRelease = {}, covFetchSeq = 0, covInFlight = null;
 let renderedCovRel = null, renderedCovSig = "", lastCovHeaderHtml = "", lastCovFilterHtml = "";
 let monQuery = "", monSort = {key: "default", dir: -1};
@@ -702,6 +868,7 @@ const URLS = STATIC ? {
   live: () => `data/queue-live.json${bust()}`,
   builds: () => `data/queue-builds.json${bust()}`,
   balrog: () => `data/queue-balrog.json${bust()}`,
+  balrogCharts: () => `data/queue-balrog-charts.json${bust()}`,
   coverage: () => `data/queue-coverage.json${bust()}`,
   coverageRelease: rel => rel ? `data/coverage/${encodeURIComponent(rel)}.json${bust()}` : `data/queue-coverage.json${bust()}`,
   monsters: () => `data/queue-monsters.json${bust()}`,
@@ -718,6 +885,7 @@ const URLS = STATIC ? {
   live: () => "/api/queue_live",
   builds: () => "/api/queue_builds",
   balrog: () => "/api/queue_balrog",
+  balrogCharts: () => "/api/queue_balrog_charts",
   coverage: () => "/api/queue_coverage",
   coverageRelease: rel => rel ? `/api/coverage?build=${encodeURIComponent(rel)}` : "/api/coverage",
   monsters: () => "/api/queue_monsters",
@@ -2154,6 +2322,543 @@ function renderQueueHistory(q) {
   if ($("nruns")) $("nruns").textContent = `${q.runs || 0} runs recorded`;
 }
 
+// -- 5b. Balrog Charts --
+const CLASS_COLORS = {
+  warrior: "#e0603c",
+  mage: "#7779dc",
+  priest: "#9ad284",
+  rogue: "#ffd93d",
+  ranger: "#3ea7a0",
+  paladin: "#d68be0",
+};
+const SERIES_COLORS = ["#ffd93d", "#7779dc", "#9ad284", "#e0603c", "#3ea7a0", "#d68be0", "#f0a04b", "#8fb8e8"];
+
+function bcFmtSteps(n) {
+  if (n == null || !isFinite(n)) return "–";
+  if (Math.abs(n) >= 1e6) return `${(n / 1e6).toFixed(2)}M`;
+  if (Math.abs(n) >= 1e3) return `${(n / 1e3).toFixed(1)}k`;
+  return String(Math.round(n));
+}
+
+function bcFmtWall(sec) {
+  if (sec == null || !isFinite(sec) || sec < 0) return "–";
+  if (sec < 60) return `${Math.round(sec)}s`;
+  if (sec < 3600) return `${Math.round(sec / 60)}m`;
+  const h = sec / 3600;
+  return h >= 10 ? `${h.toFixed(1)}h` : `${h.toFixed(2)}h`;
+}
+
+function bcFmtVal(rawSteps, sps) {
+  if (rawSteps == null || !isFinite(rawSteps)) return "–";
+  if (bcUnit === "time") {
+    return (sps && sps > 0) ? bcFmtWall(rawSteps / sps) : "–";
+  }
+  return bcFmtSteps(rawSteps);
+}
+
+function bcDisplayVal(rawSteps, sps) {
+  if (rawSteps == null || !isFinite(rawSteps)) return null;
+  if (bcUnit === "time") return (sps && sps > 0) ? rawSteps / sps : null;
+  return rawSteps;
+}
+
+function bcGlobalSps(scope) {
+  let ds = 0, ws = 0;
+  Object.values((scope && scope.by_port) || {}).forEach(p => {
+    ds += p.total_steps || 0;
+    ws += p.total_wall_s || 0;
+  });
+  return ws > 0 ? ds / ws : 0;
+}
+
+function bcPickStat(entry) {
+  if (!entry) return null;
+  const v = entry[bcStat];
+  return (v != null && isFinite(v)) ? v : (entry.avg != null ? entry.avg : null);
+}
+
+function bcHeatColor(val, minV, maxV, higherIsBetter) {
+  if (val == null || !isFinite(val)) return "";
+  if (maxV <= minV) return "rgba(197, 121, 0, 0.25)";
+  let t = (val - minV) / (maxV - minV);
+  if (!higherIsBetter) t = 1 - t;
+  t = Math.max(0, Math.min(1, t));
+  const r = t < 0.5 ? 224 - (224 - 197) * (t * 2) : 197 - (197 - 154) * ((t - 0.5) * 2);
+  const g = t < 0.5 ? 96 + (169 - 96) * (t * 2) : 169 + (210 - 169) * ((t - 0.5) * 2);
+  const b = t < 0.5 ? 60 - (60 - 20) * (t * 2) : 20 + (132 - 20) * ((t - 0.5) * 2);
+  return `rgba(${Math.round(r)}, ${Math.round(g)}, ${Math.round(b)}, 0.34)`;
+}
+
+function bcBucketMetric(bucket, metric, sps) {
+  if (!bucket) return {raw: null, val: null, text: "–", n: 0, higherIsBetter: false};
+  if (metric === "win") {
+    const raw = bcStat === "p50" ? (bucket.win_steps_p50 ?? bucket.win_steps_avg) : (bucket.win_steps_avg ?? bucket.win_steps_p50);
+    return {raw, val: bcDisplayVal(raw, sps), text: bcFmtVal(raw, sps), n: bucket.win_n || 0, higherIsBetter: false};
+  }
+  if (metric.startsWith("clvl")) {
+    const e = (bucket.milestones || {})[metric];
+    const raw = bcPickStat(e);
+    return {raw, val: bcDisplayVal(raw, sps), text: bcFmtVal(raw, sps), n: e ? e.n : 0, higherIsBetter: false};
+  }
+  if (metric === "max_clvl") {
+    const v = bucket.max_clvl || null;
+    return {raw: v, val: v, text: v ? `L${v}` : "–", n: bucket.runs || 0, higherIsBetter: true};
+  }
+  if (metric === "avg_clvl") {
+    const v = bucket.avg_clvl;
+    return {raw: v, val: v, text: v != null ? `L${v.toFixed(1)}` : "–", n: bucket.completed || 0, higherIsBetter: true};
+  }
+  if (metric === "runs") {
+    const v = bucket.runs || 0;
+    return {raw: v, val: v, text: v ? String(v) : "–", n: v, higherIsBetter: true};
+  }
+  if (metric === "wins") {
+    const v = bucket.wins || 0;
+    return {raw: v, val: v, text: v ? String(v) : "0", n: bucket.completed || 0, higherIsBetter: true};
+  }
+  if (metric === "surv30") {
+    const c = bucket.completed || 0;
+    const s = ((bucket.survival || {})["30"]) || 0;
+    const v = c > 0 ? (s / c) * 100 : null;
+    return {raw: v, val: v, text: v != null ? `${v.toFixed(1)}%` : "–", n: c, higherIsBetter: true};
+  }
+  return {raw: null, val: null, text: "–", n: 0, higherIsBetter: false};
+}
+
+function bcPopulateSelect(id, options, currentVal, allLabel) {
+  const sel = $(id);
+  if (!sel) return;
+  const want = `<option value="all">${esc(allLabel)}</option>` +
+    options.map(([v, label]) => `<option value="${esc(v)}"${v === currentVal ? " selected" : ""}>${esc(label)}</option>`).join("");
+  if (sel.innerHTML !== want) sel.innerHTML = want;
+  sel.value = options.some(([v]) => v === currentVal) ? currentVal : "all";
+}
+
+function renderBalrogCharts(q) {
+  const ba = q && q.balrog_analytics;
+  if (!ba || !ba.scopes) {
+    if ($("bchart-progression")) $("bchart-progression").innerHTML = `<span class="muted">waiting for Balrog analytics…</span>`;
+    return;
+  }
+  if (!bcScopeUserSet || bcScope === null) {
+    bcScope = ba.default_scope || "all";
+  }
+  const scope = ba.scopes[bcScope] || ba.scopes.all;
+  if (!scope) return;
+
+  // Sync chip states
+  document.querySelectorAll("#bchart-scope-bar button[data-bc-scope]").forEach(btn => {
+    btn.classList.toggle("on", btn.dataset.bcScope === bcScope);
+    if (btn.dataset.bcScope === "current") {
+      const curRuns = (ba.scopes.current && ba.scopes.current.totals && ba.scopes.current.totals.runs) || 0;
+      btn.title = ba.active_campaign ? `${ba.active_campaign} (${curRuns} runs)` : "No active campaign";
+    }
+  });
+  document.querySelectorAll("#bchart-unit-bar button[data-bc-unit]").forEach(btn => btn.classList.toggle("on", btn.dataset.bcUnit === bcUnit));
+  document.querySelectorAll("#bchart-stat-bar button[data-bc-stat]").forEach(btn => btn.classList.toggle("on", btn.dataset.bcStat === bcStat));
+  document.querySelectorAll("#bchart-prog-mode button[data-bc-pmode]").forEach(btn => btn.classList.toggle("on", btn.dataset.bcPmode === bcProgMode));
+  document.querySelectorAll("#bchart-prog-group button[data-bc-pgroup]").forEach(btn => btn.classList.toggle("on", btn.dataset.bcPgroup === bcProgGroup));
+  document.querySelectorAll("#bchart-killer-tier button[data-bc-ktier]").forEach(btn => btn.classList.toggle("on", btn.dataset.bcKtier === bcKillerTier));
+
+  const allPorts = Object.keys(scope.by_port || {}).sort();
+  const allClasses = Object.keys(scope.by_class || {}).sort();
+  bcPopulateSelect("bchart-port-filter", allPorts.map(p => [p, PORT_NAMES[p] || p]), bcPort, "All ports");
+  bcPopulateSelect("bchart-class-filter", allClasses.map(c => [c, cap(c)]), bcClass, "All classes");
+  if (bcPort !== "all" && !allPorts.includes(bcPort)) bcPort = "all";
+  if (bcClass !== "all" && !allClasses.includes(bcClass)) bcClass = "all";
+
+  const gSps = bcGlobalSps(scope);
+  const activeSps = (bcPort !== "all" && scope.by_port[bcPort] && scope.by_port[bcPort].steps_per_sec) || gSps;
+  const tot = scope.totals || {};
+
+  // KPI strip
+  if ($("bchart-kpis")) {
+    const fastestWin = (scope.wins_list || []).reduce((best, w) => (!best || w.steps < best.steps) ? w : best, null);
+    const paceSteps = bcStat === "p50" ? (tot.p50_win_steps ?? tot.avg_win_steps) : (tot.avg_win_steps ?? tot.p50_win_steps);
+    const paceWall = bcStat === "p50" ? (tot.p50_est_win_wall_s ?? tot.avg_est_win_wall_s) : (tot.avg_est_win_wall_s ?? tot.p50_est_win_wall_s);
+    const dlv = tot.deadliest_clvl;
+    const dlvCnt = dlv ? ((scope.death_by_clvl || {})[String(dlv)] || 0) : 0;
+    const topCl = tot.top_class;
+    $("bchart-kpis").innerHTML = [
+      ["Balrog runs", (tot.runs || 0).toLocaleString(), `${tot.wins || 0} wins · ${tot.deaths || 0} died · ${tot.budgets || 0} budget`],
+      ["Fastest win", fastestWin ? bcFmtSteps(fastestWin.steps) : "–", fastestWin ? `${bcFmtWall(fastestWin.est_win_wall_s)} · ${cap(fastestWin.character)} (${PORT_NAMES[fastestWin.platform] || fastestWin.platform})` : "no wins in scope"],
+      [`Win pace (${bcStat === "p50" ? "p50" : "mean"})`, bcFmtSteps(paceSteps), paceWall != null ? `est. ${bcFmtWall(paceWall)}` : "–"],
+      ["Fastest port", tot.fastest_port ? (PORT_NAMES[tot.fastest_port] || tot.fastest_port) : "–", tot.fastest_port_sps ? `${tot.fastest_port_sps.toFixed(1)} steps/s` : "–"],
+      ["Deadliest level", dlv ? `CL${dlv}` : "–", dlv ? `${dlvCnt.toLocaleString()} deaths` : "–"],
+      ["Leading class", topCl ? cap(topCl.class) : "–", topCl ? `${topCl.wins} wins / ${topCl.completed} done` : "–"],
+    ].map(([k, v, sub]) => `<div class="kpi"><div class="k">${esc(k)}</div><div class="v">${esc(v)}</div><div class="sub">${esc(sub)}</div></div>`).join("");
+  }
+
+  bcRenderProgression(scope, activeSps, gSps);
+  bcRenderHeatmap(scope, allPorts, gSps);
+  bcRenderPortCharts(scope, allPorts, gSps);
+  bcRenderCharRanking(scope, activeSps);
+  bcRenderFunnelAndDeaths(scope);
+  bcRenderScatterAndKillers(scope, gSps);
+}
+
+function bcRenderProgression(scope, activeSps, gSps) {
+  const el = $("bchart-progression");
+  if (!el) return;
+  const xKeys = bcProgMode === "bands"
+    ? (scope.bands_order || ["L1-5", "L5-10", "L10-15", "L15-20", "L20-25", "L25-30", "L30-35", "L35-40", "L40-Win"])
+    : [...(scope.milestones_order || ["clvl5", "clvl10", "clvl15", "clvl20", "clvl25", "clvl30", "clvl35", "clvl40"]), "win"];
+  const xLabel = k => k === "win" ? "Win" : k.startsWith("clvl") ? `CL${k.slice(4)}` : k;
+  const getEntry = (bk, k) => {
+    if (!bk) return null;
+    if (bcProgMode === "bands") return (bk.bands || {})[k] || null;
+    if (k === "win") {
+      if (!bk.win_n) return null;
+      return {avg: bk.win_steps_avg, p50: bk.win_steps_p50 ?? bk.win_steps_avg, n: bk.win_n};
+    }
+    return (bk.milestones || {})[k] || null;
+  };
+  const series = [];
+  if (bcProgGroup === "class") {
+    Object.entries(scope.by_class || {}).sort((a, b) => a[0].localeCompare(b[0])).forEach(([k, bk]) => {
+      if (bcClass !== "all" && k !== bcClass) return;
+      series.push({name: cap(k), color: CLASS_COLORS[k] || SERIES_COLORS[series.length % SERIES_COLORS.length], bk, sps: activeSps});
+    });
+  } else if (bcProgGroup === "port") {
+    const entries = Object.entries(scope.by_port || {})
+      .filter(([k]) => bcPort === "all" || k === bcPort)
+      .sort((a, b) => (b[1].runs || 0) - (a[1].runs || 0))
+      .slice(0, 6);
+    entries.forEach(([k, bk], i) => {
+      series.push({name: PORT_NAMES[k] || k, color: SERIES_COLORS[i % SERIES_COLORS.length], bk, sps: bk.steps_per_sec || gSps});
+    });
+  } else {
+    Object.entries(scope.by_race || {})
+      .sort((a, b) => (b[1].runs || 0) - (a[1].runs || 0))
+      .forEach(([k, bk], i) => {
+        series.push({name: cap(k), color: SERIES_COLORS[i % SERIES_COLORS.length], bk, sps: activeSps});
+      });
+  }
+  const ovBk = {
+    bands: (scope.global && scope.global.bands) || {},
+    milestones: (scope.global && scope.global.milestones) || {},
+    win_n: (scope.totals && scope.totals.wins) || 0,
+    win_steps_avg: scope.totals && scope.totals.avg_win_steps,
+    win_steps_p50: scope.totals && scope.totals.p50_win_steps,
+  };
+  let yMax = 0;
+  const evalSeries = (bk, sps) => xKeys.map(k => {
+    const e = getEntry(bk, k);
+    const raw = bcPickStat(e);
+    const val = bcDisplayVal(raw, sps);
+    if (val != null && val > yMax) yMax = val;
+    return {k, e, raw, val, sps};
+  });
+  const ovPts = evalSeries(ovBk, activeSps);
+  const sPts = series.map(s => ({...s, pts: evalSeries(s.bk, s.sps)}));
+  if ($("bchart-prog-meta")) {
+    $("bchart-prog-meta").textContent = `${scope.label} · ${bcStat === "p50" ? "median (p50)" : "mean"} · ${bcUnit === "time" ? "est. wall time" : "game steps"}`;
+  }
+  if (yMax <= 0) {
+    el.innerHTML = `<span class="muted">no milestone/band data in this scope yet</span>`;
+    return;
+  }
+  const W = 900, H = 260, L = 58, R = 18, T = 16, B = 28;
+  const X = i => L + (xKeys.length > 1 ? i / (xKeys.length - 1) : 0.5) * (W - L - R);
+  const Y = v => T + (1 - v / (yMax * 1.08)) * (H - T - B);
+  const fmtY = v => bcUnit === "time" ? bcFmtWall(v) : bcFmtSteps(v);
+  let svg = `<svg class="bchart-svg" viewBox="0 0 ${W} ${H}" role="img" aria-label="Level progression chart">`;
+  [0, 0.25, 0.5, 0.75, 1].forEach(f => {
+    const y = Y(yMax * 1.08 * f);
+    svg += `<line class="${f ? "grid" : "base"}" x1="${L}" x2="${W - R}" y1="${y.toFixed(1)}" y2="${y.toFixed(1)}"/>` +
+      `<text x="${L - 6}" y="${(y + 3).toFixed(1)}" text-anchor="end">${esc(fmtY(yMax * 1.08 * f))}</text>`;
+  });
+  xKeys.forEach((k, i) => {
+    svg += `<text x="${X(i).toFixed(1)}" y="${H - 8}" text-anchor="middle">${esc(xLabel(k))}</text>`;
+  });
+  const linePath = pts => {
+    let d = "";
+    pts.forEach((p, i) => {
+      if (p.val == null) return;
+      const prev = i > 0 ? pts[i - 1].val : null;
+      d += `${prev == null ? "M" : "L"}${X(i).toFixed(1)},${Y(p.val).toFixed(1)}`;
+    });
+    return d;
+  };
+  svg += `<path d="${linePath(ovPts)}" fill="none" stroke="var(--paper)" stroke-opacity=".45" stroke-width="1.6" stroke-dasharray="4 3"/>`;
+  sPts.forEach(s => {
+    svg += `<path d="${linePath(s.pts)}" fill="none" stroke="${s.color}" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>`;
+    s.pts.forEach((p, i) => {
+      if (p.val == null || !p.e) return;
+      const est = p.sps > 0 ? ` · est ${bcFmtWall(p.raw / p.sps)}` : "";
+      const tip = `${s.name} · ${xLabel(p.k)}\np50: ${bcFmtSteps(p.e.p50 ?? p.e.avg)} · avg: ${bcFmtSteps(p.e.avg)} · n=${p.e.n}${est}`;
+      svg += `<circle class="hit" cx="${X(i).toFixed(1)}" cy="${Y(p.val).toFixed(1)}" r="3.2" fill="${s.color}" data-tip="${esc(tip)}"/>`;
+    });
+  });
+  svg += `</svg><div class="bchart-legend"><span><i style="background:rgba(240,229,189,.5)"></i>Overall</span>` +
+    sPts.map(s => `<span><i style="background:${s.color}"></i>${esc(s.name)}</span>`).join("") + `</div>`;
+  el.innerHTML = svg;
+}
+
+function bcRenderHeatmap(scope, allPorts, gSps) {
+  const el = $("bchart-heatmap");
+  if (!el) return;
+  const ports = bcPort === "all" ? allPorts : allPorts.filter(p => p === bcPort);
+  const chars = Object.keys(scope.by_character || {}).filter(ch => bcClass === "all" || ch.endsWith(`-${bcClass}`));
+  const cells = scope.cells || {};
+  const higherIsBetter = ["max_clvl", "avg_clvl", "runs"].includes(bcHmMetric);
+  if ($("bchart-hm-meta")) {
+    $("bchart-hm-meta").textContent = `${chars.length} chars × ${ports.length} ports · ${bcStat === "p50" ? "p50" : "mean"}`;
+  }
+  if (!chars.length || !ports.length) {
+    el.innerHTML = `<span class="muted">no matching character/port cells</span>`;
+    return;
+  }
+  let minV = Infinity, maxV = -Infinity;
+  const matrix = {};
+  chars.forEach(ch => {
+    matrix[ch] = {};
+    ports.forEach(p => {
+      const c = cells[`${p}/${ch}`];
+      const sps = (scope.by_port[p] && scope.by_port[p].steps_per_sec) || gSps;
+      const m = bcBucketMetric(c, bcHmMetric, sps);
+      matrix[ch][p] = {c, sps, m};
+      if (m.val != null && isFinite(m.val) && m.raw > 0) {
+        if (m.val < minV) minV = m.val;
+        if (m.val > maxV) maxV = m.val;
+      }
+    });
+  });
+  const rowSum = ch => bcBucketMetric(scope.by_character[ch], bcHmMetric, gSps);
+  const sortedChars = chars.slice().sort((a, b) => {
+    if (bcHmSort === "value") {
+      const va = rowSum(a).val, vb = rowSum(b).val;
+      if (va == null && vb == null) return a.localeCompare(b);
+      if (va == null) return 1;
+      if (vb == null) return -1;
+      return higherIsBetter ? vb - va : va - vb;
+    }
+    if (bcHmSort === "race") return a.localeCompare(b);
+    const ca = a.split("-").pop(), cb = b.split("-").pop();
+    return ca.localeCompare(cb) || a.localeCompare(b);
+  });
+  let html = `<table class="bchart-hm"><thead><tr><th class="sticky-col">Character</th>` +
+    ports.map(p => `<th title="${esc(PORT_NAMES[p] || p)}">${esc(p)}</th>`).join("") +
+    `<th>All</th></tr></thead><tbody>`;
+  sortedChars.forEach(ch => {
+    const cls = ch.split("-").pop();
+    const rs = rowSum(ch);
+    html += `<tr><td class="sticky-col"><span class="hm-cls" style="background:${CLASS_COLORS[cls] || "var(--gold)"}"></span>${esc(cap(ch))}</td>`;
+    ports.forEach(p => {
+      const {c, sps, m} = matrix[ch][p];
+      if (!c || m.val == null) {
+        const tip = c ? `${cap(ch)} @ ${PORT_NAMES[p] || p}\n${c.runs} runs · ${c.wins} wins · best CL${c.max_clvl}` : `${cap(ch)} @ ${PORT_NAMES[p] || p}\nno runs`;
+        html += `<td class="hm-empty" data-tip="${esc(tip)}">·</td>`;
+      } else {
+        const bg = bcHeatColor(m.val, minV, maxV, higherIsBetter);
+        const msLines = Object.entries(c.milestones || {}).map(([k, v]) => `${k}: p50 ${bcFmtSteps(v.p50)} / avg ${bcFmtSteps(v.avg)} (n=${v.n})`).join("\n");
+        const tip = `${cap(ch)} @ ${PORT_NAMES[p] || p}\nruns ${c.runs} · wins ${c.wins} · best CL${c.max_clvl} · avg CL${c.avg_clvl ?? "–"}` +
+          (c.win_n ? `\nwin: p50 ${bcFmtSteps(c.win_steps_p50)} / avg ${bcFmtSteps(c.win_steps_avg)} · est ${bcFmtWall(bcStat === "p50" ? c.est_win_wall_p50_s : c.est_win_wall_s)}` : "") +
+          (msLines ? `\n${msLines}` : "") +
+          (sps > 0 ? `\nport speed: ${sps.toFixed(1)} steps/s` : "");
+        html += `<td class="hm-cell" style="background:${bg}" data-tip="${esc(tip)}">${esc(m.text)}</td>`;
+      }
+    });
+    html += `<td class="hm-sum">${esc(rs.text)}</td></tr>`;
+  });
+  el.innerHTML = html + `</tbody></table>`;
+}
+
+function bcRenderHBar(el, rows, {maxVal, formatText, unitLabel = "", emptyMsg = "no data"}) {
+  if (!el) return;
+  if (!rows.length || maxVal <= 0) {
+    el.innerHTML = `<span class="muted">${esc(emptyMsg)}</span>`;
+    return;
+  }
+  const rowH = 19, L = 148, R = 98, T = 6, B = 6, W = 540;
+  const H = T + B + rows.length * rowH;
+  const barW = W - L - R;
+  let svg = `<svg class="bchart-svg" viewBox="0 0 ${W} ${H}" role="img">`;
+  rows.forEach((r, i) => {
+    const y = T + i * rowH;
+    const w = Math.max(2, (r.val / maxVal) * barW);
+    svg += `<text x="${L - 6}" y="${y + 13}" text-anchor="end">${esc(r.label)}</text>` +
+      `<rect class="hit" x="${L}" y="${y + 3}" width="${w.toFixed(1)}" height="${rowH - 6}" rx="2" fill="${r.color}" data-tip="${esc(r.tip)}"/>` +
+      `<text x="${(L + w + 5).toFixed(1)}" y="${y + 13}" style="fill:var(--paper)">${esc(formatText(r))}${esc(unitLabel)}</text>`;
+  });
+  el.innerHTML = svg + `</svg>`;
+}
+
+function bcRenderPortCharts(scope, allPorts, gSps) {
+  const speedRows = allPorts
+    .map(p => ({p, bk: scope.by_port[p]}))
+    .filter(x => x.bk && x.bk.steps_per_sec > 0)
+    .sort((a, b) => b.bk.steps_per_sec - a.bk.steps_per_sec)
+    .map((x, i) => {
+      const refWin = bcStat === "p50" ? (scope.totals.p50_win_steps || scope.totals.avg_win_steps) : (scope.totals.avg_win_steps || scope.totals.p50_win_steps);
+      const est = refWin ? bcFmtWall(refWin / x.bk.steps_per_sec) : "–";
+      return {
+        label: PORT_NAMES[x.p] || x.p,
+        val: x.bk.steps_per_sec,
+        color: SERIES_COLORS[i % SERIES_COLORS.length],
+        text: `${x.bk.steps_per_sec.toFixed(1)}/s (${est})`,
+        tip: `${PORT_NAMES[x.p] || x.p}\nspeed: ${x.bk.steps_per_sec.toFixed(2)} steps/s\nest. win: ${est}\nruns: ${x.bk.runs} · wins: ${x.bk.wins}`,
+      };
+    });
+  bcRenderHBar($("bchart-port-speed"), speedRows, {
+    maxVal: Math.max(0, ...speedRows.map(r => r.val)),
+    formatText: r => r.text,
+  });
+
+  const hib = bcPortMetric === "max_clvl";
+  const paceRows = allPorts
+    .map(p => {
+      const bk = scope.by_port[p];
+      const sps = (bk && bk.steps_per_sec) || gSps;
+      const m = bcBucketMetric(bk, bcPortMetric, sps);
+      return {p, bk, m, sps};
+    })
+    .filter(x => x.m.val != null && x.m.val > 0)
+    .sort((a, b) => hib ? b.m.val - a.m.val : a.m.val - b.m.val)
+    .map((x, i) => ({
+      label: PORT_NAMES[x.p] || x.p,
+      val: x.m.val,
+      color: x.p === bcPort ? "var(--gold)" : SERIES_COLORS[i % SERIES_COLORS.length],
+      text: `${x.m.text} (n=${x.m.n})`,
+      tip: `${PORT_NAMES[x.p] || x.p}\n${bcPortMetric}: ${x.m.text} (n=${x.m.n})\nspeed: ${x.sps ? x.sps.toFixed(1) : "–"} steps/s · wins: ${x.bk.wins}`,
+    }));
+  bcRenderHBar($("bchart-port-pace"), paceRows, {
+    maxVal: Math.max(0, ...paceRows.map(r => r.val)),
+    formatText: r => r.text,
+    emptyMsg: "no data for this metric",
+  });
+}
+
+function bcRenderCharRanking(scope, activeSps) {
+  const hib = ["surv30", "avg_clvl", "wins"].includes(bcCharMetric);
+  const rows = Object.entries(scope.by_character || {})
+    .filter(([ch]) => bcClass === "all" || ch.endsWith(`-${bcClass}`))
+    .map(([ch, bk]) => ({ch, cls: ch.split("-").pop(), bk, m: bcBucketMetric(bk, bcCharMetric, activeSps)}))
+    .filter(x => x.m.val != null && (hib ? x.m.val >= 0 : x.m.val > 0))
+    .sort((a, b) => hib ? (b.m.val - a.m.val || a.ch.localeCompare(b.ch)) : (a.m.val - b.m.val || a.ch.localeCompare(b.ch)))
+    .map(x => ({
+      label: cap(x.ch),
+      val: Math.max(0.01, x.m.val),
+      color: CLASS_COLORS[x.cls] || "var(--gold)",
+      text: `${x.m.text} (n=${x.m.n})`,
+      tip: `${cap(x.ch)}\n${bcCharMetric}: ${x.m.text} (n=${x.m.n})\nruns: ${x.bk.runs} · wins: ${x.bk.wins} · best CL${x.bk.max_clvl} · avg CL${x.bk.avg_clvl ?? "–"}`,
+    }));
+  bcRenderHBar($("bchart-chars"), rows, {
+    maxVal: Math.max(0, ...rows.map(r => r.val)),
+    formatText: r => r.text,
+    emptyMsg: "no character data for this metric",
+  });
+}
+
+function bcRenderFunnelAndDeaths(scope) {
+  const fEl = $("bchart-funnel");
+  if (fEl) {
+    let bk = null, label = scope.label;
+    if (bcPort !== "all" && scope.by_port[bcPort]) { bk = scope.by_port[bcPort]; label = PORT_NAMES[bcPort] || bcPort; }
+    else if (bcClass !== "all" && scope.by_class[bcClass]) { bk = scope.by_class[bcClass]; label = cap(bcClass); }
+    const surv = (bk && bk.survival) || scope.survival || {};
+    const comp = (bk && bk.completed) || (scope.totals && scope.totals.completed) || 0;
+    if ($("bchart-funnel-meta")) $("bchart-funnel-meta").textContent = `${label} · ${comp.toLocaleString()} completed`;
+    const stages = ["5", "10", "15", "20", "25", "30", "35", "40", "won"];
+    fEl.innerHTML = `<div class="bchart-funnel">` + stages.map((st, i) => {
+      const cnt = surv[st] || 0;
+      const pctV = comp > 0 ? (cnt / comp) * 100 : 0;
+      const col = st === "won" ? "var(--green)" : SERIES_COLORS[i % SERIES_COLORS.length];
+      return `<div class="bchart-frow" data-tip="${esc(`${st === "won" ? "Won" : `CL${st}+`}: ${cnt} of ${comp} (${pctV.toFixed(1)}%)`)}">` +
+        `<span>${st === "won" ? "Win" : `CL${st}`}</span>` +
+        `<div class="bchart-fbar"><i style="width:${Math.min(100, pctV).toFixed(1)}%;background:${col}"></i></div>` +
+        `<span class="dim">${cnt.toLocaleString()} (${pctV.toFixed(1)}%)</span></div>`;
+    }).join("") + `</div>`;
+  }
+  const dEl = $("bchart-deaths");
+  if (dEl) {
+    const db = scope.death_by_clvl || {};
+    const vals = Array.from({length: 40}, (_, i) => ({lv: i + 1, cnt: db[String(i + 1)] || 0}));
+    const maxC = Math.max(0, ...vals.map(v => v.cnt));
+    const deadliest = scope.totals && scope.totals.deadliest_clvl;
+    if (!maxC) {
+      dEl.innerHTML = `<span class="muted">no deaths in this scope</span>`;
+    } else {
+      const W = 540, H = 200, L = 38, R = 8, T = 10, B = 24;
+      const bw = (W - L - R) / 40;
+      let svg = `<svg class="bchart-svg" viewBox="0 0 ${W} ${H}" role="img" aria-label="Deaths by character level">`;
+      [0, 0.5, 1].forEach(f => {
+        const y = T + (1 - f) * (H - T - B);
+        svg += `<line class="${f ? "grid" : "base"}" x1="${L}" x2="${W - R}" y1="${y.toFixed(1)}" y2="${y.toFixed(1)}"/>` +
+          `<text x="${L - 4}" y="${(y + 3).toFixed(1)}" text-anchor="end">${Math.round(maxC * f)}</text>`;
+      });
+      vals.forEach((v, i) => {
+        const h = (v.cnt / maxC) * (H - T - B);
+        const x = L + i * bw;
+        const y = H - B - h;
+        const fill = v.lv === deadliest ? "var(--red)" : "var(--amber)";
+        svg += `<rect class="hit" x="${(x + 1).toFixed(1)}" y="${y.toFixed(1)}" width="${Math.max(2, bw - 2).toFixed(1)}" height="${h.toFixed(1)}" fill="${fill}" data-tip="CL${v.lv}: ${v.cnt} deaths"/>`;
+        if (v.lv === 1 || v.lv % 5 === 0) {
+          svg += `<text x="${(x + bw / 2).toFixed(1)}" y="${H - 7}" text-anchor="middle">${v.lv}</text>`;
+        }
+      });
+      dEl.innerHTML = svg + `</svg>`;
+    }
+  }
+}
+
+function bcRenderScatterAndKillers(scope, gSps) {
+  const sEl = $("bchart-scatter");
+  if (sEl) {
+    const wins = (scope.wins_list || []).filter(w =>
+      (bcPort === "all" || w.platform === bcPort) && (bcClass === "all" || w.class === bcClass)
+    );
+    if (!wins.length) {
+      sEl.innerHTML = `<span class="muted">no Balrog wins match the current filters</span>`;
+    } else {
+      const xs = wins.map(w => w.steps);
+      const ys = wins.map(w => (w.est_win_wall_s != null ? w.est_win_wall_s : (gSps > 0 ? w.steps / gSps : 0)) / 3600);
+      const xMin = Math.min(...xs) * 0.94, xMax = Math.max(...xs) * 1.06;
+      const yMin = 0, yMax = Math.max(1, ...ys) * 1.1;
+      const W = 540, H = 240, L = 48, R = 16, T = 14, B = 28;
+      const X = x => L + (x - xMin) / Math.max(1, xMax - xMin) * (W - L - R);
+      const Y = y => T + (1 - (y - yMin) / Math.max(0.1, yMax - yMin)) * (H - T - B);
+      let svg = `<svg class="bchart-svg" viewBox="0 0 ${W} ${H}" role="img" aria-label="Balrog wins scatter plot">`;
+      [0, 0.5, 1].forEach(f => {
+        const yv = yMin + (yMax - yMin) * f;
+        svg += `<line class="${f ? "grid" : "base"}" x1="${L}" x2="${W - R}" y1="${Y(yv).toFixed(1)}" y2="${Y(yv).toFixed(1)}"/>` +
+          `<text x="${L - 5}" y="${(Y(yv) + 3).toFixed(1)}" text-anchor="end">${yv.toFixed(1)}h</text>`;
+        const xv = xMin + (xMax - xMin) * f;
+        svg += `<text x="${X(xv).toFixed(1)}" y="${H - 8}" text-anchor="middle">${bcFmtSteps(xv)}</text>`;
+      });
+      wins.forEach((w, i) => {
+        const col = CLASS_COLORS[w.class] || "var(--gold)";
+        const cx = X(w.steps), cy = Y(ys[i]);
+        const tip = `${cap(w.character)} @ ${PORT_NAMES[w.platform] || w.platform}\n${bcFmtSteps(w.steps)} steps · est ${ys[i].toFixed(2)}h · ${w.resumed ? `resumed (${w.restores}×)` : "single-shot"}`;
+        if (w.resumed) {
+          svg += `<circle class="hit" cx="${cx.toFixed(1)}" cy="${cy.toFixed(1)}" r="4.5" fill="none" stroke="${col}" stroke-width="2" data-tip="${esc(tip)}"/>`;
+        } else {
+          svg += `<circle class="hit" cx="${cx.toFixed(1)}" cy="${cy.toFixed(1)}" r="4.5" fill="${col}" fill-opacity=".85" data-tip="${esc(tip)}"/>`;
+        }
+      });
+      const usedClasses = [...new Set(wins.map(w => w.class))].sort();
+      sEl.innerHTML = svg + `</svg><div class="bchart-legend">` +
+        usedClasses.map(c => `<span><i style="background:${CLASS_COLORS[c] || "var(--gold)"}"></i>${esc(cap(c))}</span>`).join("") +
+        `</div>`;
+    }
+  }
+  const kEl = $("bchart-killers");
+  if (kEl) {
+    const kRows = ((scope.killers || {})[bcKillerTier] || []).slice(0, 15).map((k, i) => ({
+      label: k.name.length > 22 ? `${k.name.slice(0, 21)}…` : k.name,
+      val: k.count,
+      color: i === 0 ? "var(--red)" : (i < 3 ? "var(--amber)" : "#8c6d46"),
+      text: `${k.count}`,
+      tip: `${k.name}: ${k.count} deaths (${bcKillerTier})`,
+    }));
+    bcRenderHBar(kEl, kRows, {
+      maxVal: Math.max(0, ...kRows.map(r => r.val)),
+      formatText: r => r.text,
+      emptyMsg: "no deaths in this tier",
+    });
+  }
+}
+
 // Master render hook kept compatible with Node DOM tests (test_dashboard.py).
 function renderQueue() {
   const q = qdata; if (!q) return;
@@ -2164,6 +2869,7 @@ function renderQueue() {
   if (q.build_queue || q.builds) renderSmokeView(q);
   if (q.builds) renderBuilds(q);
   if (q.balrog || q.qualification_campaign || q.balrog_findings) renderBalrog(q);
+  if (q.balrog_analytics) renderBalrogCharts(q);
   if ("coverage" in q) renderCoverage(q);
   if (q.monsters) renderMonsters(q);
   if (q.platforms || q.ratings || q.features || q.difficulty || q.archived || q.recent) renderQueueHistory(q);
@@ -2283,6 +2989,7 @@ function renderView(name) {
     else if (name === "smoke") renderSmokeView(qdata);
     else if (name === "builds") renderBuilds(qdata);
     else if (name === "balrog") renderBalrog(qdata);
+    else if (name === "balrog-charts") renderBalrogCharts(qdata);
     else if (name === "coverage") renderCoverage(qdata);
     else if (name === "monsters") renderMonsters(qdata);
     else if (name === "history") renderQueueHistory(qdata);
@@ -2351,6 +3058,8 @@ async function refreshActiveView() {
       await fetchQueueSlice("builds");
     } else if (activeView === "balrog") {
       await fetchQueueSlice("balrog");
+    } else if (activeView === "balrog-charts") {
+      await fetchQueueSlice("balrogCharts");
     } else if (activeView === "coverage") {
       await fetchQueueSlice("coverage");
     } else if (activeView === "monsters") {
@@ -2418,6 +3127,30 @@ document.querySelectorAll("#balrog-filters button[data-bfilter]").forEach(btn =>
   if (qdata) renderBalrog(qdata);
 });
 if ($("balrog-port-filter")) $("balrog-port-filter").onchange = e => { balrogPortFilter = e.target.value; if (qdata) renderBalrog(qdata); };
+document.querySelectorAll("#bchart-scope-bar button[data-bc-scope]").forEach(btn => btn.onclick = () => {
+  bcScope = btn.dataset.bcScope; bcScopeUserSet = true; if (qdata) renderBalrogCharts(qdata);
+});
+document.querySelectorAll("#bchart-unit-bar button[data-bc-unit]").forEach(btn => btn.onclick = () => {
+  bcUnit = btn.dataset.bcUnit; if (qdata) renderBalrogCharts(qdata);
+});
+document.querySelectorAll("#bchart-stat-bar button[data-bc-stat]").forEach(btn => btn.onclick = () => {
+  bcStat = btn.dataset.bcStat; if (qdata) renderBalrogCharts(qdata);
+});
+document.querySelectorAll("#bchart-prog-mode button[data-bc-pmode]").forEach(btn => btn.onclick = () => {
+  bcProgMode = btn.dataset.bcPmode; if (qdata) renderBalrogCharts(qdata);
+});
+document.querySelectorAll("#bchart-prog-group button[data-bc-pgroup]").forEach(btn => btn.onclick = () => {
+  bcProgGroup = btn.dataset.bcPgroup; if (qdata) renderBalrogCharts(qdata);
+});
+document.querySelectorAll("#bchart-killer-tier button[data-bc-ktier]").forEach(btn => btn.onclick = () => {
+  bcKillerTier = btn.dataset.bcKtier; if (qdata) renderBalrogCharts(qdata);
+});
+if ($("bchart-port-filter")) $("bchart-port-filter").onchange = e => { bcPort = e.target.value; if (qdata) renderBalrogCharts(qdata); };
+if ($("bchart-class-filter")) $("bchart-class-filter").onchange = e => { bcClass = e.target.value; if (qdata) renderBalrogCharts(qdata); };
+if ($("bchart-hm-metric")) $("bchart-hm-metric").onchange = e => { bcHmMetric = e.target.value; if (qdata) renderBalrogCharts(qdata); };
+if ($("bchart-hm-sort")) $("bchart-hm-sort").onchange = e => { bcHmSort = e.target.value; if (qdata) renderBalrogCharts(qdata); };
+if ($("bchart-port-metric")) $("bchart-port-metric").onchange = e => { bcPortMetric = e.target.value; if (qdata) renderBalrogCharts(qdata); };
+if ($("bchart-char-metric")) $("bchart-char-metric").onchange = e => { bcCharMetric = e.target.value; if (qdata) renderBalrogCharts(qdata); };
 if ($("cov-release-filter")) $("cov-release-filter").onchange = e => loadCoverageRelease(e.target.value);
 if ($("cov-releases")) $("cov-releases").onclick = e => {
   const row = e.target && e.target.closest && e.target.closest("tr[data-rel]");
