@@ -347,3 +347,73 @@ class CampaignServiceTest(CampaignFixture, unittest.TestCase):
             data = dashboard.queue()
         self.assertEqual(data["balrog"]["items"], {})
         self.assertEqual(data["qualification_campaign"]["planned_total"], 2 * len(queue.CHARACTERS))
+
+    def test_qualification_balrog_picks_highest_checkpoint_first_within_platform(self):
+        self.refresh("one")
+        service = self.service()
+        service.campaigns = self.campaigns
+        service.balrog = self.campaigns.balrog()
+        items = service.balrog.state["items"]
+        chars = list(queue.CHARACTERS)
+        # c64 has older waiting CL1, newer CL20, CL37 handover, and CL38 start.
+        items[f"c64/{chars[0]}"]["graduated"] = {"ended": 10.0}
+        items[f"c64/{chars[1]}"].update(start={"run": "r20", "build": "one", "clvl": 20, "checkpoint": True},
+                                        last={"ended": 20.0})
+        items[f"c64/{chars[2]}"].update(start={"run": "r38", "build": "one", "clvl": 38, "checkpoint": True},
+                                        last={"ended": 500.0})
+        items[f"c64/{chars[3]}"].update(start={"run": "r15", "build": "one", "clvl": 15, "checkpoint": True},
+                                        handover_starts=[{"run": "h37", "build": "one", "clvl": 37, "checkpoint": True}],
+                                        last={"ended": 600.0})
+        # Make cpm wait longer than c64 on a running c64 slot so per_target balances to cpm first.
+        service.running = {"c64_active": {"queue": "balrog", "platform": "c64", "character": chars[4]}}
+        started = []
+        with (mock.patch.object(queue, "with_bot", side_effect=lambda b, h: b),
+              mock.patch.object(queue, "start_loads", return_value=True),
+              mock.patch.object(service, "start", side_effect=lambda job: started.append(job))):
+            self.assertTrue(service.start_balrog())
+            # Now both ports have 1 active; c64 waits longer than cpm? Set c64's min wait lower to pick c64 next.
+            service.running["cpm_active"] = {"queue": "balrog", "platform": "cpm", "character": chars[0]}
+            self.assertTrue(service.start_balrog())
+            service.running["c64_r38"] = {"queue": "balrog", "platform": "c64", "character": chars[2]}
+            service.running["cpm_2"] = {"queue": "balrog", "platform": "cpm", "character": chars[1]}
+            self.assertTrue(service.start_balrog())
+        self.assertEqual([j["platform"] for j in started], ["cpm", "c64", "c64"])
+        self.assertEqual([j["character"] for j in started[1:]], [chars[2], chars[3]])
+
+    def test_qualification_balrog_yield_protects_cl35_and_promotes_higher_waiting_checkpoint(self):
+        import time as _time
+        self.refresh("one")
+        service = self.service()
+        service.campaigns = self.campaigns
+        service.balrog = self.campaigns.balrog()
+        items = service.balrog.state["items"]
+        chars = list(queue.CHARACTERS)
+        t = _time.time()
+
+        # 1. A CL36 run running for 5 hours is protected even with CL37 waiting, and clears a stale yield.
+        items[f"c64/{chars[0]}"].update(start={"run": "r37", "build": "one", "clvl": 37, "checkpoint": True},
+                                        last={"ended": t - 10})
+        service.running = {
+            "cl36_run": {"queue": "balrog", "platform": "c64", "character": chars[1],
+                         "started": t - 5 * 3600, "resume": {"clvl": 36}},
+        }
+        stale_yield = service.home / "runs" / "cl36_run" / queue.YIELD
+        stale_yield.parent.mkdir(parents=True, exist_ok=True)
+        stale_yield.touch()
+        service.balrog_yield()
+        self.assertFalse(stale_yield.exists())
+
+        # 2. A CL20 run running > FOCUS_YIELD_MIN_S yields for the waiting CL37 checkpoint.
+        service.running = {
+            "cl20_run": {"queue": "balrog", "platform": "c64", "character": chars[1],
+                         "started": t - queue.FOCUS_YIELD_MIN_S - 60, "resume": {"clvl": 20}},
+        }
+        service.balrog_yield()
+        yield_20 = service.home / "runs" / "cl20_run" / queue.YIELD
+        self.assertTrue(yield_20.exists())
+
+        # 3. A CL20 run does NOT yield when only CL1 or CL20 runs are waiting (no strictly higher start).
+        yield_20.unlink()
+        items[f"c64/{chars[0]}"].update(start={"run": "r20", "build": "one", "clvl": 20, "checkpoint": True})
+        service.balrog_yield()
+        self.assertFalse(yield_20.exists())
