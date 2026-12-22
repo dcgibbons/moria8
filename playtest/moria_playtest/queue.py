@@ -43,6 +43,7 @@ import json
 import os
 import random
 import re
+import secrets
 import shutil
 import statistics
 import signal
@@ -50,6 +51,7 @@ import sqlite3
 import subprocess
 import sys
 import tarfile
+import threading
 import time
 import traceback
 from collections.abc import Collection
@@ -57,6 +59,7 @@ from pathlib import Path
 from typing import Any
 
 from . import records
+from . import worker_api
 from .goals import (CHARACTERS, DEFAULT_TACTICS, GOALS, QUALIFICATION_SEEDS, apply_variant, for_character, for_port,
                     parse_variant, required)
 from .launch import ROOT
@@ -280,7 +283,7 @@ def read_json(path: Path) -> Any:
 
 def write_json(path: Path, data: Any) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_suffix(path.suffix + f".tmp{os.getpid()}")
+    tmp = path.with_suffix(path.suffix + f".tmp{os.getpid()}.{threading.get_ident()}")
     tmp.write_text(json.dumps(data, indent=1, default=str))
     tmp.replace(path)
 
@@ -1035,7 +1038,7 @@ def run_one(run_dir: Path) -> int:
             save_disk = run_dir / "start" / graduate.SAVE_DISK
         else:
             save_disk = graduate.fresh_disk(run_dir)
-        text_port = allocate_port(graduate.TEXT_MONITOR_WORKER)
+        text_port = allocate_port(graduate.TEXT_MONITOR_WORKER + int(job.get("slot") or 0))
         text = graduate.TextMonitor(text_port)
         extra = graduate.drive9_args(save_disk, text_port)
     worker: Worker | None = None
@@ -2030,22 +2033,46 @@ class Service:
         self.ci_build: str | None = built if built and build_meta(built, home) else None
         self.ci_state: dict[str, Any] = {}
         self.last_ci = 0.0
+        self._lock = threading.RLock()
+        self._wake = threading.Event()
+        self.queue: Queue | None = None
+        self.subs: dict[str, dict[str, Any]] = {}
+        self.emu_fp: dict[str, Any] = worker_api.emu_fingerprints()
+        self.remote_nodes: dict[str, dict[str, Any]] = {}
+        self.expired_leases: dict[str, str] = {}
+        self._last_progress: dict[str, dict[str, Any]] = {}
+        self._last_running_flush = 0.0
+        self.worker_server: worker_api.WorkerAPIServer | None = None
 
     # -- bookkeeping
 
     def log(self, text: str) -> None:
         line = f"{time.strftime('%Y-%m-%d %H:%M:%S')} {text}"
         print(line, flush=True)
-        self.log_lines = (self.log_lines + [line])[-40:]
+        with self._lock:
+            self.log_lines = (self.log_lines + [line])[-40:]
 
     def save_running(self) -> None:
         write_json(self.running_path, self.running)
+        self._last_running_flush = time.time()
 
     def heartbeat(self) -> None:
+        cutoff = time.time() - 300
+        with self._lock:
+            active_nodes = {(j.get("remote") or {}).get("node") for j in self.running.values()}
+            self.remote_nodes = {
+                name: info for name, info in self.remote_nodes.items()
+                if info.get("last_seen", 0) >= cutoff or name in active_nodes
+            }
+            nodes = {
+                name: {**info, "active": sum(1 for j in self.running.values()
+                                             if (j.get("remote") or {}).get("node") == name)}
+                for name, info in self.remote_nodes.items()
+            }
         write_json(self.home / "service.json", {
             "pid": os.getpid(), "updated": now(), "config": self.config, "build": self.build_id,
             "build_state": self.build_state, "build_queue_build": self.ci_build, "build_queue_state": self.ci_state,
-            "qualification": self.qualification_status(), "log": self.log_lines})
+            "qualification": self.qualification_status(), "remote_workers": nodes, "log": self.log_lines})
 
     def qualification_status(self) -> dict[str, Any]:
         if not self.config.get("qualification_enabled"):
@@ -2178,15 +2205,16 @@ class Service:
         builds become their games with it, the build queue's coverage going
         on (the same game), and Balrog runs hand over at their next town
         visit as for a newer build (``newer_build``)."""
-        build, ci = with_bot(self.build_id, self.home), with_bot(self.ci_build, self.home)
-        if build != self.build_id:
-            self.log(f"bot: main build {build}")
-            self.build_id = build
-        if ci != self.ci_build:
-            self.log(f"bot: build queue plays {ci}, coverage goes on")
-            self.buildq.carry(self.ci_build, ci)
-            self.buildq.save()
-            self.ci_build = ci
+        with self._lock:
+            build, ci = with_bot(self.build_id, self.home), with_bot(self.ci_build, self.home)
+            if build != self.build_id:
+                self.log(f"bot: main build {build}")
+                self.build_id = build
+            if ci != self.ci_build:
+                self.log(f"bot: build queue plays {ci}, coverage goes on")
+                self.buildq.carry(self.ci_build, ci)
+                self.buildq.save()
+                self.ci_build = ci
 
     def refresh_ci(self) -> None:
         """The build queue's build: HEAD's commit for every port in
@@ -2214,20 +2242,24 @@ class Service:
             if ported and current.get("commit") not in (None, head) and not game_changed(current["commit"], head):
                 # The bot or docs alone: built, for the Balrog queue's newest
                 # bot, while each port's coverage of the game goes on.
-                old = self.ci_build
                 self.log(f"build queue: {head[:12]} changes no game file: building it, coverage goes on")
-                self.ci_build = with_bot(snapshot(), self.home)
-                self.buildq.carry(old, self.ci_build)
-                self.buildq.save()
+                built = with_bot(snapshot(), self.home)
+                with self._lock:
+                    old = self.ci_build
+                    self.ci_build = built
+                    self.buildq.carry(old, self.ci_build)
+                    self.buildq.save()
                 state["game_unchanged"] = head
                 self.log(f"build queue: playing build {self.ci_build}")
             elif current.get("commit") != head or not ported:
                 self.log(f"build queue: building {head[:12]} for {', '.join(platforms)}")
-                old = self.ci_build
-                self.ci_build = with_bot(snapshot(), self.home)
-                if current.get("commit") and not game_changed(current["commit"], head):
-                    self.buildq.carry(old, self.ci_build)
-                    self.buildq.save()
+                built = with_bot(snapshot(), self.home)
+                with self._lock:
+                    old = self.ci_build
+                    self.ci_build = built
+                    if current.get("commit") and not game_changed(current["commit"], head):
+                        self.buildq.carry(old, self.ci_build)
+                        self.buildq.save()
                 self.log(f"build queue: playing build {self.ci_build}")
         except (RuntimeError, OSError, subprocess.SubprocessError) as exc:
             state["error"] = str(exc)[-2000:]
@@ -2238,7 +2270,7 @@ class Service:
     # -- runs
 
     def free_slot(self) -> int:
-        used = {job["slot"] for job in self.running.values()}
+        used = {job["slot"] for job in self.running.values() if not job.get("remote")}
         return next(n for n in range(len(used) + 1) if n not in used)
 
     def start(self, job: dict[str, Any]) -> None:
@@ -2285,7 +2317,44 @@ class Service:
         for run_id, job in list(self.running.items()):
             run_dir = self.home / "runs" / run_id
             record = read_json(run_dir / "result.json")
-            if record is None:
+            remote = job.get("remote")
+            if remote is not None:
+                if record is None:
+                    if adopting:
+                        lease_s = int(remote.get("lease_s") or worker_api.DEFAULT_LEASE_S)
+                        remote["lease_until"] = max(float(remote.get("lease_until") or 0), time.time() + max(180, lease_s))
+                        self.save_running()
+                        continue
+                    if not remote.get("finished") and time.time() < float(remote.get("lease_until") or 0):
+                        continue
+                    if remote.get("lease_id"):
+                        self.expired_leases[run_id] = str(remote["lease_id"])
+                        if len(self.expired_leases) > 500:
+                            del self.expired_leases[next(iter(self.expired_leases))]
+                    if job.get("cancelled"):
+                        outcome = "cancelled"
+                        findings = []
+                    elif remote.get("error"):
+                        outcome = "error"
+                        findings = [f"error: {remote['error']}"]
+                    elif remote.get("released"):
+                        outcome = "abandoned"
+                        findings = []
+                    elif remote.get("finished"):
+                        outcome = "error"
+                        findings = [f"error: remote run finished without a result (see {run_dir.name}/run.log)"]
+                    else:
+                        outcome = "abandoned"
+                        findings = []
+                    record = {**{k: job.get(k) for k in ("id", "queue", "platform", "character", "goal", "seed",
+                                                         "step_budget", "build", "commit", "dirty", "started", "campaign")},
+                              "outcome": outcome, "findings": findings, "ended": now(), "node": remote.get("node")}
+                    write_json(run_dir / "result.json", record)
+                elif remote.get("lease_id"):
+                    self.expired_leases[run_id] = str(remote["lease_id"])
+                    if len(self.expired_leases) > 500:
+                        del self.expired_leases[next(iter(self.expired_leases))]
+            elif record is None:
                 if proc_alive(job["pid"], str(run_dir)):
                     continue
                 time.sleep(0.2)
@@ -2298,6 +2367,9 @@ class Service:
                                                      "step_budget", "build", "commit", "dirty", "started", "campaign")},
                           "outcome": outcome, "findings": findings, "ended": now()}
                 write_json(run_dir / "result.json", record)
+            if remote is not None and remote.get("node"):
+                record.setdefault("node", remote["node"])
+            self._last_progress.pop(run_id, None)
             del self.running[run_id]
             self.save_running()
             if job.get("campaign"):
@@ -2631,6 +2703,8 @@ class Service:
         job["cancelled"] = True   # reap records "cancelled", not an error
         self.save_running()
         (self.home / "runs" / run_id / "pause").unlink(missing_ok=True)
+        if job.get("remote"):
+            return   # delivered to the remote worker on its next heartbeat
         try:
             os.killpg(job["pid"], signal.SIGTERM)
         except OSError:
@@ -2866,13 +2940,15 @@ class Service:
                     self.log(f"focus on {', '.join(focus)}: stop {run_id}")
                     self.stop_run(run_id)
             platforms, minimum = [], 0
-        main = [r for r, j in self.running.items() if j["queue"] == "main"]
-        main_active = [r for r in main if not self.running[r]["paused"]]
-        main_paused = sorted((r for r in main if self.running[r]["paused"]),
-                             key=lambda r: self.running[r]["started"])
-        sub_running = sum(1 for j in self.running.values() if j["queue"] != "main")
+        # Remote leased runs supply their own compute; keep ``workers`` for local slots.
+        local = {r: j for r, j in self.running.items() if not j.get("remote")}
+        main = [r for r, j in local.items() if j["queue"] == "main"]
+        main_active = [r for r in main if not local[r]["paused"]]
+        main_paused = sorted((r for r in main if local[r]["paused"]),
+                             key=lambda r: local[r]["started"])
+        sub_running = sum(1 for j in local.values() if j["queue"] != "main")
         # The Balrog queue's workers come out of the total, as a subqueue's do.
-        balrog_running = sum(1 for j in self.running.values() if j["queue"] == "balrog")
+        balrog_running = sum(1 for j in local.values() if j["queue"] == "balrog")
         balrog_pending = 0
         main_backoff = max((t for p, t in self.backoff.items() if not p.startswith("build/")), default=0)
         qualified = self.config.get("qualification_enabled")
@@ -2887,14 +2963,14 @@ class Service:
         pending = sum(self.sub_pending(sub) for sub in subs.values()) + balrog_pending + len(build_ready)
         target = max(minimum, total - sub_running - pending)
         if len(main_active) > target:
-            for run_id in sorted(main_active, key=lambda r: self.running[r]["started"])[target:]:
+            for run_id in sorted(main_active, key=lambda r: local[r]["started"])[target:]:
                 self.pause(run_id, True)
             main_active = main_active[:target]
         while len(main_active) < target and main_paused:
             run_id = main_paused.pop(0)
             self.pause(run_id, False)
             main_active.append(run_id)
-        active = sum(1 for j in self.running.values() if not j["paused"])
+        active = sum(1 for j in local.values() if not j["paused"])
         while active < total:
             per_platform = {p: sum(1 for r in main_active if self.running[r]["platform"] == p) for p in platforms}
             only = config.get("main_characters") or ()
@@ -2942,43 +3018,76 @@ class Service:
         made = [(build_order(meta), b) for meta, b in builds if platform in meta.get("platforms", [])]
         return max(made)[1] if made else None
 
-    def start_balrog(self) -> bool:
+    def register_remote(self, job: dict[str, Any], remote: dict[str, Any]) -> dict[str, Any]:
+        """Record a leased remote job in ``running.json`` without spawning locally."""
+        run_dir = self.home / "runs" / job["id"]
+        run_dir.mkdir(parents=True, exist_ok=True)
+        job["slot"] = int(remote.get("slot", 0))
+        job["paused"] = False
+        job["remote"] = dict(remote)
+        write_json(run_dir / "job.json", job)
+        self.running[job["id"]] = job
+        self.save_running()
+        self.log(f"lease {job['id']} -> {remote.get('node')} ({job['queue']}, slot {job['slot']}, budget {job['step_budget']})")
+        return job
+
+    def start_balrog(self, *, allowed_platforms: Collection[str] | None = None,
+                     worker_fp: dict[str, Any] | None = None,
+                     remote: dict[str, Any] | None = None) -> dict[str, Any] | None:
         """The next graduate plays the newest build (maintainer, 2026-11-06):
         from its start when that start's save loads there, else a new
         character from level 1, the start retired. Its checkpoints at each
-        new level become its starts (§23.9). False when nothing can play."""
+        new level become its starts (§23.9). None when nothing can play."""
         playing = collections.Counter(f"{job['platform']}/{job['character']}" for job in self.running.values()
                                       if job["queue"] == "balrog")
         copies = max(1, int(self.config.get("balrog_copies") or 1))
         campaign = self.campaigns.state["active"] if self.config.get("qualification_enabled") else None
         if self.config.get("qualification_enabled") and campaign is None:
-            return False
+            return None
         focus, share = self.balrog_focus()
         focused = sum(1 for job in self.running.values() if job["queue"] == "balrog" and job["character"] in focus)
         item = None
         full = {k for k, n in playing.items() if n >= copies}
+        allowed = set(allowed_platforms) if allowed_platforms is not None else None
+
+        def remote_compat(key: str) -> bool:
+            if allowed is None:
+                return True
+            entry = self.balrog.state["items"][key]
+            plat = entry["platform"]
+            if plat not in allowed:
+                return False
+            if (entry.get("start") or entry.get("handover_starts")) and not worker_api.checkpoint_compatible(plat, self.emu_fp, worker_fp):
+                return False
+            return True
+
+        busy = set(full)
+        if allowed is not None:
+            busy |= {k for k in self.balrog.state["items"] if not remote_compat(k)}
         if campaign:
             per_target = collections.Counter(j["platform"] for j in self.running.values() if j["queue"] == "balrog")
             targets = {i["platform"] for k, i in self.balrog.state["items"].items()
-                       if not i.get("won") and not i.get("blocked") and k not in full
+                       if not i.get("won") and not i.get("blocked") and k not in busy
                        and self.backoff.get(i["platform"], 0) < time.time()}
             if not targets:
-                return False
+                return None
             target = min(targets, key=lambda p: (per_target[p], min(
                 self.balrog.waiting_since(k) for k, i in self.balrog.state["items"].items()
-                if i["platform"] == p and not i.get("won") and not i.get("blocked")), p))
-            item = self.balrog.take(full, full=full, platforms=[target], highest_first=True)
+                if i["platform"] == p and not i.get("won") and not i.get("blocked") and k not in busy), p))
+            item = self.balrog.take(busy, full=busy, platforms=[target], highest_first=True)
         elif not (focus and share and focused >= share):
-            item = self.balrog.take(full, focus, full=full)
+            item = self.balrog.take(busy, focus, full=busy,
+                                    platforms=allowed if allowed is not None else ())
         if item is None and focus and share:
             # The focus has its share (or every copy plays): everyone else's
             # turn, one game each before a second.
-            item = self.balrog.take(set(playing), exclude=focus, full=full)
+            item = self.balrog.take(set(playing) | busy, exclude=focus, full=busy,
+                                    platforms=allowed if allowed is not None else ())
         if item is None:
-            return False
+            return None
         build = with_bot(campaign, self.home) if campaign else self.newest_build(item["platform"])
         if build is None:
-            return False
+            return None
         start = item.get("start")
         if campaign and start and start.get("build", "").split(BOT_MARK)[0] != campaign:
             self.balrog.retire_start(item)
@@ -3010,8 +3119,10 @@ class Service:
                            **({"resume": {**start, "build": build}} if start else {}),
                            **({"campaign": campaign} if campaign else {}))
         self.balrog.save()
+        if remote is not None:
+            return self.register_remote(job, remote)
         self.start(job)
-        return True
+        return job
 
     def build_ready(self, config: dict[str, Any]) -> list[str]:
         """The build queue's runs to start now, a port once per run: up to
@@ -3088,6 +3199,254 @@ class Service:
         self.start(job)
         return job["id"]
 
+    # -- remote worker leases
+
+    def _remote_lease(self, job: dict[str, Any], node: str, slot: int, lease_id: str, lease_s: int) -> dict[str, Any]:
+        sanitized, ckpt_id, ckpt_snap = worker_api.sanitize_job_for_remote(job)
+        meta_path = self.home / "builds" / job["build"] / "build.json"
+        try:
+            build_mtime = meta_path.stat().st_mtime if meta_path.is_file() else 0.0
+        except OSError:
+            build_mtime = 0.0
+        return {
+            "run_id": job["id"],
+            "lease_id": lease_id,
+            "lease_s": lease_s,
+            "job": sanitized,
+            "build_id": job["build"],
+            "build_mtime": build_mtime,
+            "checkpoint_id": ckpt_id,
+            "checkpoint_snapshot": ckpt_snap,
+            "node": node,
+            "slot": slot,
+        }
+
+    def claim_remote(self, node: str, slot: int, ports: list[str], fingerprints: dict[str, Any],
+                     lease_s: int = worker_api.DEFAULT_LEASE_S) -> dict[str, Any] | None:
+        """Lease one eligible job to a transient remote worker node."""
+        with self._lock:
+            now_t = time.time()
+            self.remote_nodes[node] = {"last_seen": now_t, "ports": list(ports), "fingerprints": dict(fingerprints)}
+            if self.stopping or self.config.get("paused") or not ports:
+                return None
+            allowed = set(ports)
+            lease_id = secrets.token_hex(16)
+            remote_meta = {
+                "node": node,
+                "slot": slot,
+                "lease_id": lease_id,
+                "lease_s": lease_s,
+                "lease_until": now_t + lease_s,
+                "last_seen": now_t,
+                "finished": False,
+            }
+            # 1. Pending subqueues matching the worker's ports.
+            for sub in self.subs.values():
+                if not self.sub_pending(sub):
+                    continue
+                dropped = set(sub.get("dropped", []))
+                candidate = None
+                for pos, idx in enumerate(sub.get("requeue", [])):
+                    item = sub["items"][idx]
+                    if item["character"] not in dropped and item["platform"] in allowed:
+                        candidate = ("requeue", pos, idx)
+                        break
+                if candidate is None:
+                    for idx in range(sub["next"], len(sub["items"])):
+                        item = sub["items"][idx]
+                        if item["character"] not in dropped and item["platform"] in allowed:
+                            candidate = ("next", idx, idx)
+                            break
+                if candidate is None:
+                    continue
+                kind, pos, idx = candidate
+                if kind == "requeue":
+                    sub["requeue"].pop(pos)
+                elif idx == sub["next"]:
+                    sub["next"] += 1
+                else:
+                    # Preserve skipped items via requeue so order is not lost.
+                    sub.setdefault("requeue", []).extend(
+                        i for i in range(sub["next"], idx) if sub["items"][i]["character"] not in dropped
+                    )
+                    sub["next"] = idx + 1
+                item = sub["items"][idx]
+                job = self.new_job(sub["name"], item["platform"], item["character"], item["goal"], item["seed"],
+                                   item["step_budget"], sub["build"], item=idx, suite=item.get("suite"),
+                                   **{k: item[k] for k in ("variant", "arm") if item.get(k) is not None})
+                self.save_sub(sub)
+                self.register_remote(job, remote_meta)
+                return self._remote_lease(job, node, slot, lease_id, lease_s)
+
+            # 2. Build queue runs for ports with remaining coverage.
+            build_ports = [p for p in (self.config.get("build_platforms") or []) if p in allowed]
+            if self.ci_build and build_ports:
+                left = {p: self.buildq.remaining(p, self.ci_build) for p in build_ports
+                        if self.backoff.get(f"build/{p}", 0) < now_t}
+                open_ports = [p for p, n in left.items() if n > 0]
+                if open_ports:
+                    playing = collections.Counter(j["platform"] for j in self.running.values() if j["queue"] == "build")
+                    qual_ports = list(self.config.get("qualification_platforms") or build_ports)
+                    smoke = (self.buildq.smoke_status(self.ci_build, qual_ports)["targets"]
+                             if self.config.get("qualification_enabled") else {})
+                    port = max(open_ports, key=lambda p: (
+                        p in smoke and not smoke[p]["ready"] and not smoke[p]["failures"],
+                        playing[p] == 0, left[p] / (playing[p] + 1)))
+                    goal = str(self.config.get("build_goal") or "clvl10")
+                    combo = self.buildq.take(port, self.ci_build)
+                    if combo is not None:
+                        self.buildq.save()
+                        seed = random.SystemRandom().randrange(1, 2**31)
+                        budget = for_port(GOALS[goal], PORTS[port]).step_budget
+                        job = self.new_job("build", port, combo, goal, seed, budget, self.ci_build, variant=BUILD_VARIANT)
+                        self.register_remote(job, remote_meta)
+                        return self._remote_lease(job, node, slot, lease_id, lease_s)
+
+            # 3. Balrog queue runs (remote workers add capacity above local balrog/qualification cap).
+            qualified = self.config.get("qualification_enabled")
+            main_backoff = 0 if qualified else max(
+                (t for p, t in self.backoff.items() if not p.startswith("build/")), default=0)
+            if self.balrog.ready() and (self.build_id or (qualified and self.campaigns.state["active"])) and main_backoff < now_t:
+                job = self.start_balrog(allowed_platforms=allowed, worker_fp=fingerprints, remote=remote_meta)
+                if job is not None:
+                    return self._remote_lease(job, node, slot, lease_id, lease_s)
+
+            # 4. Main queue runs.
+            if self.queue is not None and self.build_id and not self.balrog_focus()[0]:
+                platforms = [p for p in self.config["platforms"] if p in allowed]
+                only = self.config.get("main_characters") or ()
+                ready = [p for p in platforms if self.queue.head(p, only) is not None and self.backoff.get(p, 0) < now_t]
+                if ready:
+                    per_platform = {p: sum(1 for j in self.running.values()
+                                           if j["queue"] == "main" and j["platform"] == p) for p in ready}
+                    platform = min(ready, key=lambda p: per_platform[p])
+                    playing = collections.Counter(j["character"] for j in self.running.values()
+                                                  if j["queue"] == "main" and j["platform"] == platform)
+                    parallel = self.queue.parallel_pick(platform, playing, int(self.config.get("parallel_cap", PARALLEL_CAP)), only)
+                    combo = parallel or self.queue.head(platform, only)
+                    if combo is not None:
+                        seed = random.SystemRandom().randrange(1, 2**31)
+                        job = self.new_job("main", platform, combo, self.queue.goal, seed,
+                                           self.queue.budget(self.config), self.build_id,
+                                           **({"parallel": True} if parallel else {}))
+                        if not parallel:
+                            self.queue.take(platform, job["id"], combo)
+                        self.queue.save()
+                        self.register_remote(job, remote_meta)
+                        return self._remote_lease(job, node, slot, lease_id, lease_s)
+            return None
+
+    def remote_lease_state(self, run_id: str, lease_id: str) -> str:
+        with self._lock:
+            job = self.running.get(run_id)
+            remote = (job or {}).get("remote")
+            if remote and lease_id and secrets.compare_digest(str(remote.get("lease_id", "")), lease_id):
+                return "active"
+            expired = self.expired_leases.get(run_id)
+            if expired and lease_id and secrets.compare_digest(expired, lease_id):
+                return "expired"
+            return "invalid"
+
+    def verify_remote_lease(self, run_id: str, lease_id: str) -> bool:
+        return self.remote_lease_state(run_id, lease_id) == "active"
+
+    def release_remote(self, run_id: str, lease_id: str, *, error: str = "") -> bool:
+        """Immediately release a leased remote run (records ``error`` when permanently rejected)."""
+        with self._lock:
+            job = self.running.get(run_id)
+            remote = (job or {}).get("remote")
+            if not remote or not lease_id or not secrets.compare_digest(str(remote.get("lease_id", "")), lease_id):
+                return False
+            if error:
+                remote["error"] = error
+            else:
+                remote["released"] = True
+            remote["finished"] = True
+            self.save_running()
+            self._wake.set()
+            return True
+
+    def heartbeat_remote(self, run_id: str, lease_id: str, *,
+                         status: dict[str, Any] | None = None,
+                         progress: dict[str, Any] | None = None) -> dict[str, Any] | None:
+        with self._lock:
+            job = self.running.get(run_id)
+            remote = (job or {}).get("remote")
+            if not remote or not lease_id or not secrets.compare_digest(str(remote.get("lease_id", "")), lease_id):
+                return None
+            now_t = time.time()
+            lease_s = int(remote.get("lease_s") or worker_api.DEFAULT_LEASE_S)
+            remote["last_seen"] = now_t
+            remote["lease_until"] = now_t + lease_s
+            node = remote.get("node")
+            if node:
+                entry = self.remote_nodes.setdefault(node, {"last_seen": now_t, "ports": [], "fingerprints": {}})
+                entry["last_seen"] = now_t
+            if now_t - self._last_running_flush >= 30.0:
+                self.save_running()
+            run_dir = self.home / "runs" / run_id
+            run_dir.mkdir(parents=True, exist_ok=True)
+            if status is not None:
+                # Stamp with controller clock so skew cannot break drained_restart() or live_clvl().
+                stamped = dict(status, updated=now_t)
+                write_json(run_dir / "status-w0.json", stamped)
+            if progress is not None and progress != self._last_progress.get(run_id):
+                self._last_progress[run_id] = progress
+                write_json(run_dir / "progress.json", progress)
+            return {
+                "ok": True,
+                "lease_until": remote["lease_until"],
+                "pause": bool(job.get("paused")),
+                "yield": (run_dir / YIELD).exists(),
+                "cancel": bool(job.get("cancelled")),
+            }
+
+    def install_and_commit_remote_finish(
+        self,
+        run_id: str,
+        lease_id: str,
+        stage: Path,
+        staged_ckpts: list[tuple[Path, Path]],
+        result_data: dict[str, Any] | None,
+    ) -> bool | None:
+        """Merge non-result artifacts outside ``_lock``; swap checkpoints and commit ``result.json`` under ``_lock``."""
+        with self._lock:
+            state = self.remote_lease_state(run_id, lease_id)
+            if state != "active":
+                for tmp_dir, _ in staged_ckpts:
+                    shutil.rmtree(tmp_dir, ignore_errors=True)
+                if state == "expired":
+                    self.log(f"late finish received for already-reaped remote run {run_id}")
+                    return True
+                return None
+            # Extend lease slightly during non-result merge so reap() cannot expire mid-install.
+            remote = self.running[run_id]["remote"]
+            remote["lease_until"] = max(float(remote.get("lease_until") or 0), time.time() + 60.0)
+        try:
+            worker_api.install_finish_files(self.home, run_id, stage)
+        except Exception:
+            for tmp_dir, _ in staged_ckpts:
+                shutil.rmtree(tmp_dir, ignore_errors=True)
+            raise
+        with self._lock:
+            state = self.remote_lease_state(run_id, lease_id)
+            if state != "active":
+                for tmp_dir, _ in staged_ckpts:
+                    shutil.rmtree(tmp_dir, ignore_errors=True)
+                if state == "expired":
+                    self.log(f"late finish received for already-reaped remote run {run_id}")
+                    return True
+                return None
+            worker_api.swap_staged_checkpoints(staged_ckpts)
+            job = self.running[run_id]
+            remote = job["remote"]
+            worker_api.write_finish_result(self.home, run_id, result_data)
+            remote["finished"] = True
+            remote["last_seen"] = time.time()
+            self.save_running()
+            self._wake.set()
+            return False
+
     # -- retention
 
     def sweep(self) -> None:
@@ -3097,22 +3456,28 @@ class Service:
             return
         self.last_sweep = time.time()
         cutoff = time.time() - float(self.config["retention_days"]) * 86400
-        kept_builds = {self.build_id, self.ci_build} | {job["build"] for job in self.running.values()}
+        with self._lock:
+            running_ids = set(self.running)
+            kept_builds = {self.build_id, self.ci_build} | {job["build"] for job in self.running.values()}
+            kept_running_starts = {
+                job["resume"]["run"] for job in self.running.values() if job.get("resume")
+            }
+            campaign_games = dict(self.campaigns.state["campaigns"])
         protected_runs = set()
         campaign_starts = []
-        for game in self.campaigns.state["campaigns"]:
+        for game in campaign_games:
             kept_builds.add(game)
             campaign = Balrog(self.home / "campaigns" / game)
             for item in campaign.state["items"].values():
                 protected_runs.update(w["id"] for w in item.get("wins", []))
                 campaign_starts.extend(s for s in [item.get("start"), *item.get("start_history", [])] if s)
         for run_dir in (self.home / "runs").glob("*"):
-            if run_dir.name in self.running:
+            if run_dir.name in running_ids:
                 continue
             result = read_json(run_dir / "result.json")
             ended = (result or {}).get("ended") or run_dir.stat().st_mtime
             if (ended < cutoff and run_dir.name not in protected_runs
-                    and (result or {}).get("campaign") not in self.campaigns.state["campaigns"]):
+                    and (result or {}).get("campaign") not in campaign_games):
                 shutil.rmtree(run_dir, ignore_errors=True)
                 self.log(f"retention: removed {run_dir.name}")
             elif result:
@@ -3121,65 +3486,122 @@ class Service:
             data = read_json(sub) or {}
             if not data.get("done"):
                 kept_builds.add(data.get("build"))
-        starts = [start for item in self.balrog.state["items"].values()
-                  for start in [item.get("start"), *item.get("start_history", [])] if start]
+        with self._lock:
+            starts = [start for item in self.balrog.state["items"].values()
+                      for start in [item.get("start"), *item.get("start_history", [])] if start]
+            kept_builds |= {job["build"] for job in self.running.values()}
+            kept_running_starts |= {
+                job["resume"]["run"] for job in self.running.values() if job.get("resume")
+            }
         starts += campaign_starts
         kept_builds |= {start["build"] for start in starts}
-        kept_starts = {start["run"] for start in starts} | {
-            job["resume"]["run"] for job in self.running.values() if job.get("resume")}
+        kept_starts = {start["run"] for start in starts} | kept_running_starts
         for start_dir in (self.home / "balrog").glob("*"):
             if start_dir.name not in kept_starts:
-                shutil.rmtree(start_dir, ignore_errors=True)
+                if self.worker_server is not None:
+                    with self.worker_server.archive_lock(f"ckpt:{start_dir.name}"):
+                        shutil.rmtree(start_dir, ignore_errors=True)
+                        for fmt in ("zst", "gz"):
+                            (self.home / "worker-cache" / "checkpoints" / f"{start_dir.name}.tar.{fmt}").unlink(missing_ok=True)
+                else:
+                    shutil.rmtree(start_dir, ignore_errors=True)
                 self.log(f"retention: removed Balrog start {start_dir.name}")
         kept_builds |= {b.split(BOT_MARK)[0] for b in kept_builds if b}   # a bot build's game files are links
         for build in (self.home / "builds").glob("*"):
             if build.is_dir() and build.name not in kept_builds and ".partial" not in build.name:
-                shutil.rmtree(build, ignore_errors=True)
+                if self.worker_server is not None:
+                    with self.worker_server.archive_lock(f"build:{build.name}"):
+                        shutil.rmtree(build, ignore_errors=True)
+                        for fmt in ("zst", "gz"):
+                            (self.home / "worker-cache" / f"{build.name}.tar.{fmt}").unlink(missing_ok=True)
+                else:
+                    shutil.rmtree(build, ignore_errors=True)
                 self.log(f"retention: removed build {build.name}")
+        for archive in (self.home / "worker-cache").glob("*.tar.*"):
+            name = archive.name
+            bid = name[:-8] if name.endswith(".tar.zst") else name[:-7] if name.endswith(".tar.gz") else ""
+            if bid and bid not in kept_builds:
+                if self.worker_server is not None:
+                    with self.worker_server.archive_lock(f"build:{bid}"):
+                        archive.unlink(missing_ok=True)
+                else:
+                    archive.unlink(missing_ok=True)
+                self.log(f"retention: removed worker cache {name}")
+        for archive in (self.home / "worker-cache" / "checkpoints").glob("*.tar.*"):
+            name = archive.name
+            cid = name[:-8] if name.endswith(".tar.zst") else name[:-7] if name.endswith(".tar.gz") else ""
+            if cid and cid not in kept_starts:
+                if self.worker_server is not None:
+                    with self.worker_server.archive_lock(f"ckpt:{cid}"):
+                        archive.unlink(missing_ok=True)
+                else:
+                    archive.unlink(missing_ok=True)
+                self.log(f"retention: removed checkpoint cache {name}")
+        tmp_cutoff = time.time() - 3600
+        for cache_sub in (self.home / "worker-cache", self.home / "worker-cache" / "checkpoints", self.home / "worker-cache" / "tmp"):
+            pattern = "*" if cache_sub.name == "tmp" else ".*.tmp"
+            for leftover in cache_sub.glob(pattern):
+                try:
+                    if leftover.stat().st_mtime < tmp_cutoff:
+                        if leftover.is_dir():
+                            shutil.rmtree(leftover, ignore_errors=True)
+                        else:
+                            leftover.unlink(missing_ok=True)
+                except OSError:
+                    pass
 
     # -- main loop
 
     def tick(self, queue: Queue) -> Queue:
-        config = load_config(self.config_path)
-        if config != self.config:
-            self.log(f"config: {json.dumps(config)}")
-            self.config = config
-            self.last_fetch = self.last_ci = 0.0
-        if config["goal"] != queue.goal or config.get("epoch", "") != queue.epoch:
-            queue = Queue(config["goal"], self.home, config.get("epoch", ""))
-        for platform in config["platforms"]:
-            queue.platform(platform)
-        subs = self.load_subs()
-        self.reap(queue, subs)
-        self.graduate(queue)
+        with self._lock:
+            config = load_config(self.config_path)
+            if config != self.config:
+                self.log(f"config: {json.dumps(config)}")
+                self.config = config
+                self.last_fetch = self.last_ci = 0.0
+            if config["goal"] != queue.goal or config.get("epoch", "") != queue.epoch:
+                queue = Queue(config["goal"], self.home, config.get("epoch", ""))
+            self.queue = queue
+            for platform in config["platforms"]:
+                queue.platform(platform)
+            subs = self.load_subs()
+            self.subs = subs
+            self.reap(queue, subs)
+            self.graduate(queue)
         self.refresh_build()
-        self.restart_balrog()
-        self.enroll_balrog()
-        self.stop_balrog()
-        self.drained_restart()
-        self.balrog_yield()
+        with self._lock:
+            self.restart_balrog()
+            self.enroll_balrog()
+            self.stop_balrog()
+            self.drained_restart()
+            self.balrog_yield()
         self.refresh_ci()
         self.refresh_bot()
-        self.qualification_request()
-        self.refresh_qualification()
-        self.stop_stale_build()
-        self.finish_subs(subs)
-        subs = {name: sub for name, sub in subs.items() if not sub.get("done")}
-        if not self.stopping:
-            self.schedule(queue, subs)
+        with self._lock:
+            self.qualification_request()
+            self.refresh_qualification()
+            self.stop_stale_build()
+            self.finish_subs(subs)
+            subs = {name: sub for name, sub in subs.items() if not sub.get("done")}
+            self.subs = subs
+            if not self.stopping:
+                self.schedule(queue, subs)
         self.sweep()
-        queue.save()
-        self.heartbeat()
+        with self._lock:
+            queue.save()
+            self.heartbeat()
         return queue
 
     def serve(self) -> int:
         (self.home / "runs").mkdir(parents=True, exist_ok=True)
         (self.home / "subqueues").mkdir(parents=True, exist_ok=True)
-        signal.signal(signal.SIGTERM, lambda *_: setattr(self, "stopping", True))
+        signal.signal(signal.SIGTERM, lambda *_: (setattr(self, "stopping", True), self._wake.set()))
         self.sync_records()
         queue = Queue(self.config["goal"], self.home, self.config.get("epoch", ""))
+        self.queue = queue
         # Runs from before a restart: keep those still playing, mark the rest.
-        self.reap(queue, self.load_subs(), adopting=True)
+        self.subs = self.load_subs()
+        self.reap(queue, self.subs, adopting=True)
         for job in self.running.values():
             if job["queue"] == "main" and job["goal"] == queue.goal and job.get("epoch", "") == queue.epoch \
                     and not job.get("parallel"):
@@ -3193,14 +3615,25 @@ class Service:
                 if item["in_flight"] and item["in_flight"] not in self.running:
                     queue.give_back(name, combo)
         queue.save()
+        listen = os.environ.get("PLAYTEST_WORKER_LISTEN", "").strip() or str(self.config.get("worker_listen") or "").strip()
+        if listen:
+            self.worker_server = worker_api.WorkerAPIServer(self, listen)
+            self.worker_server.start()
+            self.log(f"worker API listening on {listen} (token file: {self.home / worker_api.TOKEN_FILE})")
         self.log(f"service up: {len(self.running)} runs in flight, goal {queue.goal}")
         self.refresh_build(force=True)
-        while not self.stopping:
-            try:
-                queue = self.tick(queue)
-            except Exception:   # the service outlives any one bad tick
-                self.log(f"tick failed: {traceback.format_exc()[-1500:]}")
-            time.sleep(TICK_SECONDS)
+        try:
+            while not self.stopping:
+                try:
+                    queue = self.tick(queue)
+                except Exception:   # the service outlives any one bad tick
+                    self.log(f"tick failed: {traceback.format_exc()[-1500:]}")
+                self._wake.wait(TICK_SECONDS)
+                self._wake.clear()
+        finally:
+            if self.worker_server is not None:
+                self.worker_server.stop()
+                self.worker_server = None
         # Runs keep playing (each in its own session): a restarted service adopts them.
         self.log(f"service stopping; {len(self.running)} runs left in flight")
         self.heartbeat()

@@ -92,6 +92,28 @@
   .vtag { font-size: 10px; color: var(--gold); background: rgba(255,217,61,.1); border: 1px solid rgba(255,217,61,.45); border-radius: 8px; padding: 0 5px; margin-left: 5px; }
   .pill { padding: 1px 8px; border: 1px solid var(--line); border-radius: 10px; color: var(--muted); }
   .pill b { color: var(--gold); font-weight: normal; }
+  .node-tag {
+    display: inline-block; font-size: 9.5px; line-height: 1.3; padding: 0 5px; border-radius: 3px;
+    border: 1px solid var(--line); color: var(--muted); background: var(--black-soft); vertical-align: middle;
+  }
+  .node-tag.remote {
+    color: #70a4b2; border-color: rgba(112, 164, 178, 0.45); background: rgba(112, 164, 178, 0.12);
+  }
+  .node-strip { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 8px; }
+  .node-card {
+    display: flex; flex-direction: column; align-items: flex-start; gap: 1px;
+    padding: 4px 10px; border-radius: 4px; border: 1px solid var(--line);
+    background: var(--black-soft); color: var(--paper); font-size: 11px; text-align: left;
+  }
+  .node-card.on { border-color: var(--gold); background: rgba(255, 217, 61, 0.1); }
+  .node-card.on .nc-name { color: var(--gold); }
+  .node-card .nc-name { font-weight: 700; color: var(--paper); }
+  .node-card.remote .nc-name { color: #70a4b2; }
+  .node-card.stale { border-color: rgba(197, 121, 0, 0.55); }
+  .node-card.stale .nc-name, .node-card.stale .nc-meta { color: var(--amber); }
+  .node-card:hover, .node-card.on.stale { border-color: var(--gold); }
+  .node-card.on.remote .nc-name, .node-card.on.stale .nc-name { color: var(--gold); }
+  .node-card .nc-meta { font-size: 10px; color: var(--dim); }
   select, button, input[type="search"] {
     font: inherit; color: var(--paper); background: var(--panel); border: 1px solid var(--line);
     border-radius: 3px; padding: 2px 8px;
@@ -411,6 +433,7 @@
       <label class="muted" id="roundlabel" hidden>round <select id="round"></select></label>
       <span class="grow"></span>
       <span class="pill">workers <b id="hworkers">–</b></span>
+      <span class="pill" id="hnodes" hidden></span>
       <span class="pill">steps/s <b id="hrate">–</b></span>
       <span class="dim" id="updated">loading…</span>
     </header>
@@ -476,9 +499,11 @@
             <button type="button" class="chip" data-qfilter="build">Smoke</button>
             <button type="button" class="chip" data-qfilter="deep">clvl ≥ 20</button>
             <select id="live-port-filter" aria-label="Filter by port"><option value="all">All ports</option></select>
+            <select id="live-node-filter" aria-label="Filter by worker node" hidden><option value="all">All nodes</option></select>
             <select id="live-bot-filter" aria-label="Filter by bot build"><option value="all">All bots</option></select>
           </div>
           <div class="qline" id="qsummary"></div>
+          <div class="node-strip" id="qnodes" hidden></div>
           <div class="wall" id="qwall"></div>
         </section>
         <section>
@@ -838,7 +863,8 @@ const VIEW_TITLES = {
 let current = null, data = null, mile = null, cover = null, diskData = null, watching = null;
 let qdata = null, activeView = "overview", useFullQueueFallback = false, spotlightRunId = "";
 const loadedSlices = new Set();
-let liveQueueFilter = "all", livePortFilter = "all", liveBotFilter = "all";
+let liveQueueFilter = "all", livePortFilter = "all", liveNodeFilter = "all", liveBotFilter = "all";
+let lastNodeSelectSig = "", lastNodeCardsSig = "", lastHnodesHtml = "", lastHnodesTitle = "";
 let balrogStatusFilter = "all", balrogPortFilter = "all";
 let bcScope = null, bcScopeUserSet = false, bcUnit = "steps", bcStat = "p50";
 let bcPort = "all", bcClass = "all", bcProgMode = "bands", bcProgGroup = "class";
@@ -899,9 +925,10 @@ const cap = s => String(s || "").replace(/(^|-)([a-z])/g, (_, d, c) => d + c.toU
 const reached = s => s.characters.filter(c => c.outcome === "reached").length;
 const OUTCOME_CLASS = {reached: "ok", died: "bad", budget: "warn", finding: "gold", error: "gold"};
 
-function ago(t) {
+function ago(t, nowSec) {
   if (!t) return "–";
-  const s = Math.max(0, Date.now() / 1000 - t);
+  const ref = (nowSec != null && isFinite(nowSec)) ? nowSec : Date.now() / 1000;
+  const s = Math.max(0, ref - t);
   return s < 90 ? `${Math.round(s)} s` : s < 5400 ? `${Math.round(s / 60)} min` : s < 172800 ? `${Math.round(s / 3600)} h` : `${Math.round(s / 86400)} d`;
 }
 
@@ -1051,14 +1078,94 @@ function ensureRollups(q) {
   return {balrogSummary, smokeSummary};
 }
 
-function renderSidebarBadges(q) {
+const NODE_STALE_S = 120;
+function nodeKey(run) {
+  return run && run.node ? `remote:${run.node}` : "local";
+}
+function nodeDisplayName(name, remote) {
+  if (!name) return "local";
+  return (remote && name === "local") ? "local (remote)" : name;
+}
+function hasRemoteNodes(q) {
+  if (!q) return false;
+  const live = q.live || [];
+  for (let i = 0; i < live.length; i++) {
+    if (live[i] && live[i].node) return true;
+  }
+  const rw = (q.service && q.service.remote_workers) || {};
+  for (const k in rw) {
+    if (rw[k] && typeof rw[k] === "object") return true;
+  }
+  return false;
+}
+function fleetNodes(q, subset) {
+  const fullLive = (q && q.live) || [];
+  const runs = subset === undefined ? fullLive : (subset || []);
+  const isFull = subset === undefined || subset === fullLive;
+  const rw = (q && q.service && q.service.remote_workers) || {};
+  const cfg = (q && q.config) || {};
+  const nowSec = (q && q.now) || Date.now() / 1000;
+  const map = new Map();
+  let hasRemote = false;
+  const get = (key, name, remote) => {
+    if (!map.has(key)) {
+      map.set(key, {key, name: nodeDisplayName(name, remote), remote: !!remote, active: 0, paused: 0, rate: 0, ports: null, last_seen: null, stale: false});
+    }
+    const entry = map.get(key);
+    if (remote) { entry.remote = true; hasRemote = true; }
+    return entry;
+  };
+  runs.forEach(r => {
+    const isRemote = !!r.node;
+    const name = r.node || "local";
+    const entry = get(nodeKey(r), name, isRemote);
+    if (r.paused) {
+      entry.paused += 1;
+    } else {
+      entry.active += 1;
+      entry.rate += (r.status && r.status.steps_per_s) || 0;
+    }
+  });
+  Object.entries(rw).forEach(([name, info]) => {
+    if (!info || typeof info !== "object") return;
+    const key = `remote:${name}`;
+    const entry = isFull ? get(key, name, true) : map.get(key);
+    if (!entry) return;
+    if (info.ports != null) entry.ports = Number(info.ports);
+    if (typeof info.last_seen === "number" && Number.isFinite(info.last_seen) && info.last_seen > 0) {
+      entry.last_seen = info.last_seen;
+      entry.stale = (nowSec - entry.last_seen) > NODE_STALE_S;
+    }
+  });
+  if (hasRemote && isFull && (cfg.workers || 0) > 0 && !map.has("local")) {
+    get("local", "local", false);
+  }
+  const list = [...map.values()].sort((a, b) => {
+    if (!a.remote && b.remote) return -1;
+    if (a.remote && !b.remote) return 1;
+    return a.name.localeCompare(b.name);
+  });
+  const summaryText = list.map(n => `${n.name}${n.stale ? " (stale)" : ""} ${n.active}`).join(" · ");
+  return {hasRemote, list, summaryText};
+}
+
+function renderSidebarBadges(q, nodes) {
   const live = q.live || [], cfg = q.config || {};
   const active = live.filter(r => !r.paused).length;
   const maxW = cfg.balrog_workers || cfg.qualification_workers || cfg.workers || live.length;
+  const fn = nodes || fleetNodes(q);
   const {balrogSummary, smokeSummary} = ensureRollups(q);
   const fsum = q.balrog_findings_summary || {};
   const alerts = (fsum.blocking || 0) + (balrogSummary.blocked || 0) + (smokeSummary.findings || 0);
-  if ($("badge-live")) $("badge-live").textContent = `${active}/${maxW || active}`;
+  if ($("badge-live")) {
+    if (fn.hasRemote || active > maxW) {
+      $("badge-live").textContent = String(active);
+      $("badge-live").title = fn.summaryText;
+    } else {
+      $("badge-live").textContent = `${active}/${maxW || active}`;
+      $("badge-live").title = "";
+    }
+  }
   if ($("badge-smoke")) {
     const pct = smokeSummary.games ? Math.round(100 * smokeSummary.reached / smokeSummary.games) + "%" : "–";
     $("badge-smoke").textContent = pct;
@@ -1075,16 +1182,29 @@ function renderSidebarBadges(q) {
   }
 }
 
-function renderHeaderMetrics(q) {
+function renderHeaderMetrics(q, nodes) {
   const live = q.live || [];
   const active = live.filter(r => !r.paused);
   const rate = active.reduce((n, r) => n + ((r.status && r.status.steps_per_s) || 0), 0);
+  const fn = nodes || fleetNodes(q);
   if ($("hworkers")) $("hworkers").textContent = String(active.length);
+  if ($("hnodes")) {
+    $("hnodes").hidden = !fn.hasRemote;
+    const html = fn.hasRemote ? fn.list.map(n => `${esc(n.name)}${n.stale ? " (stale)" : ""} <b>${n.active}</b>`).join(" · ") : "";
+    const title = fn.hasRemote ? fn.list.map(n => {
+      const parts = [`${n.name}: ${n.active} active`, `${Math.round(n.rate)} steps/s`];
+      if (n.ports != null) parts.push(`${n.ports} ports`);
+      if (n.stale) parts.push("stale heartbeat");
+      return parts.join(", ");
+    }).join("\n") : "";
+    if (html !== lastHnodesHtml) { $("hnodes").innerHTML = html; lastHnodesHtml = html; }
+    if (title !== lastHnodesTitle) { $("hnodes").title = title; lastHnodesTitle = title; }
+  }
   if ($("hrate")) $("hrate").textContent = String(Math.round(rate));
 }
 
 // -- 1. Overview --
-function renderOverview(q) {
+function renderOverview(q, nodesArg) {
   const svc = q.service || {}, cfg = q.config || {}, live = q.live || [];
   const b = svc.build_state || {}, playing = b.playing || {};
   const camp = q.qualification_campaign || {};
@@ -1115,11 +1235,18 @@ function renderOverview(q) {
   }
   const cstate = svc.build_queue_state || {};
   if (cstate.error) { issues.push(`Smoke build failed`); jumpButtons.push(["Smoke Queue", "smoke"]); }
+  const nodes = nodesArg || fleetNodes(q);
+  const staleNodes = nodes.list.filter(n => n.stale);
+  if (staleNodes.length) {
+    issues.push(`${staleNodes.length} stale remote node${staleNodes.length === 1 ? "" : "s"} (${staleNodes.map(n => n.name).join(", ")})`);
+    if (!jumpButtons.some(([, v]) => v === "live")) jumpButtons.push(["Live Fleet", "live"]);
+  }
   const ab = $("ov-alerts");
   if (ab) {
     if (!issues.length) {
       ab.className = "alert-banner ok";
-      ab.innerHTML = `<span>● <b>All systems nominal</b> · ${live.filter(r => !r.paused).length} active workers · 0 blocking findings · 0 smoke failures</span>`;
+      const nodeBit = nodes.hasRemote ? ` (${esc(nodes.summaryText)})` : "";
+      ab.innerHTML = `<span>● <b>All systems nominal</b> · ${live.filter(r => !r.paused).length} active workers${nodeBit} · 0 blocking findings · 0 smoke failures</span>`;
     } else {
       ab.className = `alert-banner ${svc.up === false || blockingF || blockedKeys.length ? "bad" : "warn"}`;
       ab.innerHTML = `<span>⚠ <b>Attention:</b> ${esc(issues.join(" · "))}</span>` +
@@ -1164,7 +1291,7 @@ function renderOverview(q) {
       <div class="kpi-card">
         <div class="k"><span>Live Fleet</span><span class="dim">${(q.runs || 0).toLocaleString()} runs</span></div>
         <div class="v">${activeRuns.length} <span class="dim" style="font-size:14px">active</span></div>
-        <div class="sub">${totalRate.toLocaleString()} steps/s total · top live L${maxClvl || "–"}</div>
+        <div class="sub">${nodes.hasRemote ? `${nodes.list.map(n => `${esc(n.name)}${n.stale ? " (stale)" : ""} <b>${n.active}</b>`).join(" · ")} · ` : ""}${totalRate.toLocaleString()} steps/s total · top live L${maxClvl || "–"}</div>
       </div>`;
   }
 
@@ -1189,7 +1316,7 @@ function renderOverview(q) {
       const cols = rows.length && rows[0].length > 45 ? "cols80" : "cols40";
       const ms = Object.keys(best.milestones || {}).slice(-4);
       const bot = String(best.build || "").includes("-bot-") ? "bot-" + String(best.build).split("-bot-")[1].slice(0, 10) : String(best.commit || "").slice(0, 7);
-      if (spotlightMeta) spotlightMeta.textContent = `${PORT_NAMES[best.platform] || best.platform || ""} · ${s.steps_per_s != null ? Math.round(s.steps_per_s) + " steps/s" : "live"}`;
+      if (spotlightMeta) spotlightMeta.textContent = `${PORT_NAMES[best.platform] || best.platform || ""}${nodes.hasRemote ? ` · ${nodeDisplayName(best.node, !!best.node)}` : ""} · ${s.steps_per_s != null ? Math.round(s.steps_per_s) + " steps/s" : "live"}`;
       spotlightEl.innerHTML = `<div class="spotlight-box" data-run="${esc(best.id)}" title="Click to open live timeline &amp; decision trace">
         <div class="spotlight-head">
           <span><b>${esc(cap(best.character))}</b> · ${esc(PORT_NAMES[best.platform] || best.platform || "")}</span>
@@ -1228,8 +1355,9 @@ function renderOverview(q) {
       const hpCol = hp < mhp * 0.3 ? "var(--red)" : hp < mhp * 0.6 ? "var(--amber)" : "var(--green)";
       const bot = String(r.build || "").includes("-bot-") ? String(r.build).split("-bot-")[1].slice(0, 10) : String(r.commit || "").slice(0, 7);
       const isTop = best && r.id === best.id;
-      return `<tr class="contender-row${isTop ? " top" : ""}" data-run="${esc(r.id)}" title="${esc(`${r.queue || "queue"} · ${s.steps_per_s != null ? Math.round(s.steps_per_s) + " steps/s" : ""}`)}">
-        <td>${isTop ? '<span class="gold">▶ </span>' : ""}${esc(PORT_NAMES[r.platform] || r.platform || "–")}</td>
+      const nlabel = nodeDisplayName(r.node, !!r.node);
+      return `<tr class="contender-row${isTop ? " top" : ""}" data-run="${esc(r.id)}" title="${esc(`${r.queue || "queue"} · ${nlabel} · ${s.steps_per_s != null ? Math.round(s.steps_per_s) + " steps/s" : ""}`)}">
+        <td>${isTop ? '<span class="gold">▶ </span>' : ""}${esc(PORT_NAMES[r.platform] || r.platform || "–")}${nodes.hasRemote ? ` <span class="node-tag${r.node ? " remote" : ""}">${esc(nlabel)}</span>` : ""}</td>
         <td class="name">${esc(cap(r.character))}</td>
         <td><span class="gold">L${s.clvl ?? "–"}</span> <span class="muted">DL${s.dlvl ?? "–"}</span></td>
         <td>${s.hp != null ? `${s.hp}/${s.mhp}` : "–"}<span class="mini-hp"><i style="width:${hpPct}%;background:${hpCol}"></i></span></td>
@@ -1326,24 +1454,83 @@ function subCard(q, s) {
     <div class="v">${s.reached}/${s.results} reached · ${s.results}/${s.items} run</div>${goal}${s.note ? `<div class="dim">${esc(s.note)}</div>` : ""}${s.variant ? `<div class="dim">variant ${esc(s.variant)}</div>` : ""}${arms}${groups}</div>`;
 }
 
-function renderLiveView(q) {
+function renderLiveView(q, nodesArg) {
   const svc = q.service || {}, cfg = q.config || {}, live = q.live || [];
   const b = svc.build_state || {}, playing = b.playing || {};
+  const nodes = nodesArg || fleetNodes(q);
+  if (liveNodeFilter !== "all" && !nodes.list.some(n => n.key === liveNodeFilter)) liveNodeFilter = "all";
+  const activeCount = live.filter(r => !r.paused).length;
+  const pausedCount = live.filter(r => r.paused).length;
+  const workersSummary = nodes.hasRemote
+    ? `workers <b>${activeCount}</b> (${esc(nodes.summaryText)})`
+    : `workers <b>${activeCount}</b>/${cfg.workers || live.length}`;
   const behind = b.behind ? `<span class="warn">${b.behind} behind ${esc(b.upstream)}</span>` : "";
   const ahead = b.ahead ? `<span class="dim">${b.ahead} ahead${b.contained === false ? ", not contained" : ""}</span>` : "";
   if ($("qsummary")) $("qsummary").innerHTML = [
     `build <b>${esc((playing.commit || "").slice(0, 8) || "–")}</b>${playing.dirty ? ' <span class="warn">dirty tree</span>' : ""}`,
     `tree <b>${esc((b.head || "").slice(0, 8))}</b>${b.dirty ? " (edited)" : ""} ${behind} ${ahead}`,
-    `workers <b>${live.filter(r => !r.paused).length}</b>/${cfg.workers || live.length}` + (live.some(r => r.paused) ? ` · ${live.filter(r => r.paused).length} paused` : ""),
+    workersSummary + (pausedCount ? ` · ${pausedCount} paused` : ""),
     svc.up ? `<span class="ok">service up</span>` : `<span class="bad">service down</span>`,
   ].join(" · ");
 
-  // Populate port/bot dropdowns preserving selection
-  const portSel = $("live-port-filter"), botSel = $("live-bot-filter");
+  // Populate port/node/bot dropdowns preserving selection
+  const portSel = $("live-port-filter"), nodeSel = $("live-node-filter"), botSel = $("live-bot-filter");
   const ports = [...new Set(live.map(r => r.platform).filter(Boolean))].sort();
   if (portSel && portSel.options) {
     portSel.innerHTML = `<option value="all">All ports (${ports.length})</option>` +
       ports.map(p => `<option value="${esc(p)}"${p === livePortFilter ? " selected" : ""}>${esc(PORT_NAMES[p] || p)}</option>`).join("");
+  }
+  const nowSec = (q && q.now) || Date.now() / 1000;
+  const nodeKeysSig = nodes.hasRemote ? nodes.list.map(n => n.key).join("\0") : "";
+  if (nodeSel) {
+    nodeSel.hidden = !nodes.hasRemote;
+    if (nodeSel.options && nodeKeysSig !== lastNodeSelectSig) {
+      nodeSel.innerHTML = nodes.hasRemote
+        ? `<option value="all">All nodes (${nodes.list.length})</option>` +
+          nodes.list.map(n => `<option value="${esc(n.key)}">${esc(n.name)}${n.stale ? " (stale)" : ""} (${n.active})</option>`).join("")
+        : "";
+      lastNodeSelectSig = nodeKeysSig;
+    } else if (nodes.hasRemote && nodeSel.options && nodeSel.options.length === nodes.list.length + 1) {
+      nodes.list.forEach((n, idx) => {
+        const opt = nodeSel.options[idx + 1];
+        const label = `${n.name}${n.stale ? " (stale)" : ""} (${n.active})`;
+        if (opt && opt.textContent !== label) opt.textContent = label;
+      });
+    }
+    if (nodes.hasRemote && nodeSel.value !== liveNodeFilter) nodeSel.value = liveNodeFilter;
+  }
+  if ($("qnodes")) {
+    $("qnodes").hidden = !nodes.hasRemote;
+    if (nodes.hasRemote) {
+      const cardData = nodes.list.map(n => {
+        const meta = [`${n.active} active`, `${Math.round(n.rate)} steps/s`];
+        if (n.paused) meta.push(`${n.paused} paused`);
+        if (n.remote && n.ports != null) meta.push(`${n.ports} ports`);
+        if (n.remote && n.last_seen) meta.push(`seen ${ago(n.last_seen, nowSec)} ago${n.stale ? " (stale)" : ""}`);
+        return {key: n.key, name: n.name, remote: n.remote, stale: n.stale, meta: meta.join(" · ")};
+      });
+      if (nodeKeysSig !== lastNodeCardsSig) {
+        $("qnodes").innerHTML = cardData.map(c => {
+          const cls = `node-card${c.remote ? " remote" : ""}${c.stale ? " stale" : ""}${liveNodeFilter === c.key ? " on" : ""}`;
+          return `<button type="button" class="${cls}" data-node="${esc(c.key)}" title="Click to filter live tiles to ${esc(c.name)}">` +
+            `<span class="nc-name">${esc(c.name)}</span><span class="nc-meta">${esc(c.meta)}</span></button>`;
+        }).join("");
+        lastNodeCardsSig = nodeKeysSig;
+      } else {
+        const byKey = new Map(cardData.map(c => [c.key, c]));
+        $("qnodes").querySelectorAll("button[data-node]").forEach(btn => {
+          const c = byKey.get(btn.dataset.node);
+          if (!c) return;
+          btn.classList.toggle("stale", c.stale);
+          btn.classList.toggle("on", liveNodeFilter === c.key);
+          const metaEl = btn.querySelector(".nc-meta");
+          if (metaEl && metaEl.textContent !== c.meta) metaEl.textContent = c.meta;
+        });
+      }
+    } else if (lastNodeCardsSig !== "") {
+      $("qnodes").innerHTML = "";
+      lastNodeCardsSig = "";
+    }
   }
   const bots = [...new Set(live.map(r => String(r.build || "").includes("-bot-") ? r.build.split("-bot-")[1] : "").filter(Boolean))].sort();
   if (botSel && botSel.options) {
@@ -1357,6 +1544,7 @@ function renderLiveView(q) {
     if (liveQueueFilter === "build" && r.queue !== "build") return false;
     if (liveQueueFilter === "deep" && (s.clvl || 0) < 20) return false;
     if (livePortFilter !== "all" && r.platform !== livePortFilter) return false;
+    if (liveNodeFilter !== "all" && nodeKey(r) !== liveNodeFilter) return false;
     if (liveBotFilter !== "all") {
       const bt = String(r.build || "").includes("-bot-") ? r.build.split("-bot-")[1] : "";
       if (bt !== liveBotFilter) return false;
@@ -1368,11 +1556,12 @@ function renderLiveView(q) {
   if ($("qwall")) {
     $("qwall").innerHTML = filtered.map(r => {
       const w = r.status || {}, ms = Object.keys(r.milestones || {});
+      const nodeBadge = nodes.hasRemote ? `<span class="node-tag${r.node ? " remote" : ""}">${esc(nodeDisplayName(r.node, !!r.node))}</span>` : "";
       return `<div class="tile" data-run="${esc(r.id)}">
         <div class="badge"><span>${esc(cap(r.character))} <b>L${w.clvl ?? "–"}</b> DL${w.dlvl ?? "–"}</span><span>${r.paused ? "paused" : r.queue === "main" ? `${Math.round((w.steps || 0) / 1000)}k` : esc(r.queue === "build" ? `build · ${PORT_NAMES[r.platform] || r.platform}` : `${r.queue} · ${PORT_NAMES[r.platform] || r.platform}`)}</span></div>
         <div class="hpbar"><i style="width:${Math.max(0, Math.min(100, (w.hp || 0) / Math.max(1, w.mhp || 1) * 100))}%"></i></div>
         <pre class="scr">${w.rows ? screenHtml(w) : ""}</pre>
-        <div class="badge"><span>${esc(ms.slice(-3).join(" ") || "no milestone yet")}</span></div></div>`;
+        <div class="badge"><span>${esc(ms.slice(-3).join(" ") || "no milestone yet")}</span>${nodeBadge}</div></div>`;
     }).join("") || `<span class="muted">no matching live runs</span>`;
     $("qwall").querySelectorAll(".tile").forEach(t => t.onclick = () => watchRun(t.dataset.run));
   }
@@ -1549,16 +1738,25 @@ function renderBuilds(q) {
 }
 
 // -- 5. Balrog Grid --
-function renderBalrog(q) {
+function renderBalrog(q, nodesArg) {
   const bq = q.balrog || {items: {}, order: []}, bitems = Object.values(bq.items || {});
   const cfg = q.config || {}, live = q.live || [];
   const blive = live.filter(r => r.queue === "balrog");
+  const bliveActive = blive.filter(r => !r.paused);
+  const blivePaused = blive.length - bliveActive.length;
+  const nodes = nodesArg || fleetNodes(q);
+  const bWorkersText = target => {
+    const t = target || 0;
+    const pausedBit = blivePaused ? ` · ${blivePaused} paused` : "";
+    if (nodes.hasRemote || bliveActive.length > t) {
+      const bliveNodes = fleetNodes(q, blive);
+      const noun = bliveActive.length === 1 ? "worker" : "workers";
+      return `<b>${bliveActive.length}</b> ${noun}${bliveNodes.summaryText ? ` (${esc(bliveNodes.summaryText)})` : ""}${pausedBit}`;
+    }
+    return `<b>${bliveActive.length}</b>/${t} workers${pausedBit}`;
+  };
   const bnames = [...new Set(bitems.map(it => PORT_NAMES[it.platform] || it.platform))].join(", ") || "–";
   const bbest = Math.max(0, ...bitems.map(it => (it.best && it.best.clvl) || 0));
-  $("bline").innerHTML = `goal <b>balrog</b> <span class="dim">build to level 40, then kill the Balrog (from DL50) and win</span> · ` +
-    `on <b>${esc(bnames)}</b>, from level 1 or the latest save, newest build · ` +
-    `budget <b>${Number(cfg.balrog_budget || 0).toLocaleString()}</b> steps · ` +
-    `workers <b>${blive.length}</b>/${cfg.balrog_workers || 0} · next: ${esc((bq.order || []).filter(k => !blive.some(r => `${r.platform}/${r.character}` === k)).slice(0, 3).map(k => cap(k.split("/")[1])).join(", ") || "–")}`;
   $("bcount").textContent = `${bitems.length} combinations · best L${bbest || "–"} · ` +
     `${bitems.reduce((n, it) => n + (it.won || 0), 0)} wins in ${bitems.reduce((n, it) => n + (it.runs || 0), 0)} runs`;
   const qualification = q.balrog_qualification;
@@ -1580,7 +1778,7 @@ function renderBalrog(q) {
     $("bcount").title = "Wins apply to the pinned game build. Checkpoint-assisted wins are separate from fresh-start evidence.";
     $("bline").innerHTML = (campaign.active
       ? `pinned game <b>${esc(String(campaign.commit || campaign.game).slice(0,12))}</b> · ` +
-        `${blive.length}/${cfg.qualification_workers} workers · ${(campaign.platforms || []).length} targets · `
+        `${bWorkersText(cfg.qualification_workers)} · ${(campaign.platforms || []).length} targets · `
       : `<b>Armed for the next game-changing merge</b> · ${campaign.planned_total} cells · `) +
       `latest smoke ${esc(String(candidate.commit || "–").slice(0,12))}: ${ready}/${Object.keys(targets).length} targets ready · ` +
       esc(candidate.status || "waiting for a committed build") +
@@ -1594,6 +1792,11 @@ function renderBalrog(q) {
         const tip = f && f.text ? `${info.run}: ${f.text}` : `${info.run}: ${info.reason}`;
         return ` · <span class="bad" title="${esc(tip)}">Needs you: ${esc(target)} ${esc(info.reason)} (${esc(info.run)})</span>`;
       }).join("");
+  } else {
+    $("bline").innerHTML = `goal <b>balrog</b> <span class="dim">build to level 40, then kill the Balrog (from DL50) and win</span> · ` +
+      `on <b>${esc(bnames)}</b>, from level 1 or the latest save, newest build · ` +
+      `budget <b>${Number(cfg.balrog_budget || 0).toLocaleString()}</b> steps · ` +
+      `${bWorkersText(cfg.balrog_workers)} · next: ${esc((bq.order || []).filter(k => !blive.some(r => `${r.platform}/${r.character}` === k)).slice(0, 3).map(k => cap(k.split("/")[1])).join(", ") || "–")}`;
   }
   const bk = (q.balrog_kills || {}).total || {}, big = ["Balrog", "Evil Iggy", "Ancient Multi-Hued Dragon"];
   const btop = Object.entries(bk).filter(([n]) => !big.includes(n)).sort((a, b) => b[1] - a[1]).slice(0, 6);
@@ -2918,8 +3121,12 @@ async function renderFocus() {
   const trips = Object.entries(activity.restock_trips || {}).map(([need, n]) => `${esc(need)}: ${n}`).join(" · ");
   const dec = (w.decisions || []).slice().reverse().map(d =>
     `<div>${d.step} <span class="l">${esc(d.layer)}</span>${esc(d.reason)} <span class="dim">${esc(d.msg || "")}</span></div>`).join("");
+  const isQueueRun = !!(watching.run || w.run);
+  const rawNode = isQueueRun ? (w.run && "node" in w.run ? (w.run.node || "") : (watching.node || "")) : "";
+  const nodeLabel = isQueueRun ? (rawNode ? nodeDisplayName(rawNode, true) : (hasRemoteNodes(qdata) ? "local" : "")) : "";
+  const statusLabel = `${nodeLabel ? `${esc(nodeLabel)} · ` : ""}${w.outcome ? esc(w.outcome) : `${w.steps_per_s || "–"} steps/s · live`}`;
   $("dlgbody").innerHTML = `<h2><span>${esc(watching.name)} · seed ${w.seed} · L${w.clvl} DL${w.dlvl} · step ${w.step}</span>
-      <small>${w.outcome ? esc(w.outcome) : `${w.steps_per_s || "–"} steps/s · live`}</small></h2>
+      <small>${statusLabel}</small></h2>
     <div class="focus"><div class="tile" style="cursor:default"><pre class="scr">${screenHtml(w)}</pre></div>
     <div><div class="meters">${meter("HP", w.hp, w.mhp, w.hp < w.mhp * 0.3 ? "var(--red)" : "var(--green)")}
       ${meter("Mana", st[1] ?? "–", st[2] ? +st[2] : 0, "#6c5eb5")}${meter("Potions", kit.clw ?? "–", 0)}${meter("Oil", kit.oil ?? "–", 0)}</div>
@@ -2937,7 +3144,7 @@ function watch(session, worker) {
 }
 function watchRun(id) {
   const r = (qdata && qdata.live || []).find(x => x.id === id);
-  watching = {run: id, name: r ? `${cap(r.character)} · ${r.goal} · ${PORT_NAMES[r.platform] || r.platform || r.queue}` : id};
+  watching = {run: id, node: r && r.node ? r.node : null, name: r ? `${cap(r.character)} · ${r.goal} · ${PORT_NAMES[r.platform] || r.platform || r.queue}` : id};
   history.replaceState(null, "", `#run=${encodeURIComponent(id)}`);
   if (!$("dlg").open) $("dlg").showModal();
   renderFocus();
@@ -2949,7 +3156,7 @@ if ($("dlg")) $("dlg").addEventListener("close", () => { watching = null; });
 function mergeSlice(name, payload) {
   if (!payload) return;
   const prev = qdata || {};
-  const keepFullLive = name === "summary" && loadedSlices.has("live") && Array.isArray(prev.live) &&
+  const keepFullLive = activeView === "live" && name === "summary" && loadedSlices.has("live") && Array.isArray(prev.live) &&
     prev.live.some(r => r && r.status && Array.isArray(r.status.rows));
   qdata = {...prev, ...payload};
   if (keepFullLive) qdata.live = prev.live;
@@ -2982,13 +3189,14 @@ async function fetchQueueSlice(name) {
 function renderView(name) {
   if (!qdata && !mile && !data && !cover && !diskData) return;
   if (qdata) {
-    renderSidebarBadges(qdata);
-    renderHeaderMetrics(qdata);
-    if (name === "overview") renderOverview(qdata);
-    else if (name === "live") renderLiveView(qdata);
+    const nodes = fleetNodes(qdata);
+    renderSidebarBadges(qdata, nodes);
+    renderHeaderMetrics(qdata, nodes);
+    if (name === "overview") renderOverview(qdata, nodes);
+    else if (name === "live") renderLiveView(qdata, nodes);
     else if (name === "smoke") renderSmokeView(qdata);
     else if (name === "builds") renderBuilds(qdata);
-    else if (name === "balrog") renderBalrog(qdata);
+    else if (name === "balrog") renderBalrog(qdata, nodes);
     else if (name === "balrog-charts") renderBalrogCharts(qdata);
     else if (name === "coverage") renderCoverage(qdata);
     else if (name === "monsters") renderMonsters(qdata);
@@ -3053,7 +3261,6 @@ async function refreshActiveView() {
       await fetchQueueSlice("summary");
     } else if (activeView === "live") {
       await fetchQueueSlice("live");
-      if (!loadedSlices.has("summary") && !useFullQueueFallback) await fetchQueueSlice("summary");
     } else if (activeView === "smoke" || activeView === "builds") {
       await fetchQueueSlice("builds");
     } else if (activeView === "balrog") {
@@ -3119,6 +3326,13 @@ document.querySelectorAll("#live-filters button[data-qfilter]").forEach(btn => b
   if (qdata) renderLiveView(qdata);
 });
 if ($("live-port-filter")) $("live-port-filter").onchange = e => { livePortFilter = e.target.value; if (qdata) renderLiveView(qdata); };
+if ($("live-node-filter")) $("live-node-filter").onchange = e => { liveNodeFilter = e.target.value; if (qdata) renderLiveView(qdata); };
+if ($("qnodes")) $("qnodes").onclick = e => {
+  const btn = e.target && e.target.closest && e.target.closest("button[data-node]");
+  if (!btn) return;
+  liveNodeFilter = liveNodeFilter === btn.dataset.node ? "all" : btn.dataset.node;
+  if (qdata) renderLiveView(qdata);
+};
 if ($("live-bot-filter")) $("live-bot-filter").onchange = e => { liveBotFilter = e.target.value; if (qdata) renderLiveView(qdata); };
 
 document.querySelectorAll("#balrog-filters button[data-bfilter]").forEach(btn => btn.onclick = () => {
@@ -3190,9 +3404,10 @@ if (typeof window !== "undefined" && window.addEventListener) {
 }
 
 routeFromHash(typeof location !== "undefined" ? location.hash : "");
-if (activeView !== "overview" && !loadedSlices.has("summary")) fetchQueueSlice("summary").then(() => { if (qdata) renderSidebarBadges(qdata); });
+const refreshChrome = res => { if (!res || !qdata) return; const n = fleetNodes(qdata); renderSidebarBadges(qdata, n); renderHeaderMetrics(qdata, n); };
+if (activeView !== "overview" && !loadedSlices.has("summary")) fetchQueueSlice("summary").then(refreshChrome).catch(() => {});
 setInterval(() => { if (!$("dlg") || !$("dlg").open) refreshActiveView(); }, STATIC ? 30000 : 5000);
-setInterval(() => { if (activeView !== "overview" && (!$("dlg") || !$("dlg").open)) fetchQueueSlice("summary").then(() => { if (qdata) renderSidebarBadges(qdata); }); }, 30000);
+setInterval(() => { if (activeView !== "overview" && (!$("dlg") || !$("dlg").open)) fetchQueueSlice("summary").then(refreshChrome).catch(() => {}); }, 30000);
 setInterval(renderFocus, STATIC ? 5000 : 1000);
 setInterval(renderUpdated, 1000);
 </script>
