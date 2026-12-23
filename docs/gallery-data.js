@@ -2,6 +2,38 @@ window.MORIA8_GALLERY = {
   "schema_version": 1,
   "photos": [
     {
+      "id": "2026-12-apple2-lc475-title",
+      "platform": "apple2",
+      "title": "Macintosh LC 475 (Apple IIe Card) \u2014 Title Screen",
+      "caption": "Moria8 Apple II Edition v2.1.0 (ProDOS 2.4) running on a real Macintosh LC 475 fitted with an Apple IIe Card, Apple 5.25-inch floppy drive, and Apple Extended Keyboard II.",
+      "credit": "Chad Gibbons",
+      "credit_url": "https://github.com/dcgibbons",
+      "date": "2026-12-23",
+      "src": "assets/gallery/2026-12-apple2-lc475-title.jpg",
+      "thumb": "assets/gallery/2026-12-apple2-lc475-title-thumb.jpg",
+      "width": 1127,
+      "height": 1600,
+      "thumb_width": 507,
+      "thumb_height": 720,
+      "alt": "Macintosh LC 475 (Apple IIe Card) \u2014 Title Screen running Moria8 on Apple II"
+    },
+    {
+      "id": "2026-12-apple2-lc475-character",
+      "platform": "apple2",
+      "title": "Macintosh LC 475 (Apple IIe Card) \u2014 Character Info",
+      "caption": "Character sheet for Sneaky le Snek (Halfling Rogue) in Moria8 v2.1.0 running on a Macintosh LC 475 with an Apple IIe Card and Apple 5.25-inch drive.",
+      "credit": "Chad Gibbons",
+      "credit_url": "https://github.com/dcgibbons",
+      "date": "2026-12-23",
+      "src": "assets/gallery/2026-12-apple2-lc475-character.jpg",
+      "thumb": "assets/gallery/2026-12-apple2-lc475-character-thumb.jpg",
+      "width": 1199,
+      "height": 1600,
+      "thumb_width": 540,
+      "thumb_height": 720,
+      "alt": "Macintosh LC 475 (Apple IIe Card) \u2014 Character Info running Moria8 on Apple II"
+    },
+    {
       "id": "2026-12-vic20-1702-title",
       "platform": "vic20",
       "title": "Commodore VIC-20 \u2014 Title Screen",
