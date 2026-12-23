@@ -1,0 +1,420 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#080704">
+  <meta name="description" content="Moria8 Hardware Gallery — real Commodore, Apple II, Commander X16, Atari 8-bit, BBC Master 128, and CP/M setups shared by players in #hardware-showcase on Discord.">
+  <meta property="og:type" content="website">
+  <meta property="og:site_name" content="Moria8">
+  <meta property="og:title" content="Moria8 — Hardware Gallery">
+  <meta property="og:description" content="Real hardware, glowing CRTs, and classic 8-bit setups running Moria8. Submit your rig in #hardware-showcase on Discord.">
+  <meta property="og:url" content="https://moria8.org/gallery.html">
+  <meta property="og:image" content="https://moria8.org/assets/og-image.png">
+  <meta property="og:image:width" content="1200">
+  <meta property="og:image:height" content="630">
+  <meta property="og:image:alt" content="Moria8 title artwork: three adventurers facing the dungeon">
+  <meta name="twitter:card" content="summary_large_image">
+  <title>Moria8 — Hardware Gallery</title>
+  <link rel="canonical" href="https://moria8.org/gallery.html">
+  <link rel="icon" href="assets/favicon.svg" type="image/svg+xml">
+  <link rel="icon" href="assets/favicon.ico" sizes="48x48">
+  <link rel="icon" href="assets/favicon-32.png" sizes="32x32" type="image/png">
+  <link rel="apple-touch-icon" href="assets/apple-touch-icon.png">
+  <link rel="manifest" href="site.webmanifest">
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <a class="skip-link" href="#main-content">Skip to the gallery</a>
+
+  <header class="site-header">
+    <div class="shell header-inner">
+      <a class="site-mark" href="index.html#top" aria-label="Moria8 home">
+        <span aria-hidden="true">◆</span> MORIA8
+      </a>
+      <nav aria-label="Main navigation">
+        <a href="index.html#gameplay">Gameplay</a>
+        <a href="index.html#platforms">Platforms</a>
+        <a href="monsters.html">Compendium</a>
+        <a href="gallery.html" aria-current="page">Gallery</a>
+        <a href="index.html#guides">Guides</a>
+        <a href="index.html#community">Community</a>
+        <a class="nav-play" href="https://play.moria8.org/">Play</a>
+        <a class="nav-live" href="https://playtest.moria8.org/"><span class="live-dot" aria-hidden="true"></span>Live</a>
+      </nav>
+      <a class="header-download" href="index.html#platforms">Download</a>
+    </div>
+  </header>
+
+  <main id="main-content">
+    <section class="gallery-hero" aria-labelledby="gallery-title">
+      <div class="shell">
+        <p class="eyebrow">Real iron <span>·</span> Community rigs</p>
+        <h1 id="gallery-title">Moria8 in <em>the wild.</em></h1>
+        <p class="hero-lede">Real machines, glowing CRTs, flash carts, and vintage desk setups from adventurers running Moria8 across ten classic 8-bit architectures.</p>
+        <div class="hero-actions">
+          <a class="button button-primary" href="https://discord.gg/b5rFSDZ8Yk" rel="external">Submit in #hardware-showcase <span aria-hidden="true">↗</span></a>
+          <a class="button button-quiet" href="#submit">How to submit <span aria-hidden="true">↓</span></a>
+        </div>
+      </div>
+    </section>
+
+    <section class="section gallery-section" aria-labelledby="gallery-browse-title">
+      <div class="shell">
+        <div class="section-heading gallery-heading">
+          <div>
+            <p class="section-kicker">Browse by machine</p>
+            <h2 id="gallery-browse-title">Field dispatches.</h2>
+          </div>
+          <p id="gallery-summary">Curated hardware photos from players in <strong>#hardware-showcase</strong>.</p>
+        </div>
+
+        <div class="platform-tabs" role="tablist" aria-label="Filter gallery by platform">
+          <button type="button" role="tab" data-filter="all" aria-selected="true">All rigs</button>
+          <button type="button" role="tab" data-filter="c64" aria-selected="false">C64</button>
+          <button type="button" role="tab" data-filter="c128" aria-selected="false">C128</button>
+          <button type="button" role="tab" data-filter="plus4" aria-selected="false">Plus/4</button>
+          <button type="button" role="tab" data-filter="vic20" aria-selected="false">VIC-20</button>
+          <button type="button" role="tab" data-filter="apple2" aria-selected="false">Apple II</button>
+          <button type="button" role="tab" data-filter="cx16" aria-selected="false">Commander X16</button>
+          <button type="button" role="tab" data-filter="atari8" aria-selected="false">Atari 8-bit</button>
+          <button type="button" role="tab" data-filter="bbcmaster" aria-selected="false">BBC Master</button>
+          <button type="button" role="tab" data-filter="cpm" aria-selected="false">CP/M 2.2</button>
+        </div>
+
+        <div id="gallery-grid" class="gallery-grid" hidden></div>
+
+        <div id="gallery-empty" class="gallery-empty">
+          <span class="corner corner-nw"></span>
+          <span class="corner corner-ne"></span>
+          <span class="corner corner-sw"></span>
+          <span class="corner corner-se"></span>
+          <p class="section-kicker" id="gallery-empty-kicker">First expedition open</p>
+          <h3 id="gallery-empty-title">No setups posted here yet — claim the first spot.</h3>
+          <p id="gallery-empty-copy">Snap a photo of your real computer, monitor, disk drive, or cartridge rig running Moria8 and drop it into <strong>#hardware-showcase</strong> on Discord (or DM Chad privately).</p>
+          <div class="hero-actions">
+            <a class="button button-primary" href="https://discord.gg/b5rFSDZ8Yk" rel="external">Open Moria8 Discord <span aria-hidden="true">↗</span></a>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="story-section section" id="submit" aria-labelledby="submit-title">
+      <div class="shell">
+        <div class="story-intro">
+          <p class="section-kicker">Curated · Zero spam</p>
+          <h2 id="submit-title">Put your rig in the gallery.</h2>
+          <p>Nothing goes live automatically. Share your setup with the community on Discord, and reviewed shots are scrubbed of camera metadata before being added here.</p>
+        </div>
+        <ol class="journey">
+          <li>
+            <span class="journey-number">01</span>
+            <div>
+              <h3>Post in #hardware-showcase</h3>
+              <p>Join the <a href="https://discord.gg/b5rFSDZ8Yk" rel="external">Moria8 Discord server</a> and drop your photo in <strong>#hardware-showcase</strong> — or send a direct message on Discord if you prefer to submit privately.</p>
+            </div>
+          </li>
+          <li>
+            <span class="journey-number">02</span>
+            <div>
+              <h3>Include your machine details</h3>
+              <p>Mention which machine you are running on (such as expansion cards, CRT/monitor, or floppy/SD storage) and how you want to be credited — handle, first name, website link, or anonymous.</p>
+            </div>
+          </li>
+          <li>
+            <span class="journey-number">03</span>
+            <div>
+              <h3>Reviewed and EXIF-scrubbed</h3>
+              <p>Submissions are manually approved, stripped of all EXIF/GPS camera metadata, and published as static files right here on <strong>moria8.org</strong>.</p>
+            </div>
+          </li>
+        </ol>
+      </div>
+    </section>
+
+    <section class="community-section" id="community" aria-labelledby="community-title">
+      <div class="shell community-inner">
+        <div>
+          <p class="section-kicker">The tavern is open</p>
+          <h2 id="community-title">Bring your photos back from the deep.</h2>
+          <p>Share real-iron victory shots, weird monitor rigs, cartridge setups, and tabletop builds in <strong>#hardware-showcase</strong>.</p>
+        </div>
+        <div class="community-actions">
+          <a class="button button-primary" href="https://discord.gg/b5rFSDZ8Yk" rel="external">Share in #hardware-showcase <span aria-hidden="true">↗</span></a>
+          <a class="button button-quiet" href="index.html#platforms">Download Moria8 <span aria-hidden="true">→</span></a>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <dialog id="gallery-lightbox" class="gallery-lightbox" aria-labelledby="lightbox-title">
+    <div class="lightbox-frame">
+      <div class="lightbox-topbar">
+        <span class="card-badge" id="lightbox-platform"></span>
+        <div class="lightbox-nav">
+          <button type="button" id="lightbox-prev" aria-label="Previous photo">← Prev</button>
+          <button type="button" id="lightbox-next" aria-label="Next photo">Next →</button>
+          <button type="button" id="lightbox-close" aria-label="Close photo">Close ✕</button>
+        </div>
+      </div>
+      <div class="lightbox-media">
+        <img id="lightbox-img" src="" alt="">
+      </div>
+      <div class="lightbox-meta">
+        <h3 id="lightbox-title"></h3>
+        <p id="lightbox-caption"></p>
+        <p class="lightbox-credit" id="lightbox-credit"></p>
+      </div>
+    </div>
+  </dialog>
+
+  <footer>
+    <div class="shell footer-inner">
+      <p><strong>Moria8</strong> · A free, open-source 8-bit adventure.</p>
+      <p>Developed by <a href="https://github.com/dcgibbons">Chad Gibbons</a> · <a href="https://github.com/dcgibbons/moria8/blob/main/LICENSE">GPL-3.0</a></p>
+    </div>
+  </footer>
+
+<script src="gallery-data.js"></script>
+<script>
+(function () {
+  var PLATFORM_LABELS = {
+    c64: "Commodore 64",
+    c128: "Commodore 128",
+    plus4: "Commodore Plus/4",
+    vic20: "Commodore VIC-20",
+    apple2: "Apple II",
+    cx16: "Commander X16",
+    atari8: "Atari 8-bit",
+    bbcmaster: "BBC Master 128",
+    cpm: "CP/M 2.2"
+  };
+
+  var gridEl = document.getElementById("gallery-grid");
+  var emptyEl = document.getElementById("gallery-empty");
+  var emptyKickerEl = document.getElementById("gallery-empty-kicker");
+  var emptyTitleEl = document.getElementById("gallery-empty-title");
+  var emptyCopyEl = document.getElementById("gallery-empty-copy");
+  var summaryEl = document.getElementById("gallery-summary");
+  var tabs = Array.prototype.slice.call(document.querySelectorAll(".platform-tabs [data-filter]"));
+
+  var dialogEl = document.getElementById("gallery-lightbox");
+  var lbImg = document.getElementById("lightbox-img");
+  var lbPlatform = document.getElementById("lightbox-platform");
+  var lbTitle = document.getElementById("lightbox-title");
+  var lbCaption = document.getElementById("lightbox-caption");
+  var lbCredit = document.getElementById("lightbox-credit");
+  var lbPrev = document.getElementById("lightbox-prev");
+  var lbNext = document.getElementById("lightbox-next");
+  var lbClose = document.getElementById("lightbox-close");
+
+  var allPhotos = [];
+  var filteredPhotos = [];
+  var activeFilter = "all";
+  var activeIndex = 0;
+
+  function platformName(key) {
+    return PLATFORM_LABELS[key] || key;
+  }
+
+  function safeHref(url) {
+    if (!url || typeof url !== "string") return "";
+    return /^https?:\/\//i.test(url) ? url : "";
+  }
+
+  function appendCredit(targetEl, photo) {
+    targetEl.textContent = "";
+    var credit = photo.credit || "Anonymous";
+    var url = safeHref(photo.credit_url);
+    var prefix = document.createTextNode("Shared by ");
+    targetEl.appendChild(prefix);
+    if (url) {
+      var a = document.createElement("a");
+      a.href = url;
+      a.rel = "external noopener noreferrer";
+      a.textContent = credit;
+      targetEl.appendChild(a);
+    } else {
+      var strong = document.createElement("strong");
+      strong.textContent = credit;
+      targetEl.appendChild(strong);
+    }
+    if (photo.date) {
+      targetEl.appendChild(document.createTextNode(" · " + photo.date));
+    }
+  }
+
+  function renderLightbox(index) {
+    if (!filteredPhotos.length) return;
+    activeIndex = (index + filteredPhotos.length) % filteredPhotos.length;
+    var photo = filteredPhotos[activeIndex];
+    lbImg.src = photo.src;
+    lbImg.alt = photo.alt || photo.title || "";
+    lbPlatform.textContent = platformName(photo.platform);
+    lbTitle.textContent = photo.title || "";
+    lbCaption.textContent = photo.caption || "";
+    appendCredit(lbCredit, photo);
+    var multi = filteredPhotos.length > 1;
+    lbPrev.hidden = !multi;
+    lbNext.hidden = !multi;
+  }
+
+  function openLightbox(index) {
+    renderLightbox(index);
+    if (typeof dialogEl.showModal === "function") {
+      dialogEl.showModal();
+    } else {
+      dialogEl.setAttribute("open", "");
+    }
+  }
+
+  function closeLightbox() {
+    if (typeof dialogEl.close === "function") {
+      dialogEl.close();
+    } else {
+      dialogEl.removeAttribute("open");
+    }
+  }
+
+  function updateSummary() {
+    if (!allPhotos.length) {
+      summaryEl.innerHTML = "Curated hardware photos from players in <strong>#hardware-showcase</strong>.";
+      return;
+    }
+    var count = filteredPhotos.length;
+    if (activeFilter === "all") {
+      summaryEl.textContent = count + (count === 1 ? " hardware setup shared by the community." : " hardware setups shared by the community.");
+    } else {
+      summaryEl.textContent = count + (count === 1 ? " setup on " : " setups on ") + platformName(activeFilter) + ".";
+    }
+  }
+
+  function renderGrid() {
+    filteredPhotos = activeFilter === "all"
+      ? allPhotos.slice()
+      : allPhotos.filter(function (p) { return p.platform === activeFilter; });
+
+    gridEl.textContent = "";
+    updateSummary();
+
+    if (!filteredPhotos.length) {
+      gridEl.hidden = true;
+      emptyEl.hidden = false;
+      if (activeFilter === "all") {
+        emptyKickerEl.textContent = "First expedition open";
+        emptyTitleEl.textContent = "No setups posted here yet — claim the first spot.";
+        emptyCopyEl.innerHTML = "Snap a photo of your real computer, monitor, disk drive, or cartridge rig running Moria8 and drop it into <strong>#hardware-showcase</strong> on Discord (or DM Chad privately).";
+      } else {
+        var label = platformName(activeFilter);
+        emptyKickerEl.textContent = label;
+        emptyTitleEl.textContent = "No " + label + " photos yet — be the first!";
+        emptyCopyEl.textContent = "Running Moria8 on a real " + label + "? Share a shot in #hardware-showcase on Discord to open this shelf.";
+      }
+      return;
+    }
+
+    emptyEl.hidden = true;
+    gridEl.hidden = false;
+
+    filteredPhotos.forEach(function (photo, idx) {
+      var card = document.createElement("figure");
+      card.className = "gallery-card";
+
+      var trigger = document.createElement("button");
+      trigger.type = "button";
+      trigger.className = "gallery-thumb-btn";
+      trigger.setAttribute("aria-label", "Inspect " + (photo.title || platformName(photo.platform)));
+      trigger.addEventListener("click", function () { openLightbox(idx); });
+
+      var img = document.createElement("img");
+      img.src = photo.thumb || photo.src;
+      img.alt = photo.alt || photo.title || "";
+      img.loading = "lazy";
+      img.decoding = "async";
+      if (photo.thumb_width) img.width = photo.thumb_width;
+      if (photo.thumb_height) img.height = photo.thumb_height;
+      trigger.appendChild(img);
+      card.appendChild(trigger);
+
+      var cap = document.createElement("figcaption");
+      cap.className = "gallery-card-meta";
+
+      var badge = document.createElement("span");
+      badge.className = "card-badge";
+      badge.textContent = platformName(photo.platform);
+      cap.appendChild(badge);
+
+      var title = document.createElement("strong");
+      title.textContent = photo.title || "";
+      cap.appendChild(title);
+
+      if (photo.caption) {
+        var desc = document.createElement("p");
+        desc.textContent = photo.caption;
+        cap.appendChild(desc);
+      }
+
+      var creditLine = document.createElement("small");
+      appendCredit(creditLine, photo);
+      cap.appendChild(creditLine);
+
+      card.appendChild(cap);
+      gridEl.appendChild(card);
+    });
+  }
+
+  function setFilter(key) {
+    activeFilter = key;
+    tabs.forEach(function (tab) {
+      tab.setAttribute("aria-selected", tab.dataset.filter === key ? "true" : "false");
+    });
+    renderGrid();
+  }
+
+  tabs.forEach(function (tab) {
+    tab.addEventListener("click", function () { setFilter(tab.dataset.filter); });
+  });
+
+  lbPrev.addEventListener("click", function () { renderLightbox(activeIndex - 1); });
+  lbNext.addEventListener("click", function () { renderLightbox(activeIndex + 1); });
+  lbClose.addEventListener("click", closeLightbox);
+  dialogEl.addEventListener("click", function (ev) {
+    if (ev.target === dialogEl) closeLightbox();
+  });
+  dialogEl.addEventListener("keydown", function (ev) {
+    if (ev.key === "ArrowLeft") {
+      ev.preventDefault();
+      renderLightbox(activeIndex - 1);
+    } else if (ev.key === "ArrowRight") {
+      ev.preventDefault();
+      renderLightbox(activeIndex + 1);
+    }
+  });
+
+  var initialData = window.MORIA8_GALLERY;
+  if (initialData && Array.isArray(initialData.photos)) {
+    allPhotos = initialData.photos;
+    renderGrid();
+  } else {
+    renderGrid();
+    if (typeof fetch === "function") {
+      fetch("gallery.json")
+        .then(function (resp) {
+          if (!resp.ok) throw new Error("HTTP " + resp.status);
+          return resp.json();
+        })
+        .then(function (data) {
+          if (data && Array.isArray(data.photos)) {
+            allPhotos = data.photos;
+            renderGrid();
+          }
+        })
+        .catch(function () {
+          renderGrid();
+        });
+    }
+  }
+})();
+</script>
+</body>
+</html>
