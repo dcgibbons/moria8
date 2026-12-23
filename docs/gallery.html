@@ -333,6 +333,11 @@
       img.decoding = "async";
       if (photo.thumb_width) img.width = photo.thumb_width;
       if (photo.thumb_height) img.height = photo.thumb_height;
+      if (photo.object_position) {
+        img.style.objectPosition = photo.object_position;
+      } else if ((photo.height || photo.thumb_height || 0) > (photo.width || photo.thumb_width || 0)) {
+        img.style.objectPosition = "center 18%";
+      }
       trigger.appendChild(img);
       card.appendChild(trigger);
 

@@ -137,12 +137,16 @@ def add_photo(
     photo_id: str | None = None,
     photo_date: str | None = None,
     alt: str | None = None,
+    rotate_cw: int = 0,
+    focal: str = "",
     gallery_json: Path = DEFAULT_GALLERY_JSON,
     asset_dir: Path = DEFAULT_ASSET_DIR,
     docs_root: Path | None = None,
 ) -> dict[str, object]:
     if platform not in PLATFORM_CHOICES:
         raise ValueError(f"Unsupported platform {platform!r}")
+    if rotate_cw not in (0, 90, 180, 270):
+        raise ValueError(f"Unsupported rotation {rotate_cw!r} (expected 0, 90, 180, or 270)")
     if not src_image.is_file():
         raise FileNotFoundError(f"Source image not found: {src_image}")
 
@@ -152,6 +156,12 @@ def add_photo(
     effective_docs_root = docs_root if docs_root is not None else gallery_json.parent
 
     rgb = _open_image_rgb(src_image)
+    if rotate_cw == 90:
+        rgb = rgb.transpose(Image.Transpose.ROTATE_270)
+    elif rotate_cw == 180:
+        rgb = rgb.transpose(Image.Transpose.ROTATE_180)
+    elif rotate_cw == 270:
+        rgb = rgb.transpose(Image.Transpose.ROTATE_90)
 
     full_path = asset_dir / f"{effective_id}.jpg"
     thumb_path = asset_dir / f"{effective_id}-thumb.jpg"
@@ -181,6 +191,8 @@ def add_photo(
         "thumb_height": thumb_h,
         "alt": effective_alt,
     }
+    if focal.strip():
+        entry["object_position"] = focal.strip()
 
     data["photos"] = [entry] + [p for p in data["photos"] if p.get("id") != effective_id]
     gallery_json.parent.mkdir(parents=True, exist_ok=True)
@@ -235,6 +247,20 @@ class _SelfTest(unittest.TestCase):
             self.assertTrue(data_js.is_file())
             self.assertIn(str(entry["id"]), data_js.read_text(encoding="utf-8"))
 
+            rotated = add_photo(
+                src,
+                platform="vic20",
+                title="Rotated Rig",
+                caption="90-degree clockwise test.",
+                photo_id="rotated-test",
+                photo_date="2026-12-23",
+                rotate_cw=90,
+                gallery_json=manifest,
+                asset_dir=asset_dir,
+                docs_root=docs_dir,
+            )
+            self.assertEqual((rotated["width"], rotated["height"]), (1200, 1600))
+
 
 def parse_args(argv: list[str]) -> argparse.Namespace:
     parser = argparse.ArgumentParser(description=__doc__)
@@ -248,6 +274,8 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
     parser.add_argument("--id", default=None)
     parser.add_argument("--date", default=None)
     parser.add_argument("--alt", default=None)
+    parser.add_argument("--rotate", type=int, choices=(0, 90, 180, 270), default=0, help="Clockwise rotation in degrees.")
+    parser.add_argument("--focal", default="", help="Optional CSS object-position for thumbnail framing (e.g. 'center 18%%').")
     return parser.parse_args(argv)
 
 
@@ -271,6 +299,8 @@ def main(argv: list[str]) -> int:
         photo_id=args.id,
         photo_date=args.date,
         alt=args.alt,
+        rotate_cw=args.rotate,
+        focal=args.focal,
     )
     print(f"Added {entry['id']} -> {entry['src']} ({entry['width']}x{entry['height']})")
     return 0
