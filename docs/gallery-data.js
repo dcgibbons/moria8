@@ -2,6 +2,22 @@ window.MORIA8_GALLERY = {
   "schema_version": 1,
   "photos": [
     {
+      "id": "2026-12-c64-retroid-pocket-nova",
+      "platform": "c64",
+      "title": "Retroid Pocket Nova \u2014 C64 Edition",
+      "caption": "Moria8 Commodore 64 Edition v2.1.0 running in a C64 emulator on a translucent Retroid Pocket Nova handheld paired with a backlit mini Bluetooth keyboard.",
+      "credit": "Rp3",
+      "credit_url": "",
+      "date": "2026-12-23",
+      "src": "assets/gallery/2026-12-c64-retroid-pocket-nova.jpg",
+      "thumb": "assets/gallery/2026-12-c64-retroid-pocket-nova-thumb.jpg",
+      "width": 600,
+      "height": 315,
+      "thumb_width": 600,
+      "thumb_height": 315,
+      "alt": "Retroid Pocket Nova \u2014 C64 Edition running Moria8 on Commodore 64"
+    },
+    {
       "id": "2026-12-apple2-lc475-title",
       "platform": "apple2",
       "title": "Macintosh LC 475 (Apple IIe Card) \u2014 Title Screen",
