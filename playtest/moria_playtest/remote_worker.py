@@ -520,8 +520,8 @@ class RemoteWorker:
 
     def _spawn_run(self, build_dir: Path, run_dir: Path, port_name: str) -> subprocess.Popen[bytes]:
         port = PORTS.get(port_name)
-        if not self._has_netns and port is not None and port.graduate_save:
-            # Stagger graduate_save boots only when running without netns isolation.
+        if not self._has_netns and port is not None and port.graduate_save and port.backend in ("vice", "vic20_p3"):
+            # Stagger TextMonitor boots only when running without netns isolation.
             with self._grad_stagger_lock:
                 wait = 2.0 - (time.monotonic() - self._grad_last_start)
                 if wait > 0:

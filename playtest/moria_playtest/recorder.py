@@ -21,7 +21,7 @@ import json
 import threading
 import time
 import re
-from collections import Counter
+from collections import Counter, deque
 from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
@@ -139,7 +139,7 @@ class CharacterLog:
     """Per-character trace and live dashboard status for one worker."""
 
     STATUS_EVERY = 10
-    FLUSH_SECONDS = 1.0
+    FLUSH_SECONDS = 5.0
 
     def __init__(self, session: SessionLog, worker: int, seed: int, goal: str) -> None:
         self.session = session
@@ -148,8 +148,8 @@ class CharacterLog:
         self.goal = goal
         self.dir = session.dir / f"w{worker}" / goal / str(seed)
         self.dir.mkdir(parents=True, exist_ok=True)
-        self.trace = gzip.open(self.dir / "trace.jsonl.gz", "wt")
-        self.recent: list[dict[str, Any]] = []
+        self.trace = gzip.open(self.dir / "trace.jsonl.gz", "wt", compresslevel=1)
+        self.recent: deque[dict[str, Any]] = deque(maxlen=30)
         self.started = time.monotonic()
         self.start_step: int | None = None
         self.flush_after = self.started + self.FLUSH_SECONDS
@@ -170,7 +170,7 @@ class CharacterLog:
         if now >= self.flush_after:
             self.trace.flush()
             self.flush_after = now + self.FLUSH_SECONDS
-        self.recent = (self.recent + [entry])[-30:]
+        self.recent.append(entry)
 
     def status(self, game: Game, obs: Observation, steps: int, extra: dict[str, Any]) -> None:
         colors = game.colors()
@@ -182,7 +182,7 @@ class CharacterLog:
             "activity": self.activity.summary(),
             **obs.summary(), **extra,
             "rows": obs.rows, "colors": colors.hex(),
-            "decisions": self.recent, "updated": round(time.time(), 1)})
+            "decisions": list(self.recent), "updated": round(time.time(), 1)})
 
     def close(self) -> None:
         self.trace.close()

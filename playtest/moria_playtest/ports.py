@@ -329,6 +329,7 @@ VIC20 = Port(
     color_table="",
     key_entries=("input_get_key", "input_get_key_raw"),
     snapshots=False,
+    graduate_save=True,
     backend="vic20",
 )
 
@@ -389,6 +390,7 @@ APPLE2 = Port(
     map_bank="aux",     # docs/APPLE2_MEMORY_POLICY.md: the map is in aux RAM
     color_table="", color_bank="", color_const="",   # colourless: logical colours only
     snapshots=False,
+    graduate_save=True,
     backend="mame", mame_machine="apple2ee", mame_media="-flop1",
     mame_items="main=:ram/0/m_pointer;aux=:aux:ext80/0/m_ram",
     mame_banks=(("ram", "main", 0), ("aux", "aux", 0), ("io", "cpu", 0)),
@@ -430,6 +432,7 @@ ATARI8 = Port(
     rom_status="",
     color_table="", color_bank="", color_const="",   # the RAM font's screen codes carry no colour
     snapshots=False,
+    graduate_save=True,
     backend="mame", mame_machine="a800xl", mame_media="-flop1",
     mame_items="main=:ram/0/m_pointer",   # all 64 KB, the map under the OS ROM included
     mame_banks=(("ram", "main", 0), ("io", "cpu", 0)),
@@ -467,6 +470,7 @@ BBCMASTER = Port(
     rom_status="",
     color_table="", color_bank="", color_const="",
     snapshots=False,
+    graduate_save=True,
     backend="mame", mame_machine="bbcm", mame_media="-flop1",
     mame_items="main=:ram/0/m_pointer;sw45=:romslot4:ram/0/m_ram",
     mame_boot="*EXEC !BOOT\r",
@@ -554,7 +558,7 @@ ATARI8_CART = replace(ATARI8, name="atari8-cart", source="atari8", out="atari8-c
 # 2026-11-13: the Plus/4 and the C128 play disk and cartridge).
 PLUS4_CART = replace(PLUS4, name="plus4-cart", source="plus4", out="plus4-cart",
                      disk_target="diskplus4 cartridgeplus4", disk_files={}, cartridge="moria8-plus4.crt",
-                     snapshots=False)   # xplus4 3.10 exits restoring a snapshot taken with it attached
+                     snapshots=False, graduate_save=True)   # xplus4 3.10 exits restoring a snapshot taken with it attached
 C128_CART = replace(C128, name="c128-cart", source="c128", out="c128-cart", disk_target="disk128 cartridge128",
                     disk_files={}, cartridge="moria8-c128.crt", resource_args=without_reu(C128.resource_args))
 C128_256K = replace(C128, name="c128-256k", source="c128",
@@ -570,6 +574,7 @@ C128_VDC64K = replace(C128, name="c128-vdc64k", source="c128",
 # -cart with an empty -fsroot for saves; x16.py hands over to its boot.
 CX16_CART = replace(CX16, name="cx16-cart", source="cx16", out="cx16-cart", disk="cx16-cart",
                     disk_target="cartridgecx16", cartridge="moria8-cx16.crt",
+                    graduate_save=True,
                     labels={**CX16.labels, "cx16_preload_banks": "platforms/cx16/overlay_storage.s"})
 
 CPM = Port(
@@ -609,6 +614,7 @@ CPM = Port(
     color_table="",
     color_mask=0x0F,
     snapshots=False,
+    graduate_save=True,
     backend="cpm",
     symbols="main.sym",
     base_labels={
@@ -769,6 +775,7 @@ CPM8080 = Port(
     color_table="",
     color_mask=0x0F,
     snapshots=False,
+    graduate_save=True,
     backend="cpm",
     symbols="main.sym",
     base_labels={
@@ -888,6 +895,7 @@ CPM_C128 = replace(
     color_bank="ram01",
     source="cpm",
     backend="cpm_c128",
+    graduate_save=False,
 )
 
 PORTS: dict[str, Port] = {port.name: port for port in

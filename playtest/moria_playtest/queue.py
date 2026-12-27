@@ -98,6 +98,16 @@ ARMOUR_CHECKPOINT_AC = 5
 CHECKPOINT_XP_SHARE = 20     # 1/20 (5%) of the start's experience
 CHECKPOINT_XP_FLOOR = 10_000
 CHECKPOINT_XP_CAP = 25_000   # late training must survive deaths before another 5% is earned
+CHECKPOINT_INTERVAL_STEPS = 100_000
+CHECKPOINT_INTERVAL_S = 1800.0
+DEFAULT_PORT_STEPS_PER_S = 40.0
+PORT_BASELINE_STEPS_PER_S: dict[str, float] = {
+    "c64-noreu": 5.2, "bbcmaster": 10.2, "plus4": 11.2, "atari8": 17.3,
+    "c64": 30.2, "c64-cart": 30.9, "c128": 37.4, "apple2": 41.4,
+    "c128-cart": 44.1, "c128-vdc64k": 44.3, "c128-256k": 49.6,
+    "vic20-p3": 57.4, "atari8-cart": 76.8, "cx16-cart": 80.6,
+    "vic20": 81.1, "plus4-cart": 123.0, "cpm": 125.0, "cpm8080": 135.0,
+}
 
 
 def checkpoint_xp(last_xp: int) -> int:
@@ -182,11 +192,13 @@ DEFAULTS: dict[str, Any] = {
 
 def checkpoint_wanted(clvl: int, ac: int | None, last_clvl: int | None, last_ac: int | None,
                       xp: int = 0, last_xp: int | None = None, *, dlvl: int,
-                      handed_over: bool = False) -> bool:
+                      handed_over: bool = False, steps_since: int = 0,
+                      wall_since_s: float = 0.0) -> bool:
     """A Balrog run's arrival in town (``dlvl`` 0) is a checkpoint past its
     latest start's character level, or at it with ARMOUR_CHECKPOINT_AC more
-    AC or ``checkpoint_xp`` more experience. A handover also keeps shopping
-    progress at unchanged experience."""
+    AC, ``checkpoint_xp`` more experience, or after CHECKPOINT_INTERVAL_STEPS
+    / CHECKPOINT_INTERVAL_S with non-regressing experience. A handover also
+    keeps shopping progress at unchanged experience."""
     if dlvl != 0 or last_clvl is None or clvl < last_clvl:
         return False
     if handed_over:
@@ -194,6 +206,10 @@ def checkpoint_wanted(clvl: int, ac: int | None, last_clvl: int | None, last_ac:
     if clvl > last_clvl:
         return True
     if last_xp is not None and xp >= last_xp + checkpoint_xp(last_xp):
+        return True
+    if last_xp is not None and xp >= last_xp and (
+        steps_since >= CHECKPOINT_INTERVAL_STEPS or wall_since_s >= CHECKPOINT_INTERVAL_S
+    ) and (last_ac is None or (ac is not None and ac >= last_ac)):
         return True
     return ac is not None and last_ac is not None and ac >= last_ac + ARMOUR_CHECKPOINT_AC
 
@@ -204,12 +220,17 @@ def checkpoint_safe(hp: int, mhp: int, poisoned: bool) -> bool:
     return not poisoned and hp >= mhp * CHECKPOINT_HP_FRACTION
 
 
-def checkpoint_name(clvl: int, last_clvl: int | None, ac: int | None, xp: int = 0) -> str:
+def checkpoint_name(clvl: int, last_clvl: int | None, ac: int | None, xp: int = 0,
+                    *, last_xp: int | None = None, step: int | None = None) -> str:
     """A checkpoint's directory: ``clvl<N>`` at a new level,
     ``clvl<N>-ac<AC>-xp<XP>`` for better armour or more experience at the
-    same one (the experience keeps each name new)."""
-    if last_clvl is not None and clvl <= last_clvl and ac is not None:
-        return f"clvl{clvl:02d}-ac{ac:03d}-xp{xp:08d}"
+    same one (with ``-s<STEP>`` when XP is unchanged so periodic checkpoints
+    never overwrite each other)."""
+    if last_clvl is not None and clvl <= last_clvl:
+        if step is not None and last_xp is not None and xp <= last_xp:
+            return f"clvl{clvl:02d}-ac{(ac or 0):03d}-xp{xp:08d}-s{step:08d}"
+        if ac is not None:
+            return f"clvl{clvl:02d}-ac{ac:03d}-xp{xp:08d}"
     return f"clvl{clvl:02d}"
 
 
@@ -667,12 +688,23 @@ def start_pickle(start: dict[str, Any]) -> Path | None:
 
 def save_versions(build_id: str, platform: str, home: Path = HOME) -> tuple[int, int] | None:
     """(oldest loadable, current) save versions of ``platform`` in a build,
-    from its storage policy; current Save Format V2 builds define only
-    ``hal_storage_save_version`` (oldest == current), while archived pre-cleanup
-    builds may also define ``hal_storage_save_v1_version``."""
-    root = home / "builds" / build_id / "platforms"
+    from its storage policy or CP/M ``memory.inc``; current Save Format V3
+    builds define ``hal_storage_save_version`` / ``SAVE_VERSION``."""
+    base = home / "builds" / build_id / "platforms"
     platform = PORTS[platform].platform if platform in PORTS else platform   # a variant: its source's
-    root = root / "commodore" / platform if platform in ("c64", "c128", "plus4") else root / platform
+    if platform in ("cpm", "cpm8080"):
+        sub = "z80" if platform == "cpm" else "8080"
+        try:
+            text = (base / sub / "cpm" / "memory.inc").read_text()
+        except OSError:
+            return None
+        cur = re.search(r"^SAVE_VERSION\s+EQU\s+(?:0x|\$)([0-9A-Fa-f]+)", text, re.M)
+        if not cur:
+            return None
+        current = int(cur.group(1), 16)
+        old = re.search(r"^SAVE_VERSION_V2\s+EQU\s+(?:0x|\$)([0-9A-Fa-f]+)", text, re.M)
+        return (int(old.group(1), 16) if old else current, current)
+    root = base / "commodore" / platform if platform in ("c64", "c128", "plus4", "vic20") else base / platform
     try:
         text = (root / "hal" / "storage_policy.s").read_text()
     except OSError:
@@ -772,6 +804,10 @@ def run_one(run_dir: Path) -> int:
             self.start_ac: int | None = None          # ... at this run's start
             self.balrog_levels: set[int] = set()     # levels the Balrog was seen on (noticed)
             self.checkpoint_xp: int | None = None     # the experience at the latest start or checkpoint
+            self.checkpoint_step: int = 0
+            self.checkpoint_wall: float = time.monotonic()
+            self.checkpoint_periodic = False
+            self.paused_s: float = 0.0
             self.final_checkpoint = False             # the one kept near the step budget's end (observe)
             self.rotating = False                     # in town with a newer build waiting: ending (rotate)
             self.checkpoint_waiting = False           # one wanted in town, waiting out danger (checkpoint_safe)
@@ -780,44 +816,67 @@ def run_one(run_dir: Path) -> int:
             self.checkpoint_clvl = max(obs.clvl, 1)   # chargen's screen reads level 0
             self.checkpoint_ac = self.start_ac = status_ac(obs)
             self.checkpoint_xp = obs.xp
+            self.checkpoint_step = self.result.steps
+            self.checkpoint_wall = time.monotonic()
+            self.checkpoint_periodic = False
 
         # -- Balrog checkpoints (§23.9)
 
         def take_snapshot(self, obs) -> None:   # type: ignore[no-untyped-def]
             """Each arrival in town: past the start's character level, or at
-            it with ARMOUR_CHECKPOINT_AC more AC or ``checkpoint_xp`` more
-            experience, a Balrog run keeps a checkpoint, the level-entry
+            it with ARMOUR_CHECKPOINT_AC more AC, ``checkpoint_xp`` more
+            experience, or past CHECKPOINT_INTERVAL_STEPS / CHECKPOINT_INTERVAL_S,
+            a Balrog run keeps a checkpoint, the level-entry
             snapshot itself or, on a ``graduate_save`` port, a saved game at
             the next command (press). A character in danger
             (checkpoint_safe) is kept on a ``graduate_save`` port once safe
             in town, else at the next arrival."""
             super().take_snapshot(obs)
             ac = status_ac(obs)
+            steps_since = self.result.steps - self.checkpoint_step
+            wall_since_s = time.monotonic() - self.checkpoint_wall
             if not checkpoint_wanted(obs.clvl, ac, self.checkpoint_clvl, self.checkpoint_ac,
-                                     obs.xp, self.checkpoint_xp, dlvl=obs.dlvl):
+                                     obs.xp, self.checkpoint_xp, dlvl=obs.dlvl,
+                                     steps_since=steps_since, wall_since_s=wall_since_s):
                 return
             if not checkpoint_safe(obs.hp, obs.mhp, self.brain.poisoned):
                 self.checkpoint_waiting = port.graduate_save
                 return
             self.keep_checkpoint(obs)
 
-        def keep_checkpoint(self, obs) -> None:   # type: ignore[no-untyped-def]
+        def keep_checkpoint(self, obs, *, allow_periodic: bool = True) -> None:   # type: ignore[no-untyped-def]
             """This command stop's checkpoint: a saved game at the next command
             on a ``graduate_save`` port, else the level-entry snapshot."""
             ac = status_ac(obs)
+            self.checkpoint_periodic = allow_periodic and not checkpoint_wanted(
+                obs.clvl, ac, self.checkpoint_clvl, self.checkpoint_ac,
+                obs.xp, self.checkpoint_xp, dlvl=obs.dlvl,
+            )
             if port.graduate_save:
                 self.checkpoint_due = True
                 return
             if self.snapshot is None:
                 return
-            dest = run_dir / CHECKPOINTS / checkpoint_name(obs.clvl, self.checkpoint_clvl, ac, obs.xp)
+            dest = run_dir / CHECKPOINTS / checkpoint_name(
+                obs.clvl, self.checkpoint_clvl, ac, obs.xp,
+                last_xp=self.checkpoint_xp, step=self.result.steps,
+            )
             dest.mkdir(parents=True, exist_ok=True)
             for side in self.snapshot.path.parent.glob(f"{self.snapshot.path.stem}.*"):
                 shutil.copy2(side, dest / side.name)
-            write_json(dest / "checkpoint.json", {"clvl": obs.clvl, "step": self.result.steps, "dlvl": obs.dlvl,
-                                                  "ac": ac, "base_ac": self.start_ac, "xp": obs.xp,
-                                                  "snapshot": self.snapshot.path.name})
-            self.checkpoint_clvl, self.checkpoint_ac, self.checkpoint_xp = obs.clvl, ac, obs.xp
+            meta = {"clvl": obs.clvl, "step": self.result.steps, "dlvl": obs.dlvl,
+                    "ac": ac, "base_ac": self.start_ac, "xp": obs.xp,
+                    "snapshot": self.snapshot.path.name}
+            if self.checkpoint_periodic:
+                meta["periodic"] = True
+            write_json(dest / "checkpoint.json", meta)
+            self.checkpoint_clvl = obs.clvl
+            if ac is not None:
+                self.checkpoint_ac = ac
+            self.checkpoint_xp = obs.xp
+            self.checkpoint_step = self.result.steps
+            self.checkpoint_wall = time.monotonic()
+            self.checkpoint_periodic = False
             self.session.event("checkpoint", seed=self.seed, step=self.result.steps, clvl=obs.clvl, dlvl=obs.dlvl)
 
         def press(self, key: int):   # type: ignore[no-untyped-def]
@@ -826,39 +885,55 @@ def run_one(run_dir: Path) -> int:
             if self.checkpoint_waiting and last is not None and last.mode == Mode.COMMAND:
                 if last.dlvl != 0:
                     self.checkpoint_waiting = False   # left town in danger: the next arrival
+                    self.checkpoint_periodic = False
                 elif checkpoint_safe(last.hp, last.mhp, self.brain.poisoned):
                     self.checkpoint_waiting = False
-                    self.keep_checkpoint(last)
+                    if checkpoint_wanted(
+                        last.clvl, status_ac(last), self.checkpoint_clvl, self.checkpoint_ac,
+                        last.xp, self.checkpoint_xp, dlvl=last.dlvl,
+                        steps_since=self.result.steps - self.checkpoint_step,
+                        wall_since_s=time.monotonic() - self.checkpoint_wall,
+                    ):
+                        self.keep_checkpoint(last)
             if self.checkpoint_due and game is not None and game.last is not None and game.last.mode == Mode.COMMAND:
                 self.checkpoint_due = False
                 self.save_checkpoint()
                 if self.rotating:
                     self.end_now()
-            if text is not None and self.result.steps % TEXT_DRAIN_STEPS == 0:
-                text.drain()   # VICE's prompt at every stop: unread, it filled the socket between saves
+            if save_session is not None and save_session.text is not None and self.result.steps % TEXT_DRAIN_STEPS == 0:
+                save_session.text.drain()   # VICE's prompt at every stop: unread, it filled the socket between saves
             return super().press(key)
 
         def save_checkpoint(self) -> None:
-            """Save the game to slot 1 (it ends at the title), keep the disk
-            and brain as a checkpoint, load it back and go on."""
+            """Save the game to slot 1 (it ends at the title), keep the save
+            media and brain as a checkpoint, load it back and go on."""
             game = self.worker.game
-            assert game is not None and text is not None and save_disk is not None
+            assert game is not None and save_session is not None
             obs = game.last
             clvl, ac = obs.clvl, status_ac(obs)
             state = {"seed": self.seed, "step": self.result.steps, "dlvl": obs.dlvl, "clvl": clvl,
                      "ac": ac, "base_ac": self.start_ac, "xp": obs.xp, "auditor_command_sp": self.auditor.command_sp}
-            name = checkpoint_name(clvl, self.checkpoint_clvl, ac, obs.xp)
-            self.checkpoint_clvl, self.checkpoint_ac, self.checkpoint_xp = clvl, ac, obs.xp   # a failed save waits for the next one
+            if self.checkpoint_periodic:
+                state["periodic"] = True
+            name = checkpoint_name(clvl, self.checkpoint_clvl, ac, obs.xp,
+                                   last_xp=self.checkpoint_xp, step=self.result.steps)
+            self.checkpoint_clvl = clvl
+            if ac is not None:
+                self.checkpoint_ac = ac
+            self.checkpoint_xp = obs.xp
+            self.checkpoint_step = self.result.steps
+            self.checkpoint_wall = time.monotonic()
+            self.checkpoint_periodic = False
             try:
-                graduate.save(game, text, save_disk)
-                dest = graduate.keep(run_dir, save_disk, state, self.brain, f"{CHECKPOINTS}/{name}")
+                graduate.save(game, save_session)
+                dest = graduate.keep(run_dir, save_session, state, self.brain, f"{CHECKPOINTS}/{name}", worker=self.worker)
                 write_json(dest / "checkpoint.json", state)
                 self.session.event("checkpoint", seed=self.seed, step=self.result.steps, clvl=clvl, dlvl=obs.dlvl)
             except graduate.GraduateError as exc:
                 self.session.event("checkpoint_failed", seed=self.seed, step=self.result.steps, error=repr(exc))
-                if "n)ew  l)oad" not in "\n".join(game.last.rows).lower():
+                if not graduate.at_title("\n".join(game.last.rows)):
                     raise   # somewhere in the save's screens: the run cannot go on
-            obs = graduate.load(game, text)
+            obs = graduate.load(game, save_session)
             self.take_snapshot(obs)   # the hang-recovery replay starts after the save and load
 
         def noticed(self, obs, view) -> None:   # type: ignore[no-untyped-def]
@@ -901,7 +976,7 @@ def run_one(run_dir: Path) -> int:
             self.session.event("rotate", seed=self.seed, step=self.result.steps, build=newer)
             if checkpoint_wanted(obs.clvl, status_ac(obs), self.checkpoint_clvl, self.checkpoint_ac,
                                  obs.xp, self.checkpoint_xp, dlvl=obs.dlvl, handed_over=True):
-                self.keep_checkpoint(obs)
+                self.keep_checkpoint(obs, allow_periodic=False)
             if not self.checkpoint_due:
                 self.end_now()
 
@@ -917,7 +992,7 @@ def run_one(run_dir: Path) -> int:
                 # A run's last steps keep what it gained: a budget's end lost
                 # every experience point since the latest checkpoint.
                 self.final_checkpoint = True
-                self.keep_checkpoint(obs)
+                self.keep_checkpoint(obs, allow_periodic=False)
             found = []
             for level in CLVL_MILESTONES:
                 if obs.clvl >= level and f"clvl{level}" not in self.milestones:
@@ -935,10 +1010,14 @@ def run_one(run_dir: Path) -> int:
                                                        "clvl": obs.clvl, "max_dlvl": self.result.max_dlvl,
                                                        "steps": self.result.steps, "t": now()})
             if self.result.steps % PAUSE_POLL_STEPS == 0 and (run_dir / "pause").exists():
+                pause_t = time.monotonic()
                 write_json(run_dir / "paused.json", {"since": now(), "steps": self.result.steps})
                 while (run_dir / "pause").exists():
                     time.sleep(2)
                 (run_dir / "paused.json").unlink(missing_ok=True)
+                paused_delta = time.monotonic() - pause_t
+                self.paused_s += paused_delta
+                self.checkpoint_wall += paused_delta
 
         def reached(self, obs) -> bool:   # type: ignore[no-untyped-def]
             return self.goal.reached(obs)
@@ -952,6 +1031,8 @@ def run_one(run_dir: Path) -> int:
                 raise ValueError("qualification cannot restore a checkpoint from another game build")
             if not resume:
                 obs = super().start()
+                if save_session is not None and self.worker.game is not None:
+                    obs = graduate.prepare_title(self.worker.game, save_session)
                 if job["queue"] == "balrog":   # a new character: a checkpoint at each level past 1
                     self.mark_start(obs)
                 return obs
@@ -982,15 +1063,18 @@ def run_one(run_dir: Path) -> int:
         def start_from_save(self, resume):   # type: ignore[no-untyped-def]
             """A graduate's saved game (graduate.py): boot, load slot 1 from
             the title, then the graduate's brain and new dice, as above."""
-            assert text is not None
+            assert save_session is not None
             self.worker.start_at_title()
             game = self.worker.game
             assert game is not None
             game.step = int(resume["step"])   # the brain's timers go on from the graduate's steps
-            obs = graduate.load(game, text)
+            obs = graduate.load(game, save_session)
             game.seed = self.seed
             rng_addr = game.rng_addr() if hasattr(game, "rng_addr") else game.abi.zp_rng_0
             game.mon.mem_set(rng_addr, derive_rng(self.seed, 1), game.ram)
+            entropy_sym = game.abi.all_symbols.get("abi_entropy_poll")
+            if entropy_sym is not None:
+                game.mon.mem_set(entropy_sym[0], b"\x00\x00\x00\x00", game.ram)
             start = run_dir / "start" / graduate.BRAIN
             self.brain = load_brain(start, self.goal)
             saved = read_json(start.with_suffix(".brain.json")) or {}
@@ -1026,35 +1110,35 @@ def run_one(run_dir: Path) -> int:
                                    "port": port.name, "build": build_identity(build), "job": job,
                                    "started": time.strftime("%Y-%m-%dT%H:%M:%S")})
     character: QueueCharacter | None = None
-    text: Any = None
-    extra: tuple[str, ...] = ()
-    save_disk: Path | None = None
-    if port.graduate_save:
-        # Drive 9 holds the save disk a graduate saves to, or the start a
-        # Balrog run loads (graduate.py).
-        start = (job.get("resume") or {}).get("save")
-        if start:
-            shutil.copytree(start, run_dir / "start", dirs_exist_ok=True)
-            save_disk = run_dir / "start" / graduate.SAVE_DISK
-        else:
-            save_disk = graduate.fresh_disk(run_dir)
-        text_port = allocate_port(graduate.TEXT_MONITOR_WORKER + int(job.get("slot") or 0))
-        text = graduate.TextMonitor(text_port)
-        extra = graduate.drive9_args(save_disk, text_port)
+    save_session: graduate.SaveSession | None = None
     worker: Worker | None = None
     try:
-        worker = Worker(run_dir, job.get("slot", 0), build=build, extra_args=extra)
+        if port.graduate_save:
+            start = (job.get("resume") or {}).get("save")
+            save_session = graduate.prepare_media(
+                port, build, run_dir, int(job.get("slot") or 0), start_dir=start
+            )
+        worker = Worker(
+            run_dir,
+            job.get("slot", 0),
+            build=build,
+            extra_args=save_session.extra_args if save_session is not None else (),
+            extra_env=save_session.extra_env if save_session is not None else None,
+            cartridge=save_session.cartridge if save_session is not None else None,
+        )
+        if save_session is not None:
+            save_session.stage_worker(worker)
         character = QueueCharacter(worker, goal, job["seed"], session)
         character.keep_worker = port.graduate_save
         result = character.play()
-        if port.graduate_save and result.outcome == "reached" and goal.name == "deep" and save_disk is not None:
+        if port.graduate_save and result.outcome == "reached" and goal.name == "deep" and save_session is not None:
             try:
                 game = worker.game
-                assert game is not None and text is not None
+                assert game is not None
                 state = {"seed": job["seed"], "step": result.steps, "dlvl": game.last.dlvl,
                          "auditor_command_sp": character.auditor.command_sp}
-                graduate.save(game, text, save_disk)
-                graduate.keep(run_dir, save_disk, state, character.brain)
+                graduate.save(game, save_session)
+                graduate.keep(run_dir, save_session, state, character.brain, worker=worker)
                 session.event("graduate_saved", seed=job["seed"], step=result.steps)
             except Exception as exc:   # the success stands; the Balrog queue has no start from it
                 session.event("graduate_save_failed", seed=job["seed"], error=repr(exc))
@@ -1063,11 +1147,13 @@ def run_one(run_dir: Path) -> int:
         result = Result(job["seed"], outcome="error", findings=[f"error: {exc!r}"])
     finally:
         try:
-            if text is not None:
-                text.close()
+            if save_session is not None:
+                save_session.close()
         finally:
             if worker is not None:
                 worker.stop()
+            if save_session is not None:
+                save_session.cleanup()
             items_by_id = item_coverage(run_dir / "events.jsonl")
             write_json(run_dir / "item-coverage.json", {"version": 1, "build": job["build"],
                        "platform": job["platform"], "character": job["character"], "queue": job["queue"],
@@ -1075,9 +1161,12 @@ def run_one(run_dir: Path) -> int:
                        "items": items_by_id})
     session.character(result.__dict__)
     traces = sorted(run_dir.glob("w*/*/*/trace.jsonl.gz"))
+    wall_s = round(time.time() - started, 1)
     record.update({"outcome": result.outcome, "steps": result.steps, "clvl": result.clvl,
                    "dlvl": result.dlvl, "max_dlvl": result.max_dlvl, "restarts": result.restarts,
-                   "findings": result.findings, "wall_s": round(time.time() - started, 1),
+                   "findings": result.findings, "wall_s": wall_s,
+                   **({"active_wall_s": round(max(0.0, wall_s - character.paused_s), 1)}
+                      if character and character.paused_s > 0 else {}),
                    "milestones": character.milestones if character else {},
                    "features": {**(features(traces[0]) if traces else {}),
                                 "items_by_id": items_by_id,
@@ -1402,12 +1491,25 @@ class Balrog:
             more_ac = base is not None and start.get("ac") is not None and start["ac"] >= base + ARMOUR_CHECKPOINT_AC \
                 and start.get("xp", 0) >= current.get("xp", 0)   # better armour, never for less experience
             more_xp = start.get("xp", 0) >= current.get("xp", 0) + (0 if handed_over else checkpoint_xp(current.get("xp", 0)))
-            if not (more_ac or more_xp):
+            cur_ac = current.get("ac")
+            ac_ok = cur_ac is None or (start.get("ac") is not None and start["ac"] >= cur_ac)
+            periodic_progress = (
+                start.get("xp", 0) >= current.get("xp", 0)
+                and ac_ok
+                and start.get("step", 0) > current.get("step", 0)
+                and (bool(start.get("periodic")) or start.get("step", 0) >= current.get("step", 0) + CHECKPOINT_INTERVAL_STEPS)
+            )
+            if not (more_ac or more_xp or periodic_progress):
                 return False
         resume = job.get("resume") or {}
         start.update(checkpoint=True, graduate=resume.get("graduate") or resume.get("run"),
                      restores=current.get("restores", 0) + current.get("fails", 0) + 1)
-        if current:
+        coalesce_periodic = (
+            bool(current.get("periodic"))
+            and (start.get("clvl"), start.get("xp"), start.get("ac"))
+            == (current.get("clvl"), current.get("xp"), current.get("ac"))
+        )
+        if current and not coalesce_periodic:
             item.setdefault("start_history", []).append(current)
         item["start"] = start
         return True
@@ -2042,7 +2144,30 @@ class Service:
         self.expired_leases: dict[str, str] = {}
         self._last_progress: dict[str, dict[str, Any]] = {}
         self._last_running_flush = 0.0
+        self.port_rates: dict[str, float] = {}
         self.worker_server: worker_api.WorkerAPIServer | None = None
+
+    def port_rate(self, platform: str) -> float:
+        """Estimated steps/s for ``platform`` (observed EWMA, else baseline)."""
+        return max(1.0, self.port_rates.get(platform, PORT_BASELINE_STEPS_PER_S.get(platform, DEFAULT_PORT_STEPS_PER_S)))
+
+    def note_port_rate(self, record: dict[str, Any]) -> None:
+        """Update EWMA throughput for ``record['platform']`` from normal runs >= 30 s."""
+        if record.get("outcome") not in ("reached", "died", "budget"):
+            return
+        platform = record.get("platform")
+        wall_raw = record.get("active_wall_s")
+        wall_s = float((record.get("wall_s") if wall_raw is None else wall_raw) or 0.0)
+        if not platform or wall_s < 30.0:
+            return
+        resumed = record.get("resumed_from") or {}
+        delta_steps = max(0, int(record.get("steps") or 0) - int(resumed.get("step") or 0))
+        if delta_steps <= 0:
+            return
+        base = PORT_BASELINE_STEPS_PER_S.get(platform, DEFAULT_PORT_STEPS_PER_S)
+        sample = max(max(1.0, 0.25 * base), min(min(500.0, 4.0 * base), delta_steps / wall_s))
+        prev = self.port_rates.get(platform, base)
+        self.port_rates[platform] = round(0.75 * prev + 0.25 * sample, 2)
 
     # -- bookkeeping
 
@@ -2428,6 +2553,7 @@ class Service:
                         self.log(f"Needs you: smoke {job['platform']}: {record['outcome']}; inspect runs/{run_id}")
                 continue
             if job["queue"] == "balrog":
+                self.note_port_rate(record)
                 if self.config.get("qualification_enabled"):
                     active = self.campaigns.state["active"]
                     if job.get("campaign") != active or job["build"].split(BOT_MARK)[0] != active:
@@ -2836,13 +2962,17 @@ class Service:
                 found.append((int(state["clvl"]), state.get("xp") or 0, state.get("ac") or 0, ckpt, state))
         if not found:
             return False
-        clvl, _, _, ckpt, state = max(found, key=lambda f: (f[0], f[1], f[4].get("step", 0), f[2])
-                                      if handed_over else f[:3])
+        clvl, _, _, ckpt, state = max(
+            found,
+            key=lambda f: (f[0], f[1], f[4].get("step", 0), f[2])
+            if handed_over
+            else (f[0], f[1], f[2], f[4].get("step", 0)),
+        )
         name = f"{record['id']}-{ckpt.name}"
         dest = self.home / "balrog" / name
         start: dict[str, Any] = {"run": name, "build": job["build"], "step": state.get("step", 0),
                                  "dlvl": state.get("dlvl", 0), "clvl": clvl, "set": now()}
-        for key in ("ac", "base_ac", "xp"):
+        for key in ("ac", "base_ac", "xp", "periodic"):
             if state.get(key) is not None:
                 start[key] = state[key]
         if state.get("snapshot"):
@@ -3066,14 +3196,26 @@ class Service:
             busy |= {k for k in self.balrog.state["items"] if not remote_compat(k)}
         if campaign:
             per_target = collections.Counter(j["platform"] for j in self.running.values() if j["queue"] == "balrog")
-            targets = {i["platform"] for k, i in self.balrog.state["items"].items()
-                       if not i.get("won") and not i.get("blocked") and k not in busy
-                       and self.backoff.get(i["platform"], 0) < time.time()}
-            if not targets:
+            unwon: collections.Counter[str] = collections.Counter()
+            oldest: dict[str, float] = {}
+            now_t = time.time()
+            for k, i in self.balrog.state["items"].items():
+                if i.get("won") or i.get("blocked"):
+                    continue
+                p = i["platform"]
+                unwon[p] += 1
+                if k not in busy and self.backoff.get(p, 0) < now_t:
+                    ws = self.balrog.waiting_since(k)
+                    if p not in oldest or ws < oldest[p]:
+                        oldest[p] = ws
+            if not oldest:
                 return None
-            target = min(targets, key=lambda p: (per_target[p], min(
-                self.balrog.waiting_since(k) for k, i in self.balrog.state["items"].items()
-                if i["platform"] == p and not i.get("won") and not i.get("blocked") and k not in busy), p))
+            target = min(oldest, key=lambda p: (
+                0 if per_target[p] == 0 else 1,
+                (per_target[p] + 1) / (max(unwon[p], 1) / self.port_rate(p)),
+                oldest[p],
+                p,
+            ))
             item = self.balrog.take(busy, full=busy, platforms=[target], highest_first=True)
         elif not (focus and share and focused >= share):
             item = self.balrog.take(busy, focus, full=busy,

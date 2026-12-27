@@ -66,7 +66,8 @@ class Snapshot:
 class Worker:
     def __init__(self, run_dir: Path, worker_id: int = 0, *, emulator: str | None = None,
                  hang_emulated_seconds: float = 300.0, build: Build = SHIPPING,
-                 extra_args: tuple[str, ...] = (), extra_env: dict[str, str] | None = None) -> None:
+                 extra_args: tuple[str, ...] = (), extra_env: dict[str, str] | None = None,
+                 cartridge: Path | None = None) -> None:
         self.run_dir = run_dir
         self.worker_id = worker_id
         self.emulator = emulator or emulator_executable(build.target)
@@ -78,7 +79,9 @@ class Worker:
         self.workdir, self.disk = prepare_worker(run_dir, worker_id, build.disk)
         self.abi = abimod.load(build.vs, port=build.target)
         knowledge.use_port(build.target.platform)
-        self.cartridge = build.disk.parent / build.target.cartridge if build.target.cartridge else None
+        self.cartridge = cartridge if cartridge is not None else (
+            build.disk.parent / build.target.cartridge if build.target.cartridge else None
+        )
         self.vp: ViceProcess | MameProcess | CpmProcess | None = None
         self.game: Game | None = None
         self.restarts = 0

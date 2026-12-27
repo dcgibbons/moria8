@@ -1037,7 +1037,10 @@ def sanitize_job_for_remote(job: dict[str, Any]) -> tuple[dict[str, Any], str | 
 
 
 def validate_checkpoint_dir(ckpt_dir: Path) -> bool:
-    """True when ``ckpt_dir`` contains valid ``checkpoint.json``, a brain pickle, and any referenced snapshot."""
+    """True when ``ckpt_dir`` contains valid ``checkpoint.json``, a brain pickle,
+    and either its referenced snapshot or a recognized save media artifact."""
+    from .graduate import SAVE_FILENAMES, SAVE_FILES_DIR, is_primary_save_file
+
     meta_path = ckpt_dir / "checkpoint.json"
     if not meta_path.is_file() or not list(ckpt_dir.glob("*.brain.pickle")):
         return False
@@ -1056,7 +1059,14 @@ def validate_checkpoint_dir(ckpt_dir: Path) -> bool:
             return False
         if not (ckpt_dir / snap).is_file():
             return False
-    return True
+        return True
+    has_file = any((ckpt_dir / fname).is_file() and (ckpt_dir / fname).stat().st_size > 0 for fname in SAVE_FILENAMES)
+    save_dir = ckpt_dir / SAVE_FILES_DIR
+    has_dir = save_dir.is_dir() and any(
+        p.is_file() and p.stat().st_size > 0 and is_primary_save_file(p.name)
+        for p in save_dir.iterdir()
+    )
+    return has_file or has_dir
 
 
 def validate_finish_stage(stage: Path, run_id: str) -> dict[str, Any] | None:
