@@ -43,6 +43,7 @@ import json
 import os
 import random
 import re
+import secrets
 import shutil
 import statistics
 import signal
@@ -50,6 +51,7 @@ import sqlite3
 import subprocess
 import sys
 import tarfile
+import threading
 import time
 import traceback
 from collections.abc import Collection
@@ -57,6 +59,7 @@ from pathlib import Path
 from typing import Any
 
 from . import records
+from . import worker_api
 from .goals import (CHARACTERS, DEFAULT_TACTICS, GOALS, QUALIFICATION_SEEDS, apply_variant, for_character, for_port,
                     parse_variant, required)
 from .launch import ROOT
@@ -95,6 +98,16 @@ ARMOUR_CHECKPOINT_AC = 5
 CHECKPOINT_XP_SHARE = 20     # 1/20 (5%) of the start's experience
 CHECKPOINT_XP_FLOOR = 10_000
 CHECKPOINT_XP_CAP = 25_000   # late training must survive deaths before another 5% is earned
+CHECKPOINT_INTERVAL_STEPS = 100_000
+CHECKPOINT_INTERVAL_S = 1800.0
+DEFAULT_PORT_STEPS_PER_S = 40.0
+PORT_BASELINE_STEPS_PER_S: dict[str, float] = {
+    "c64-noreu": 5.2, "bbcmaster": 10.2, "plus4": 11.2, "atari8": 17.3,
+    "c64": 30.2, "c64-cart": 30.9, "c128": 37.4, "apple2": 41.4,
+    "c128-cart": 44.1, "c128-vdc64k": 44.3, "c128-256k": 49.6,
+    "vic20-p3": 57.4, "atari8-cart": 76.8, "cx16-cart": 80.6,
+    "vic20": 81.1, "plus4-cart": 123.0, "cpm": 125.0, "cpm8080": 135.0,
+}
 
 
 def checkpoint_xp(last_xp: int) -> int:
@@ -179,11 +192,13 @@ DEFAULTS: dict[str, Any] = {
 
 def checkpoint_wanted(clvl: int, ac: int | None, last_clvl: int | None, last_ac: int | None,
                       xp: int = 0, last_xp: int | None = None, *, dlvl: int,
-                      handed_over: bool = False) -> bool:
+                      handed_over: bool = False, steps_since: int = 0,
+                      wall_since_s: float = 0.0) -> bool:
     """A Balrog run's arrival in town (``dlvl`` 0) is a checkpoint past its
     latest start's character level, or at it with ARMOUR_CHECKPOINT_AC more
-    AC or ``checkpoint_xp`` more experience. A handover also keeps shopping
-    progress at unchanged experience."""
+    AC, ``checkpoint_xp`` more experience, or after CHECKPOINT_INTERVAL_STEPS
+    / CHECKPOINT_INTERVAL_S with non-regressing experience. A handover also
+    keeps shopping progress at unchanged experience."""
     if dlvl != 0 or last_clvl is None or clvl < last_clvl:
         return False
     if handed_over:
@@ -191,6 +206,10 @@ def checkpoint_wanted(clvl: int, ac: int | None, last_clvl: int | None, last_ac:
     if clvl > last_clvl:
         return True
     if last_xp is not None and xp >= last_xp + checkpoint_xp(last_xp):
+        return True
+    if last_xp is not None and xp >= last_xp and (
+        steps_since >= CHECKPOINT_INTERVAL_STEPS or wall_since_s >= CHECKPOINT_INTERVAL_S
+    ) and (last_ac is None or (ac is not None and ac >= last_ac)):
         return True
     return ac is not None and last_ac is not None and ac >= last_ac + ARMOUR_CHECKPOINT_AC
 
@@ -201,12 +220,17 @@ def checkpoint_safe(hp: int, mhp: int, poisoned: bool) -> bool:
     return not poisoned and hp >= mhp * CHECKPOINT_HP_FRACTION
 
 
-def checkpoint_name(clvl: int, last_clvl: int | None, ac: int | None, xp: int = 0) -> str:
+def checkpoint_name(clvl: int, last_clvl: int | None, ac: int | None, xp: int = 0,
+                    *, last_xp: int | None = None, step: int | None = None) -> str:
     """A checkpoint's directory: ``clvl<N>`` at a new level,
     ``clvl<N>-ac<AC>-xp<XP>`` for better armour or more experience at the
-    same one (the experience keeps each name new)."""
-    if last_clvl is not None and clvl <= last_clvl and ac is not None:
-        return f"clvl{clvl:02d}-ac{ac:03d}-xp{xp:08d}"
+    same one (with ``-s<STEP>`` when XP is unchanged so periodic checkpoints
+    never overwrite each other)."""
+    if last_clvl is not None and clvl <= last_clvl:
+        if step is not None and last_xp is not None and xp <= last_xp:
+            return f"clvl{clvl:02d}-ac{(ac or 0):03d}-xp{xp:08d}-s{step:08d}"
+        if ac is not None:
+            return f"clvl{clvl:02d}-ac{ac:03d}-xp{xp:08d}"
     return f"clvl{clvl:02d}"
 
 
@@ -280,7 +304,7 @@ def read_json(path: Path) -> Any:
 
 def write_json(path: Path, data: Any) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_suffix(path.suffix + f".tmp{os.getpid()}")
+    tmp = path.with_suffix(path.suffix + f".tmp{os.getpid()}.{threading.get_ident()}")
     tmp.write_text(json.dumps(data, indent=1, default=str))
     tmp.replace(path)
 
@@ -664,12 +688,23 @@ def start_pickle(start: dict[str, Any]) -> Path | None:
 
 def save_versions(build_id: str, platform: str, home: Path = HOME) -> tuple[int, int] | None:
     """(oldest loadable, current) save versions of ``platform`` in a build,
-    from its storage policy; current Save Format V2 builds define only
-    ``hal_storage_save_version`` (oldest == current), while archived pre-cleanup
-    builds may also define ``hal_storage_save_v1_version``."""
-    root = home / "builds" / build_id / "platforms"
+    from its storage policy or CP/M ``memory.inc``; current Save Format V3
+    builds define ``hal_storage_save_version`` / ``SAVE_VERSION``."""
+    base = home / "builds" / build_id / "platforms"
     platform = PORTS[platform].platform if platform in PORTS else platform   # a variant: its source's
-    root = root / "commodore" / platform if platform in ("c64", "c128", "plus4") else root / platform
+    if platform in ("cpm", "cpm8080"):
+        sub = "z80" if platform == "cpm" else "8080"
+        try:
+            text = (base / sub / "cpm" / "memory.inc").read_text()
+        except OSError:
+            return None
+        cur = re.search(r"^SAVE_VERSION\s+EQU\s+(?:0x|\$)([0-9A-Fa-f]+)", text, re.M)
+        if not cur:
+            return None
+        current = int(cur.group(1), 16)
+        old = re.search(r"^SAVE_VERSION_V2\s+EQU\s+(?:0x|\$)([0-9A-Fa-f]+)", text, re.M)
+        return (int(old.group(1), 16) if old else current, current)
+    root = base / "commodore" / platform if platform in ("c64", "c128", "plus4", "vic20") else base / platform
     try:
         text = (root / "hal" / "storage_policy.s").read_text()
     except OSError:
@@ -769,6 +804,10 @@ def run_one(run_dir: Path) -> int:
             self.start_ac: int | None = None          # ... at this run's start
             self.balrog_levels: set[int] = set()     # levels the Balrog was seen on (noticed)
             self.checkpoint_xp: int | None = None     # the experience at the latest start or checkpoint
+            self.checkpoint_step: int = 0
+            self.checkpoint_wall: float = time.monotonic()
+            self.checkpoint_periodic = False
+            self.paused_s: float = 0.0
             self.final_checkpoint = False             # the one kept near the step budget's end (observe)
             self.rotating = False                     # in town with a newer build waiting: ending (rotate)
             self.checkpoint_waiting = False           # one wanted in town, waiting out danger (checkpoint_safe)
@@ -777,44 +816,67 @@ def run_one(run_dir: Path) -> int:
             self.checkpoint_clvl = max(obs.clvl, 1)   # chargen's screen reads level 0
             self.checkpoint_ac = self.start_ac = status_ac(obs)
             self.checkpoint_xp = obs.xp
+            self.checkpoint_step = self.result.steps
+            self.checkpoint_wall = time.monotonic()
+            self.checkpoint_periodic = False
 
         # -- Balrog checkpoints (§23.9)
 
         def take_snapshot(self, obs) -> None:   # type: ignore[no-untyped-def]
             """Each arrival in town: past the start's character level, or at
-            it with ARMOUR_CHECKPOINT_AC more AC or ``checkpoint_xp`` more
-            experience, a Balrog run keeps a checkpoint, the level-entry
+            it with ARMOUR_CHECKPOINT_AC more AC, ``checkpoint_xp`` more
+            experience, or past CHECKPOINT_INTERVAL_STEPS / CHECKPOINT_INTERVAL_S,
+            a Balrog run keeps a checkpoint, the level-entry
             snapshot itself or, on a ``graduate_save`` port, a saved game at
             the next command (press). A character in danger
             (checkpoint_safe) is kept on a ``graduate_save`` port once safe
             in town, else at the next arrival."""
             super().take_snapshot(obs)
             ac = status_ac(obs)
+            steps_since = self.result.steps - self.checkpoint_step
+            wall_since_s = time.monotonic() - self.checkpoint_wall
             if not checkpoint_wanted(obs.clvl, ac, self.checkpoint_clvl, self.checkpoint_ac,
-                                     obs.xp, self.checkpoint_xp, dlvl=obs.dlvl):
+                                     obs.xp, self.checkpoint_xp, dlvl=obs.dlvl,
+                                     steps_since=steps_since, wall_since_s=wall_since_s):
                 return
             if not checkpoint_safe(obs.hp, obs.mhp, self.brain.poisoned):
                 self.checkpoint_waiting = port.graduate_save
                 return
             self.keep_checkpoint(obs)
 
-        def keep_checkpoint(self, obs) -> None:   # type: ignore[no-untyped-def]
+        def keep_checkpoint(self, obs, *, allow_periodic: bool = True) -> None:   # type: ignore[no-untyped-def]
             """This command stop's checkpoint: a saved game at the next command
             on a ``graduate_save`` port, else the level-entry snapshot."""
             ac = status_ac(obs)
+            self.checkpoint_periodic = allow_periodic and not checkpoint_wanted(
+                obs.clvl, ac, self.checkpoint_clvl, self.checkpoint_ac,
+                obs.xp, self.checkpoint_xp, dlvl=obs.dlvl,
+            )
             if port.graduate_save:
                 self.checkpoint_due = True
                 return
             if self.snapshot is None:
                 return
-            dest = run_dir / CHECKPOINTS / checkpoint_name(obs.clvl, self.checkpoint_clvl, ac, obs.xp)
+            dest = run_dir / CHECKPOINTS / checkpoint_name(
+                obs.clvl, self.checkpoint_clvl, ac, obs.xp,
+                last_xp=self.checkpoint_xp, step=self.result.steps,
+            )
             dest.mkdir(parents=True, exist_ok=True)
             for side in self.snapshot.path.parent.glob(f"{self.snapshot.path.stem}.*"):
                 shutil.copy2(side, dest / side.name)
-            write_json(dest / "checkpoint.json", {"clvl": obs.clvl, "step": self.result.steps, "dlvl": obs.dlvl,
-                                                  "ac": ac, "base_ac": self.start_ac, "xp": obs.xp,
-                                                  "snapshot": self.snapshot.path.name})
-            self.checkpoint_clvl, self.checkpoint_ac, self.checkpoint_xp = obs.clvl, ac, obs.xp
+            meta = {"clvl": obs.clvl, "step": self.result.steps, "dlvl": obs.dlvl,
+                    "ac": ac, "base_ac": self.start_ac, "xp": obs.xp,
+                    "snapshot": self.snapshot.path.name}
+            if self.checkpoint_periodic:
+                meta["periodic"] = True
+            write_json(dest / "checkpoint.json", meta)
+            self.checkpoint_clvl = obs.clvl
+            if ac is not None:
+                self.checkpoint_ac = ac
+            self.checkpoint_xp = obs.xp
+            self.checkpoint_step = self.result.steps
+            self.checkpoint_wall = time.monotonic()
+            self.checkpoint_periodic = False
             self.session.event("checkpoint", seed=self.seed, step=self.result.steps, clvl=obs.clvl, dlvl=obs.dlvl)
 
         def press(self, key: int):   # type: ignore[no-untyped-def]
@@ -823,39 +885,55 @@ def run_one(run_dir: Path) -> int:
             if self.checkpoint_waiting and last is not None and last.mode == Mode.COMMAND:
                 if last.dlvl != 0:
                     self.checkpoint_waiting = False   # left town in danger: the next arrival
+                    self.checkpoint_periodic = False
                 elif checkpoint_safe(last.hp, last.mhp, self.brain.poisoned):
                     self.checkpoint_waiting = False
-                    self.keep_checkpoint(last)
+                    if checkpoint_wanted(
+                        last.clvl, status_ac(last), self.checkpoint_clvl, self.checkpoint_ac,
+                        last.xp, self.checkpoint_xp, dlvl=last.dlvl,
+                        steps_since=self.result.steps - self.checkpoint_step,
+                        wall_since_s=time.monotonic() - self.checkpoint_wall,
+                    ):
+                        self.keep_checkpoint(last)
             if self.checkpoint_due and game is not None and game.last is not None and game.last.mode == Mode.COMMAND:
                 self.checkpoint_due = False
                 self.save_checkpoint()
                 if self.rotating:
                     self.end_now()
-            if text is not None and self.result.steps % TEXT_DRAIN_STEPS == 0:
-                text.drain()   # VICE's prompt at every stop: unread, it filled the socket between saves
+            if save_session is not None and save_session.text is not None and self.result.steps % TEXT_DRAIN_STEPS == 0:
+                save_session.text.drain()   # VICE's prompt at every stop: unread, it filled the socket between saves
             return super().press(key)
 
         def save_checkpoint(self) -> None:
-            """Save the game to slot 1 (it ends at the title), keep the disk
-            and brain as a checkpoint, load it back and go on."""
+            """Save the game to slot 1 (it ends at the title), keep the save
+            media and brain as a checkpoint, load it back and go on."""
             game = self.worker.game
-            assert game is not None and text is not None and save_disk is not None
+            assert game is not None and save_session is not None
             obs = game.last
             clvl, ac = obs.clvl, status_ac(obs)
             state = {"seed": self.seed, "step": self.result.steps, "dlvl": obs.dlvl, "clvl": clvl,
                      "ac": ac, "base_ac": self.start_ac, "xp": obs.xp, "auditor_command_sp": self.auditor.command_sp}
-            name = checkpoint_name(clvl, self.checkpoint_clvl, ac, obs.xp)
-            self.checkpoint_clvl, self.checkpoint_ac, self.checkpoint_xp = clvl, ac, obs.xp   # a failed save waits for the next one
+            if self.checkpoint_periodic:
+                state["periodic"] = True
+            name = checkpoint_name(clvl, self.checkpoint_clvl, ac, obs.xp,
+                                   last_xp=self.checkpoint_xp, step=self.result.steps)
+            self.checkpoint_clvl = clvl
+            if ac is not None:
+                self.checkpoint_ac = ac
+            self.checkpoint_xp = obs.xp
+            self.checkpoint_step = self.result.steps
+            self.checkpoint_wall = time.monotonic()
+            self.checkpoint_periodic = False
             try:
-                graduate.save(game, text, save_disk)
-                dest = graduate.keep(run_dir, save_disk, state, self.brain, f"{CHECKPOINTS}/{name}")
+                graduate.save(game, save_session)
+                dest = graduate.keep(run_dir, save_session, state, self.brain, f"{CHECKPOINTS}/{name}", worker=self.worker)
                 write_json(dest / "checkpoint.json", state)
                 self.session.event("checkpoint", seed=self.seed, step=self.result.steps, clvl=clvl, dlvl=obs.dlvl)
             except graduate.GraduateError as exc:
                 self.session.event("checkpoint_failed", seed=self.seed, step=self.result.steps, error=repr(exc))
-                if "n)ew  l)oad" not in "\n".join(game.last.rows).lower():
+                if not graduate.at_title("\n".join(game.last.rows)):
                     raise   # somewhere in the save's screens: the run cannot go on
-            obs = graduate.load(game, text)
+            obs = graduate.load(game, save_session)
             self.take_snapshot(obs)   # the hang-recovery replay starts after the save and load
 
         def noticed(self, obs, view) -> None:   # type: ignore[no-untyped-def]
@@ -898,7 +976,7 @@ def run_one(run_dir: Path) -> int:
             self.session.event("rotate", seed=self.seed, step=self.result.steps, build=newer)
             if checkpoint_wanted(obs.clvl, status_ac(obs), self.checkpoint_clvl, self.checkpoint_ac,
                                  obs.xp, self.checkpoint_xp, dlvl=obs.dlvl, handed_over=True):
-                self.keep_checkpoint(obs)
+                self.keep_checkpoint(obs, allow_periodic=False)
             if not self.checkpoint_due:
                 self.end_now()
 
@@ -914,7 +992,7 @@ def run_one(run_dir: Path) -> int:
                 # A run's last steps keep what it gained: a budget's end lost
                 # every experience point since the latest checkpoint.
                 self.final_checkpoint = True
-                self.keep_checkpoint(obs)
+                self.keep_checkpoint(obs, allow_periodic=False)
             found = []
             for level in CLVL_MILESTONES:
                 if obs.clvl >= level and f"clvl{level}" not in self.milestones:
@@ -932,10 +1010,14 @@ def run_one(run_dir: Path) -> int:
                                                        "clvl": obs.clvl, "max_dlvl": self.result.max_dlvl,
                                                        "steps": self.result.steps, "t": now()})
             if self.result.steps % PAUSE_POLL_STEPS == 0 and (run_dir / "pause").exists():
+                pause_t = time.monotonic()
                 write_json(run_dir / "paused.json", {"since": now(), "steps": self.result.steps})
                 while (run_dir / "pause").exists():
                     time.sleep(2)
                 (run_dir / "paused.json").unlink(missing_ok=True)
+                paused_delta = time.monotonic() - pause_t
+                self.paused_s += paused_delta
+                self.checkpoint_wall += paused_delta
 
         def reached(self, obs) -> bool:   # type: ignore[no-untyped-def]
             return self.goal.reached(obs)
@@ -949,6 +1031,8 @@ def run_one(run_dir: Path) -> int:
                 raise ValueError("qualification cannot restore a checkpoint from another game build")
             if not resume:
                 obs = super().start()
+                if save_session is not None and self.worker.game is not None:
+                    obs = graduate.prepare_title(self.worker.game, save_session)
                 if job["queue"] == "balrog":   # a new character: a checkpoint at each level past 1
                     self.mark_start(obs)
                 return obs
@@ -979,15 +1063,18 @@ def run_one(run_dir: Path) -> int:
         def start_from_save(self, resume):   # type: ignore[no-untyped-def]
             """A graduate's saved game (graduate.py): boot, load slot 1 from
             the title, then the graduate's brain and new dice, as above."""
-            assert text is not None
+            assert save_session is not None
             self.worker.start_at_title()
             game = self.worker.game
             assert game is not None
             game.step = int(resume["step"])   # the brain's timers go on from the graduate's steps
-            obs = graduate.load(game, text)
+            obs = graduate.load(game, save_session)
             game.seed = self.seed
             rng_addr = game.rng_addr() if hasattr(game, "rng_addr") else game.abi.zp_rng_0
             game.mon.mem_set(rng_addr, derive_rng(self.seed, 1), game.ram)
+            entropy_sym = game.abi.all_symbols.get("abi_entropy_poll")
+            if entropy_sym is not None:
+                game.mon.mem_set(entropy_sym[0], b"\x00\x00\x00\x00", game.ram)
             start = run_dir / "start" / graduate.BRAIN
             self.brain = load_brain(start, self.goal)
             saved = read_json(start.with_suffix(".brain.json")) or {}
@@ -1023,35 +1110,35 @@ def run_one(run_dir: Path) -> int:
                                    "port": port.name, "build": build_identity(build), "job": job,
                                    "started": time.strftime("%Y-%m-%dT%H:%M:%S")})
     character: QueueCharacter | None = None
-    text: Any = None
-    extra: tuple[str, ...] = ()
-    save_disk: Path | None = None
-    if port.graduate_save:
-        # Drive 9 holds the save disk a graduate saves to, or the start a
-        # Balrog run loads (graduate.py).
-        start = (job.get("resume") or {}).get("save")
-        if start:
-            shutil.copytree(start, run_dir / "start", dirs_exist_ok=True)
-            save_disk = run_dir / "start" / graduate.SAVE_DISK
-        else:
-            save_disk = graduate.fresh_disk(run_dir)
-        text_port = allocate_port(graduate.TEXT_MONITOR_WORKER)
-        text = graduate.TextMonitor(text_port)
-        extra = graduate.drive9_args(save_disk, text_port)
+    save_session: graduate.SaveSession | None = None
     worker: Worker | None = None
     try:
-        worker = Worker(run_dir, job.get("slot", 0), build=build, extra_args=extra)
+        if port.graduate_save:
+            start = (job.get("resume") or {}).get("save")
+            save_session = graduate.prepare_media(
+                port, build, run_dir, int(job.get("slot") or 0), start_dir=start
+            )
+        worker = Worker(
+            run_dir,
+            job.get("slot", 0),
+            build=build,
+            extra_args=save_session.extra_args if save_session is not None else (),
+            extra_env=save_session.extra_env if save_session is not None else None,
+            cartridge=save_session.cartridge if save_session is not None else None,
+        )
+        if save_session is not None:
+            save_session.stage_worker(worker)
         character = QueueCharacter(worker, goal, job["seed"], session)
         character.keep_worker = port.graduate_save
         result = character.play()
-        if port.graduate_save and result.outcome == "reached" and goal.name == "deep" and save_disk is not None:
+        if port.graduate_save and result.outcome == "reached" and goal.name == "deep" and save_session is not None:
             try:
                 game = worker.game
-                assert game is not None and text is not None
+                assert game is not None
                 state = {"seed": job["seed"], "step": result.steps, "dlvl": game.last.dlvl,
                          "auditor_command_sp": character.auditor.command_sp}
-                graduate.save(game, text, save_disk)
-                graduate.keep(run_dir, save_disk, state, character.brain)
+                graduate.save(game, save_session)
+                graduate.keep(run_dir, save_session, state, character.brain, worker=worker)
                 session.event("graduate_saved", seed=job["seed"], step=result.steps)
             except Exception as exc:   # the success stands; the Balrog queue has no start from it
                 session.event("graduate_save_failed", seed=job["seed"], error=repr(exc))
@@ -1060,11 +1147,13 @@ def run_one(run_dir: Path) -> int:
         result = Result(job["seed"], outcome="error", findings=[f"error: {exc!r}"])
     finally:
         try:
-            if text is not None:
-                text.close()
+            if save_session is not None:
+                save_session.close()
         finally:
             if worker is not None:
                 worker.stop()
+            if save_session is not None:
+                save_session.cleanup()
             items_by_id = item_coverage(run_dir / "events.jsonl")
             write_json(run_dir / "item-coverage.json", {"version": 1, "build": job["build"],
                        "platform": job["platform"], "character": job["character"], "queue": job["queue"],
@@ -1072,9 +1161,12 @@ def run_one(run_dir: Path) -> int:
                        "items": items_by_id})
     session.character(result.__dict__)
     traces = sorted(run_dir.glob("w*/*/*/trace.jsonl.gz"))
+    wall_s = round(time.time() - started, 1)
     record.update({"outcome": result.outcome, "steps": result.steps, "clvl": result.clvl,
                    "dlvl": result.dlvl, "max_dlvl": result.max_dlvl, "restarts": result.restarts,
-                   "findings": result.findings, "wall_s": round(time.time() - started, 1),
+                   "findings": result.findings, "wall_s": wall_s,
+                   **({"active_wall_s": round(max(0.0, wall_s - character.paused_s), 1)}
+                      if character and character.paused_s > 0 else {}),
                    "milestones": character.milestones if character else {},
                    "features": {**(features(traces[0]) if traces else {}),
                                 "items_by_id": items_by_id,
@@ -1399,12 +1491,25 @@ class Balrog:
             more_ac = base is not None and start.get("ac") is not None and start["ac"] >= base + ARMOUR_CHECKPOINT_AC \
                 and start.get("xp", 0) >= current.get("xp", 0)   # better armour, never for less experience
             more_xp = start.get("xp", 0) >= current.get("xp", 0) + (0 if handed_over else checkpoint_xp(current.get("xp", 0)))
-            if not (more_ac or more_xp):
+            cur_ac = current.get("ac")
+            ac_ok = cur_ac is None or (start.get("ac") is not None and start["ac"] >= cur_ac)
+            periodic_progress = (
+                start.get("xp", 0) >= current.get("xp", 0)
+                and ac_ok
+                and start.get("step", 0) > current.get("step", 0)
+                and (bool(start.get("periodic")) or start.get("step", 0) >= current.get("step", 0) + CHECKPOINT_INTERVAL_STEPS)
+            )
+            if not (more_ac or more_xp or periodic_progress):
                 return False
         resume = job.get("resume") or {}
         start.update(checkpoint=True, graduate=resume.get("graduate") or resume.get("run"),
                      restores=current.get("restores", 0) + current.get("fails", 0) + 1)
-        if current:
+        coalesce_periodic = (
+            bool(current.get("periodic"))
+            and (start.get("clvl"), start.get("xp"), start.get("ac"))
+            == (current.get("clvl"), current.get("xp"), current.get("ac"))
+        )
+        if current and not coalesce_periodic:
             item.setdefault("start_history", []).append(current)
         item["start"] = start
         return True
@@ -2030,22 +2135,69 @@ class Service:
         self.ci_build: str | None = built if built and build_meta(built, home) else None
         self.ci_state: dict[str, Any] = {}
         self.last_ci = 0.0
+        self._lock = threading.RLock()
+        self._wake = threading.Event()
+        self.queue: Queue | None = None
+        self.subs: dict[str, dict[str, Any]] = {}
+        self.emu_fp: dict[str, Any] = worker_api.emu_fingerprints()
+        self.remote_nodes: dict[str, dict[str, Any]] = {}
+        self.expired_leases: dict[str, str] = {}
+        self._last_progress: dict[str, dict[str, Any]] = {}
+        self._last_running_flush = 0.0
+        self.port_rates: dict[str, float] = {}
+        self.worker_server: worker_api.WorkerAPIServer | None = None
+
+    def port_rate(self, platform: str) -> float:
+        """Estimated steps/s for ``platform`` (observed EWMA, else baseline)."""
+        return max(1.0, self.port_rates.get(platform, PORT_BASELINE_STEPS_PER_S.get(platform, DEFAULT_PORT_STEPS_PER_S)))
+
+    def note_port_rate(self, record: dict[str, Any]) -> None:
+        """Update EWMA throughput for ``record['platform']`` from normal runs >= 30 s."""
+        if record.get("outcome") not in ("reached", "died", "budget"):
+            return
+        platform = record.get("platform")
+        wall_raw = record.get("active_wall_s")
+        wall_s = float((record.get("wall_s") if wall_raw is None else wall_raw) or 0.0)
+        if not platform or wall_s < 30.0:
+            return
+        resumed = record.get("resumed_from") or {}
+        delta_steps = max(0, int(record.get("steps") or 0) - int(resumed.get("step") or 0))
+        if delta_steps <= 0:
+            return
+        base = PORT_BASELINE_STEPS_PER_S.get(platform, DEFAULT_PORT_STEPS_PER_S)
+        sample = max(max(1.0, 0.25 * base), min(min(500.0, 4.0 * base), delta_steps / wall_s))
+        prev = self.port_rates.get(platform, base)
+        self.port_rates[platform] = round(0.75 * prev + 0.25 * sample, 2)
 
     # -- bookkeeping
 
     def log(self, text: str) -> None:
         line = f"{time.strftime('%Y-%m-%d %H:%M:%S')} {text}"
         print(line, flush=True)
-        self.log_lines = (self.log_lines + [line])[-40:]
+        with self._lock:
+            self.log_lines = (self.log_lines + [line])[-40:]
 
     def save_running(self) -> None:
         write_json(self.running_path, self.running)
+        self._last_running_flush = time.time()
 
     def heartbeat(self) -> None:
+        cutoff = time.time() - 300
+        with self._lock:
+            active_nodes = {(j.get("remote") or {}).get("node") for j in self.running.values()}
+            self.remote_nodes = {
+                name: info for name, info in self.remote_nodes.items()
+                if info.get("last_seen", 0) >= cutoff or name in active_nodes
+            }
+            nodes = {
+                name: {**info, "active": sum(1 for j in self.running.values()
+                                             if (j.get("remote") or {}).get("node") == name)}
+                for name, info in self.remote_nodes.items()
+            }
         write_json(self.home / "service.json", {
             "pid": os.getpid(), "updated": now(), "config": self.config, "build": self.build_id,
             "build_state": self.build_state, "build_queue_build": self.ci_build, "build_queue_state": self.ci_state,
-            "qualification": self.qualification_status(), "log": self.log_lines})
+            "qualification": self.qualification_status(), "remote_workers": nodes, "log": self.log_lines})
 
     def qualification_status(self) -> dict[str, Any]:
         if not self.config.get("qualification_enabled"):
@@ -2178,15 +2330,16 @@ class Service:
         builds become their games with it, the build queue's coverage going
         on (the same game), and Balrog runs hand over at their next town
         visit as for a newer build (``newer_build``)."""
-        build, ci = with_bot(self.build_id, self.home), with_bot(self.ci_build, self.home)
-        if build != self.build_id:
-            self.log(f"bot: main build {build}")
-            self.build_id = build
-        if ci != self.ci_build:
-            self.log(f"bot: build queue plays {ci}, coverage goes on")
-            self.buildq.carry(self.ci_build, ci)
-            self.buildq.save()
-            self.ci_build = ci
+        with self._lock:
+            build, ci = with_bot(self.build_id, self.home), with_bot(self.ci_build, self.home)
+            if build != self.build_id:
+                self.log(f"bot: main build {build}")
+                self.build_id = build
+            if ci != self.ci_build:
+                self.log(f"bot: build queue plays {ci}, coverage goes on")
+                self.buildq.carry(self.ci_build, ci)
+                self.buildq.save()
+                self.ci_build = ci
 
     def refresh_ci(self) -> None:
         """The build queue's build: HEAD's commit for every port in
@@ -2214,20 +2367,24 @@ class Service:
             if ported and current.get("commit") not in (None, head) and not game_changed(current["commit"], head):
                 # The bot or docs alone: built, for the Balrog queue's newest
                 # bot, while each port's coverage of the game goes on.
-                old = self.ci_build
                 self.log(f"build queue: {head[:12]} changes no game file: building it, coverage goes on")
-                self.ci_build = with_bot(snapshot(), self.home)
-                self.buildq.carry(old, self.ci_build)
-                self.buildq.save()
+                built = with_bot(snapshot(), self.home)
+                with self._lock:
+                    old = self.ci_build
+                    self.ci_build = built
+                    self.buildq.carry(old, self.ci_build)
+                    self.buildq.save()
                 state["game_unchanged"] = head
                 self.log(f"build queue: playing build {self.ci_build}")
             elif current.get("commit") != head or not ported:
                 self.log(f"build queue: building {head[:12]} for {', '.join(platforms)}")
-                old = self.ci_build
-                self.ci_build = with_bot(snapshot(), self.home)
-                if current.get("commit") and not game_changed(current["commit"], head):
-                    self.buildq.carry(old, self.ci_build)
-                    self.buildq.save()
+                built = with_bot(snapshot(), self.home)
+                with self._lock:
+                    old = self.ci_build
+                    self.ci_build = built
+                    if current.get("commit") and not game_changed(current["commit"], head):
+                        self.buildq.carry(old, self.ci_build)
+                        self.buildq.save()
                 self.log(f"build queue: playing build {self.ci_build}")
         except (RuntimeError, OSError, subprocess.SubprocessError) as exc:
             state["error"] = str(exc)[-2000:]
@@ -2238,7 +2395,7 @@ class Service:
     # -- runs
 
     def free_slot(self) -> int:
-        used = {job["slot"] for job in self.running.values()}
+        used = {job["slot"] for job in self.running.values() if not job.get("remote")}
         return next(n for n in range(len(used) + 1) if n not in used)
 
     def start(self, job: dict[str, Any]) -> None:
@@ -2285,7 +2442,44 @@ class Service:
         for run_id, job in list(self.running.items()):
             run_dir = self.home / "runs" / run_id
             record = read_json(run_dir / "result.json")
-            if record is None:
+            remote = job.get("remote")
+            if remote is not None:
+                if record is None:
+                    if adopting:
+                        lease_s = int(remote.get("lease_s") or worker_api.DEFAULT_LEASE_S)
+                        remote["lease_until"] = max(float(remote.get("lease_until") or 0), time.time() + max(180, lease_s))
+                        self.save_running()
+                        continue
+                    if not remote.get("finished") and time.time() < float(remote.get("lease_until") or 0):
+                        continue
+                    if remote.get("lease_id"):
+                        self.expired_leases[run_id] = str(remote["lease_id"])
+                        if len(self.expired_leases) > 500:
+                            del self.expired_leases[next(iter(self.expired_leases))]
+                    if job.get("cancelled"):
+                        outcome = "cancelled"
+                        findings = []
+                    elif remote.get("error"):
+                        outcome = "error"
+                        findings = [f"error: {remote['error']}"]
+                    elif remote.get("released"):
+                        outcome = "abandoned"
+                        findings = []
+                    elif remote.get("finished"):
+                        outcome = "error"
+                        findings = [f"error: remote run finished without a result (see {run_dir.name}/run.log)"]
+                    else:
+                        outcome = "abandoned"
+                        findings = []
+                    record = {**{k: job.get(k) for k in ("id", "queue", "platform", "character", "goal", "seed",
+                                                         "step_budget", "build", "commit", "dirty", "started", "campaign")},
+                              "outcome": outcome, "findings": findings, "ended": now(), "node": remote.get("node")}
+                    write_json(run_dir / "result.json", record)
+                elif remote.get("lease_id"):
+                    self.expired_leases[run_id] = str(remote["lease_id"])
+                    if len(self.expired_leases) > 500:
+                        del self.expired_leases[next(iter(self.expired_leases))]
+            elif record is None:
                 if proc_alive(job["pid"], str(run_dir)):
                     continue
                 time.sleep(0.2)
@@ -2298,6 +2492,9 @@ class Service:
                                                      "step_budget", "build", "commit", "dirty", "started", "campaign")},
                           "outcome": outcome, "findings": findings, "ended": now()}
                 write_json(run_dir / "result.json", record)
+            if remote is not None and remote.get("node"):
+                record.setdefault("node", remote["node"])
+            self._last_progress.pop(run_id, None)
             del self.running[run_id]
             self.save_running()
             if job.get("campaign"):
@@ -2356,6 +2553,7 @@ class Service:
                         self.log(f"Needs you: smoke {job['platform']}: {record['outcome']}; inspect runs/{run_id}")
                 continue
             if job["queue"] == "balrog":
+                self.note_port_rate(record)
                 if self.config.get("qualification_enabled"):
                     active = self.campaigns.state["active"]
                     if job.get("campaign") != active or job["build"].split(BOT_MARK)[0] != active:
@@ -2631,6 +2829,8 @@ class Service:
         job["cancelled"] = True   # reap records "cancelled", not an error
         self.save_running()
         (self.home / "runs" / run_id / "pause").unlink(missing_ok=True)
+        if job.get("remote"):
+            return   # delivered to the remote worker on its next heartbeat
         try:
             os.killpg(job["pid"], signal.SIGTERM)
         except OSError:
@@ -2762,13 +2962,17 @@ class Service:
                 found.append((int(state["clvl"]), state.get("xp") or 0, state.get("ac") or 0, ckpt, state))
         if not found:
             return False
-        clvl, _, _, ckpt, state = max(found, key=lambda f: (f[0], f[1], f[4].get("step", 0), f[2])
-                                      if handed_over else f[:3])
+        clvl, _, _, ckpt, state = max(
+            found,
+            key=lambda f: (f[0], f[1], f[4].get("step", 0), f[2])
+            if handed_over
+            else (f[0], f[1], f[2], f[4].get("step", 0)),
+        )
         name = f"{record['id']}-{ckpt.name}"
         dest = self.home / "balrog" / name
         start: dict[str, Any] = {"run": name, "build": job["build"], "step": state.get("step", 0),
                                  "dlvl": state.get("dlvl", 0), "clvl": clvl, "set": now()}
-        for key in ("ac", "base_ac", "xp"):
+        for key in ("ac", "base_ac", "xp", "periodic"):
             if state.get(key) is not None:
                 start[key] = state[key]
         if state.get("snapshot"):
@@ -2866,13 +3070,15 @@ class Service:
                     self.log(f"focus on {', '.join(focus)}: stop {run_id}")
                     self.stop_run(run_id)
             platforms, minimum = [], 0
-        main = [r for r, j in self.running.items() if j["queue"] == "main"]
-        main_active = [r for r in main if not self.running[r]["paused"]]
-        main_paused = sorted((r for r in main if self.running[r]["paused"]),
-                             key=lambda r: self.running[r]["started"])
-        sub_running = sum(1 for j in self.running.values() if j["queue"] != "main")
+        # Remote leased runs supply their own compute; keep ``workers`` for local slots.
+        local = {r: j for r, j in self.running.items() if not j.get("remote")}
+        main = [r for r, j in local.items() if j["queue"] == "main"]
+        main_active = [r for r in main if not local[r]["paused"]]
+        main_paused = sorted((r for r in main if local[r]["paused"]),
+                             key=lambda r: local[r]["started"])
+        sub_running = sum(1 for j in local.values() if j["queue"] != "main")
         # The Balrog queue's workers come out of the total, as a subqueue's do.
-        balrog_running = sum(1 for j in self.running.values() if j["queue"] == "balrog")
+        balrog_running = sum(1 for j in local.values() if j["queue"] == "balrog")
         balrog_pending = 0
         main_backoff = max((t for p, t in self.backoff.items() if not p.startswith("build/")), default=0)
         qualified = self.config.get("qualification_enabled")
@@ -2887,14 +3093,14 @@ class Service:
         pending = sum(self.sub_pending(sub) for sub in subs.values()) + balrog_pending + len(build_ready)
         target = max(minimum, total - sub_running - pending)
         if len(main_active) > target:
-            for run_id in sorted(main_active, key=lambda r: self.running[r]["started"])[target:]:
+            for run_id in sorted(main_active, key=lambda r: local[r]["started"])[target:]:
                 self.pause(run_id, True)
             main_active = main_active[:target]
         while len(main_active) < target and main_paused:
             run_id = main_paused.pop(0)
             self.pause(run_id, False)
             main_active.append(run_id)
-        active = sum(1 for j in self.running.values() if not j["paused"])
+        active = sum(1 for j in local.values() if not j["paused"])
         while active < total:
             per_platform = {p: sum(1 for r in main_active if self.running[r]["platform"] == p) for p in platforms}
             only = config.get("main_characters") or ()
@@ -2942,43 +3148,88 @@ class Service:
         made = [(build_order(meta), b) for meta, b in builds if platform in meta.get("platforms", [])]
         return max(made)[1] if made else None
 
-    def start_balrog(self) -> bool:
+    def register_remote(self, job: dict[str, Any], remote: dict[str, Any]) -> dict[str, Any]:
+        """Record a leased remote job in ``running.json`` without spawning locally."""
+        run_dir = self.home / "runs" / job["id"]
+        run_dir.mkdir(parents=True, exist_ok=True)
+        job["slot"] = int(remote.get("slot", 0))
+        job["paused"] = False
+        job["remote"] = dict(remote)
+        write_json(run_dir / "job.json", job)
+        self.running[job["id"]] = job
+        self.save_running()
+        self.log(f"lease {job['id']} -> {remote.get('node')} ({job['queue']}, slot {job['slot']}, budget {job['step_budget']})")
+        return job
+
+    def start_balrog(self, *, allowed_platforms: Collection[str] | None = None,
+                     worker_fp: dict[str, Any] | None = None,
+                     remote: dict[str, Any] | None = None) -> dict[str, Any] | None:
         """The next graduate plays the newest build (maintainer, 2026-11-06):
         from its start when that start's save loads there, else a new
         character from level 1, the start retired. Its checkpoints at each
-        new level become its starts (§23.9). False when nothing can play."""
+        new level become its starts (§23.9). None when nothing can play."""
         playing = collections.Counter(f"{job['platform']}/{job['character']}" for job in self.running.values()
                                       if job["queue"] == "balrog")
         copies = max(1, int(self.config.get("balrog_copies") or 1))
         campaign = self.campaigns.state["active"] if self.config.get("qualification_enabled") else None
         if self.config.get("qualification_enabled") and campaign is None:
-            return False
+            return None
         focus, share = self.balrog_focus()
         focused = sum(1 for job in self.running.values() if job["queue"] == "balrog" and job["character"] in focus)
         item = None
         full = {k for k, n in playing.items() if n >= copies}
+        allowed = set(allowed_platforms) if allowed_platforms is not None else None
+
+        def remote_compat(key: str) -> bool:
+            if allowed is None:
+                return True
+            entry = self.balrog.state["items"][key]
+            plat = entry["platform"]
+            if plat not in allowed:
+                return False
+            if (entry.get("start") or entry.get("handover_starts")) and not worker_api.checkpoint_compatible(plat, self.emu_fp, worker_fp):
+                return False
+            return True
+
+        busy = set(full)
+        if allowed is not None:
+            busy |= {k for k in self.balrog.state["items"] if not remote_compat(k)}
         if campaign:
             per_target = collections.Counter(j["platform"] for j in self.running.values() if j["queue"] == "balrog")
-            targets = {i["platform"] for k, i in self.balrog.state["items"].items()
-                       if not i.get("won") and not i.get("blocked") and k not in full
-                       and self.backoff.get(i["platform"], 0) < time.time()}
-            if not targets:
-                return False
-            target = min(targets, key=lambda p: (per_target[p], min(
-                self.balrog.waiting_since(k) for k, i in self.balrog.state["items"].items()
-                if i["platform"] == p and not i.get("won") and not i.get("blocked")), p))
-            item = self.balrog.take(full, full=full, platforms=[target], highest_first=True)
+            unwon: collections.Counter[str] = collections.Counter()
+            oldest: dict[str, float] = {}
+            now_t = time.time()
+            for k, i in self.balrog.state["items"].items():
+                if i.get("won") or i.get("blocked"):
+                    continue
+                p = i["platform"]
+                unwon[p] += 1
+                if k not in busy and self.backoff.get(p, 0) < now_t:
+                    ws = self.balrog.waiting_since(k)
+                    if p not in oldest or ws < oldest[p]:
+                        oldest[p] = ws
+            if not oldest:
+                return None
+            target = min(oldest, key=lambda p: (
+                0 if per_target[p] == 0 else 1,
+                (per_target[p] + 1) / (max(unwon[p], 1) / self.port_rate(p)),
+                oldest[p],
+                p,
+            ))
+            item = self.balrog.take(busy, full=busy, platforms=[target], highest_first=True)
         elif not (focus and share and focused >= share):
-            item = self.balrog.take(full, focus, full=full)
+            item = self.balrog.take(busy, focus, full=busy,
+                                    platforms=allowed if allowed is not None else ())
         if item is None and focus and share:
             # The focus has its share (or every copy plays): everyone else's
             # turn, one game each before a second.
-            item = self.balrog.take(set(playing), exclude=focus, full=full)
+            item = self.balrog.take(set(playing) | busy, exclude=focus, full=busy,
+                                    platforms=allowed if allowed is not None else ())
         if item is None:
-            return False
+            return None
         build = with_bot(campaign, self.home) if campaign else self.newest_build(item["platform"])
         if build is None:
-            return False
+            return None
         start = item.get("start")
         if campaign and start and start.get("build", "").split(BOT_MARK)[0] != campaign:
             self.balrog.retire_start(item)
@@ -3010,8 +3261,10 @@ class Service:
                            **({"resume": {**start, "build": build}} if start else {}),
                            **({"campaign": campaign} if campaign else {}))
         self.balrog.save()
+        if remote is not None:
+            return self.register_remote(job, remote)
         self.start(job)
-        return True
+        return job
 
     def build_ready(self, config: dict[str, Any]) -> list[str]:
         """The build queue's runs to start now, a port once per run: up to
@@ -3088,6 +3341,254 @@ class Service:
         self.start(job)
         return job["id"]
 
+    # -- remote worker leases
+
+    def _remote_lease(self, job: dict[str, Any], node: str, slot: int, lease_id: str, lease_s: int) -> dict[str, Any]:
+        sanitized, ckpt_id, ckpt_snap = worker_api.sanitize_job_for_remote(job)
+        meta_path = self.home / "builds" / job["build"] / "build.json"
+        try:
+            build_mtime = meta_path.stat().st_mtime if meta_path.is_file() else 0.0
+        except OSError:
+            build_mtime = 0.0
+        return {
+            "run_id": job["id"],
+            "lease_id": lease_id,
+            "lease_s": lease_s,
+            "job": sanitized,
+            "build_id": job["build"],
+            "build_mtime": build_mtime,
+            "checkpoint_id": ckpt_id,
+            "checkpoint_snapshot": ckpt_snap,
+            "node": node,
+            "slot": slot,
+        }
+
+    def claim_remote(self, node: str, slot: int, ports: list[str], fingerprints: dict[str, Any],
+                     lease_s: int = worker_api.DEFAULT_LEASE_S) -> dict[str, Any] | None:
+        """Lease one eligible job to a transient remote worker node."""
+        with self._lock:
+            now_t = time.time()
+            self.remote_nodes[node] = {"last_seen": now_t, "ports": list(ports), "fingerprints": dict(fingerprints)}
+            if self.stopping or self.config.get("paused") or not ports:
+                return None
+            allowed = set(ports)
+            lease_id = secrets.token_hex(16)
+            remote_meta = {
+                "node": node,
+                "slot": slot,
+                "lease_id": lease_id,
+                "lease_s": lease_s,
+                "lease_until": now_t + lease_s,
+                "last_seen": now_t,
+                "finished": False,
+            }
+            # 1. Pending subqueues matching the worker's ports.
+            for sub in self.subs.values():
+                if not self.sub_pending(sub):
+                    continue
+                dropped = set(sub.get("dropped", []))
+                candidate = None
+                for pos, idx in enumerate(sub.get("requeue", [])):
+                    item = sub["items"][idx]
+                    if item["character"] not in dropped and item["platform"] in allowed:
+                        candidate = ("requeue", pos, idx)
+                        break
+                if candidate is None:
+                    for idx in range(sub["next"], len(sub["items"])):
+                        item = sub["items"][idx]
+                        if item["character"] not in dropped and item["platform"] in allowed:
+                            candidate = ("next", idx, idx)
+                            break
+                if candidate is None:
+                    continue
+                kind, pos, idx = candidate
+                if kind == "requeue":
+                    sub["requeue"].pop(pos)
+                elif idx == sub["next"]:
+                    sub["next"] += 1
+                else:
+                    # Preserve skipped items via requeue so order is not lost.
+                    sub.setdefault("requeue", []).extend(
+                        i for i in range(sub["next"], idx) if sub["items"][i]["character"] not in dropped
+                    )
+                    sub["next"] = idx + 1
+                item = sub["items"][idx]
+                job = self.new_job(sub["name"], item["platform"], item["character"], item["goal"], item["seed"],
+                                   item["step_budget"], sub["build"], item=idx, suite=item.get("suite"),
+                                   **{k: item[k] for k in ("variant", "arm") if item.get(k) is not None})
+                self.save_sub(sub)
+                self.register_remote(job, remote_meta)
+                return self._remote_lease(job, node, slot, lease_id, lease_s)
+
+            # 2. Build queue runs for ports with remaining coverage.
+            build_ports = [p for p in (self.config.get("build_platforms") or []) if p in allowed]
+            if self.ci_build and build_ports:
+                left = {p: self.buildq.remaining(p, self.ci_build) for p in build_ports
+                        if self.backoff.get(f"build/{p}", 0) < now_t}
+                open_ports = [p for p, n in left.items() if n > 0]
+                if open_ports:
+                    playing = collections.Counter(j["platform"] for j in self.running.values() if j["queue"] == "build")
+                    qual_ports = list(self.config.get("qualification_platforms") or build_ports)
+                    smoke = (self.buildq.smoke_status(self.ci_build, qual_ports)["targets"]
+                             if self.config.get("qualification_enabled") else {})
+                    port = max(open_ports, key=lambda p: (
+                        p in smoke and not smoke[p]["ready"] and not smoke[p]["failures"],
+                        playing[p] == 0, left[p] / (playing[p] + 1)))
+                    goal = str(self.config.get("build_goal") or "clvl10")
+                    combo = self.buildq.take(port, self.ci_build)
+                    if combo is not None:
+                        self.buildq.save()
+                        seed = random.SystemRandom().randrange(1, 2**31)
+                        budget = for_port(GOALS[goal], PORTS[port]).step_budget
+                        job = self.new_job("build", port, combo, goal, seed, budget, self.ci_build, variant=BUILD_VARIANT)
+                        self.register_remote(job, remote_meta)
+                        return self._remote_lease(job, node, slot, lease_id, lease_s)
+
+            # 3. Balrog queue runs (remote workers add capacity above local balrog/qualification cap).
+            qualified = self.config.get("qualification_enabled")
+            main_backoff = 0 if qualified else max(
+                (t for p, t in self.backoff.items() if not p.startswith("build/")), default=0)
+            if self.balrog.ready() and (self.build_id or (qualified and self.campaigns.state["active"])) and main_backoff < now_t:
+                job = self.start_balrog(allowed_platforms=allowed, worker_fp=fingerprints, remote=remote_meta)
+                if job is not None:
+                    return self._remote_lease(job, node, slot, lease_id, lease_s)
+
+            # 4. Main queue runs.
+            if self.queue is not None and self.build_id and not self.balrog_focus()[0]:
+                platforms = [p for p in self.config["platforms"] if p in allowed]
+                only = self.config.get("main_characters") or ()
+                ready = [p for p in platforms if self.queue.head(p, only) is not None and self.backoff.get(p, 0) < now_t]
+                if ready:
+                    per_platform = {p: sum(1 for j in self.running.values()
+                                           if j["queue"] == "main" and j["platform"] == p) for p in ready}
+                    platform = min(ready, key=lambda p: per_platform[p])
+                    playing = collections.Counter(j["character"] for j in self.running.values()
+                                                  if j["queue"] == "main" and j["platform"] == platform)
+                    parallel = self.queue.parallel_pick(platform, playing, int(self.config.get("parallel_cap", PARALLEL_CAP)), only)
+                    combo = parallel or self.queue.head(platform, only)
+                    if combo is not None:
+                        seed = random.SystemRandom().randrange(1, 2**31)
+                        job = self.new_job("main", platform, combo, self.queue.goal, seed,
+                                           self.queue.budget(self.config), self.build_id,
+                                           **({"parallel": True} if parallel else {}))
+                        if not parallel:
+                            self.queue.take(platform, job["id"], combo)
+                        self.queue.save()
+                        self.register_remote(job, remote_meta)
+                        return self._remote_lease(job, node, slot, lease_id, lease_s)
+            return None
+
+    def remote_lease_state(self, run_id: str, lease_id: str) -> str:
+        with self._lock:
+            job = self.running.get(run_id)
+            remote = (job or {}).get("remote")
+            if remote and lease_id and secrets.compare_digest(str(remote.get("lease_id", "")), lease_id):
+                return "active"
+            expired = self.expired_leases.get(run_id)
+            if expired and lease_id and secrets.compare_digest(expired, lease_id):
+                return "expired"
+            return "invalid"
+
+    def verify_remote_lease(self, run_id: str, lease_id: str) -> bool:
+        return self.remote_lease_state(run_id, lease_id) == "active"
+
+    def release_remote(self, run_id: str, lease_id: str, *, error: str = "") -> bool:
+        """Immediately release a leased remote run (records ``error`` when permanently rejected)."""
+        with self._lock:
+            job = self.running.get(run_id)
+            remote = (job or {}).get("remote")
+            if not remote or not lease_id or not secrets.compare_digest(str(remote.get("lease_id", "")), lease_id):
+                return False
+            if error:
+                remote["error"] = error
+            else:
+                remote["released"] = True
+            remote["finished"] = True
+            self.save_running()
+            self._wake.set()
+            return True
+
+    def heartbeat_remote(self, run_id: str, lease_id: str, *,
+                         status: dict[str, Any] | None = None,
+                         progress: dict[str, Any] | None = None) -> dict[str, Any] | None:
+        with self._lock:
+            job = self.running.get(run_id)
+            remote = (job or {}).get("remote")
+            if not remote or not lease_id or not secrets.compare_digest(str(remote.get("lease_id", "")), lease_id):
+                return None
+            now_t = time.time()
+            lease_s = int(remote.get("lease_s") or worker_api.DEFAULT_LEASE_S)
+            remote["last_seen"] = now_t
+            remote["lease_until"] = now_t + lease_s
+            node = remote.get("node")
+            if node:
+                entry = self.remote_nodes.setdefault(node, {"last_seen": now_t, "ports": [], "fingerprints": {}})
+                entry["last_seen"] = now_t
+            if now_t - self._last_running_flush >= 30.0:
+                self.save_running()
+            run_dir = self.home / "runs" / run_id
+            run_dir.mkdir(parents=True, exist_ok=True)
+            if status is not None:
+                # Stamp with controller clock so skew cannot break drained_restart() or live_clvl().
+                stamped = dict(status, updated=now_t)
+                write_json(run_dir / "status-w0.json", stamped)
+            if progress is not None and progress != self._last_progress.get(run_id):
+                self._last_progress[run_id] = progress
+                write_json(run_dir / "progress.json", progress)
+            return {
+                "ok": True,
+                "lease_until": remote["lease_until"],
+                "pause": bool(job.get("paused")),
+                "yield": (run_dir / YIELD).exists(),
+                "cancel": bool(job.get("cancelled")),
+            }
+
+    def install_and_commit_remote_finish(
+        self,
+        run_id: str,
+        lease_id: str,
+        stage: Path,
+        staged_ckpts: list[tuple[Path, Path]],
+        result_data: dict[str, Any] | None,
+    ) -> bool | None:
+        """Merge non-result artifacts outside ``_lock``; swap checkpoints and commit ``result.json`` under ``_lock``."""
+        with self._lock:
+            state = self.remote_lease_state(run_id, lease_id)
+            if state != "active":
+                for tmp_dir, _ in staged_ckpts:
+                    shutil.rmtree(tmp_dir, ignore_errors=True)
+                if state == "expired":
+                    self.log(f"late finish received for already-reaped remote run {run_id}")
+                    return True
+                return None
+            # Extend lease slightly during non-result merge so reap() cannot expire mid-install.
+            remote = self.running[run_id]["remote"]
+            remote["lease_until"] = max(float(remote.get("lease_until") or 0), time.time() + 60.0)
+        try:
+            worker_api.install_finish_files(self.home, run_id, stage)
+        except Exception:
+            for tmp_dir, _ in staged_ckpts:
+                shutil.rmtree(tmp_dir, ignore_errors=True)
+            raise
+        with self._lock:
+            state = self.remote_lease_state(run_id, lease_id)
+            if state != "active":
+                for tmp_dir, _ in staged_ckpts:
+                    shutil.rmtree(tmp_dir, ignore_errors=True)
+                if state == "expired":
+                    self.log(f"late finish received for already-reaped remote run {run_id}")
+                    return True
+                return None
+            worker_api.swap_staged_checkpoints(staged_ckpts)
+            job = self.running[run_id]
+            remote = job["remote"]
+            worker_api.write_finish_result(self.home, run_id, result_data)
+            remote["finished"] = True
+            remote["last_seen"] = time.time()
+            self.save_running()
+            self._wake.set()
+            return False
+
     # -- retention
 
     def sweep(self) -> None:
@@ -3097,22 +3598,28 @@ class Service:
             return
         self.last_sweep = time.time()
         cutoff = time.time() - float(self.config["retention_days"]) * 86400
-        kept_builds = {self.build_id, self.ci_build} | {job["build"] for job in self.running.values()}
+        with self._lock:
+            running_ids = set(self.running)
+            kept_builds = {self.build_id, self.ci_build} | {job["build"] for job in self.running.values()}
+            kept_running_starts = {
+                job["resume"]["run"] for job in self.running.values() if job.get("resume")
+            }
+            campaign_games = dict(self.campaigns.state["campaigns"])
         protected_runs = set()
         campaign_starts = []
-        for game in self.campaigns.state["campaigns"]:
+        for game in campaign_games:
             kept_builds.add(game)
             campaign = Balrog(self.home / "campaigns" / game)
             for item in campaign.state["items"].values():
                 protected_runs.update(w["id"] for w in item.get("wins", []))
                 campaign_starts.extend(s for s in [item.get("start"), *item.get("start_history", [])] if s)
         for run_dir in (self.home / "runs").glob("*"):
-            if run_dir.name in self.running:
+            if run_dir.name in running_ids:
                 continue
             result = read_json(run_dir / "result.json")
             ended = (result or {}).get("ended") or run_dir.stat().st_mtime
             if (ended < cutoff and run_dir.name not in protected_runs
-                    and (result or {}).get("campaign") not in self.campaigns.state["campaigns"]):
+                    and (result or {}).get("campaign") not in campaign_games):
                 shutil.rmtree(run_dir, ignore_errors=True)
                 self.log(f"retention: removed {run_dir.name}")
             elif result:
@@ -3121,65 +3628,122 @@ class Service:
             data = read_json(sub) or {}
             if not data.get("done"):
                 kept_builds.add(data.get("build"))
-        starts = [start for item in self.balrog.state["items"].values()
-                  for start in [item.get("start"), *item.get("start_history", [])] if start]
+        with self._lock:
+            starts = [start for item in self.balrog.state["items"].values()
+                      for start in [item.get("start"), *item.get("start_history", [])] if start]
+            kept_builds |= {job["build"] for job in self.running.values()}
+            kept_running_starts |= {
+                job["resume"]["run"] for job in self.running.values() if job.get("resume")
+            }
         starts += campaign_starts
         kept_builds |= {start["build"] for start in starts}
-        kept_starts = {start["run"] for start in starts} | {
-            job["resume"]["run"] for job in self.running.values() if job.get("resume")}
+        kept_starts = {start["run"] for start in starts} | kept_running_starts
         for start_dir in (self.home / "balrog").glob("*"):
             if start_dir.name not in kept_starts:
-                shutil.rmtree(start_dir, ignore_errors=True)
+                if self.worker_server is not None:
+                    with self.worker_server.archive_lock(f"ckpt:{start_dir.name}"):
+                        shutil.rmtree(start_dir, ignore_errors=True)
+                        for fmt in ("zst", "gz"):
+                            (self.home / "worker-cache" / "checkpoints" / f"{start_dir.name}.tar.{fmt}").unlink(missing_ok=True)
+                else:
+                    shutil.rmtree(start_dir, ignore_errors=True)
                 self.log(f"retention: removed Balrog start {start_dir.name}")
         kept_builds |= {b.split(BOT_MARK)[0] for b in kept_builds if b}   # a bot build's game files are links
         for build in (self.home / "builds").glob("*"):
             if build.is_dir() and build.name not in kept_builds and ".partial" not in build.name:
-                shutil.rmtree(build, ignore_errors=True)
+                if self.worker_server is not None:
+                    with self.worker_server.archive_lock(f"build:{build.name}"):
+                        shutil.rmtree(build, ignore_errors=True)
+                        for fmt in ("zst", "gz"):
+                            (self.home / "worker-cache" / f"{build.name}.tar.{fmt}").unlink(missing_ok=True)
+                else:
+                    shutil.rmtree(build, ignore_errors=True)
                 self.log(f"retention: removed build {build.name}")
+        for archive in (self.home / "worker-cache").glob("*.tar.*"):
+            name = archive.name
+            bid = name[:-8] if name.endswith(".tar.zst") else name[:-7] if name.endswith(".tar.gz") else ""
+            if bid and bid not in kept_builds:
+                if self.worker_server is not None:
+                    with self.worker_server.archive_lock(f"build:{bid}"):
+                        archive.unlink(missing_ok=True)
+                else:
+                    archive.unlink(missing_ok=True)
+                self.log(f"retention: removed worker cache {name}")
+        for archive in (self.home / "worker-cache" / "checkpoints").glob("*.tar.*"):
+            name = archive.name
+            cid = name[:-8] if name.endswith(".tar.zst") else name[:-7] if name.endswith(".tar.gz") else ""
+            if cid and cid not in kept_starts:
+                if self.worker_server is not None:
+                    with self.worker_server.archive_lock(f"ckpt:{cid}"):
+                        archive.unlink(missing_ok=True)
+                else:
+                    archive.unlink(missing_ok=True)
+                self.log(f"retention: removed checkpoint cache {name}")
+        tmp_cutoff = time.time() - 3600
+        for cache_sub in (self.home / "worker-cache", self.home / "worker-cache" / "checkpoints", self.home / "worker-cache" / "tmp"):
+            pattern = "*" if cache_sub.name == "tmp" else ".*.tmp"
+            for leftover in cache_sub.glob(pattern):
+                try:
+                    if leftover.stat().st_mtime < tmp_cutoff:
+                        if leftover.is_dir():
+                            shutil.rmtree(leftover, ignore_errors=True)
+                        else:
+                            leftover.unlink(missing_ok=True)
+                except OSError:
+                    pass
 
     # -- main loop
 
     def tick(self, queue: Queue) -> Queue:
-        config = load_config(self.config_path)
-        if config != self.config:
-            self.log(f"config: {json.dumps(config)}")
-            self.config = config
-            self.last_fetch = self.last_ci = 0.0
-        if config["goal"] != queue.goal or config.get("epoch", "") != queue.epoch:
-            queue = Queue(config["goal"], self.home, config.get("epoch", ""))
-        for platform in config["platforms"]:
-            queue.platform(platform)
-        subs = self.load_subs()
-        self.reap(queue, subs)
-        self.graduate(queue)
+        with self._lock:
+            config = load_config(self.config_path)
+            if config != self.config:
+                self.log(f"config: {json.dumps(config)}")
+                self.config = config
+                self.last_fetch = self.last_ci = 0.0
+            if config["goal"] != queue.goal or config.get("epoch", "") != queue.epoch:
+                queue = Queue(config["goal"], self.home, config.get("epoch", ""))
+            self.queue = queue
+            for platform in config["platforms"]:
+                queue.platform(platform)
+            subs = self.load_subs()
+            self.subs = subs
+            self.reap(queue, subs)
+            self.graduate(queue)
         self.refresh_build()
-        self.restart_balrog()
-        self.enroll_balrog()
-        self.stop_balrog()
-        self.drained_restart()
-        self.balrog_yield()
+        with self._lock:
+            self.restart_balrog()
+            self.enroll_balrog()
+            self.stop_balrog()
+            self.drained_restart()
+            self.balrog_yield()
         self.refresh_ci()
         self.refresh_bot()
-        self.qualification_request()
-        self.refresh_qualification()
-        self.stop_stale_build()
-        self.finish_subs(subs)
-        subs = {name: sub for name, sub in subs.items() if not sub.get("done")}
-        if not self.stopping:
-            self.schedule(queue, subs)
+        with self._lock:
+            self.qualification_request()
+            self.refresh_qualification()
+            self.stop_stale_build()
+            self.finish_subs(subs)
+            subs = {name: sub for name, sub in subs.items() if not sub.get("done")}
+            self.subs = subs
+            if not self.stopping:
+                self.schedule(queue, subs)
         self.sweep()
-        queue.save()
-        self.heartbeat()
+        with self._lock:
+            queue.save()
+            self.heartbeat()
         return queue
 
     def serve(self) -> int:
         (self.home / "runs").mkdir(parents=True, exist_ok=True)
         (self.home / "subqueues").mkdir(parents=True, exist_ok=True)
-        signal.signal(signal.SIGTERM, lambda *_: setattr(self, "stopping", True))
+        signal.signal(signal.SIGTERM, lambda *_: (setattr(self, "stopping", True), self._wake.set()))
         self.sync_records()
         queue = Queue(self.config["goal"], self.home, self.config.get("epoch", ""))
+        self.queue = queue
         # Runs from before a restart: keep those still playing, mark the rest.
-        self.reap(queue, self.load_subs(), adopting=True)
+        self.subs = self.load_subs()
+        self.reap(queue, self.subs, adopting=True)
         for job in self.running.values():
             if job["queue"] == "main" and job["goal"] == queue.goal and job.get("epoch", "") == queue.epoch \
                     and not job.get("parallel"):
@@ -3193,14 +3757,25 @@ class Service:
                 if item["in_flight"] and item["in_flight"] not in self.running:
                     queue.give_back(name, combo)
         queue.save()
+        listen = os.environ.get("PLAYTEST_WORKER_LISTEN", "").strip() or str(self.config.get("worker_listen") or "").strip()
+        if listen:
+            self.worker_server = worker_api.WorkerAPIServer(self, listen)
+            self.worker_server.start()
+            self.log(f"worker API listening on {listen} (token file: {self.home / worker_api.TOKEN_FILE})")
         self.log(f"service up: {len(self.running)} runs in flight, goal {queue.goal}")
         self.refresh_build(force=True)
-        while not self.stopping:
-            try:
-                queue = self.tick(queue)
-            except Exception:   # the service outlives any one bad tick
-                self.log(f"tick failed: {traceback.format_exc()[-1500:]}")
-            time.sleep(TICK_SECONDS)
+        try:
+            while not self.stopping:
+                try:
+                    queue = self.tick(queue)
+                except Exception:   # the service outlives any one bad tick
+                    self.log(f"tick failed: {traceback.format_exc()[-1500:]}")
+                self._wake.wait(TICK_SECONDS)
+                self._wake.clear()
+        finally:
+            if self.worker_server is not None:
+                self.worker_server.stop()
+                self.worker_server = None
         # Runs keep playing (each in its own session): a restarted service adopts them.
         self.log(f"service stopping; {len(self.running)} runs left in flight")
         self.heartbeat()

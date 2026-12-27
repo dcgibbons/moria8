@@ -18,8 +18,11 @@
 --   MORIA8_BRIDGE_BOOT   text typed one emulated second after start (the BBC's *EXEC !BOOT)
 --
 -- Lines from MAME: "S|H pc sp a x y time" at a key wait (S) or a hang (H);
--- "D <hex>", "O", "C <n> <names>", and "E <msg>" answer commands. Lines from driver:
--- "R <space> <hex address> <length>", "W <space> <hex address> <hex>",
+-- "D <hex>", "B <len>\n<raw bytes>", "O", "C <n> <names>", and "E <msg>" answer
+-- commands. Lines from driver:
+-- "R <space> <hex address> <length>", "B <space> <hex address> <length>",
+-- "P <space> <hex base> <cols> <x0> <x1> <y0> <y1>",
+-- "W <space> <hex address> <hex>",
 -- "M <slot> <unload|load> [path]", "A <atr_path>",
 -- "F <left> <len> <lo> <hi> <count> <patch> [substr]", "Q", "K <hex key>", "X" (exit).
 
@@ -27,7 +30,7 @@ local machine = manager.machine
 local cpu = machine.devices[":maincpu"]
 local program = cpu.spaces["program"]
 local fin = assert(io.open(os.getenv("MORIA8_BRIDGE_IN"), "r"))
-local fout = assert(io.open(os.getenv("MORIA8_BRIDGE_OUT"), "w"))
+local fout = assert(io.open(os.getenv("MORIA8_BRIDGE_OUT"), "wb"))
 local hang_s = tonumber(os.getenv("MORIA8_BRIDGE_HANG") or "300")
 
 local spaces = {
@@ -53,8 +56,13 @@ local stopped = false
 
 local function reg(name) return cpu.state[name].value end
 
+local HEX = {}
+for i = 0, 255 do HEX[i] = string.format("%02X", i) end
+
 local function hex(data)
-  return (data:gsub(".", function(c) return string.format("%02X", c:byte()) end))
+  local out = {}
+  for i = 1, #data do out[i] = HEX[data:byte(i)] end
+  return table.concat(out)
 end
 
 local function unhex(text)
@@ -186,6 +194,39 @@ local function serve(kind)
     if op == "R" then
       local a, b, c = rest:match("^(%S+)%s+(%S+)%s+(%S+)")
       fout:write("D " .. hex(spaces[a].read(tonumber(b, 16), tonumber(c))) .. "\n")
+      fout:flush()
+    elseif op == "B" then
+      local a, b, c = rest:match("^(%S+)%s+(%S+)%s+(%S+)")
+      local sp = spaces[a]
+      local addr = b and tonumber(b, 16)
+      local n = c and tonumber(c)
+      if sp == nil or addr == nil or n == nil or n < 0 then
+        fout:write("E bad block read\n")
+      else
+        local data = n > 0 and sp.read(addr, n) or ""
+        fout:write("B ", tostring(#data), "\n", data)
+      end
+      fout:flush()
+    elseif op == "P" then
+      local a, base_s, cols_s, x0_s, x1_s, y0_s, y1_s =
+        rest:match("^(%S+)%s+(%S+)%s+(%d+)%s+(%d+)%s+(%d+)%s+(%d+)%s+(%d+)$")
+      local sp = spaces[a]
+      local base = base_s and tonumber(base_s, 16)
+      local cols = cols_s and tonumber(cols_s)
+      local x0, x1 = x0_s and tonumber(x0_s), x1_s and tonumber(x1_s)
+      local y0, y1 = y0_s and tonumber(y0_s), y1_s and tonumber(y1_s)
+      if sp == nil or base == nil or cols == nil or x0 == nil or x1 == nil or y0 == nil or y1 == nil
+         or x1 <= x0 or y1 <= y0 then
+        fout:write("E bad rect read\n")
+      else
+        local w = x1 - x0
+        local parts = {}
+        for y = y0, y1 - 1 do
+          parts[#parts + 1] = sp.read(base + y * cols + x0, w)
+        end
+        local blob = table.concat(parts)
+        fout:write("B ", tostring(#blob), "\n", blob)
+      end
       fout:flush()
     elseif op == "W" then
       local a, b, c = rest:match("^(%S+)%s+(%S+)%s+(%S+)")

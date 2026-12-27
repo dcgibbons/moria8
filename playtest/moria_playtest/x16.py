@@ -22,7 +22,7 @@ from pathlib import Path
 
 from .abi import Abi
 from .game import EmulatorUnresponsive, Observation
-from .mame import BridgeClosed, MameGame, MameProcess, Stop
+from .mame import FULL_MAP_EVERY, LOCAL_KEYS, ROOM_REACH, BridgeClosed, MameGame, MameProcess, Stop
 from .ports import Port
 from .vice import StopInfo
 
@@ -40,14 +40,6 @@ BANK_WINDOW = 0xA000
 BANK_SIZE = 0x2000
 VERA_ADDR_L, VERA_ADDR_M, VERA_ADDR_H, VERA_DATA0, VERA_CTRL = 0x9F20, 0x9F21, 0x9F22, 0x9F23, 0x9F25
 VERA_TEXT = 0x1B000   # VRAM text: 256 bytes a row, character then colour
-FULL_MAP_EVERY = 50   # steps between whole-map reads (read_map)
-ROOM_REACH = (25, 10)   # how far a lit room reaches from the character in it (rooms 3..23 x 3..8,
-                        # DUNGEON_GENERATION_CONTRACT.md)
-# Keys after which only the squares in view can have changed: moves, rest,
-# search, open/close, bash, disarm, throw, fire, eat, refuel, look, pick up,
-# wear, drop, and prompt answers. Anything else (read, quaff, cast, pray,
-# use, aim, stairs) rereads the whole map.
-LOCAL_KEYS = frozenset(b"HJKLYUBN5S#XGOCWD \r\x1b\x03\x02\x12") | {0xC4, 0xD4, 0xC6, 0xC5, 0xD2}
 
 
 @dataclass

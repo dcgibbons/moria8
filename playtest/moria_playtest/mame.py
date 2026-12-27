@@ -28,6 +28,14 @@ from .vice import StopInfo
 BRIDGE = Path(__file__).with_name("mame_bridge.lua")
 REG_IDS = {"PC": 0, "A": 1, "X": 2, "Y": 3, "SP": 4}
 _GAMES_MAME = Path("/usr/games/mame")
+FULL_MAP_EVERY = 50   # steps between whole-map reads (shared by MameGame and X16Game)
+ROOM_REACH = (25, 10) # how far a lit room reaches from the player (rooms 3..23 x 3..8,
+                      # DUNGEON_GENERATION_CONTRACT.md)
+# Keys after which only squares in view can change: moves, rest, search,
+# open/close, bash, disarm, throw, fire, eat, refuel, look, pick up, wear, drop,
+# and prompt answers. Anything else (read, quaff, cast, pray, use, aim, stairs)
+# triggers a full map read.
+LOCAL_KEYS = frozenset(b"HJKLYUBN5S#XGOCWD \r\x1b\x03\x02\x12") | {0xC4, 0xD4, 0xC6, 0xC5, 0xD2}
 
 
 def find_mame() -> str:
@@ -150,6 +158,23 @@ class MameProcess:
         line, self._buffer = self._buffer.split(b"\n", 1)
         return line.decode("ascii")
 
+    def receive_bytes(self, length: int, timeout: float) -> bytes:
+        deadline = time.monotonic() + timeout
+        while len(self._buffer) < length:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise TimeoutError
+            if not select.select([self._out], [], [], min(remaining, 1.0))[0]:
+                if not self.alive():
+                    raise BridgeClosed("MAME exited")
+                continue
+            chunk = os.read(self._out, max(length - len(self._buffer), 1 << 16))
+            if not chunk:
+                raise BridgeClosed("MAME closed the bridge")
+            self._buffer += chunk
+        data, self._buffer = self._buffer[:length], self._buffer[length:]
+        return data
+
     def kill(self, grace: float = 2.0) -> None:
         try:
             if self._in is not None:
@@ -187,17 +212,34 @@ class MameMonitor:
         """A driver bank: the bridge space and the offset of address 0 in it."""
         return self.banks.get(name, (name, 0))
 
+    def _parse_block_len(self, reply: str, expected: int, kind: str) -> int:
+        if not reply.startswith("B "):
+            raise BridgeClosed(f"unexpected bridge {kind} reply {reply[:40]!r}")
+        try:
+            got = int(reply[2:])
+        except ValueError as exc:
+            raise BridgeClosed(f"invalid bridge {kind} length {reply[:40]!r}") from exc
+        if got < 0 or got != expected:
+            raise BridgeClosed(f"short bridge {kind} read: expected {expected}, got {got}")
+        return got
+
     def mem_get(self, start: int, length: int, bank: tuple[str, int] = ("cpu", 0)) -> bytes:
         space, offset = bank
-        out = b""
-        while len(out) < length:   # keep each reply line a sensible size
+        out = bytearray()
+        while len(out) < length:   # keep each reply chunk a sensible size
             n = min(length - len(out), 0x4000)
-            self.process.send(f"R {space} {offset + start + len(out):X} {n}")
-            reply = self.process.receive(self.response_timeout)
-            if not reply.startswith("D "):
-                raise BridgeClosed(f"unexpected bridge reply {reply[:40]!r}")
-            out += bytes.fromhex(reply[2:])
-        return out
+            self.process.send(f"B {space} {offset + start + len(out):X} {n}")
+            got = self._parse_block_len(self.process.receive(self.response_timeout), n, "block")
+            out.extend(self.process.receive_bytes(got, self.response_timeout))
+        return bytes(out)
+
+    def mem_get_rect(self, base: int, cols: int, x0: int, x1: int, y0: int, y1: int,
+                     bank: tuple[str, int] = ("cpu", 0)) -> bytes:
+        space, offset = bank
+        expected = (x1 - x0) * (y1 - y0)
+        self.process.send(f"P {space} {offset + base:X} {cols} {x0} {x1} {y0} {y1}")
+        got = self._parse_block_len(self.process.receive(self.response_timeout), expected, "rect")
+        return self.process.receive_bytes(got, self.response_timeout)
 
     def mem_set(self, start: int, data: bytes, bank: tuple[str, int] = ("cpu", 0)) -> None:
         space, offset = bank
@@ -305,6 +347,51 @@ class MameGame(Game):
         self.process = process
         self.stop: Stop | None = None
         self.key_map = KEY_MAPS.get(port.key_map, lambda key: key)
+        self.map: bytearray | None = None
+        self.map_dlvl = self.map_step = self.map_keys = 0
+
+    def invalidate_map(self) -> None:
+        self.map = None
+
+    def read_map(self) -> bytes:
+        """Read the full map on level change, non-local keys, or every FULL_MAP_EVERY
+        steps; otherwise refresh the viewport + room rectangle in one binary FIFO op."""
+        abi = self.abi
+        cols, rows = abi.hal_layout_map_cols, abi.hal_layout_map_rows
+        if self.last is not None and self.last.step == self.step and len(self.last.zp) >= 256:
+            zp = self.last.zp
+        else:
+            zp = self.mon.mem_get(0, 256, self.ram)
+        view_x = zp[abi.zp_view_x]
+        view_y = zp[abi.zp_view_y]
+        px = zp[abi.zp_player_x]
+        py = zp[abi.zp_player_y]
+        dlvl = zp[abi.zp_player_dlvl]
+        keys = self.keylog[self.map_keys:] if self.map_keys <= len(self.keylog) else self.keylog
+        if (self.map is None or dlvl != self.map_dlvl
+                or self.step - self.map_step >= FULL_MAP_EVERY
+                or not set(keys) <= LOCAL_KEYS):
+            self.map = bytearray(self.mon.mem_get(abi.MAP_BASE, cols * rows, self.map_bank))
+            self.map_step = self.step
+        else:
+            x0 = max(min(view_x, px - ROOM_REACH[0]), 0)
+            x1 = min(max(view_x + abi.hal_layout_viewport_w, px + ROOM_REACH[0] + 1), cols)
+            y0 = max(min(view_y, py - ROOM_REACH[1]), 0)
+            y1 = min(max(view_y + abi.hal_layout_viewport_h, py + ROOM_REACH[1] + 1), rows)
+            if x1 > x0 and y1 > y0:
+                blob = self.mon.mem_get_rect(abi.MAP_BASE, cols, x0, x1, y0, y1, self.map_bank)
+                w = x1 - x0
+                for row_i, y in enumerate(range(y0, y1)):
+                    src_off = row_i * w
+                    dst_off = y * cols + x0
+                    self.map[dst_off:dst_off + w] = blob[src_off:src_off + w]
+        self.map_dlvl, self.map_keys = dlvl, len(self.keylog)
+        return bytes(self.map)
+
+    def write_map_byte(self, offset: int, value: int) -> None:
+        self.mon.mem_set(self.abi.MAP_BASE + offset, bytes([value]), self.map_bank)
+        if self.map is not None:
+            self.map[offset] = value
 
     @staticmethod
     def tap_spec(abi: Abi, port: Port) -> str:
@@ -357,6 +444,7 @@ class MameGame(Game):
         return b"\x01" * (self.port.screen_cols * ROWS)
 
     def boot(self) -> Observation:
+        self.invalidate_map()
         self.arm()
         obs = self._run_to_input(time.monotonic())
         self.resolve_sites()

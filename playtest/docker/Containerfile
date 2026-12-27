@@ -1,0 +1,57 @@
+FROM docker.io/library/archlinux:latest
+
+COPY local_pkgs/ /opt/local_pkgs/
+
+RUN pacman -Syu --noconfirm --needed \
+    bash \
+    curl \
+    flac \
+    gtk3 \
+    iproute2 \
+    lame \
+    libbsd \
+    libnet \
+    libpng \
+    libpulse \
+    libvorbis \
+    procps-ng \
+    python \
+    python-pillow \
+    sdl2 \
+    tar \
+    util-linux \
+    zstd \
+    && if ls /opt/local_pkgs/*.pkg.tar.zst >/dev/null 2>&1; then \
+         pacman -U --noconfirm --needed /opt/local_pkgs/*.pkg.tar.zst; \
+       else \
+         pacman -S --noconfirm --needed vice mame; \
+       fi \
+    && rm -rf /opt/local_pkgs \
+    && pacman -Scc --noconfirm
+
+WORKDIR /opt/moria8-worker
+COPY worker_src/moria_playtest /opt/moria8-worker/moria_playtest
+COPY emulators/ /opt/emulators/
+
+RUN mkdir -p /work /roms /run/secrets \
+    && if [ -x /opt/emulators/x16emu ]; then \
+         ln -sf /opt/emulators/x16emu /usr/local/bin/x16emu; \
+       fi
+
+ENV PYTHONPATH=/opt/moria8-worker \
+    PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1 \
+    SDL_VIDEODRIVER=dummy \
+    SDL_AUDIODRIVER=dummy \
+    PLAYTEST_X16_BLOCK=1 \
+    VICEVIC20_P3=/opt/emulators/vic20-p3/xvic \
+    VICEVIC20_P3_FLAGS="-directory /opt/emulators/vic20-p3/data" \
+    X16EMU=/opt/emulators/x16emu \
+    A2ROMS=/roms/apple2 \
+    ATARI8ROMS=/roms/atari8 \
+    BBCMROMS=/roms/bbc \
+    X16ROM=/roms/x16/rom.bin \
+    PLAYTEST_CPM_C128_DISK=/roms/cpm-c128/cpm.system.622-580745.d64
+
+ENTRYPOINT ["python3", "-m", "moria_playtest.remote_worker"]
+CMD ["--work-dir", "/work"]

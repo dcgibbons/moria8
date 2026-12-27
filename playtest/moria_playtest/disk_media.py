@@ -282,6 +282,7 @@ VIC20_CRT_HDR_SIZE = 64
 VIC20_CRT_CHIP_HDR_SIZE = 16
 VIC20_FLASH_SLOT0_BANK = 24
 VIC20_FLASH_BANK_STEP = 8
+VIC20_FLASH_BANK_SIZE = 0x2000
 
 
 def crt_read_bank(image: Path, bank: int) -> bytes | None:
@@ -302,6 +303,52 @@ def crt_read_bank(image: Path, bank: int) -> bytes | None:
             return data[payload_start : payload_start + payload_len]
         pos += pkt_len
     return None
+
+
+def crt_write_banks(image: Path, start_bank: int, payload: bytes) -> None:
+    """Patch contiguous 8 KB Flash banks starting at ``start_bank`` in-place in a
+    private VIC-20 UltiMem ``.crt`` copy (validates all offsets before writing)."""
+    if not payload or len(payload) % VIC20_FLASH_BANK_SIZE != 0:
+        raise ValueError(
+            f"UltiMem flash payload must be a positive multiple of {VIC20_FLASH_BANK_SIZE} bytes, got {len(payload)}"
+        )
+    bank_count = len(payload) // VIC20_FLASH_BANK_SIZE
+    offsets: dict[int, int] = {}
+    with image.open("r+b") as fh:
+        file_size = fh.seek(0, 2)
+        fh.seek(0)
+        hdr = fh.read(VIC20_CRT_HDR_SIZE)
+        if len(hdr) < VIC20_CRT_HDR_SIZE or not hdr.startswith(b"VIC20 CARTRIDGE"):
+            raise ValueError(f"{image} is not a VIC-20 UltiMem .crt image")
+        pos = VIC20_CRT_HDR_SIZE
+        while True:
+            chip_hdr = fh.read(VIC20_CRT_CHIP_HDR_SIZE)
+            if len(chip_hdr) < VIC20_CRT_CHIP_HDR_SIZE:
+                break
+            magic, pkt_len, _chip_type, chip_bank, _load_addr, rom_size = struct.unpack(
+                ">4sIHHHH", chip_hdr
+            )
+            if magic != b"CHIP" or pkt_len < VIC20_CRT_CHIP_HDR_SIZE or pos + pkt_len > file_size:
+                break
+            payload_len = min(rom_size, pkt_len - VIC20_CRT_CHIP_HDR_SIZE)
+            payload_pos = pos + VIC20_CRT_CHIP_HDR_SIZE
+            if start_bank <= chip_bank < start_bank + bank_count:
+                if payload_len != VIC20_FLASH_BANK_SIZE:
+                    raise ValueError(
+                        f"UltiMem bank {chip_bank} in {image} has unexpected size {payload_len} "
+                        f"(expected {VIC20_FLASH_BANK_SIZE})"
+                    )
+                offsets[chip_bank] = payload_pos
+            pos += pkt_len
+            fh.seek(pos)
+        missing = [b for b in range(start_bank, start_bank + bank_count) if b not in offsets]
+        if missing:
+            raise ValueError(f"UltiMem CRT {image} missing bank(s) {missing}")
+        for bank in range(start_bank, start_bank + bank_count):
+            slice_off = (bank - start_bank) * VIC20_FLASH_BANK_SIZE
+            fh.seek(offsets[bank])
+            fh.write(payload[slice_off : slice_off + VIC20_FLASH_BANK_SIZE])
+        fh.flush()
 
 
 def crt_parse_flash_record(raw: bytes, magic: bytes) -> bytes | None:

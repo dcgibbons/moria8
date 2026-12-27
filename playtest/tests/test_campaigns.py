@@ -194,11 +194,14 @@ class CampaignServiceTest(CampaignFixture, unittest.TestCase):
             job["pid"], job["paused"] = 0, False
             service.running[job["id"]] = job
         service.start = start
+        service.port_rates = {"c64": 30.0, "cpm": 120.0}
         for _ in range(4):
             self.assertTrue(service.start_balrog())
         self.assertEqual({j["build"] for j in service.running.values()}, {"one"})
         self.assertEqual({j["campaign"] for j in service.running.values()}, {"one"})
-        self.assertEqual(sorted(j["platform"] for j in service.running.values()), ["c64", "c64", "cpm", "cpm"])
+        # Weighted by remaining CPU-hours: c64 (30 steps/s) gets more slots than cpm (120 steps/s),
+        # while every target still gets at least 1 slot (starvation-free).
+        self.assertEqual(sorted(j["platform"] for j in service.running.values()), ["c64", "c64", "c64", "cpm"])
 
     def test_compatible_checkpoint_from_another_game_is_never_used(self):
         self.refresh("one")

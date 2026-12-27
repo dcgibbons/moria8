@@ -1872,3 +1872,542 @@ setTimeout(() => {
         self.assertIn("<svg", out["deaths"])
         self.assertIn("<circle", out["scatter"])
         self.assertIn("Balrog", out["killers"])
+
+
+class WorkerNodesDashboardTest(unittest.TestCase):
+    def test_backend_exposes_sanitized_remote_workers_and_node_across_slices(self) -> None:
+        from unittest import mock
+        from moria_playtest import publish, queue as q
+        with tempfile.TemporaryDirectory() as tmp:
+            home = Path(tmp)
+            config = {**q.DEFAULTS, "workers": 2, "qualification_workers": 2, "platforms": [], "epoch": "e",
+                      "qualification_enabled": False, "build_platforms": ["c64"], "qualification_platforms": ["c64"]}
+            service = {
+                "updated": 1000.0,
+                "build": "abc123",
+                "remote_workers": {
+                    "steambox": {
+                        "active": 2,
+                        "last_seen": 995.0,
+                        "ports": ["c64", "c128", "cpm"],
+                        "fingerprints": {"vice": "3.10"},
+                        "secret_path": "/home/deck/secret",
+                    }
+                },
+            }
+            running = {
+                "r-local": {
+                    "queue": "balrog", "platform": "c64", "character": "human-warrior", "goal": "balrog",
+                    "seed": 1, "step_budget": 1000, "paused": False, "started": 900.0, "commit": "abc123",
+                },
+                "r-remote": {
+                    "queue": "balrog", "platform": "c128", "character": "elf-mage", "goal": "balrog",
+                    "seed": 2, "step_budget": 1000, "paused": False, "started": 910.0, "commit": "abc123",
+                    "remote": {"node": "steambox", "slot": 0},
+                },
+            }
+            (home / "service.json").write_text(json.dumps(service))
+            (home / "running.json").write_text(json.dumps(running))
+            with mock.patch.object(dashboard, "_cache", {}), \
+                    mock.patch.object(dashboard.time, "time", return_value=1000.0), \
+                    mock.patch.object(q, "HOME", home), mock.patch.object(q, "load_config", return_value=config):
+                data = dashboard.queue()
+                slices = dashboard.split_queue(data)
+                qr_local = dashboard.queue_run("r-local")
+                qr_remote = dashboard.queue_run("r-remote")
+
+            self.assertEqual(data["service"]["remote_workers"], {
+                "steambox": {"last_seen": 995.0, "ports": 3},
+            })
+            nodes_by_id = {r["id"]: r["node"] for r in data["live"]}
+            self.assertEqual(nodes_by_id, {"r-local": None, "r-remote": "steambox"})
+            self.assertIsNone(qr_local["run"]["node"])
+            self.assertEqual(qr_remote["run"]["node"], "steambox")
+
+            for name in ("queue-summary", "queue-live", "queue-balrog"):
+                sl = slices[name]
+                self.assertEqual(sl["service"]["remote_workers"], {
+                    "steambox": {"last_seen": 995.0, "ports": 3},
+                })
+                self.assertEqual({r["id"]: r["node"] for r in sl["live"]}, nodes_by_id)
+                scrubbed = publish.scrub(sl)
+                self.assertEqual(scrubbed["service"]["remote_workers"], sl["service"]["remote_workers"])
+                self.assertEqual({r["id"]: r["node"] for r in scrubbed["live"]}, nodes_by_id)
+
+            # Malformed ports/last_seen types (including bool/NaN/Inf), empty key, and non-dict container must not crash _queue_data().
+            service["remote_workers"][""] = {"last_seen": 995.0, "ports": 2}
+            service["remote_workers"]["weird"] = {"last_seen": "bad", "ports": 12}
+            service["remote_workers"]["boolish"] = {"last_seen": True, "ports": True}
+            service["remote_workers"]["nonfinite"] = {"last_seen": float("inf"), "ports": float("nan")}
+            (home / "service.json").write_text(json.dumps(service))
+            with mock.patch.object(dashboard, "_cache", {}), \
+                    mock.patch.object(dashboard.time, "time", return_value=1000.0), \
+                    mock.patch.object(q, "HOME", home), mock.patch.object(q, "load_config", return_value=config):
+                coerced = dashboard.queue()["service"]["remote_workers"]
+            self.assertNotIn("", coerced)
+            self.assertEqual(coerced["weird"], {"last_seen": None, "ports": 12})
+            self.assertEqual(coerced["boolish"], {"last_seen": None, "ports": 0})
+            self.assertEqual(coerced["nonfinite"], {"last_seen": None, "ports": 0})
+
+            service["remote_workers"] = "not-a-dict"
+            (home / "service.json").write_text(json.dumps(service))
+            with mock.patch.object(dashboard, "_cache", {}), \
+                    mock.patch.object(dashboard.time, "time", return_value=1000.0), \
+                    mock.patch.object(q, "HOME", home), mock.patch.object(q, "load_config", return_value=config):
+                self.assertEqual(dashboard.queue()["service"]["remote_workers"], {})
+
+            # Malformed non-dict job["remote"] and non-str/empty node values must normalize to None in queue_live().
+            running["r-bad-remote"] = {
+                "queue": "balrog", "platform": "c64", "character": "human-rogue", "goal": "balrog",
+                "seed": 3, "step_budget": 1000, "paused": False, "started": 920.0, "commit": "abc123",
+                "remote": "steambox",
+            }
+            running["r-num-node"] = {
+                "queue": "balrog", "platform": "c64", "character": "human-mage", "goal": "balrog",
+                "seed": 4, "step_budget": 1000, "paused": False, "started": 921.0, "commit": "abc123",
+                "remote": {"node": 123},
+            }
+            running["r-empty-node"] = {
+                "queue": "balrog", "platform": "c64", "character": "dwarf-priest", "goal": "balrog",
+                "seed": 5, "step_budget": 1000, "paused": False, "started": 922.0, "commit": "abc123",
+                "remote": {"node": ""},
+            }
+            (home / "running.json").write_text(json.dumps(running))
+            with mock.patch.object(dashboard, "_cache", {}), \
+                    mock.patch.object(dashboard.time, "time", return_value=1000.0), \
+                    mock.patch.object(q, "HOME", home), mock.patch.object(q, "load_config", return_value=config):
+                bad_live = {r["id"]: r["node"] for r in dashboard.queue()["live"]}
+            self.assertIsNone(bad_live["r-bad-remote"])
+            self.assertIsNone(bad_live["r-num-node"])
+            self.assertIsNone(bad_live["r-empty-node"])
+
+    def test_dashboard_html_renders_worker_nodes_and_filters_and_hides_when_local_only(self) -> None:
+        import shutil
+        import subprocess
+        node = shutil.which("node")
+        if not node:
+            self.skipTest("node is required to execute dashboard UI script tests")
+        page = (Path(__file__).resolve().parents[1] / "dashboard" / "index.html").read_text()
+        start = page.index("<script>") + len("<script>")
+        end = page.index("</script>", start)
+        script = page[start:end]
+
+        multi = {
+            "now": 1000.0,
+            "service": {
+                "up": True,
+                "updated": 999.0,
+                "build_state": {"playing": {"commit": "9320eb1fc02b"}, "head": "9320eb1fc02b"},
+                "remote_workers": {
+                    "steambox": {"last_seen": 995.0, "ports": 18},
+                    "idle-stale": {"last_seen": 800.0, "ports": 10},
+                    "zero-ts": {"last_seen": 0, "ports": 2},
+                },
+            },
+            "config": {"workers": 1, "qualification_workers": 1, "balrog_workers": 1, "balrog_budget": 1000,
+                       "qualification_platforms": ["c64", "c128"], "build_platforms": ["c64"]},
+            "qualification_campaign": {"enabled": True, "active": True, "commit": "9320eb1fc02b",
+                                       "platforms": ["c64", "c128"], "passed": 0, "total": 2, "planned_total": 2,
+                                       "completed_campaigns": 0, "blocked": {}, "candidate": {"commit": "9320eb1fc02b", "smoke": {"targets": {}}}},
+            "balrog": {"items": {}, "order": []},
+            "balrog_summary": {"total": 2, "won": 0, "playing": 3, "blocked": 0, "winners": [], "by_port": {}},
+            "smoke_summary": {"current": None, "games": 0, "reached": 0, "findings": 0, "played": 0, "combos": 0, "by_port": {}},
+            "live": [
+                {"id": "loc-1", "queue": "balrog", "platform": "c64", "character": "human-warrior", "goal": "balrog",
+                 "node": None, "paused": False, "milestones": {}, "status": {"clvl": 10, "dlvl": 5, "hp": 50, "mhp": 50, "steps_per_s": 100}},
+                {"id": "rem-1", "queue": "balrog", "platform": "c128", "character": "elf-mage", "goal": "balrog",
+                 "node": "steambox", "paused": False, "milestones": {}, "status": {"clvl": 15, "dlvl": 8, "hp": 40, "mhp": 60, "steps_per_s": 150}},
+                {"id": "rem-2", "queue": "balrog", "platform": "cpm", "character": "dwarf-priest", "goal": "balrog",
+                 "node": "steambox", "paused": False, "milestones": {}, "status": {"clvl": 12, "dlvl": 6, "hp": 45, "mhp": 50, "steps_per_s": 120}},
+                {"id": "rem-paused", "queue": "balrog", "platform": "c64", "character": "human-mage", "goal": "balrog",
+                 "node": "steambox", "paused": True, "milestones": {}, "status": {"clvl": 8, "dlvl": 4, "hp": 20, "mhp": 30, "steps_per_s": 0}},
+                {"id": "rem-local-name", "queue": "build", "platform": "c64", "character": "elf-rogue", "goal": "clvl10",
+                 "node": "local", "paused": False, "milestones": {}, "status": {"clvl": 5, "dlvl": 2, "hp": 20, "mhp": 20, "steps_per_s": 80}},
+            ],
+            "subqueues": [],
+            "runs": 10,
+            "recent": [],
+        }
+        multi_healthy = {
+            **multi,
+            "service": {**multi["service"], "remote_workers": {"steambox": {"last_seen": 995.0, "ports": 18}}},
+        }
+        multi_non_camp = {
+            **multi_healthy,
+            "qualification_campaign": {"enabled": False},
+        }
+        local_only = {
+            **multi,
+            "service": {**multi["service"], "remote_workers": {}},
+            "config": {**multi["config"], "workers": 4, "qualification_workers": 4, "balrog_workers": 4},
+            "live": [dict(multi["live"][0], id="loc-only", node=None)],
+        }
+        local_non_camp = {
+            **local_only,
+            "qualification_campaign": {"enabled": False},
+        }
+
+        harness = """
+const elems = {};
+const cls = () => {
+  const set = new Set();
+  return {
+    toggle(c, force){ if (force === undefined) { set.has(c) ? set.delete(c) : set.add(c); } else if (force) set.add(c); else set.delete(c); },
+    remove(c){ set.delete(c); },
+    add(c){ set.add(c); },
+    has(c){ return set.has(c); },
+  };
+};
+let qnodesWrites = 0, nodeSelWrites = 0;
+const makeBtn = key => ({
+  dataset: {node: key},
+  classList: cls(),
+  metaEl: {textContent: ""},
+  querySelector(sel){ return sel === ".nc-meta" ? this.metaEl : null; },
+});
+const makeEl = id => {
+  let _html = "";
+  const obj = {
+    id, textContent: "", title: "", hidden: false, open: true, style: {}, value: "all",
+    classList: cls(), addEventListener(){}, showModal(){ this.open = true; }, close(){ this.open = false; },
+    closest(){ return null; }, querySelector(){ return null; }, querySelectorAll(){ return []; }, options: [],
+    _buttons: [],
+  };
+  Object.defineProperty(obj, "innerHTML", {
+    get(){ return _html; },
+    set(v){
+      _html = v;
+      if (id === "qnodes") {
+        qnodesWrites++;
+        obj._buttons = [...String(v).matchAll(/data-node="([^"]+)"/g)].map(m => makeBtn(m[1]));
+      }
+      if (id === "live-node-filter") {
+        nodeSelWrites++;
+        const opts = [...String(v).matchAll(/<option value="([^"]+)">([^<]*)<\\/option>/g)];
+        obj.options = opts.map(m => ({value: m[1], textContent: m[2]}));
+      }
+    },
+  });
+  if (id === "qnodes") obj.querySelectorAll = sel => sel === "button[data-node]" ? obj._buttons : [];
+  return obj;
+};
+const el = id => (elems[id] ||= makeEl(id));
+globalThis.window = {innerWidth: 1200};
+globalThis.location = {hash: ""};
+globalThis.setInterval = () => 0;
+globalThis.localStorage = {getItem(){return null;}, setItem(){}};
+globalThis.document = {
+  getElementById: el,
+  querySelector: () => null,
+  querySelectorAll: () => [],
+  addEventListener: () => {},
+  body: {},
+};
+globalThis.history = {replaceState(){}};
+globalThis.fetch = async url => {
+  const s = String(url);
+  if (s.includes("worker")) {
+    return {
+      ok: true, status: 200,
+      json: async () => ({seed: 7, clvl: 10, dlvl: 4, step: 100, hp: 20, mhp: 20, outcome: "died", rows: []}),
+    };
+  }
+  const node = s.includes("rem-1") ? "steambox" : null;
+  return {
+    ok: true, status: 200,
+    json: async () => ({seed: 42, clvl: 15, dlvl: 8, step: 500, hp: 40, mhp: 60, steps_per_s: 150, rows: [], run: {node}}),
+  };
+};
+""" + script + f"""
+(async () => {{
+  const multi = {json.dumps(multi)};
+  const multiHealthy = {json.dumps(multi_healthy)};
+  const multiNonCamp = {json.dumps(multi_non_camp)};
+  const localOnly = {json.dumps(local_only)};
+  const localNonCamp = {json.dumps(local_non_camp)};
+
+  qdata = multi;
+  renderView("overview");
+  renderLiveView(qdata);
+  renderBalrog(qdata);
+  watchRun("rem-1");
+  await new Promise(r => setTimeout(r, 10));
+  const multiOut = {{
+    hworkers: elems.hworkers.textContent,
+    hnodesHidden: elems.hnodes.hidden,
+    hnodes: elems.hnodes.innerHTML,
+    badgeLive: elems["badge-live"].textContent,
+    badgeLiveTitle: elems["badge-live"].title,
+    ovAlerts: elems["ov-alerts"].innerHTML,
+    ovKpis: elems["ov-kpis"].innerHTML,
+    ovSpotlightMeta: elems["ov-spotlight-meta"].textContent,
+    ovContenders: elems["ov-contenders"].innerHTML,
+    qsummary: elems.qsummary.innerHTML,
+    qnodesHidden: elems.qnodes.hidden,
+    qnodes: elems.qnodes.innerHTML,
+    nodeSelHidden: elems["live-node-filter"].hidden,
+    nodeSel: elems["live-node-filter"].innerHTML,
+    qwallAll: elems.qwall.innerHTML,
+    bline: elems.bline.innerHTML,
+    dlgbody: elems.dlgbody.innerHTML,
+  }};
+
+  // Second poll with same node keys but changed rate/active/last_seen (including steambox becoming stale)
+  // must NOT rebuild #qnodes or #live-node-filter, and must update option textContent + .stale class in place.
+  const writesBefore = {{qnodes: qnodesWrites, sel: nodeSelWrites}};
+  qdata = {{
+    ...multi,
+    now: 1200.0,
+    service: {{
+      ...multi.service,
+      remote_workers: {{
+        ...multi.service.remote_workers,
+        steambox: {{last_seen: 1000.0, ports: 18}},
+      }},
+    }},
+    live: multi.live.map(r => r.id === "rem-1" ? {{...r, status: {{...r.status, steps_per_s: 200}}}} : r),
+  }};
+  renderLiveView(qdata);
+  renderBalrog(qdata);
+  const writesAfter = {{qnodes: qnodesWrites, sel: nodeSelWrites}};
+  const sbBtn = elems.qnodes._buttons.find(b => b.dataset.node === "remote:steambox");
+  const updatedMeta = sbBtn.metaEl.textContent;
+  const sbStaleAfter = sbBtn.classList.has("stale");
+  const sbOptText = elems["live-node-filter"].options.find(o => o.value === "remote:steambox").textContent;
+  const staleBalrogBline = elems.bline.innerHTML;
+
+  // Test delegated click handler on #qnodes + in-place .on class toggle
+  elems.qnodes.onclick({{target: {{closest: s => s === "button[data-node]" ? {{dataset: {{node: "remote:steambox"}}}} : null}}}});
+  const clickedFilter = liveNodeFilter;
+  const selValueAfterClick = elems["live-node-filter"].value;
+  const sbOnAfterClick = sbBtn.classList.has("on");
+  elems.qnodes.onclick({{target: {{closest: s => s === "button[data-node]" ? {{dataset: {{node: "remote:steambox"}}}} : null}}}});
+  const toggledBackFilter = liveNodeFilter;
+  const sbOnAfterToggleBack = sbBtn.classList.has("on");
+
+  qdata = multiHealthy;
+  renderView("overview");
+  const healthyAlerts = elems["ov-alerts"].innerHTML;
+
+  // Authoritative w.run.node === null must override stale watching.node.
+  watching = {{run: "rem-1", node: "steambox", name: "Reassigned Run"}};
+  const origFetch = globalThis.fetch;
+  globalThis.fetch = async () => ({{
+    ok: true, status: 200,
+    json: async () => ({{seed: 99, clvl: 15, dlvl: 8, step: 500, hp: 40, mhp: 60, steps_per_s: 150, rows: [], run: {{node: null}}}}),
+  }});
+  await renderFocus();
+  const reassignedDlg = elems.dlgbody.innerHTML;
+  globalThis.fetch = origFetch;
+
+  // Historical watch() modal must NOT fabricate "local ·" even when remote workers exist.
+  watch("sess-1", 0);
+  await new Promise(r => setTimeout(r, 10));
+  const histDlg = elems.dlgbody.innerHTML;
+
+  qdata = multiNonCamp;
+  renderBalrog(qdata);
+  const multiNonCampBline = elems.bline.innerHTML;
+
+  qdata = multi;
+  liveNodeFilter = "remote:steambox";
+  renderLiveView(qdata);
+  const filteredRemote = elems.qwall.innerHTML;
+  const filteredRemoteCount = elems["live-count"].textContent;
+
+  liveNodeFilter = "local";
+  renderLiveView(qdata);
+  const filteredLocal = elems.qwall.innerHTML;
+
+  liveNodeFilter = "remote:local";
+  renderLiveView(qdata);
+  const filteredRemoteLocal = elems.qwall.innerHTML;
+
+  // On #live, background summary refresh must keep full live rows (with status.rows).
+  activeView = "live";
+  mergeSlice("live", {{
+    ...multiHealthy,
+    live: [
+      {{id: "old-live", queue: "balrog", platform: "c64", character: "human-warrior", goal: "balrog",
+       node: null, paused: false, milestones: {{}}, status: {{clvl: 5, dlvl: 2, hp: 20, mhp: 20, steps_per_s: 50, rows: ["old"]}}}},
+    ],
+  }});
+  mergeSlice("summary", multiHealthy);
+  const keptRowsOnLive = qdata.live.length === 1 && qdata.live[0].id === "old-live" && Array.isArray(qdata.live[0].status.rows);
+  // After moving to #coverage, start from distinct chrome state (localOnly) so refreshChrome() is genuinely tested,
+  // verify qdata.live is replaced (no longer ["old-live"]), and verify both !res and !qdata are true no-ops.
+  qdata = localOnly;
+  renderView("overview");
+  const chromeBeforeCov = {{
+    hworkers: elems.hworkers.textContent,
+    hnodesHidden: elems.hnodes.hidden,
+    hnodes: elems.hnodes.innerHTML,
+    badgeLive: elems["badge-live"].textContent,
+  }};
+  activeView = "coverage";
+  mergeSlice("live", {{
+    ...multiHealthy,
+    live: [
+      {{id: "old-live", queue: "balrog", platform: "c64", character: "human-warrior", goal: "balrog",
+       node: null, paused: false, milestones: {{}}, status: {{clvl: 5, dlvl: 2, hp: 20, mhp: 20, steps_per_s: 50, rows: ["old"]}}}},
+    ],
+  }});
+  mergeSlice("summary", multiHealthy);
+  const replacedLiveOnCov = qdata.live.length === multiHealthy.live.length && qdata.live.every(r => r.id !== "old-live");
+  refreshChrome(qdata);
+  const chromeAfterCov = {{
+    hworkers: elems.hworkers.textContent,
+    hnodesHidden: elems.hnodes.hidden,
+    hnodes: elems.hnodes.innerHTML,
+    badgeLive: elems["badge-live"].textContent,
+  }};
+  qdata = localOnly;
+  refreshChrome(null);
+  const chromeAfterNullRes = {{
+    hworkers: elems.hworkers.textContent,
+    hnodesHidden: elems.hnodes.hidden,
+    hnodes: elems.hnodes.innerHTML,
+    badgeLive: elems["badge-live"].textContent,
+  }};
+  qdata = null;
+  refreshChrome({{}});
+  const chromeAfterNullQdata = {{
+    hworkers: elems.hworkers.textContent,
+    hnodesHidden: elems.hnodes.hidden,
+    hnodes: elems.hnodes.innerHTML,
+    badgeLive: elems["badge-live"].textContent,
+  }};
+
+  // Leave liveNodeFilter set to a disappearing remote node to verify auto-reset.
+  liveNodeFilter = "remote:steambox";
+  qdata = localOnly;
+  renderView("overview");
+  renderLiveView(qdata);
+  renderBalrog(qdata);
+  watchRun("loc-only");
+  await new Promise(r => setTimeout(r, 10));
+  const localOut = {{
+    hnodesHidden: elems.hnodes.hidden,
+    qnodesHidden: elems.qnodes.hidden,
+    nodeSelHidden: elems["live-node-filter"].hidden,
+    badgeLive: elems["badge-live"].textContent,
+    qsummary: elems.qsummary.innerHTML,
+    bline: elems.bline.innerHTML,
+    qwall: elems.qwall.innerHTML,
+    ovAlerts: elems["ov-alerts"].innerHTML,
+    ovKpis: elems["ov-kpis"].innerHTML,
+    dlgbody: elems.dlgbody.innerHTML,
+    resetFilter: liveNodeFilter,
+  }};
+  qdata = localNonCamp;
+  renderBalrog(qdata);
+  const localNonCampBline = elems.bline.innerHTML;
+
+  console.log(JSON.stringify({{
+    multiOut, writesBefore, writesAfter, updatedMeta, sbStaleAfter, sbOptText, staleBalrogBline,
+    clickedFilter, selValueAfterClick, sbOnAfterClick, toggledBackFilter, sbOnAfterToggleBack,
+    healthyAlerts, reassignedDlg, histDlg, multiNonCampBline, filteredRemote, filteredRemoteCount, filteredLocal,
+    filteredRemoteLocal, keptRowsOnLive, chromeBeforeCov, replacedLiveOnCov, chromeAfterCov, chromeAfterNullRes, chromeAfterNullQdata, localOut, localNonCampBline,
+  }}));
+}})();
+"""
+        proc = subprocess.run([node], input=harness, capture_output=True, text=True)
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        res = json.loads(proc.stdout)
+        m = res["multiOut"]
+        self.assertEqual(m["hworkers"], "4")
+        self.assertFalse(m["hnodesHidden"])
+        self.assertIn("local <b>1</b> · idle-stale (stale) <b>0</b> · local (remote) <b>1</b> · steambox <b>2</b> · zero-ts <b>0</b>", m["hnodes"])
+        self.assertEqual(m["badgeLive"], "4")
+        self.assertIn("local 1 · idle-stale (stale) 0 · local (remote) 1 · steambox 2 · zero-ts 0", m["badgeLiveTitle"])
+        # Stale remote node must trigger warning alert (not "All systems nominal")!
+        self.assertNotIn("All systems nominal", m["ovAlerts"])
+        self.assertIn("1 stale remote node (idle-stale)", m["ovAlerts"])
+        self.assertIn("All systems nominal", res["healthyAlerts"])
+        self.assertIn("4 active workers (local 1 · local (remote) 1 · steambox 2)", res["healthyAlerts"])
+        self.assertIn("steambox <b>2</b>", m["ovKpis"])
+        self.assertIn("idle-stale (stale) <b>0</b>", m["ovKpis"])
+        self.assertIn("steambox", m["ovSpotlightMeta"])
+        self.assertIn('class="node-tag remote">steambox</span>', m["ovContenders"])
+        self.assertIn('class="node-tag">local</span>', m["ovContenders"])
+        self.assertIn("workers <b>4</b> (local 1 · idle-stale (stale) 0 · local (remote) 1 · steambox 2 · zero-ts 0) · 1 paused", m["qsummary"])
+        self.assertNotIn("4/1", m["qsummary"])
+        self.assertFalse(m["qnodesHidden"])
+        self.assertIn('data-node="local"', m["qnodes"])
+        self.assertIn('data-node="remote:steambox"', m["qnodes"])
+        self.assertIn('data-node="remote:local"', m["qnodes"])
+        self.assertIn("node-card remote stale", m["qnodes"])
+        self.assertIn("18 ports", m["qnodes"])
+        # ago(last_seen, q.now) must use q.now (995 vs 1000 -> "5 s ago"), never client Date.now()!
+        self.assertIn("seen 5 s ago", m["qnodes"])
+        self.assertNotIn("seen – ago", m["qnodes"])
+        self.assertFalse(m["nodeSelHidden"])
+        self.assertIn('value="remote:steambox"', m["nodeSel"])
+        self.assertIn('data-run="loc-1"', m["qwallAll"])
+        self.assertIn('data-run="rem-1"', m["qwallAll"])
+        self.assertIn("<b>3</b> workers (local 1 · steambox 2) · 1 paused", m["bline"])
+        self.assertNotIn("4/1", m["bline"])
+        self.assertIn("steambox · 150 steps/s · live", m["dlgbody"])
+
+        # In-place updates must not rewrite #qnodes or #live-node-filter innerHTML on metric/stale changes.
+        self.assertEqual(res["writesAfter"], res["writesBefore"])
+        self.assertIn("320 steps/s", res["updatedMeta"])
+        self.assertTrue(res["sbStaleAfter"])
+        self.assertEqual(res["sbOptText"], "steambox (stale) (2)")
+        self.assertIn("steambox (stale) 2", res["staleBalrogBline"])
+        self.assertEqual(res["clickedFilter"], "remote:steambox")
+        self.assertEqual(res["selValueAfterClick"], "remote:steambox")
+        self.assertTrue(res["sbOnAfterClick"])
+        self.assertEqual(res["toggledBackFilter"], "all")
+        self.assertFalse(res["sbOnAfterToggleBack"])
+
+        # Authoritative w.run.node === null must override stale watching.node.
+        self.assertNotIn("steambox ·", res["reassignedDlg"])
+        self.assertIn("local · 150 steps/s · live", res["reassignedDlg"])
+
+        # Historical watch() modal must not fabricate "local ·".
+        self.assertNotIn("local ·", res["histDlg"])
+        self.assertIn("<small>died</small>", res["histDlg"])
+
+        # Non-campaign Balrog must not duplicate "workers".
+        self.assertNotIn("workers <b>3</b> workers", res["multiNonCampBline"])
+        self.assertIn("<b>3</b> workers (local 1 · steambox 2) · 1 paused", res["multiNonCampBline"])
+        self.assertIn("<b>1</b>/4 workers", res["localNonCampBline"])
+        self.assertNotIn("workers <b>1</b>/4 workers", res["localNonCampBline"])
+
+        self.assertEqual(res["filteredRemoteCount"], "3 of 5 workers · click one to watch")
+        self.assertIn('data-run="rem-1"', res["filteredRemote"])
+        self.assertIn('data-run="rem-2"', res["filteredRemote"])
+        self.assertIn('data-run="rem-paused"', res["filteredRemote"])
+        self.assertNotIn('data-run="loc-1"', res["filteredRemote"])
+        self.assertIn('data-run="loc-1"', res["filteredLocal"])
+        self.assertNotIn('data-run="rem-local-name"', res["filteredLocal"])
+        self.assertIn('data-run="rem-local-name"', res["filteredRemoteLocal"])
+        self.assertNotIn('data-run="loc-1"', res["filteredRemoteLocal"])
+
+        # On #live keep full live rows; on non-live views replace qdata.live and transition chrome from localOnly to multiHealthy.
+        self.assertTrue(res["keptRowsOnLive"])
+        self.assertEqual(res["chromeBeforeCov"]["hworkers"], "1")
+        self.assertTrue(res["chromeBeforeCov"]["hnodesHidden"])
+        self.assertEqual(res["chromeBeforeCov"]["badgeLive"], "1/4")
+        self.assertTrue(res["replacedLiveOnCov"])
+        self.assertEqual(res["chromeAfterCov"]["hworkers"], "4")
+        self.assertFalse(res["chromeAfterCov"]["hnodesHidden"])
+        self.assertIn("steambox <b>2</b>", res["chromeAfterCov"]["hnodes"])
+        self.assertEqual(res["chromeAfterCov"]["badgeLive"], "4")
+        self.assertEqual(res["chromeAfterNullRes"], res["chromeAfterCov"])
+        self.assertEqual(res["chromeAfterNullQdata"], res["chromeAfterCov"])
+
+        lo = res["localOut"]
+        self.assertEqual(lo["resetFilter"], "all")
+        self.assertTrue(lo["hnodesHidden"])
+        self.assertTrue(lo["qnodesHidden"])
+        self.assertTrue(lo["nodeSelHidden"])
+        self.assertEqual(lo["badgeLive"], "1/4")
+        self.assertIn("workers <b>1</b>/4", lo["qsummary"])
+        self.assertIn("<b>1</b>/4 workers", lo["bline"])
+        self.assertNotIn("node-tag", lo["qwall"])
+        self.assertNotIn("(local", lo["ovAlerts"])
+        self.assertNotIn("local <b>", lo["ovKpis"])
+        self.assertNotIn("local ·", lo["dlgbody"])
+        self.assertIn("150 steps/s · live", lo["dlgbody"])

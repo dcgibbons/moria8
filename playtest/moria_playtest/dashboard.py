@@ -1933,8 +1933,11 @@ def queue_live(home: Path, run_id: str, job: dict[str, Any], full: bool = False,
         for drop in ("rows", "colors", "timeline"):
             status.pop(drop, None)
     progress = read_json(run_dir / "progress.json") or {}
+    remote = job.get("remote")
+    raw_node = remote.get("node") if isinstance(remote, dict) else None
     return {"id": run_id, **{k: job.get(k) for k in ("queue", "platform", "character", "goal", "seed", "step_budget",
                                                      "paused", "started", "commit", "dirty", "build")},
+            "node": raw_node if isinstance(raw_node, str) and raw_node else None,
             "milestones": progress.get("milestones", {}), "status": status}
 
 
@@ -2479,6 +2482,29 @@ def _queue_data(
     archived = ([summary(path) | {"archive": path.parent.name}
                  for path in sorted(home.glob("archive/*-subqueues/*.json"), **newest)]
                 if include_archived else [])
+    remote_workers: dict[str, dict[str, Any]] = {}
+    raw_rw = service.get("remote_workers")
+    if isinstance(raw_rw, dict):
+        for name, info in sorted(
+            ((k, v) for k, v in raw_rw.items() if isinstance(k, str) and k and isinstance(v, dict)),
+            key=lambda kv: kv[0],
+        ):
+            raw_ports = info.get("ports")
+            if isinstance(raw_ports, (list, tuple, set, dict)):
+                ports_count = len(raw_ports)
+            elif isinstance(raw_ports, (int, float)) and not isinstance(raw_ports, bool) and math.isfinite(raw_ports):
+                ports_count = max(0, int(raw_ports))
+            else:
+                ports_count = 0
+            raw_ls = info.get("last_seen")
+            if isinstance(raw_ls, (int, float)) and not isinstance(raw_ls, bool) and math.isfinite(raw_ls):
+                last_seen: float | None = float(raw_ls)
+            else:
+                last_seen = None
+            remote_workers[name] = {
+                "last_seen": last_seen,
+                "ports": ports_count,
+            }
     return {
         "now": time.time(),
         "service": {
@@ -2489,6 +2515,7 @@ def _queue_data(
             "log": service.get("log", [])[-12:],
             "build_queue_build": service.get("build_queue_build"),
             "build_queue_state": service.get("build_queue_state", {}),
+            "remote_workers": remote_workers,
         },
         "config": config,
         "races": list(RACE_KEYS),
