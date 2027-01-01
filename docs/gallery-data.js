@@ -2,6 +2,22 @@ window.MORIA8_GALLERY = {
   "schema_version": 1,
   "photos": [
     {
+      "id": "2027-01-01-atari8-atari-800xl-with-a8picocart",
+      "platform": "atari8",
+      "title": "Atari 800XL with A8PicoCart",
+      "caption": "",
+      "credit": "Anonymous",
+      "credit_url": "",
+      "date": "2027-01-01",
+      "src": "assets/gallery/2027-01-01-atari8-atari-800xl-with-a8picocart.jpg",
+      "thumb": "assets/gallery/2027-01-01-atari8-atari-800xl-with-a8picocart-thumb.jpg",
+      "width": 1097,
+      "height": 1600,
+      "thumb_width": 494,
+      "thumb_height": 720,
+      "alt": "Atari 800XL with A8PicoCart running Moria8 on Atari 8-bit"
+    },
+    {
       "id": "2026-12-c64-retroid-pocket-nova",
       "platform": "c64",
       "title": "Retroid Pocket Nova \u2014 C64 Edition",
